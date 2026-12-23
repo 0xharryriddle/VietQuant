@@ -9,8 +9,9 @@ inserted as ``running`` when :func:`track` is entered and finalised as ``ok`` or
 Identity and reproducibility:
 
 * ``config_hash`` is the SHA-256 of the canonical JSON of the config (sorted keys, no NaN).
-* ``code_version`` is the package version plus the git commit of the source tree when one is
-  available (``+g<sha12>``, suffixed ``.dirty`` for uncommitted changes).
+* ``code_version`` is the package version plus the git commit when the package is
+  ``src/vietquant`` of a git checkout (``+g<sha12>``, suffixed ``.dirty`` for uncommitted
+  changes); an installed wheel reports the version alone.
 * ``data_fingerprint`` is a SHA-256 over the inputs you pass (``MarketData``, ``Table``,
   files, JSON-able values); it is empty when none are given.
 * :func:`~vietquant.experiments.reproduction.reproduce` re-runs a logged backtest, RL or regime
@@ -119,30 +120,83 @@ def file_sha256(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _frame(digest: Any, payload: bytes | bytearray) -> None:
+    digest.update(len(payload).to_bytes(8, "big"))
+    digest.update(payload)
+
+
+def _table_date(value: date) -> dict[str, str]:
+    return {"date": value.isoformat()}
+
+
+def _number_text(value: Decimal) -> str:
+    """Plain decimal text of ``value`` without trailing fractional zeros, ``0`` for zero.
+
+    Equal numbers give equal text whatever their written form: ``1000``, ``1000.0`` and
+    ``1E+3`` all give ``1000``.  Exact: the digits are never rounded or passed through float.
+    """
+    text = str(value)
+    if "E" in text:
+        text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
+def _table_cell(value: object) -> object:
+    """A float that is a whole number hashes as that integer, as a Decimal or int would."""
+    if type(value) is float and value.is_integer():
+        return int(value)
+    return value
+
+
 def _feed(digest: Any, obj: object) -> None:
     from vietquant.data.bars import MarketData
 
+    # Each tag has a fixed grammar. Never use a sentinel to terminate arbitrary bytes.
     if isinstance(obj, MarketData):
-        digest.update(b"marketdata")
+        digest.update(b"M")
+        digest.update(len(obj.symbols).to_bytes(8, "big"))
+        num = _number_text
         for symbol in obj.symbols:
-            ts, close = obj.series(symbol, "close")
-            digest.update(f"|{symbol}|{len(ts)}".encode())
-            digest.update(",".join(map(str, ts)).encode())
-            for field_name in ("open", "high", "low", "close", "volume"):
-                digest.update(",".join(map(str, obj.series(symbol, field_name)[1])).encode())
+            _frame(digest, symbol.encode())
+            rows = obj.rows(symbol)
+            digest.update(len(rows).to_bytes(8, "big"))
+            # Integer and finite Decimal text cannot contain commas or newlines.
+            text = "".join(
+                f"{b.ts_ns},{num(b.open)},{num(b.high)},{num(b.low)},{num(b.close)},"
+                f"{num(b.volume)}\n"
+                for b in rows
+            )
+            digest.update(text.encode("ascii"))
     elif isinstance(obj, Table):
-        digest.update(b"table")
-        for column in obj.columns:
-            digest.update(f"|{column}|".encode())
-            digest.update(canonical_json(list(obj[column])).encode())
+        digest.update(b"T")
+        columns = obj.columns
+        digest.update(len(columns).to_bytes(8, "big"))
+        for column in columns:
+            _frame(digest, column.encode())
+            # Table cells are scalars, so an ISO date tagged as an object cannot alias text.
+            try:
+                payload = json.dumps(
+                    [_table_cell(v) for v in obj[column]],
+                    separators=(",", ":"),
+                    allow_nan=False,
+                    default=_table_date,
+                )
+            except ValueError as exc:
+                raise ExperimentError(f"value is not JSON-serialisable: {exc}") from None
+            _frame(digest, payload.encode())
     elif isinstance(obj, Path):
         if not obj.is_file():
             raise ExperimentError(f"data fingerprint input {str(obj)!r} is not a file")
-        digest.update(b"file" + file_sha256(obj).encode())
+        digest.update(b"F")
+        digest.update(file_sha256(obj).encode("ascii"))
     elif isinstance(obj, bytes | bytearray):
-        digest.update(b"bytes" + bytes(obj))
+        digest.update(b"B")
+        _frame(digest, obj)
     else:
-        digest.update(b"json" + canonical_json(obj).encode())
+        digest.update(b"J")
+        _frame(digest, canonical_json(obj).encode())
 
 
 def fingerprint(*inputs: object) -> str:
@@ -150,10 +204,9 @@ def fingerprint(*inputs: object) -> str:
     JSON-able value.  Order matters; no inputs gives ``""``."""
     if not inputs:
         return ""
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(b"vietquant.fingerprint/2\x00")
     for obj in inputs:
         _feed(digest, obj)
-        digest.update(b"\x00")
     return digest.hexdigest()
 
 
@@ -161,26 +214,30 @@ _VERSION: str | None = None
 
 
 def code_version() -> str:
-    """Package version plus ``+g<sha12>[.dirty]`` when the source tree is a git checkout."""
+    """Package version (``0+source`` for a source tree that was never installed) plus
+    ``+g<sha12>[.dirty]`` when the package is ``src/vietquant`` of a git checkout."""
     global _VERSION
-    if _VERSION is None:
-        from importlib.metadata import PackageNotFoundError, version
+    version = _VERSION
+    if version is None:
+        import vietquant
 
-        try:
-            base = version("vietquant")
-        except PackageNotFoundError:
-            base = "unknown"
-        _VERSION = base + _git_suffix()
-    return _VERSION
+        version = vietquant.__version__ + _git_suffix(Path(__file__).resolve().parent.parent)
+        _VERSION = version
+    return version
 
 
-def _git_suffix() -> str:
-    here = Path(__file__).resolve().parent
+def _git_suffix(package: Path) -> str:
+    """``+g<sha12>[.dirty]`` when the package directory ``package`` is ``src/vietquant`` of its
+    git work tree, else ``""``.
+
+    A wheel installed in a virtual environment inside another repository sits in a work tree
+    too, but that commit is not the package's.
+    """
 
     def git(*args: str) -> str | None:
         try:
             done = subprocess.run(
-                ["git", "-C", str(here), *args],
+                ["git", "-C", str(package), *args],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -190,10 +247,13 @@ def _git_suffix() -> str:
             return None
         return done.stdout.strip() if done.returncode == 0 else None
 
+    top = git("rev-parse", "--show-toplevel")
+    if not top or (Path(top) / "src" / "vietquant").resolve() != package:
+        return ""
     commit = git("rev-parse", "--short=12", "HEAD")
     if not commit:
         return ""
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", str(here.parent))
+    dirty = git("status", "--porcelain", "--untracked-files=no", "--", str(package))
     return f"+g{commit}" + (".dirty" if dirty else "")
 
 

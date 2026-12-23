@@ -1,7 +1,9 @@
 """Research Cards: the unit of output of every VietQuant research result.
 
 ``model`` holds the card, its hashes and validation; ``render`` writes Markdown and HTML;
-``meter`` measures cost.  See ``docs/research-cards.md``.
+``meter`` measures cost; ``command`` parses the replay command and ``claims`` checks the claim's
+structured phrasings, both without running anything; ``badge`` turns the checks into badges and
+a report.  See ``docs/research-cards.md`` and ``docs/badges.md``.
 """
 
 from vietquant.card.meter import Meter
@@ -11,8 +13,10 @@ from vietquant.card.model import (
     VERDICTS,
     CardError,
     Cost,
+    DisplayCheck,
     Metric,
     ResearchCard,
+    check_display,
     load_card,
     verify_card,
 )
@@ -24,9 +28,11 @@ __all__ = [
     "VERDICTS",
     "CardError",
     "Cost",
+    "DisplayCheck",
     "Meter",
     "Metric",
     "ResearchCard",
+    "check_display",
     "format_metric",
     "load_card",
     "to_html",

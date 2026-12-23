@@ -14,6 +14,7 @@ from vietquant.lab.dataset import dataset_payload
 from vietquant.lab.run import run_backtest_config
 from vietquant.market.payload import book_payload
 from vietquant.market.spec import book_spec
+from vietquant.viz.provenance import attach_data_provenance
 
 # --------------------------------------------------------------------------- demo suite
 
@@ -77,11 +78,12 @@ def demo_dataset_payload() -> dict[str, Any]:
     """A synthetic universe with deliberate flaws (gaps, zero volume, a spike, a stale run)."""
     from vietquant.data.inspect import inspect_bars
 
+    seed = 21
     _, bars = synthetic_universe(
         ["VNA", "VNB", "VNC", "VND", "VNE"],
         start=datetime(2021, 1, 4, tzinfo=UTC),
         periods=520,
-        seed=21,
+        seed=seed,
     )
     by_symbol: dict[str, list[Any]] = {}
     for bar in sorted(bars, key=lambda b: (b.symbol, b.ts_ns)):
@@ -100,7 +102,8 @@ def demo_dataset_payload() -> dict[str, Any]:
         )
     data = MarketData.from_bars([bar for series in by_symbol.values() for bar in series])
     title = "Data quality · synthetic universe with flaws"
-    return dataset_payload(inspect_bars(data), data, title=title)
+    payload = dataset_payload(inspect_bars(data), data, title=title)
+    return attach_data_provenance(payload, {"source": "synthetic", "seed": seed})
 
 
 def run_demo(out_dir: Path) -> list[dict[str, str]]:
@@ -122,6 +125,7 @@ def run_demo(out_dir: Path) -> list[dict[str, str]]:
         )
     spec = book_spec(DEMO_BOOK)
     payload = book_payload(spec, run_book(spec))
+    attach_data_provenance(payload, {"source": "synthetic", "seed": spec.seed})
     path = write_dashboard(payload, out_dir / "orderbook.html")
     entries.append(
         {

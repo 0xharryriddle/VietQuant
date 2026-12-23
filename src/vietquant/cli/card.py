@@ -1,9 +1,14 @@
-"""``vietquant card show|verify|render|reproduce``: read, check, convert and rerun Research Cards.
+"""``vietquant card show|verify|check|render|reproduce``: read, check, convert and rerun cards.
 
-``reproduce`` reads ``provenance.command``, accepts only the commands listed in
-:data:`REPRODUCIBLE` (never a shell: the line is split with :mod:`shlex` and every option is
-parsed by a small argparse parser), reruns it in-process into a temporary directory and compares
-``result_sha256`` with the card's.  Exit status: 0 same, 1 different or tampered, 2 unusable.
+``verify`` re-hashes cards and, for ``.md`` and ``.html``, compares the visible title, claim and
+verdict with the sealed ones.  ``check`` prints the report of :func:`vietquant.card.badge.assess`:
+integrity, replay support (parsed, not run), the structured claim check and the self-reported
+lockbox, each on its own; it runs nothing.  ``reproduce`` is the only subcommand that runs a
+command: it parses ``provenance.command`` with :func:`vietquant.card.command.parse_command`
+(never a shell; only :data:`vietquant.card.command.REPLAYABLE`), reruns it in-process into a
+temporary directory and compares ``result_sha256`` with the card's.  A seed recorded in the
+command is passed on as written, ``--seed 0`` included; only a command without ``--seed`` uses
+the command's own default.  Exit status: 0 same, 1 different or tampered, 2 unusable.
 """
 
 # ruff: noqa: E501  (messages are kept on one line per sentence)
@@ -21,16 +26,17 @@ from typing import Any
 from vietquant.card import (
     CardError,
     ResearchCard,
+    check_display,
     format_metric,
     load_card,
     to_html,
     to_markdown,
     verify_card,
 )
-from vietquant.card.render import _WORDS
+from vietquant.card.command import ReplayCommand, parse_command, replay_problem
+from vietquant.card.render import _WORDS, _eligibility_suffix
 
 __all__ = [
-    "REPRODUCIBLE",
     "add_card_parser",
     "card_text",
     "lab_card",
@@ -39,15 +45,6 @@ __all__ = [
     "run_card_command",
     "write_card",
 ]
-
-REPRODUCIBLE = (
-    "ask",
-    "recipes run",
-    "quickstart",
-    "lab backtest",
-    "fund run",
-    "fund demo",
-)
 
 
 def _fail(message: str) -> int:
@@ -72,7 +69,7 @@ def card_text(card: ResearchCard) -> str:
     """A terminal summary of ``card`` in its own language."""
     w = _WORDS[card.lang]
     lines = [card.title, "=" * min(len(card.title), 78), ""]
-    lines.append(f"{w['verdict']}: {w[card.verdict]}")
+    lines.append(f"{w['verdict']}: {w[card.verdict]}{_eligibility_suffix(card)}")
     lines.append(f"{w['question']}: {card.question}")
     if card.hypothesis:
         lines.append(f"{w['hypothesis']}: {card.hypothesis}")
@@ -96,7 +93,11 @@ def card_text(card: ResearchCard) -> str:
     if ev.get("lookahead_audit") not in (None, "not_run"):
         audit = ev["lookahead_audit"]
         if card.lang == "vi":
-            audit = {"pass": "đạt", "fail": "không đạt"}.get(audit, audit)
+            audit = {"pass": "đạt", "fail": "không đạt", "inconclusive": "chưa đủ bằng chứng"}.get(
+                audit, audit
+            )
+        if "lookahead_checked" in ev and "lookahead_candidates" in ev:
+            audit = f"{audit} ({ev['lookahead_checked']}/{ev['lookahead_candidates']})"
         parts.append(f"{w['audit']}: {audit}")
     if parts:
         lines += ["", " · ".join(parts)]
@@ -107,7 +108,8 @@ def card_text(card: ResearchCard) -> str:
     lines.append("hashes OK" if not problems else "HASH PROBLEM: " + "; ".join(problems))
     command = card.provenance.get("command")
     if command:
-        lines.append(f"{w['reproduce']}: {command}")
+        label = w["reproduce"] if replay_problem(command) is None else w["command"]
+        lines.append(f"{label}: {command}")
     lines.append(w["disclaimer"])
     return "\n".join(lines) + "\n"
 
@@ -115,88 +117,35 @@ def card_text(card: ResearchCard) -> str:
 # ------------------------------------------------------------------------- reproduce
 
 
-class _Quiet(argparse.ArgumentParser):
-    def error(self, message: str) -> Any:
-        raise CardError(f"command in provenance: {message}")
-
-    def exit(self, status: int = 0, message: str | None = None) -> Any:
-        raise CardError("command in provenance: unsupported option")
-
-
-def _parsers() -> dict[str, _Quiet]:
-    out: dict[str, _Quiet] = {}
-    common = [("--lang", str), ("--seed", int), ("--days", int), ("--market", str),
-              ("--max-trials", int)]  # fmt: skip
-
-    def make(
-        name: str, positional: list[str], extra: list[tuple[str, Any]], flags: list[str]
-    ) -> None:
-        p = _Quiet(prog=name, add_help=False)
-        for pos in positional:
-            p.add_argument(pos)
-        for opt, kind in extra:
-            p.add_argument(opt, type=kind)
-        for flag in flags:
-            p.add_argument(flag, action="store_true")
-        out[name] = p
-
-    make(
-        "ask", ["question"], [*common, ("--csv", str), ("--pack", str), ("--root", str)], ["--llm"]
-    )
-    make("recipes run", ["id"], [*common, ("--pack", str)], [])
-    make("quickstart", [], [("--lang", str), ("--out", str)], ["--open"])
-    make("lab backtest", ["config"], [("--card", str), ("--lang", str)], [])
-    make("fund run", ["spec"], [("--seed", int), ("--card", str), ("--lang", str)], [])
-    make("fund demo", [], [("--seed", int), ("--card", str), ("--lang", str)], [])
-    return out
-
-
-def _split_command(command: str) -> tuple[str, argparse.Namespace]:
-    try:
-        tokens = shlex.split(command)
-    except ValueError as exc:
-        raise CardError(f"command in provenance: {exc}") from None
-    if len(tokens) < 2 or tokens[0] != "vietquant":
-        raise CardError("command in provenance must start with `vietquant`")
-    parsers = _parsers()
-    for name in sorted(parsers, key=lambda n: -len(n.split())):
-        words = name.split()
-        if tokens[1 : 1 + len(words)] == words:
-            return name, parsers[name].parse_args(tokens[1 + len(words) :])
-    raise CardError(
-        f"command {' '.join(tokens[:3])!r} cannot be reproduced; only "
-        f"{', '.join('vietquant ' + c for c in REPRODUCIBLE)} are rerun"
-    )
-
-
-def _rerun(name: str, args: argparse.Namespace, workdir: Path, roots: list[Path]) -> ResearchCard:
+def _rerun(command: ReplayCommand, workdir: Path, roots: list[Path]) -> ResearchCard:
+    name, opt = command.name, command.options
     if name == "ask":
         from vietquant.ask import ask
 
-        csv_roots = [*roots, *([Path(args.root)] if args.root else []), Path.cwd()]
+        csv_roots = [*roots, *([Path(opt["root"])] if opt["root"] else []), Path.cwd()]
         return ask(
-            args.question, lang=args.lang, seed=args.seed, days=args.days, market=args.market,
-            csv=args.csv, pack=args.pack, max_trials=args.max_trials, roots=csv_roots, llm=args.llm,
+            opt["question"], lang=opt["lang"], seed=opt["seed"], days=opt["days"],
+            market=opt["market"], csv=opt["csv"], pack=opt["pack"], max_trials=opt["max_trials"],
+            roots=csv_roots, llm=opt["llm"],
         ).card  # fmt: skip
     if name in ("recipes run", "quickstart"):
         from vietquant.recipes import run_recipe
 
-        recipe_id = args.id if name == "recipes run" else QUICKSTART_RECIPE
-        lang = args.lang or ("vi" if name == "quickstart" else "en")
-        data = {k: v for k, v in (("days", getattr(args, "days", None)),
-                                  ("market", getattr(args, "market", None)),
-                                  ("pack", getattr(args, "pack", None))) if v is not None}  # fmt: skip
+        recipe_id = opt["id"] if name == "recipes run" else QUICKSTART_RECIPE
+        lang = opt["lang"] or ("vi" if name == "quickstart" else "en")
+        data = {k: opt[k] for k in ("days", "market", "pack") if opt.get(k) is not None}
+        # A recorded seed is replayed as written, 0 included; without one the recipe default holds.
+        seeded = {} if opt.get("seed") is None else {"seed": opt["seed"]}
         return run_recipe(
-            recipe_id, lang=lang, seed=getattr(args, "seed", None) or 7, data=data or None,
-            max_trials=getattr(args, "max_trials", None), roots=[*roots, Path.cwd()],
+            recipe_id, lang=lang, data=data or None, max_trials=opt.get("max_trials"),
+            roots=[*roots, Path.cwd()], **seeded,
         ).card  # fmt: skip
     if name == "lab backtest":
-        return lab_card(Path(args.config), lang=args.lang or "en")
+        return lab_card(Path(opt["config"]), lang=opt["lang"] or "en")
     from vietquant.cli.fund import fund_card
 
-    return fund_card(
-        Path(args.spec) if name == "fund run" else None, seed=args.seed, lang=args.lang or "en"
-    )
+    spec = Path(opt["spec"]) if name == "fund run" else None
+    return fund_card(spec, seed=opt["seed"], lang=opt["lang"] or "en")
 
 
 def reproduce_card(
@@ -214,15 +163,19 @@ def reproduce_card(
             "problems": problems}  # fmt: skip
     if problems:
         return base
-    if not command:
-        raise CardError("the card records no provenance.command, so it cannot be reproduced")
-    name, args = _split_command(command)
+    parsed = parse_command(command)
     with tempfile.TemporaryDirectory(prefix="vietquant-reproduce-") as tmp:
-        rerun = _rerun(name, args, workdir or Path(tmp), list(roots or []))
+        rerun = _rerun(parsed, workdir or Path(tmp), list(roots or []))
     base["result_sha256"] = rerun.result_sha256
     base["ok"] = rerun.result_sha256 == expected
     if not base["ok"]:
         base["problems"] = ["the rerun gives a different result_sha256"]
+        made, now = (c.provenance.get("code_version") for c in (card, rerun))
+        if made != now:
+            base["problems"].append(
+                f"the card was made by VietQuant {made}, this is {now}: a later version may "
+                "compute or word a result differently, so compare with the version of the card"
+            )
     return base
 
 
@@ -235,15 +188,19 @@ QUICKSTART_RECIPE = "sma-20-50"
 def lab_card_from_run(
     run: Any, config: Any, config_path: Path, *, lang: str = "en", meter: Any = None
 ) -> ResearchCard:
-    """The ``backtest`` card of a finished ``lab backtest`` run."""
+    """The ``backtest`` card of a finished ``lab backtest`` run; ``provenance.data.inputs``
+    digests the files the config reads besides its bars, resolved against the config's folder
+    as the run resolves them."""
     from vietquant.card.adapters import card_from_lab_payload
     from vietquant.experiments.registry import fingerprint
+    from vietquant.research.optimize import _spec_inputs
 
     return card_from_lab_payload(
         run.payload, run.summary, config=config,
         command=f"vietquant lab backtest {shlex.quote(str(config_path))}"
         + (f" --lang {lang}" if lang != "en" else ""),
-        data_fingerprint=fingerprint(run.data), lang=lang, meter=meter,
+        data_fingerprint=fingerprint(run.data),
+        inputs=_spec_inputs(config, config_path.parent), lang=lang, meter=meter,
     )  # fmt: skip
 
 
@@ -266,14 +223,30 @@ def add_card_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``card`` and its subcommands."""
     card = commands.add_parser(
         "card",
-        help="show, verify, render or reproduce a Research Card",
-        description="Research Cards carry their own hashes: verify checks them, reproduce reruns.",
+        help="show, verify, check, render or reproduce a Research Card",
+        description=(
+            "Research Cards carry their own hashes: verify checks them, check reports what else "
+            "was checked without running anything, reproduce reruns the recorded command."
+        ),
     )
     actions = card.add_subparsers(dest="card_command", required=True)
     show = actions.add_parser("show", help="print a terminal summary of a card")
     show.add_argument("card", type=Path)
     verify = actions.add_parser("verify", help="re-hash cards; exit 1 when any was edited")
     verify.add_argument("cards", type=Path, nargs="+")
+    check = actions.add_parser(
+        "check",
+        help="report integrity, replay support, the claim check and the lockbox; runs nothing",
+        description=(
+            "Each check on its own: the hashes, the visible text of .md and .html files, whether "
+            "the recorded command can be replayed (parsed, never run), whether the claim agrees "
+            "with the card's figures where it uses a phrasing VietQuant writes (the rest of the "
+            "wording is not checked) and the lockbox state the card reports. Exit 1 when a card "
+            "is unsealed, tampered or contradicts itself."
+        ),
+    )
+    check.add_argument("cards", type=Path, nargs="+")
+    check.add_argument("--json", action="store_true", help="print the reports as JSON")
     render = actions.add_parser("render", help="write a card as md, html or json")
     render.add_argument("card", type=Path)
     render.add_argument("--format", choices=("md", "html", "json"), required=True)
@@ -297,15 +270,92 @@ def _show(args: argparse.Namespace) -> int:
     return 0
 
 
+_DISPLAY_NOTE = {
+    "matches": "the visible text is this version's rendering of the sealed card",
+    "partly_checked": "the visible title, claim and verdict are the sealed ones; other visible text is not checked",
+    "unchecked": "the visible text is not checked; only the embedded JSON is sealed",
+}
+
+
 def _verify(args: argparse.Namespace) -> int:
     status = 0
     for path in args.cards:
-        problems = verify_card(load_card(path))
+        card = load_card(path)
+        display = check_display(path, card)
+        problems = [*verify_card(card), *display.problems]
         if problems:
             status = 1
             print(f"FAIL {path}: {'; '.join(problems)}")
-        else:
+        elif display.status == "not_applicable":
             print(f"ok   {path}")
+        else:
+            print(f"ok   {path} ({_DISPLAY_NOTE[display.status]})")
+    return status
+
+
+def _check_text(path: Path, report: Any, display: Any) -> str:
+    lines = [str(path)]
+    integrity = report.integrity
+    if report.integrity_problems:
+        integrity += ": " + "; ".join(report.integrity_problems)
+    lines.append(f"  integrity: {integrity}")
+    if display.status != "not_applicable":
+        note = "; ".join(display.problems) or _DISPLAY_NOTE[display.status]
+        lines.append(f"  display:   {display.status}: {note}")
+    if report.replay_supported:
+        needs = f"; a rerun reads {', '.join(report.replay_inputs)}" if report.replay_inputs else ""
+        lines.append(f"  replay:    supported (the command was parsed, not run{needs})")
+    else:
+        lines.append(f"  replay:    not supported: {report.replay_problem}")
+    claim = report.claim
+    if claim.contradictions:
+        lines.append(f"  claim:     contradicted: {'; '.join(claim.contradictions)}")
+    elif claim.checked:
+        lines.append(
+            f"  claim:     partly checked: {len(claim.checked)} phrasing(s) agree with the card; the rest of the wording is not checked"
+        )
+    else:
+        lines.append(
+            "  claim:     unchecked: no phrasing VietQuant checks was found; the wording is not verified"
+        )
+    if report.evidence_contradictions:
+        lines.append(f"  evidence:  contradicted: {'; '.join(report.evidence_contradictions)}")
+    else:
+        lines.append(
+            "  evidence:  no contradiction in the recorded budget, eligibility, audit coverage or verdict"
+        )
+    lines.append(f"  lockbox:   {report.lockbox} (reported by the card itself)")
+    names = {"verified": "checked", "reproduced": "reproduced", "lockbox": "lockbox"}
+    for level, badge in report.badges.items():
+        if badge.earned:
+            outcome = "earned"
+        elif level == "reproduced" and len(badge.reasons) == 1:
+            outcome = "not earned (reproductions are recorded in a registry: vietquant registry reproduce)"
+        else:
+            outcome = "not earned: " + ", ".join(r.split(":")[0] for r in badge.reasons)
+        lines.append(f"  badge {names[level]}: {outcome}")
+    return "\n".join(lines) + "\n"
+
+
+def _check(args: argparse.Namespace) -> int:
+    from vietquant.card.badge import assess
+
+    status, rows = 0, []
+    for path in args.cards:
+        card = load_card(path)
+        report, display = assess(card), check_display(path, card)
+        if report.integrity != "sealed" or display.status == "contradicted" or report.contradicted:
+            status = 1
+        rows.append((path, report, display))
+    if args.json:
+        out = [
+            {"path": str(path), "display": {"status": display.status, "problems": list(display.problems)},
+             **report.to_dict()}
+            for path, report, display in rows
+        ]  # fmt: skip
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        print("\n".join(_check_text(*row) for row in rows), end="")
     return status
 
 
@@ -325,4 +375,10 @@ def _reproduce(args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 1
 
 
-_HANDLERS = {"show": _show, "verify": _verify, "render": _render, "reproduce": _reproduce}
+_HANDLERS = {
+    "show": _show,
+    "verify": _verify,
+    "check": _check,
+    "render": _render,
+    "reproduce": _reproduce,
+}

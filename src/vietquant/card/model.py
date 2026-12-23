@@ -12,9 +12,11 @@ Two hashes make it checkable.  ``result_sha256`` covers everything that must rep
 hash fields themselves.  :func:`verify_card` recomputes both; ``vietquant card reproduce`` reruns
 the recorded command and compares ``result_sha256``.
 
-Honest limits: a valid hash proves the card was not edited after it was written and that a rerun
-gives the same numbers; it does not prove the method is right.  The verdict vocabulary is fixed
-(:data:`VERDICTS`) and ``descriptive`` is used whenever no hypothesis was tested.
+Honest limits: matching self-hashes do not authenticate a card; an edit can be resealed.
+Only a rerun can demonstrate replay, and neither proves the method is right.  In a
+``.md`` or ``.html`` file the hashes cover the embedded JSON, not the visible text:
+:func:`check_display` compares the two.  The verdict vocabulary is fixed (:data:`VERDICTS`) and
+``descriptive`` is used whenever no hypothesis was tested.
 """
 
 from __future__ import annotations
@@ -29,13 +31,16 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "DISPLAY_STATES",
     "KINDS",
     "SCHEMA",
     "VERDICTS",
     "CardError",
     "Cost",
+    "DisplayCheck",
     "Metric",
     "ResearchCard",
+    "check_display",
     "load_card",
     "verify_card",
 ]
@@ -102,8 +107,8 @@ class Cost:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "wall_s": round(self.wall_s, 3),
-            "cpu_s": round(self.cpu_s, 3),
+            "wall_s": round(float(self.wall_s), 3),
+            "cpu_s": round(float(self.cpu_s), 3),
             "trials": self.trials,
             "llm_calls": self.llm_calls,
             "llm_tokens": self.llm_tokens,
@@ -341,16 +346,21 @@ def _parse(raw: Any) -> ResearchCard:
     )
 
 
+_EMBEDDED = re.compile(
+    r'<script type="application/vnd\.vietquant\.card\+json"[^>]*>(.*?)</script>'
+    r"|<!-- vietquant-card\n(.*?)\n-->",
+    re.DOTALL,
+)
+
+
 def load_card(path: Path | str) -> ResearchCard:
-    """Read a card written as ``.json`` (Markdown and HTML embed the JSON; both are read too)."""
+    """Read a card written as ``.json`` (Markdown and HTML embed the JSON; both are read too).
+
+    Only the embedded JSON is read from ``.md`` and ``.html``: the visible text is ignored, and
+    :func:`check_display` says whether it shows the sealed card."""
     text = Path(path).read_text(encoding="utf-8")
     if Path(path).suffix.lower() != ".json":
-        match = re.search(
-            r'<script type="application/vnd\.vietquant\.card\+json"[^>]*>(.*?)</script>'
-            r"|<!-- vietquant-card\n(.*?)\n-->",
-            text,
-            re.DOTALL,
-        )
+        match = _EMBEDDED.search(text)
         if match is None:
             raise CardError(f"{path}: no embedded card JSON found")
         text = (match.group(1) or match.group(2)).replace("<\\/", "</").replace("--\\>", "-->")
@@ -359,6 +369,92 @@ def load_card(path: Path | str) -> ResearchCard:
     except json.JSONDecodeError as exc:
         raise CardError(f"{path}: invalid JSON ({exc.msg})") from None
     return _parse(raw)
+
+
+DISPLAY_STATES = ("not_applicable", "matches", "partly_checked", "unchecked", "contradicted")
+
+
+@dataclass(frozen=True)
+class DisplayCheck:
+    """Whether the visible text of a rendered card shows the card its embedded JSON seals.
+
+    ``status``: ``not_applicable`` (a ``.json`` file has no separate visible text), ``matches``
+    (the file is exactly this version's rendering of the sealed card), ``partly_checked`` (the
+    title, claim and verdict shown are the sealed ones; the rest of the visible text differs and
+    is not checked, as on a registry page or a card rendered by another version),
+    ``unchecked`` (the layout is not recognised, so nothing visible was compared) or
+    ``contradicted`` (the title, claim, verdict or HTML page description shown differ from the
+    sealed ones; ``problems`` says which)."""
+
+    status: str
+    problems: tuple[str, ...] = ()
+
+
+def check_display(path: Path | str, card: ResearchCard | None = None) -> DisplayCheck:
+    """Compare the visible text of ``path`` (``.md`` or ``.html``) with its sealed card.
+
+    ``card`` is the card read from ``path`` when the caller already has it.  The hashes of a
+    rendered card cover its embedded JSON only, so an edit of the visible text alone passes
+    :func:`verify_card`; this check is how such an edit is found."""
+    from html import unescape
+
+    from vietquant.card.render import _WORDS, to_html, to_markdown
+
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        return DisplayCheck("not_applicable")
+    text = path.read_text(encoding="utf-8")
+    card = card if card is not None else load_card(path)
+    if text == (to_markdown(card) if suffix == ".md" else to_html(card)):
+        return DisplayCheck("matches")
+    visible = _EMBEDDED.sub("", text)
+    by_word = {_WORDS[card.lang][v]: v for v in VERDICTS}
+    shown: dict[str, str | None]
+    if suffix == ".md":
+        lines = [*visible.split("\n"), "", "", "", "", ""]
+        head = f"{_WORDS[card.lang]['verdict']}: "
+        word = lines[4][len(head) :].split(" · ")[0]
+        claim_line = len(lines[2]) > 4 and lines[2].startswith("**") and lines[2].endswith("**")
+        shown = {
+            "title": lines[0][2:] if lines[0].startswith("# ") else None,
+            "claim": lines[2][2:-2] if claim_line else None,
+            "verdict": by_word.get(word, word) if lines[4].startswith(head) else None,
+        }
+    else:
+        title = re.search(r"<h1>(.*?)</h1>", visible, re.DOTALL)
+        claim = re.search(r'<p class="claim">(.*?)</p>', visible, re.DOTALL)
+        verdict = re.search(r'<div class="verdict v-([a-z_]+)">.*?<b>(.*?)</b>', visible, re.DOTALL)
+        shown_verdict = None
+        if verdict is not None and verdict.group(1) != card.verdict:  # the colour class
+            shown_verdict = verdict.group(1)
+        elif verdict is not None:  # the word a reader sees
+            word = unescape(verdict.group(2))
+            shown_verdict = by_word.get(word, word)
+        shown = {
+            "title": None if title is None else unescape(title.group(1)),
+            "claim": None if claim is None else unescape(claim.group(1)),
+            "verdict": shown_verdict,
+        }
+    sealed = {"title": card.title, "claim": card.claim, "verdict": card.verdict}
+    problems = [
+        f"the visible {key} differs from the sealed {key}"
+        for key, value in shown.items()
+        if value is not None and value != sealed[key]
+    ]
+    flat = " ".join(card.claim.split())
+    for found in re.findall(
+        r'<meta (?:name="description"|property="og:description") content="([^"]*)"', visible
+    ):
+        text = unescape(found)  # the claim, or its start cut at a word and ended with "…"
+        if text != flat and not (text.endswith("…") and flat.startswith(text[:-1])):
+            problems.append("the page description differs from the sealed claim")
+            break
+    if problems:
+        return DisplayCheck("contradicted", tuple(problems))
+    if any(value is None for value in shown.values()):
+        return DisplayCheck("unchecked")
+    return DisplayCheck("partly_checked")
 
 
 def verify_card(card: ResearchCard) -> list[str]:

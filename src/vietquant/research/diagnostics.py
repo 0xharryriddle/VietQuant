@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from vietquant import analytics as va
+from vietquant.backtest.execution import SyntheticFill
 from vietquant.backtest.result import BacktestResult
 from vietquant.core.domain import Instrument, OrderStatus
 
@@ -297,15 +298,44 @@ def _leverage(ctx: _Ctx) -> list[dict]:
 
 
 def _cost_drag(ctx: _Ctx) -> list[dict]:
-    fees = math.fsum(f["fee"] for f in ctx.fills)
-    if fees <= 0 or not ctx.equity:
+    result = ctx.result
+    if not ctx.fills or not result.equity:
         return []
-    net = ctx.equity[-1] - ctx.equity[0] - float(sum(ctx.result.flows, start=0))
+    fees = math.fsum(f["fee"] for f in ctx.fills)
+    # Dollar fees belong with dollar P&L, not a TWR index. The first equity mark
+    # includes initial funding; subsequent deposits and withdrawals are not returns.
+    net = float(result.equity[-1] - result.equity[0] - sum(result.flows[1:]))
+    if fees == 0:
+        notional = math.fsum(
+            row["quantity"] * row["price"] * row["multiplier"]
+            for fill, row in zip(result.fills, ctx.fills, strict=True)
+            if not isinstance(fill, SyntheticFill)
+        )
+        if notional <= 0:
+            return []
+        samples = [f"traded notional {notional:.2f}; P&L after flows {net:.2f}"]
+        if net > 0:
+            samples.append(f"break-even extra cost {10_000 * net / notional:.2f} bps per side")
+        else:
+            samples.append("no positive P&L to absorb an extra cost")
+        return [
+            _finding(
+                "costs_not_modelled",
+                "warn",
+                "No transaction fees were charged",
+                sum(not isinstance(f, SyntheticFill) for f in result.fills),
+                samples,
+                "Stress commission, taxes and slippage. The fee sensitivity holds fills fixed; "
+                "it is not a forecast and does not rule out price impact already in the fills.",
+            )
+        ]
     gross = net + fees
     if gross <= 0 or fees / gross <= COST_DRAG:
         return []
     ratio = fees / gross
-    turnover = va.turnover(ctx.fills, ctx.equity)
+    turnover = va.turnover(
+        ctx.fills, [float(v) for v in result.equity] if any(result.flows) else ctx.equity
+    )
     samples = [f"fees+tax {fees:.2f} of gross P&L {gross:.2f} ({ratio:.0%})"]
     if turnover is not None:
         samples.append(f"one-way turnover {turnover:.1f}x average equity")
@@ -320,6 +350,11 @@ def _cost_drag(ctx: _Ctx) -> list[dict]:
             "less often, and re-test with the market's real fees and sell tax.",
         )
     ]
+
+
+def cash_interest_earned(result: BacktestResult) -> bool:
+    """Whether the account booked positive interest on cash (``financing.cash_apr``)."""
+    return any(e.kind == "cash_interest" and e.amount > 0 for e in result.ledger)
 
 
 def _idle_capital(ctx: _Ctx) -> list[dict]:
@@ -338,8 +373,13 @@ def _idle_capital(ctx: _Ctx) -> list[dict]:
             f"The account is invested only {mean:.0%} of the time on average",
             len(pairs),
             [f"mean gross exposure {mean:.1%} of equity over {len(pairs)} bars"],
-            "Cash earns nothing here: raise position size, add symbols, or compare the "
-            "result with the same risk on a smaller capital base.",
+            (
+                "Idle cash earns only the financing cash rate here"
+                if cash_interest_earned(ctx.result)
+                else "Cash earns nothing here"
+            )
+            + ": raise position size, add symbols, or compare the result with the same risk on "
+            "a smaller capital base.",
         )
     ]
 
@@ -471,14 +511,19 @@ class _Ctx:
     __slots__ = ("equity", "fills", "result", "returns", "seed", "trips")
 
     def __init__(
-        self, result: BacktestResult, instruments: Mapping[str, Instrument], seed: int | None
+        self,
+        result: BacktestResult,
+        instruments: Mapping[str, Instrument],
+        seed: int | None,
+        risk_free: float | Sequence[float],
+        periods_per_year: int,
     ) -> None:
         self.result = result
         self.seed = seed
         self.equity = _equity(result)
-        self.returns = va.simple_returns(self.equity)
+        self.returns = va._excess_over(va.simple_returns(self.equity), risk_free, periods_per_year)
         self.fills = _fill_rows(result, instruments)
-        self.trips = va.round_trips(self.fills)
+        self.trips = va.round_trips(self.fills, result.event_rows(instruments))
 
 
 def diagnose(
@@ -487,14 +532,21 @@ def diagnose(
     *,
     limit: int = MAX_FINDINGS,
     seed: int = 0,
+    risk_free: float | Sequence[float] = 0.0,
+    periods_per_year: int | None = None,
 ) -> dict[str, Any]:
     """Findings for one backtest: ``{"findings": [...], "truncated": n}``.
 
     Sorted ``high`` before ``warn`` before ``info``, capped at ``limit``; ``truncated`` is how
-    many findings the cap dropped.  Deterministic for a given result and ``seed``."""
+    many findings the cap dropped. Sharpe checks use returns in excess of an annual
+    ``risk_free`` or an aligned series of per-period rates, just like the lab summary; an annual
+    rate is spread over ``periods_per_year``, inferred from the run's timestamps when ``None``
+    (:func:`vietquant.analytics.resolve_periods_per_year`; daily bars on every day of the week
+    get 252 and a :class:`UserWarning`)."""
     if limit < 1:
         raise ValueError("limit must be at least 1")
-    ctx = _Ctx(result, instruments, seed)
+    ppy = va.warn_annualization(va.resolve_periods_per_year(result.timestamps, periods_per_year))
+    ctx = _Ctx(result, instruments, seed, risk_free, ppy)
     findings = [f for check in _CHECKS for f in check(ctx)]
     findings.sort(key=lambda f: _SEVERITY[f["severity"]])
     return {"findings": findings[:limit], "truncated": max(len(findings) - limit, 0)}

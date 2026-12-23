@@ -11,16 +11,19 @@ from vietquant.core.spec import LabConfigError
 # ------------------------------------------------------------------- untrusted configs
 #
 # A lab-like config can name files in many places (``data``, ``execution.detail.bars``,
-# ``corporate_actions.path``, ``statuses.path``, any ``*_file`` strategy parameter, nested
-# strategies, ``study``, ``macro``, analysis stores, DuckDB SQL).  Callers that do not own the
-# machine (the HTTP API, the desktop app, MCP tools, the local JSON tool) run every config through
+# ``corporate_actions.path``, ``statuses.path``, ``universe.listings_file`` and
+# ``universe.memberships_file``, any ``*_file`` strategy parameter, nested strategies, ``study``,
+# ``macro``, analysis stores, DuckDB SQL).  Callers that do not own the machine (the HTTP API,
+# the desktop app, MCP tools, the local JSON tool) run every config through
 # :func:`guard_untrusted_config` instead of keeping per-surface key lists.
 
 UNTRUSTED_FORBIDDEN_KEYS = frozenset({"study", "macro", "store"})
 UNTRUSTED_PATH_KEYS = frozenset(
     {"path", "paths", "file", "files", "csv", "parquet", "sql", "source", "database", "dir"}
 )
-_UNTRUSTED_DATA_FORMS = frozenset({"synthetic", "csv", "instruments"})
+UNTRUSTED_DATA_FORMS = frozenset(
+    {"synthetic", "csv", "instruments", "tz", "session", "market", "close", "off_calendar"}
+)
 _UNTRUSTED_DEPTH = 64
 SEARCH_ROOTS = frozenset(
     {
@@ -86,7 +89,7 @@ def check_search_name(name: object) -> None:
 def _untrusted_data(value: object, where: str, contain: Any) -> object:
     if not isinstance(value, dict):
         return value  # the config parser reports the shape error
-    extra = sorted(set(value) - _UNTRUSTED_DATA_FORMS)
+    extra = sorted(set(value) - UNTRUSTED_DATA_FORMS)
     if extra:
         raise LabConfigError(
             f"{where}: only 'synthetic' or workspace 'csv' data is accepted here (got {extra})."

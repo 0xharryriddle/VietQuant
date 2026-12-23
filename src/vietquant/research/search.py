@@ -1185,7 +1185,9 @@ class GPSampler(Sampler):
         if backend not in ("auto", "numpy", "python"):
             raise SearchError("backend must be auto, numpy or python")
         if backend == "numpy" and _load_numpy() is None:
-            raise SearchError("backend='numpy' needs NumPy (pip install 'vietquant[fast]')")
+            from vietquant.distribution import extra_install_command
+
+            raise SearchError(f"backend='numpy' needs NumPy: {extra_install_command('fast')}")
         if n_startup < 2 or n_candidates < 1:
             raise SearchError("gp needs n_startup >= 2 and n_candidates >= 1")
         self.n_startup, self.n_candidates, self.xi = n_startup, n_candidates, xi

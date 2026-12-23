@@ -115,6 +115,27 @@ def test_reproduce_reports_not_reproducible_here_and_records_nothing(reg, tmp_pa
     assert not (reg / "reproductions.jsonl").exists()
 
 
+def test_policy_previews_then_applies_the_current_badge_policy(reg, tmp_path, capsys):
+    from vietquant.card.badge import LEGACY_POLICY
+    from vietquant.registry import apply_badge_policy
+
+    bench = make_card(provenance={"command": "vietquant evalbench run openai --model m"})
+    run("add", str(bench.write(tmp_path / "b.json")), "--registry", str(reg), "--by", "alice")
+    apply_badge_policy(reg, LEGACY_POLICY)
+    capsys.readouterr()
+    assert run("verify", "--registry", str(reg)) == 0
+    assert "(badges stored under vietquant.badges/1)" in capsys.readouterr().out
+    index = (reg / "index.json").read_bytes()
+    assert run("policy", "--registry", str(reg)) == 0
+    out = capsys.readouterr().out
+    assert f"{bench.id}: verified -> -" in out and "replay_command:" in out
+    assert "nothing written" in out and (reg / "index.json").read_bytes() == index
+    assert run("policy", "--registry", str(reg), "--apply", "--json") == 0
+    assert json.loads(capsys.readouterr().out)[0]["after"] == []
+    assert run("verify", "--registry", str(reg)) == 0
+    assert "(badges stored under vietquant.badges/2)" in capsys.readouterr().out
+
+
 def test_reproduce_needs_who_and_when_and_a_verified_registry(reg, card_file, capsys):
     run("add", str(card_file), "--registry", str(reg))
     with pytest.raises(SystemExit):

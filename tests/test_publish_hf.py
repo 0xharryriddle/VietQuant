@@ -199,6 +199,43 @@ def test_model_needs_a_card_and_files(tmp_path: Path) -> None:
         plan_model(folder, "me/m")
 
 
+def test_licensed_data_in_the_folder_is_refused_before_anything_is_planned(
+    tmp_path: Path,
+) -> None:
+    from vietquant.data.pack import build_pack, write_pack
+
+    folder = _model(tmp_path)
+    data = folder / "data"
+    data.mkdir()
+    (data / "own.csv").write_text("date,value\n2024-01-02,1\n", encoding="utf-8")
+    (data / "vendor.csv").write_text("date,value\n2024-01-02,2\n", encoding="utf-8")
+    vendor_terms = {"vendor.csv": {"redistribution": "check terms"}}
+    pack = build_pack(
+        "p", [data], licence="Synthetic, CC0", redistribution="allowed", overrides=vendor_terms
+    )
+    write_pack(pack, data)
+    with pytest.raises(PublishError, match=r"data/vendor\.csv: may not be redistributed"):
+        plan_model(folder, "me/m")
+    (data / "vendor.csv").unlink()  # pack.json alone describes it; the bytes stay home
+    plan = plan_model(folder, "me/m")
+    paths = [f.path for f in plan.files]
+    assert paths == ["README.md", "data/own.csv", "data/pack.json", "weights.bin"]
+    assert any("the 1 file(s) they describe" in n for n in plan.notes)
+    (data / "own.csv").write_text("date,value\n2024-01-02,9\n", encoding="utf-8")
+    with pytest.raises(PublishError, match=r"data/own\.csv: differs from the SHA-256"):
+        plan_model(folder, "me/m")
+
+
+def test_lake_partitions_no_pack_describes_are_refused(tmp_path: Path) -> None:
+    folder = _model(tmp_path)
+    part = folder / "lake/kind=bars/interval=1d/venue=HOSE/symbol=HPG/year=2025"
+    part.mkdir(parents=True)
+    (part / "part-0.parquet").write_bytes(b"PAR1")
+    (folder / "lake" / "pack.json").write_text('{"note": "not a data pack"}', encoding="utf-8")
+    with pytest.raises(PublishError, match="lake data no data pack in the folder describes"):
+        plan_model(folder, "me/m")
+
+
 def test_symlinks_are_refused(tmp_path: Path) -> None:
     folder = _model(tmp_path)
     outside = tmp_path / "secret.txt"

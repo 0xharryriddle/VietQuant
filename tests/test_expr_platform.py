@@ -6,6 +6,7 @@ import argparse
 import math
 import statistics
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import pytest
 
@@ -211,6 +212,30 @@ def test_cache_hit_equals_recompute_bitwise_and_keys_on_inputs(tmp_path, data):
     k1 = cache.key(text, data, engine="python")
     assert cache.key("Mean($close,5)", data) == cache.key("Mean( $close , 5.0 )", data)
     assert k1 != cache.key(text, data, engine="python", vwap="typical")
+
+
+def test_strict_cache_cannot_substitute_a_different_close_for_the_same_symbol(tmp_path):
+    cache = ExprCache(tmp_path, strict=True)
+    for close, volume in ((12, 34), (123, 4), (12, 34)):
+        bar = Bar("A", 1, Decimal(100), Decimal(200), Decimal(1), Decimal(close), Decimal(volume))
+        data = MarketData.from_bars([bar])
+        result = cache.evaluate("$close", data, engine="python")
+        assert result["value"] == (close,)
+        assert result == compile_expr("$close").evaluate(data, engine="python")
+    assert (cache.stats.misses, cache.stats.hits) == (2, 1)
+
+
+def test_explicit_fingerprint_does_not_reuse_a_legacy_cache_key(tmp_path, data, monkeypatch):
+    from vietquant.features import cache as storage
+
+    cache = ExprCache(tmp_path, strict=True)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(storage, "_VERSION", 1)
+        key = cache.key("$close", data, engine="python", fingerprint="precomputed")
+        cache.path(key).write_bytes(b"VQEXPR1\n")
+    result = cache.evaluate("$close", data, engine="python", fingerprint="precomputed")
+    assert result == compile_expr("$close").evaluate(data, engine="python")
+    assert cache.stats.misses == 1 and cache.stats.corrupt == 0
 
 
 def test_cache_numpy_and_python_entries_are_separate(tmp_path, data):

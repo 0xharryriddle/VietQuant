@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from vietquant.cli.common import _MAX_CLI_INPUT_CHARS
+from vietquant.cli.common import _MAX_CLI_INPUT_CHARS, _file_error
 from vietquant.core.jsonio import _load_strict_json
 
 
@@ -63,13 +63,27 @@ def _add_outputs(parser: argparse.ArgumentParser) -> None:
 
 
 def _read_config(path: Path | None) -> object | None:
+    """Read a bounded local JSON config; an error names the file and the position, never the
+    text (a config can hold credentials)."""
+    from vietquant.core.spec import LabConfigError
+
     if path is None:
         return None
     with path.open("r", encoding="utf-8-sig") as source:
-        text = source.read(_MAX_CLI_INPUT_CHARS + 1)
+        try:
+            text = source.read(_MAX_CLI_INPUT_CHARS + 1)
+        except UnicodeDecodeError as exc:
+            raise LabConfigError(f"{path} is not UTF-8 text (byte {exc.start})") from None
     if len(text) > _MAX_CLI_INPUT_CHARS:
-        raise ValueError("config exceeds the local character limit")
-    return _load_strict_json(text)
+        raise LabConfigError(f"{path} exceeds the local character limit")
+    try:
+        return _load_strict_json(text)
+    except json.JSONDecodeError as exc:
+        raise LabConfigError(
+            f"invalid JSON in {path} at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+        ) from None
+    except ValueError as exc:  # a duplicate key or a malformed string; fixed messages
+        raise LabConfigError(f"invalid JSON in {path}: {exc}") from None
 
 
 def _emit(payload: dict[str, Any], args: argparse.Namespace) -> None:
@@ -86,7 +100,11 @@ def _print(report: object) -> None:
 
 
 def run_lab(args: argparse.Namespace) -> int:
-    """Dispatch a lab subcommand; invalid input exits 2 with a fixed message."""
+    """Dispatch a lab subcommand; invalid input exits 2 with a one-line message.
+
+    The message names the file, the config field or the CSV line. Any other error gives a
+    fixed message, since its text may quote a value of the config.
+    """
     from vietquant import lab
     from vietquant.market.spec import book_spec
 
@@ -137,8 +155,8 @@ def run_lab(args: argparse.Namespace) -> int:
             )
         else:
             _print(lab.strategy_catalog())
-    except OSError:
-        print("vietquant: error: unable to read or write a local file", file=sys.stderr)
+    except OSError as exc:
+        print(f"vietquant: error: {_file_error(exc)}", file=sys.stderr)
         return 2
     except (ValueError, TypeError, RecursionError, UnicodeError) as exc:
         from vietquant.markets.rulebook import RulebookDateError

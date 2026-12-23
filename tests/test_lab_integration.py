@@ -179,6 +179,66 @@ def test_cli_backtest_book_demo_and_refusals(tmp_path: Path) -> None:
     assert catalog.returncode == 0 and "xs_momentum" in json.loads(catalog.stdout)
 
 
+def _cli_error(capsys: pytest.CaptureFixture[str], *args: str) -> str:
+    from vietquant.cli.main import main
+
+    assert main(list(args)) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and err.count("\n") == 1
+    return err.removeprefix("vietquant: error: ").rstrip("\n")
+
+
+def _bars_with(cell: str, path: Path) -> None:
+    lines = (ROOT / "examples" / "lab" / "synthetic_bars.csv").read_text().splitlines()[:5]
+    row = lines[2].split(",")
+    row[2] = cell  # the open price of file line 3
+    lines[2] = ",".join(row)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_cli_errors_name_the_file_and_the_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    missing = _cli_error(capsys, "lab", "backtest", "nofile.jsn")
+    assert missing == "cannot read nofile.jsn: No such file or directory"
+    Path("comma.json").write_text('{\n  "title": "x",\n}\n', encoding="utf-8")
+    assert _cli_error(capsys, "lab", "backtest", "comma.json") == (
+        "invalid JSON in comma.json at line 3, column 1: "
+        "Expecting property name enclosed in double quotes"
+    )
+    _bars_with("abc", tmp_path / "bars.csv")
+    config = {**SMALL_BACKTEST, "data": {"csv": "bars.csv"}}
+    Path("csv.json").write_text(json.dumps(config), encoding="utf-8")
+    assert _cli_error(capsys, "lab", "backtest", "csv.json") == (
+        "data.csv bars.csv: line 3: open 'abc' is not a number"
+    )
+
+
+def test_cli_errors_never_print_a_config_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    token = "sk-FAKE-0123456789abcdef0123456789abcdef"
+    source = {"name": "nope", "params": {"api_key": token}}
+    broken = json.dumps({"data": {"source": source}})[:-1] + ',\n  "strategy": }'
+    Path("broken.json").write_text(broken, encoding="utf-8")
+    err = _cli_error(capsys, "lab", "backtest", "broken.json")
+    assert err.startswith("invalid JSON in broken.json at line 2, column 15") and token not in err
+    unterminated = '{"data": {"source": {"name": "x", "params": {"api_key": "' + token
+    Path("open.json").write_text(unterminated, encoding="utf-8")
+    assert token not in _cli_error(capsys, "lab", "backtest", "open.json")
+    Path("value.json").write_text(
+        json.dumps({**SMALL_BACKTEST, "account": {"initial_cash": token}}), encoding="utf-8"
+    )
+    assert token not in _cli_error(capsys, "lab", "backtest", "value.json")
+    _bars_with(token, tmp_path / "bars.csv")  # a long cell is named by line and column only
+    config = {**SMALL_BACKTEST, "data": {"csv": "bars.csv"}}
+    Path("csv.json").write_text(json.dumps(config), encoding="utf-8")
+    err = _cli_error(capsys, "lab", "backtest", "csv.json")
+    assert err == "data.csv bars.csv: line 3: open is not a number"
+
+
 def test_example_configs_run(tmp_path: Path) -> None:
     for name in ("backtest_trend.json", "backtest_csv.json"):
         run = _run_cli("lab", "backtest", str(ROOT / "examples" / "lab" / name))

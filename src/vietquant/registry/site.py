@@ -4,8 +4,12 @@ The site is plain HTML and CSS: no scripts, no network, no build tool, so it can
 GitHub Pages or opened from disk.  Filters by kind, verdict and badge are real pages (``by/…``)
 linked from every list, which keeps them working without JavaScript.  Each card page is
 :func:`vietquant.card.to_html` with a registry panel added (badges with the reason for every
-rule not met, and the reproductions on record).  Styles reuse the tokens of
-``viz/assets/dashboard.css`` (``docs/design.md``): both themes, 390 px wide and up.
+rule not met, what was checked and what was not, and the reproductions on record).  Styles reuse
+the tokens of ``viz/assets/dashboard.css`` (``docs/design.md``): both themes, 390 px wide and up.
+
+The pages show badges under the current badge policy (:data:`vietquant.card.badge.POLICY`),
+recomputed from the cards and reproductions when the site is built.  ``index.json`` is not
+rewritten: an index sealed under an older policy keeps its bytes and verifies under that policy.
 
 One tree is built per language: it lists and writes the cards of its own language, plus the
 benchmark cards, which exist once (in English) and appear in both.  The two versions of a recipe
@@ -30,13 +34,13 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from vietquant.card.badge import LEVELS, RULES, badge_svg
+from vietquant.card.badge import LEVELS, POLICY, RULES, Assessment, badge_svg
 from vietquant.card.model import VERDICTS, ResearchCard
 from vietquant.card.page import NAV_CSS, Docs, cut, docs_links, head_tags, tokens_css, top_nav
 from vietquant.card.render import _WORDS, to_html
 from vietquant.registry.store import (
     RegistryError,
-    card_badges,
+    card_report,
     list_cards,
     load_registry_card,
     read_reproductions,
@@ -51,11 +55,12 @@ _SITE_WORDS = {
         "brand_title": "Research registry · VietQuant",
         "card_suffix": "VietQuant research registry",
         "lead": "Sealed Research Cards. Each was re-hashed when this site was built. "
-        "A badge reports what was checked, not whether the method is right.",
-        "description": "{n} sealed, reproducible research cards with verdicts and verification "
-        "badges.",
-        "description_one": "1 sealed, reproducible research card with a verdict and "
-        "verification badges.",
+        "A badge reports what was checked mechanically, not whether the claim is true or the "
+        "method is right.",
+        "description": "{n} sealed research cards with verdicts and badges that state what was "
+        "checked.",
+        "description_one": "1 sealed research card with a verdict and badges that state what "
+        "was checked.",
         "count": "{n} cards",
         "count_one": "1 card",
         "all": "All",
@@ -86,8 +91,24 @@ _SITE_WORDS = {
         "unmet": "Not met",
         "raw": "Card as JSON",
         "added": "Added by {who} on {when}",
+        "checks": "What was checked",
+        "check_hashes": "Hashes: both verify. This does not authenticate the author or rule out "
+        "editing and resealing.",
+        "check_replay": "Rerun: the recorded command is one that vietquant card reproduce "
+        "reruns (it was parsed, not run).",
+        "check_no_replay": "Rerun: vietquant card reproduce cannot rerun the recorded command.",
+        "check_claim_none": "Claim: not checked; its wording follows no phrasing VietQuant checks.",
+        "check_claim_some": "Claim: {n} figure(s) or phrase(s) agree with the card; the rest of "
+        "the wording is not checked.",
+        "check_claim_bad": "Claim: contradicts the card's own figures or verdict.",
+        "check_evidence": "Evidence: no contradiction between the trial count, its budget, the "
+        "eligibility, audit coverage and the verdict.",
+        "check_evidence_bad": "Evidence: contradicts itself (more trials than the budget, "
+        "inconsistent look-ahead coverage, or a supported verdict with blocked eligibility).",
+        "check_lockbox": "Lockbox: {state}, as the card itself reports.",
+        "lockbox_states": {"not_used": "not used", "opened": "opened", "sealed": "kept sealed"},
         "rule_level": {
-            "verified": "Verified",
+            "verified": "Checked",
             "reproduced": "Reproduced",
             "lockbox": "Lockbox",
         },
@@ -123,11 +144,12 @@ _SITE_WORDS = {
         "brand_title": "Kho nghiên cứu · VietQuant",
         "card_suffix": "Kho nghiên cứu VietQuant",
         "lead": "Các Thẻ nghiên cứu đã niêm phong. Mỗi thẻ được băm lại khi dựng trang này. "
-        "Huy hiệu cho biết điều gì đã được kiểm tra, không cho biết phương pháp có đúng hay không.",
-        "description": "{n} thẻ nghiên cứu đã niêm phong, tái lập được, kèm kết luận và huy hiệu "
-        "xác minh.",
-        "description_one": "1 thẻ nghiên cứu đã niêm phong, tái lập được, kèm kết luận và huy "
-        "hiệu xác minh.",
+        "Huy hiệu cho biết điều gì đã được kiểm tra một cách máy móc, không cho biết phát biểu có "
+        "đúng hay phương pháp có đúng hay không.",
+        "description": "{n} thẻ nghiên cứu đã niêm phong, kèm kết luận và huy hiệu cho biết điều "
+        "gì đã được kiểm tra.",
+        "description_one": "1 thẻ nghiên cứu đã niêm phong, kèm kết luận và huy hiệu cho biết "
+        "điều gì đã được kiểm tra.",
         "count": "{n} thẻ",
         "count_one": "1 thẻ",
         "all": "Tất cả",
@@ -158,8 +180,26 @@ _SITE_WORDS = {
         "unmet": "Chưa đạt",
         "raw": "Thẻ dạng JSON",
         "added": "Thêm bởi {who} ngày {when}",
+        "checks": "Đã kiểm tra những gì",
+        "check_hashes": "Mã băm: cả hai đều khớp. Điều này không xác thực tác giả và không loại "
+        "trừ việc sửa rồi niêm phong lại.",
+        "check_replay": "Chạy lại: lệnh đã ghi là lệnh vietquant card reproduce chạy lại được "
+        "(lệnh chỉ được phân tích, không được chạy).",
+        "check_no_replay": "Chạy lại: vietquant card reproduce không chạy lại được lệnh đã ghi.",
+        "check_claim_none": "Phát biểu: chưa kiểm tra; câu chữ không theo mẫu nào VietQuant "
+        "kiểm được.",
+        "check_claim_some": "Phát biểu: {n} con số hoặc cụm từ khớp với thẻ; phần câu chữ còn lại "
+        "không được kiểm tra.",
+        "check_claim_bad": "Phát biểu: mâu thuẫn với chính số liệu hoặc kết luận của thẻ.",
+        "check_evidence": "Bằng chứng: số lần thử, ngân sách thử, điều kiện diễn giải, phạm vi "
+        "kiểm tra nhìn trước và kết luận không mâu thuẫn nhau.",
+        "check_evidence_bad": "Bằng chứng: tự mâu thuẫn (số lần thử vượt ngân sách, phạm vi kiểm "
+        "tra nhìn trước không nhất quán, hoặc kết luận được ủng hộ khi điều kiện diễn giải "
+        "bị chặn).",
+        "check_lockbox": "Lockbox: {state}, theo thẻ tự báo.",
+        "lockbox_states": {"not_used": "không dùng", "opened": "đã mở", "sealed": "vẫn niêm phong"},
         "rule_level": {
-            "verified": "Đã xác minh",
+            "verified": "Đã kiểm tra",
             "reproduced": "Đã tái lập",
             "lockbox": "Hộp khóa (lockbox)",
         },
@@ -505,9 +545,30 @@ def _list_page(
     )
 
 
+def _checks(report: Assessment, w: dict[str, Any]) -> str:
+    """What was checked and what was not, one line each (``vietquant card check`` in prose)."""
+    claim = report.claim
+    if claim.contradictions:
+        claim_text = w["check_claim_bad"]
+    elif claim.checked:
+        claim_text = w["check_claim_some"].format(n=len(claim.checked))
+    else:
+        claim_text = w["check_claim_none"]
+    items = [
+        w["check_hashes"],
+        w["check_replay"] if report.replay_supported else w["check_no_replay"],
+        claim_text,
+        w["check_evidence_bad"] if report.evidence_contradictions else w["check_evidence"],
+        w["check_lockbox"].format(state=w["lockbox_states"].get(report.lockbox, report.lockbox)),
+    ]
+    rows = "".join(f"<li>{escape(text)}</li>" for text in items)
+    return f"<h3>{escape(w['checks'])}</h3><ul>{rows}</ul>"
+
+
 def _card_panel(root: Path, entry: dict[str, Any], card: ResearchCard) -> str:
     w = _w(card.lang)
-    outcomes = card_badges(root, card.id)
+    report = card_report(root, card.id)
+    outcomes = report.badges
     parts = [f'<section class="vq-reg"><h2>{escape(w["registry"])}</h2>']
     parts.append('<div class="badges">')
     parts += [_svg(lv, outcomes[lv].earned, card.lang) for lv in LEVELS]
@@ -526,6 +587,7 @@ def _card_panel(root: Path, entry: dict[str, Any], card: ResearchCard) -> str:
             text = text.replace("`", "")
             parts.append(f"<li>{escape(text)}</li>")
         parts.append("</ul></div>")
+    parts.append(_checks(report, w))
     repros = read_reproductions(root, card.id)
     parts.append(f"<h3>{escape(w['repro'])}</h3>")
     if repros:
@@ -647,7 +709,8 @@ def build_site(
     if problems:
         raise RegistryError("registry fails verification: " + "; ".join(problems[:5]))
     base = None if base_url is None else base_url.rstrip("/") + "/"
-    tree = _trees(list_cards(root), lang, docs_links(base, docs_url), base, leaderboard_url)
+    entries = list_cards(root, policy=POLICY)
+    tree = _trees(entries, lang, docs_links(base, docs_url), base, leaderboard_url)
     w = tree.w
     n = len(tree.entries)
     describe = w["description_one"] if n == 1 else w["description"].format(n=n)

@@ -66,7 +66,9 @@ def run_exp(args: argparse.Namespace) -> int:
     except sqlite3.Error as exc:
         return _fail(f"registry database error: {exc}")
     except OSError as exc:
-        return _fail(f"unable to read or write a local file: {exc.strerror or exc}")
+        from vietquant.cli.common import _file_error
+
+        return _fail(_file_error(exc))
 
 
 def _store(args: argparse.Namespace) -> Any:

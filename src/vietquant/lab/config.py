@@ -30,6 +30,7 @@ from vietquant.backtest.spec import (
     _slippage_model,
     _statuses,
     _type_participation,
+    _universe,
 )
 from vietquant.backtest.strategy import Strategy
 from vietquant.core.domain import Instrument
@@ -40,6 +41,9 @@ from vietquant.data.corporate import (
 from vietquant.lab.macro import _report_currency_spec, _risk_free_spec
 from vietquant.markets.base import MarketRules
 from vietquant.markets.rulebook import Rulebook, all_rules
+
+DEFAULT_INITIAL_CASH = "1000000"
+"""``account.initial_cash`` when a config leaves it out; the app's form shows the same value."""
 
 
 def with_market_instruments(
@@ -144,7 +148,9 @@ def backtest_config(
     financing, cash_settlement = _financing(spec.get("financing"), symbols)
     try:
         return BacktestConfig(
-            initial_cash=_decimal(account.get("initial_cash", "1000000"), "account.initial_cash"),
+            initial_cash=_decimal(
+                account.get("initial_cash", DEFAULT_INITIAL_CASH), "account.initial_cash"
+            ),
             base_currency=_text(account.get("currency"), "account.currency", default_currency),
             cost=None if spec.get("costs") is None else _cost_model(spec["costs"]),
             slippage=_slippage_model(spec.get("slippage")),
@@ -178,6 +184,7 @@ def backtest_config(
             futures=_futures(spec.get("futures"), symbols),
             foreign=_foreign(spec.get("foreign"), symbols),
             statuses=_statuses(spec.get("statuses"), symbols, base_dir),
+            universe=_universe(spec.get("universe"), symbols, base_dir),
             boards=boards,
             oms=oms,
             reject_prob=reject_prob,
@@ -208,6 +215,7 @@ _BACKTEST_KEYS = {
     "futures",
     "foreign",
     "statuses",
+    "universe",
     "detail",
     "benchmark",
     "analysis",
@@ -272,10 +280,10 @@ def _analysis(spec: object) -> dict[str, Any]:
         }
         if factor["skip"] >= factor["lookback"]:
             raise LabConfigError("analysis.factor.skip must be smaller than lookback")
+    ppy = spec.get("periods_per_year")
     return {
-        "periods_per_year": _int(
-            spec.get("periods_per_year", 252), "periods_per_year", 1, 1_000_000
-        ),
+        # None: inferred from the bar timestamps (analytics.resolve_periods_per_year)
+        "periods_per_year": None if ppy is None else _int(ppy, "periods_per_year", 1, 1_000_000),
         "rolling_window": _int(spec.get("rolling_window", 63), "rolling_window", 5, 2_000),
         "factor": factor,
         "risk_free": _risk_free_spec(spec.get("risk_free", 0.0)),

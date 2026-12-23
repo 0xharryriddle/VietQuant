@@ -18,6 +18,10 @@ The token comes from an environment variable only, goes only to the Hub's own or
 are refused so a header can never follow a redirect to another host.  The default is a dry run
 that prints the plan; nothing is sent without ``--yes``.
 
+Licensed data: every data pack (``pack.json``) in the folder is checked before a plan exists.
+A file it describes is uploaded only when :func:`vietquant.data.pack.export_refusals` allows it
+and its bytes match the pack; lake partitions that no pack describes are refused.
+
 Honest limits: tested against a local fake of the API, not against the live Hub (no account was
 used); the Hub may add fields or change limits.  Xet storage is not used; the legacy LFS path
 stays supported by the Hub.
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -35,7 +40,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from vietquant.studio.textcheck import compliance_issues
@@ -168,6 +173,67 @@ def _file_entries(folder: Path) -> list[FileEntry]:
     return entries
 
 
+def _is_pack(path: Path) -> bool:
+    """A ``pack.json`` that declares a VietQuant data-pack schema (other JSON is not a pack)."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and str(doc.get("schema", "")).startswith("vietquant.pack/")
+
+
+def _data_rights(files: list[FileEntry]) -> tuple[list[str], list[str]]:
+    """``(problems, notes)`` for the licensed data an upload would carry.
+
+    Every ``pack.json`` in the folder is read with :func:`vietquant.data.pack.read_pack`; a
+    file it describes may be uploaded only when :func:`~vietquant.data.pack.export_refusals`
+    allows it and its bytes match the pack's SHA-256 (the pack's paths are relative to the
+    directory of ``pack.json``).  Lake partitions (``kind=...`` directories) that no pack
+    describes are refused: their licence is unknown.
+    """
+    from vietquant.data.pack import PackError, export_refusals, read_pack
+
+    present = {f.path: f for f in files}
+    problems: list[str] = []
+    described: set[str] = set()
+    packs = 0
+    for entry in files:
+        if PurePosixPath(entry.path).name != "pack.json" or not _is_pack(entry.source):
+            continue
+        packs += 1
+        try:
+            pack = read_pack(entry.source)
+        except PackError as exc:
+            problems.append(f"{entry.path}: not a valid data pack ({exc})")
+            continue
+        refused = export_refusals(pack)
+        base = PurePosixPath(entry.path).parent
+        for item in pack.files:
+            rel = (base / item.path).as_posix()
+            upload = present.get(rel)
+            if upload is None:
+                continue
+            described.add(rel)
+            if item.path in refused:
+                problems.append(f"{rel}: may not be redistributed ({refused[item.path]})")
+            elif upload.sha256 != item.sha256:
+                problems.append(f"{rel}: differs from the SHA-256 in {entry.path}")
+    for entry in files:
+        lake = any(p.startswith("kind=") for p in PurePosixPath(entry.path).parts[:-1])
+        if lake and entry.path not in described:
+            problems.append(
+                f"{entry.path}: lake data no data pack in the folder describes, so its licence "
+                "is unknown; describe it with `vietquant data pack build`"
+            )
+    notes = []
+    if packs:
+        notes.append(
+            f"{packs} data pack(s) checked: the {len(described)} file(s) they describe in this "
+            "folder may be redistributed"
+        )
+    return problems, notes
+
+
 def _plan(
     kind: str,
     folder: Path,
@@ -184,6 +250,11 @@ def _plan(
     if not _REVISION.match(revision) or ".." in revision:
         raise PublishError(f"revision: {revision!r} is not a plain branch name")
     files = _file_entries(folder)
+    problems, rights = _data_rights(files)
+    if problems:
+        more = f"; and {len(problems) - 5} more" if len(problems) > 5 else ""
+        shown = "; ".join(problems[:5]) + more
+        raise PublishError(f"{folder}: data that may not be published ({shown})")
     card = next((f for f in files if f.path == "README.md"), None)
     if card is None:
         raise PublishError(
@@ -201,7 +272,7 @@ def _plan(
         endpoint=_endpoint(endpoint),
         files=tuple(files),
         message=message or f"Upload {kind} from VietQuant",
-        notes=notes,
+        notes=(*notes, *rights),
     )
 
 
@@ -321,9 +392,12 @@ class _Client:
                     response.read(),
                 )
         except urllib.error.HTTPError as err:
-            data = err.read()
+            try:
+                data = err.read()
+            except (OSError, http.client.HTTPException):
+                data = b""  # its status says enough
             return err.code, {k.lower(): v for k, v in err.headers.items()}, data
-        except (urllib.error.URLError, OSError) as exc:
+        except (OSError, http.client.HTTPException) as exc:
             raise PublishError(self._scrub(f"{method} {url}: {exc}")) from None
 
     def ok(self, status: int, data: bytes, what: str, *, allow: tuple[int, ...] = ()) -> None:

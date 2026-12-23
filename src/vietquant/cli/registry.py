@@ -75,6 +75,21 @@ def add_registry_parser(commands: argparse._SubParsersAction) -> None:
     rep.add_argument("--by", required=True, help="who reruns it")
     rep.add_argument("--at", required=True, help="when, ISO date or time")
 
+    policy = actions.add_parser(
+        "policy",
+        help="preview the badges under the current badge policy; --apply rewrites the index",
+        description=(
+            "Show which badges in index.json would change if the index moved to the current "
+            "badge policy, and why. Nothing is written unless --apply is given; card files and "
+            "reproductions are never changed."
+        ),
+    )
+    where(policy)
+    policy.add_argument(
+        "--apply", action="store_true", help="rewrite index.json under the current policy"
+    )
+    policy.add_argument("--json", action="store_true", help="print the changes as JSON")
+
 
 def _fail(message: str) -> int:
     print(f"vietquant: error: {message}", file=sys.stderr)
@@ -91,7 +106,9 @@ def run_registry_command(args: argparse.Namespace) -> int:
     except (RegistryError, CardError) as exc:
         return _fail(str(exc))
     except OSError as exc:
-        return _fail(f"unable to read or write a local file ({exc.strerror or exc})")
+        from vietquant.cli.common import _file_error
+
+        return _fail(_file_error(exc))
 
 
 def _add(args: argparse.Namespace) -> int:
@@ -104,7 +121,7 @@ def _add(args: argparse.Namespace) -> int:
 
 
 def _verify(args: argparse.Namespace) -> int:
-    from vietquant.registry.store import list_cards, verify_registry
+    from vietquant.registry.store import badge_policy, list_cards, verify_registry
 
     problems = verify_registry(args.registry)
     if problems:
@@ -112,7 +129,11 @@ def _verify(args: argparse.Namespace) -> int:
             print(f"problem: {problem}", file=sys.stderr)
         print(f"registry {args.registry}: {len(problems)} problem(s)", file=sys.stderr)
         return 1
-    print(f"registry {args.registry}: {len(list_cards(args.registry))} card(s) verified")
+    count = len(list_cards(args.registry))
+    print(
+        f"registry {args.registry}: {count} card(s) verified "
+        f"(badges stored under {badge_policy(args.registry)})"
+    )
     return 0
 
 
@@ -177,10 +198,34 @@ def _reproduce(args: argparse.Namespace) -> int:
     return status
 
 
+def _policy(args: argparse.Namespace) -> int:
+    from vietquant.card.badge import POLICY
+    from vietquant.registry.store import apply_badge_policy, badge_policy, preview_badge_policy
+
+    before = badge_policy(args.registry)
+    changes = (apply_badge_policy if args.apply else preview_badge_policy)(args.registry)
+    if args.json:
+        print(json.dumps(changes, ensure_ascii=False, indent=2, sort_keys=True))
+        return 0
+    print(f"registry {args.registry}: badges stored under {before}; current policy {POLICY}")
+    for row in changes:
+        old, new = ",".join(row["before"]) or "-", ",".join(row["after"]) or "-"
+        print(f"{row['id']}: {old} -> {new}")
+        for reason in row["reasons"]:
+            print(f"  {reason}")
+    count = len(changes)
+    if args.apply:
+        print(f"rewrote index.json under {POLICY}: {count} card(s) changed badges")
+    else:
+        print(f"{count} card(s) would change badges; nothing written (add --apply to rewrite)")
+    return 0
+
+
 _HANDLERS = {
     "add": _add,
     "verify": _verify,
     "list": _list,
     "site": _site,
     "reproduce": _reproduce,
+    "policy": _policy,
 }

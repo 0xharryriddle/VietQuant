@@ -7,6 +7,13 @@ import json
 import sys
 from typing import Any
 
+_SHOW_NOTE = (
+    "code: the package version that recorded the trial.  data: the first 10 hex digits of "
+    "vietquant.experiments.fingerprint (SHA-256) of the bars the trial's run was given, after "
+    "the research view; equal bars give equal digits on every path.  '-': the recording path "
+    "supplied none (docs/studies.md lists which paths do)."
+)
+
 
 def add_study_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``study`` and its subcommands on the top-level parser."""
@@ -22,7 +29,7 @@ def add_study_parser(commands: argparse._SubParsersAction) -> None:
     ls = actions.add_parser("list", help="list studies with their trial counts")
     ls.add_argument("--json", action="store_true")
 
-    show = actions.add_parser("show", help="show a study's trials")
+    show = actions.add_parser("show", help="show a study's trials", description=_SHOW_NOTE)
     show.add_argument("name")
     show.add_argument("--json", action="store_true")
 
@@ -58,7 +65,9 @@ def run_study(args: argparse.Namespace) -> int:
     except sqlite3.Error as exc:
         return _fail(f"experiment database error: {exc}")
     except OSError as exc:
-        return _fail(f"unable to read or write a local file: {exc.strerror or exc}")
+        from vietquant.cli.common import _file_error
+
+        return _fail(_file_error(exc))
 
 
 def _open(args: argparse.Namespace, *, create: bool = False) -> Any:
@@ -117,7 +126,19 @@ def _show(args: argparse.Namespace) -> int:
     print(f"study {study.name}: {len(trials)} trials")
     if trials:
         _table(
-            ["#", "kind", "source", "label", "obs", "sharpe/yr", "config"],
+            [
+                "#",
+                "kind",
+                "source",
+                "label",
+                "obs",
+                "ppy",
+                "basis",
+                "sharpe/yr",
+                "config",
+                "code",
+                "data",
+            ],
             [
                 [
                     str(t.seq),
@@ -125,12 +146,17 @@ def _show(args: argparse.Namespace) -> int:
                     t.source,
                     t.label[:40],
                     str(t.n_obs),
+                    str(t.periods_per_year),
+                    t.return_basis,
                     _fmt(t.annualized_sharpe, ".3f"),
                     t.config_hash[:10],
+                    t.code_version or "-",
+                    (t.data_fingerprint or "-")[:10],
                 ]
                 for t in trials
             ],
         )
+        print(_SHOW_NOTE)
     return 0
 
 

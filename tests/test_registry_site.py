@@ -10,7 +10,8 @@ import pytest
 from registry_support import make_card
 
 from vietquant.card import load_card
-from vietquant.registry import RegistryError, add_card, record_reproduction
+from vietquant.card.badge import LEGACY_POLICY
+from vietquant.registry import RegistryError, add_card, apply_badge_policy, record_reproduction
 from vietquant.registry import site as site_module
 from vietquant.registry.site import build_site
 
@@ -24,7 +25,7 @@ def recipe(lang: str, seed: int):
         verdict="descriptive",
         lang=lang,
         title="Zebra moving average" if en else "Đường trung bình vằn",
-        claim="Sharpe 0.42 over 1,260 bars." if en else "Sharpe 0,42 trên 1.260 phiên.",
+        claim=f"Sharpe 0.{seed}2 over 1,260 bars." if en else f"Sharpe 0,{seed}2 trên 1.260 phiên.",
         limits=("Synthetic data.",) if en else ("Dữ liệu tổng hợp.",),
         tags=("recipe:zebra-ma",),
         evidence={
@@ -235,7 +236,7 @@ def test_every_page_has_a_branded_title_a_description_and_the_claim_is_cut(reg, 
     build_site(reg, out / "again")
     index = read(out, "index.html")
     assert "<title>Research registry · VietQuant</title>" in index
-    assert '<meta name="description" content="5 sealed, reproducible research cards' in index
+    assert '<meta name="description" content="5 sealed research cards with verdicts' in index
     vi_index = read(out, "vi/index.html")
     assert "<title>Kho nghiên cứu · VietQuant</title>" in vi_index
     card = read(out, f"cards/{CARDS['backtest'].id}.html")
@@ -269,7 +270,7 @@ def test_index_lists_all_cards_of_the_tree_with_badges_and_reproduction_counts(r
     assert page.count("<tr>") == 6  # header + five cards
     assert "1 matched, 1 mismatched" in page and "Not yet reproduced" in page
     assert 'aria-label="VietQuant: reproduced"' in page
-    assert 'aria-label="VietQuant: verified"' in page
+    assert 'aria-label="VietQuant: checked"' in page
     assert "Báo cáo quỹ mô phỏng" not in page
     vi = tmp_path / "vi"
     build_site(reg, vi, lang="vi")
@@ -328,10 +329,62 @@ def test_card_page_shows_unmet_rules_reproductions_and_who_added_it(reg, tmp_pat
     assert "Lockbox: Not met" in page and "No lockbox was used for this card." in page
     assert "lockbox_opened" not in page and "None" not in page  # no rule id, no Python None
     unverified = read(out, f"cards/{CARDS['study'].id}.html")
-    assert "Verified: Not met" in unverified and "limits are empty" in unverified
-    assert 'aria-label="VietQuant: not verified"' in unverified
+    assert "Checked: Not met" in unverified and "limits are empty" in unverified
+    assert 'aria-label="VietQuant: not checked"' in unverified
     bench = read(out, f"cards/{CARDS['bench'].id}.html")
     assert "Lockbox: Not met" in bench and "None" not in bench
+
+
+def test_card_page_says_what_was_checked_and_what_was_not(reg, tmp_path):
+    out = tmp_path / "site"
+    build_site(reg, out)
+    page = read(out, f"cards/{CARDS['backtest'].id}.html")
+    assert "<h3>What was checked</h3>" in page
+    assert "Hashes: both verify" in page
+    assert "Rerun: the recorded command is one that vietquant card reproduce reruns" in page
+    assert "Claim: 1 figure(s) or phrase(s) agree with the card; the rest of" in page
+    evidence = "Evidence: no contradiction between the trial count, its budget, the eligibility"
+    assert evidence in page  # 12 trials against a budget of 50
+    assert "Lockbox: not used, as the card itself reports." in page
+    vi = tmp_path / "vi"
+    build_site(reg, vi, lang="vi")
+    page = read(vi, f"cards/{CARDS['fund_vi'].id}.html")
+    assert "Đã kiểm tra những gì" in page and "Phát biểu: chưa kiểm tra" in page
+    assert "Lockbox: không dùng, theo thẻ tự báo." in page
+
+
+def test_a_card_with_more_trials_than_its_budget_is_shown_as_contradicting_itself(tmp_path):
+    root = tmp_path / "registry"
+    evidence = {"trials": {"n": 51, "budget": 50}, "deflated_sharpe": 0.41, "pbo": 0.3,
+                "lookahead_audit": "pass", "lockbox": "not_used"}  # fmt: skip
+    over = make_card(seed=3, evidence=evidence)  # every other rule of `checked` is met
+    add_card(root, over, by="alice", at="2026-12-01")
+    out = tmp_path / "site"
+    written = build_site(root, out)
+    assert "by/badge-verified.html" not in written
+    page = read(out, f"cards/{over.id}.html")
+    assert "Evidence: contradicts itself (more trials than the budget" in page
+    assert 'aria-label="VietQuant: not checked"' in page and "Checked: Not met" in page
+
+
+def test_the_site_shows_current_badges_for_a_legacy_index(tmp_path):
+    root = tmp_path / "registry"
+    bench = make_card(
+        seed=9, kind="bench", verdict="descriptive", title="Evalbench v1: some model",
+        claim="Some model scored 10.0% on 316 items.", tags=("evalbench",),
+        provenance={"command": "vietquant evalbench run openai --model m"},
+    )  # fmt: skip
+    add_card(root, bench, by="alice", at="2026-12-01")
+    apply_badge_policy(root, LEGACY_POLICY)
+    index_before = (root / "index.json").read_bytes()
+    assert '"verified"' in index_before.decode("utf-8")  # what the legacy index recorded
+    out = tmp_path / "site"
+    written = build_site(root, out)
+    assert "by/badge-verified.html" not in written
+    page = read(out, f"cards/{bench.id}.html")
+    assert 'aria-label="VietQuant: not checked"' in page
+    assert "Rerun: vietquant card reproduce cannot rerun the recorded command." in page
+    assert (root / "index.json").read_bytes() == index_before  # the index is not rewritten
 
 
 def test_vietnamese_card_pages_and_index_use_vietnamese_words(reg, tmp_path):

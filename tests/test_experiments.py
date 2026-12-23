@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
+import subprocess
 import threading
 from copy import deepcopy
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from vietquant import lab
 from vietquant.cli.exp import add_exp_parser, run_exp
+from vietquant.core.domain import Bar
+from vietquant.data.bars import MarketData
 from vietquant.experiments import (
     ExperimentError,
     ExperimentStore,
@@ -95,6 +101,45 @@ def test_rejects_bad_input(store: ExperimentStore, tmp_path: Path) -> None:
         store.get("../etc")
 
 
+def test_fingerprints_preserve_field_and_input_boundaries() -> None:
+    def data(close: int, volume: int) -> MarketData:
+        bar = Bar("A", 1, Decimal(100), Decimal(200), Decimal(1), Decimal(close), Decimal(volume))
+        return MarketData.from_bars([bar])
+
+    assert fingerprint(data(12, 34)) != fingerprint(data(123, 4))
+    assert fingerprint(data(12, 34)) == fingerprint(data(12, 34))
+    assert fingerprint(b"one\x00bytestwo") != fingerprint(b"one", b"two")
+    assert fingerprint(b'one\x00json"two"') != fingerprint(b"one", "two")
+    assert fingerprint(b"a") == fingerprint(bytearray(b"a"))
+    assert fingerprint(Table({"x|[1]|y": [2]})) != fingerprint(Table({"x": [1], "y": [2]}))
+    day = date(2026, 1, 1)
+    assert fingerprint(Table({"t": [day]})) != fingerprint(Table({"t": [day.isoformat()]}))
+    with pytest.raises(ExperimentError, match="JSON-serialisable"):
+        fingerprint(Table({"value": [float("nan")]}))
+
+
+def test_equal_numbers_hash_alike_whatever_their_written_form() -> None:
+    # A CSV writes volume 1000 and a close of 12.30; its Parquet copy reads back 1000.0 or 1E+3
+    # and 12.3.  The bars are the same, so the fingerprint is too.
+    def data(close: str, volume: str) -> MarketData:
+        bar = Bar(
+            "A", 1, Decimal("12"), Decimal("13"), Decimal("11"), Decimal(close), Decimal(volume)
+        )
+        return MarketData.from_bars([bar])
+
+    same = {
+        fingerprint(data(c, v))
+        for c in ("12.30", "12.3", "1.23E+1")
+        for v in ("1000", "1000.0", "1E+3")
+    }
+    assert len(same) == 1
+    assert fingerprint(data("12.3", "1000")) != fingerprint(data("12.3", "1001"))
+    assert fingerprint(data("12.3", "0.00")) == fingerprint(data("12.3", "-0"))
+    assert fingerprint(data("12.3", "1000")) != fingerprint(data("12.30000001", "1000"))
+    assert fingerprint(Table({"v": [1000, 2]})) == fingerprint(Table({"v": [1000.0, 2.0]}))
+    assert fingerprint(Table({"v": [1000.5]})) != fingerprint(Table({"v": [1000]}))
+
+
 def test_hashing_and_fingerprints(tmp_path: Path) -> None:
     assert config_hash({"a": 1, "b": [1, 2]}) == config_hash({"b": [1, 2], "a": 1})
     assert config_hash({"a": 1}) != config_hash({"a": 2})
@@ -110,7 +155,30 @@ def test_hashing_and_fingerprints(tmp_path: Path) -> None:
     assert fingerprint(1, 2) != fingerprint(2, 1)
     with pytest.raises(ExperimentError, match="not a file"):
         fingerprint(tmp_path / "nope.csv")
-    assert code_version().startswith(("0.", "unknown"))
+    assert code_version().startswith(("0.", "0+source"))
+
+
+def test_code_version_names_a_commit_only_for_its_own_checkout(tmp_path: Path) -> None:
+    from vietquant.experiments.registry import _git_suffix
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "repo"
+    own = repo / "src" / "vietquant"
+    own.mkdir(parents=True)
+    (own / "x.py").write_text("x = 1\n")
+    # a wheel installed in a virtual environment inside an unrelated repository
+    foreign = repo / ".venv" / "lib" / "site-packages" / "vietquant"
+    foreign.mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
+    head = ["git", "rev-parse", "--short=12", "HEAD"]
+    sha = subprocess.run(head, cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    assert _git_suffix(own.resolve()) == f"+g{sha}"
+    assert _git_suffix(foreign.resolve()) == ""
+    (own / "x.py").write_text("x = 2\n")
+    assert _git_suffix(own.resolve()) == f"+g{sha}.dirty"
 
 
 def test_concurrent_writers(store: ExperimentStore) -> None:

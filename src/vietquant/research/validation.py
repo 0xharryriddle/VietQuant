@@ -28,6 +28,7 @@ import math
 import os
 import random
 import sqlite3
+import threading
 from collections.abc import Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
@@ -36,7 +37,8 @@ from itertools import compress
 from pathlib import Path
 from typing import Any
 
-from vietquant.analytics import sharpe_ratio
+from vietquant.analytics import resolve_periods_per_year, sharpe_ratio, warn_annualization
+from vietquant.core.domain import to_ns
 from vietquant.tables import Table
 
 __all__ = [
@@ -311,6 +313,21 @@ class WalkForwardResult:
     threshold_stability: dict[str, float]
 
 
+def _clock(ts: Sequence[Any], periods_per_year: int | None) -> int:
+    """``periods_per_year``, else the periods per year of the bar times ``ts``
+    (:func:`vietquant.analytics.resolve_periods_per_year`; a naive datetime is read as UTC),
+    whose warning names the caller of the public function.  Bar numbers carry no time and get
+    252."""
+    if periods_per_year is not None:
+        return periods_per_year
+    stamps = (
+        [to_ns(t if t.utcoffset() is not None else t.replace(tzinfo=UTC)) for t in ts]
+        if ts and all(isinstance(t, datetime) for t in ts)
+        else []
+    )
+    return warn_annualization(resolve_periods_per_year(stamps), stacklevel=3)
+
+
 def _index(value: Any, ts: Sequence[Any], name: str) -> int:
     if isinstance(value, datetime):
         for k, t in enumerate(ts):
@@ -336,7 +353,7 @@ def walk_forward_filter(
     hysteresis: float = 0.0,
     min_duration: int = 1,
     shift: int = 1,
-    periods_per_year: int = 252,
+    periods_per_year: int | None = None,
 ) -> WalkForwardResult:
     """Anchored (expanding) walk-forward that re-selects only the *filter* parameters.
 
@@ -346,7 +363,10 @@ def walk_forward_filter(
     scores, so perturbing OOS returns never changes any fold's choice.  The OOS filtered returns
     carry the mask state forward from the IS period (the mask is causal).  Bars from
     ``holdout_start`` on (index or datetime) are excluded entirely; keep them for
-    :class:`Holdout`.
+    :class:`Holdout`.  ``periods_per_year`` annualises the Sharpe ratios; ``None`` infers it
+    from datetime ``ts`` (52 for weekly bars, 252 for daily bars or for bar numbers; daily bars
+    on every day of the week get 252 and a :class:`UserWarning`, because a list of times cannot
+    say whether they are a 7-day market or synthetic calendar days).
     """
     r = _returns(returns)
     n = len(r)
@@ -354,6 +374,7 @@ def walk_forward_filter(
         raise ValueError("returns, score and ts must have equal length")
     if isinstance(step, bool) or not isinstance(step, int) or step < 1:
         raise ValueError("step must be an integer >= 1")
+    periods_per_year = _clock(ts, periods_per_year)
     end = n if holdout_start is None else min(n, _index(holdout_start, ts, "holdout_start"))
     first = _index(first_is_end, ts, "first_is_end")
     if first < 30:
@@ -522,6 +543,7 @@ def random_filter_benchmark(
 # --------------------------------------------------------------------------- holdout
 
 _USED: dict[str, dict[str, Any]] = {}
+_USE_LOCK = threading.Lock()
 
 _HOLDOUT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS holdout_used (
@@ -585,8 +607,9 @@ class Holdout:
     server may evaluate again.  ``store`` makes the single use durable: a file path (a small
     SQLite file, created on first use) or a :class:`~vietquant.research.study.Study`, whose
     sibling file ``<study db>.holdout.sqlite`` is used.  Every process that passes the same
-    ``store`` shares the record; the key is the SHA-256 of the data and ``start``, never the
-    data itself.  A ``Holdout`` is used when either the process or the store says so.
+    ``store`` shares the record. The identity is the realised return segment and its dates,
+    never the candidate scores or warm-up. A ``Holdout`` is used when either the process or
+    the store says so. Pre-v2 keys are recognised for the original inputs only.
     """
 
     def __init__(
@@ -606,21 +629,35 @@ class Holdout:
             raise ValueError("start must fall inside the series")
         self._r = r
         self._score = list(score)
-        digest = hashlib.sha256(repr((r, self._score, self._start)).encode()).hexdigest()
-        self._key = digest
+        self._ts = tuple(ts)
+        dates = tuple(
+            t.astimezone(UTC) if isinstance(t, datetime) and t.utcoffset() is not None else t
+            for t in ts[self._start :]
+        )
+        self._key = "v2:" + hashlib.sha256(repr((r[self._start :], dates)).encode()).hexdigest()
+        # v1 included the score. Keep its exact digest as attribution, not as the new key.
+        self._legacy = hashlib.sha256(repr((r, self._score, self._start)).encode()).hexdigest()
         self._store = None if store is None else _store_path(store)
 
     @property
     def used(self) -> bool:
-        return self.result is not None
+        return self._lookup() is not None
+
+    def _lookup(self) -> dict[str, Any] | None:
+        found = _USED.get(self._key)
+        if found is None and self._store is not None:
+            found = _store_lookup(self._store, self._key) or _store_lookup(
+                self._store, self._legacy
+            )
+        return found
 
     @property
     def result(self) -> dict[str, Any] | None:
-        """The recorded single evaluation, or ``None`` if not evaluated yet."""
-        found = _USED.get(self._key)
-        if found is None and self._store is not None:
-            found = _store_lookup(self._store, self._key)
-        return found
+        """Only the original scorer can retrieve its result, even if the segment was spent."""
+        found = self._lookup()
+        if found is None or found.get("scorer", self._legacy) != self._legacy:
+            return None
+        return dict(found)
 
     def evaluate(
         self,
@@ -630,10 +667,14 @@ class Holdout:
         hysteresis: float = 0.0,
         min_duration: int = 1,
         shift: int = 1,
-        periods_per_year: int = 252,
+        periods_per_year: int | None = None,
     ) -> dict[str, Any]:
+        """Score the filter once on the holdout bars.  ``periods_per_year`` annualises the
+        Sharpe ratio and return; ``None`` infers it from datetime ``ts`` as
+        :func:`walk_forward_filter` does (with its warning for daily bars on every day)."""
         if self.used:
             raise HoldoutUsedError("this holdout was already evaluated; it cannot be reused")
+        periods_per_year = _clock(self._ts, periods_per_year)
         _check_params(
             sign=sign, q=q, hysteresis=hysteresis, min_duration=min_duration, shift=shift,
             ppy=periods_per_year,
@@ -654,8 +695,16 @@ class Holdout:
             "n_bars": len(seg),
             "sign": sign,
             "q": q,
+            "scorer": self._legacy,
+            "hysteresis": hysteresis,
+            "min_duration": min_duration,
+            "shift": shift,
+            "periods_per_year": periods_per_year,
         }
-        if self._store is not None:
-            _store_claim(self._store, self._key, result)
-        _USED[self._key] = result
+        with _USE_LOCK:
+            if self._key in _USED:
+                raise HoldoutUsedError("this holdout was already evaluated; it cannot be reused")
+            if self._store is not None:
+                _store_claim(self._store, self._key, result)
+            _USED[self._key] = result
         return dict(result)

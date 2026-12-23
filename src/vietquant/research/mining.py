@@ -492,15 +492,24 @@ def mine(
     engine: str = "auto",
     vwap: Mapping[str, Mapping[int, Any]] | str | None = None,
     source: str = "mining",
-    periods_per_year: int = 252,
+    periods_per_year: int | None = None,
+    data_fingerprint: str | None = None,
 ) -> MiningResult:
     """Propose, score and record candidates for ``rounds`` rounds; see the module docstring.
 
     Every valid, new expression becomes one trial of ``study`` (kind ``custom``, source
     ``source``) carrying its long-short return series, so ``study.report()`` deflates by the
-    full count.  A proposal that does not compile or cannot be evaluated is counted in
-    ``n_invalid`` and not recorded; a repeat of an expression already scored in this call is
-    counted in ``n_duplicates`` and not recorded again.
+    full count.  The trials' ``periods_per_year`` is inferred from the research view's bars
+    when ``None`` (:func:`vietquant.analytics.resolve_periods_per_year`; ``data`` does not say
+    whether its bars are real, so daily bars on every day of the week get 252 and a
+    :class:`UserWarning`: pass 365 for a market that trades every day, 252 for calendar-day
+    synthetic bars).  Every trial stores
+    ``data_fingerprint``: pass :func:`vietquant.experiments.fingerprint` of
+    ``study.research_view(data)`` when it is at hand (it is not computed here, where hashing
+    the bars costs about half a candidate's scoring).  A proposal that does
+    not compile or cannot be evaluated is counted in ``n_invalid`` and not recorded; a repeat of
+    an expression already scored in this call is counted in ``n_duplicates`` and not recorded
+    again.
     """
     if metric not in METRICS:
         raise ValueError(f"metric must be one of {', '.join(METRICS)}")
@@ -511,6 +520,9 @@ def mine(
     if min_names < 3 or top < 1:
         raise ValueError("min_names must be >= 3 and top >= 1")
     view = study.research_view(data)
+    periods_per_year = analytics.warn_annualization(
+        analytics.resolve_periods_per_year(view.timeline, periods_per_year)
+    )
     train, cut = _split(view, holdout)
     if len(train.timeline) < _MIN_TRAIN_BARS:
         raise ValueError(f"the research window has fewer than {_MIN_TRAIN_BARS} bars")
@@ -552,6 +564,7 @@ def mine(
                 label=expr.canonical,
                 periods_per_year=periods_per_year,
                 timestamps=grid_ts,
+                data_fingerprint=data_fingerprint,
             )
             history.append(
                 Candidate(
@@ -567,9 +580,8 @@ def mine(
             )
     report = study.report()
     trials = {t.seq: t for t in study.trials(with_returns=False)}
-    sharpes = [t.sharpe for t in trials.values()]
-    n_total = len(sharpes)
-    variance = statistics.variance(sharpes) if n_total >= 2 else 0.0
+    n_total = report.n_trials
+    variance = report.sr_variance
     ranked = sorted(
         (c for c in history if c.score is not None),
         key=lambda c: (-(c.score or 0.0), c.hash),
@@ -585,7 +597,7 @@ def mine(
             analytics.deflated_sharpe_ratio(
                 t.sharpe, t.n_obs, t.skew, t.kurtosis, n_total, variance
             )
-            if n_total >= 2
+            if variance is not None
             else None
         )
         hold_ic = None
@@ -602,7 +614,9 @@ def mine(
                 "ic_ir": c.ic_ir,
                 "sharpe": c.sharpe,
                 "dsr": dsr,
-                "significant": None if dsr is None else dsr >= SIGNIFICANCE,
+                "significant": None
+                if dsr is None or report.eligibility == "blocked"
+                else dsr >= SIGNIFICANCE,
                 "holdout_ic": hold_ic,
                 "trial_seq": c.trial_seq,
             }

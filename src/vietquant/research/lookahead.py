@@ -12,7 +12,10 @@ https://www.freqtrade.io/en/stable/recursive-analysis/):
     times ``t`` (same config, a fresh strategy built from the truncated data) and compare the
     decisions at ``t``.  Causal code behaves identically; a difference means the decision at ``t``
     used information after ``t``.  The strategy factory receives the data of each run, so
-    strategies that precompute from ``data`` are audited on what they would have seen.
+    strategies that precompute from ``data`` are audited on what they would have seen.  The
+    report states which candidate times were checked (sampled or exhaustive, per order and quiet
+    times), which were not, and how likely the sample is to miss a fault at a few times
+    (:func:`miss_probability`): a pass covers only the checked times.
 
 :func:`audit_recursive`
     Compute a feature at evaluation timestamps from a window of only ``startup`` bars and compare
@@ -31,6 +34,7 @@ given, as of that data's last date.
 
 from __future__ import annotations
 
+import bisect
 import inspect
 import math
 import random
@@ -50,6 +54,7 @@ StrategyFactory = Callable[..., Strategy]
 FeatureFn = Callable[[MarketData], Mapping[str, float]]
 
 DEFAULT_STARTUPS = (50, 100, 200, 500, 1000)
+_MISS_DENOMINATOR = 20  # ``affected_for_95``: miss probability at most 1/20
 
 
 # ---------------------------------------------------------------------------- recording
@@ -147,19 +152,25 @@ class _Recorder(Strategy):
         self.inner.on_end(ctx)
 
 
-def _build(factory: StrategyFactory | Strategy, data: MarketData) -> Strategy:
+def _receives_data(factory: StrategyFactory | Strategy) -> bool:
+    """Whether :func:`_build` passes each run's data to ``factory``: a callable with a required
+    positional parameter, not a ready Strategy instance."""
     if isinstance(factory, Strategy):
-        return factory
+        return False
     try:
         parameters = inspect.signature(factory).parameters
     except (TypeError, ValueError):
-        parameters = {}
-    required = [
-        p
+        return False
+    return any(
+        p.default is p.empty and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
         for p in parameters.values()
-        if p.default is p.empty and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
-    ]
-    strategy = factory(data) if required else factory()
+    )
+
+
+def _build(factory: StrategyFactory | Strategy, data: MarketData) -> Strategy:
+    if isinstance(factory, Strategy):
+        return factory
+    strategy = factory(data) if _receives_data(factory) else factory()
     if not isinstance(strategy, Strategy):
         raise ValueError("strategy_factory must return a Strategy")
     return strategy
@@ -222,24 +233,141 @@ class FieldBias:
         return from_ns(self.first_ts_ns).isoformat()
 
 
+def miss_probability(population: int, checked: int, affected: int) -> float:
+    """Probability that a uniform random sample of ``checked`` of ``population`` decision times
+    contains none of ``affected`` of them: ``C(population - affected, checked) /
+    C(population, checked)`` (hypergeometric, no success).
+
+    :func:`audit_lookahead` samples each kind of time (with orders, quiet) this way, so for a fault
+    at exactly ``affected`` times of one kind, fixed independently of the seed, this is the chance
+    that the audit re-runs none of them.  It describes the sample size, not the strategy: it is
+    not the probability that a strategy looks ahead.  ``miss_probability(287, 20, 5)`` is 0.695."""
+    for name, value in (("population", population), ("checked", checked), ("affected", affected)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} must be a nonnegative integer")
+    if checked > population or affected > population:
+        raise ValueError("checked and affected cannot exceed population")
+    return math.comb(population - affected, checked) / math.comb(population, checked)
+
+
+def _affected_for_95(population: int, checked: int) -> int:
+    """Smallest ``k`` with ``miss_probability(population, checked, k) <= 1/20``, exactly.
+
+    The miss probability falls as ``k`` grows and is 0 from ``population - checked + 1``, so a
+    binary search on integer combinations finds it.  Needs ``0 < checked <= population``."""
+    total = math.comb(population, checked)
+    lo, hi = 1, population - checked + 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if _MISS_DENOMINATOR * math.comb(population - mid, checked) <= total:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+@dataclass(frozen=True, slots=True)
+class Coverage:
+    """Candidate decision times of one kind (with orders, or quiet) and how many were re-run.
+
+    The checked times are a uniform random sample without replacement (``seed``) of
+    ``min(requested, population)`` of them.  ``miss_if_one`` is the probability that the sample
+    misses a single affected time, ``(population - checked) / population``; ``affected_for_95`` is
+    the smallest number of affected times that the sample includes with probability at least 0.95
+    (:func:`miss_probability`).  Both are ``None`` without candidates, and ``affected_for_95`` also
+    when nothing was checked.  They describe the sample, not the strategy."""
+
+    population: int  # candidate decision times of this kind
+    requested: int  # n_signals or n_quiet
+    checked: int  # distinct times re-run on truncated data
+    differed: int  # checked times at which a decision changed
+    miss_if_one: float | None
+    affected_for_95: int | None
+
+    @classmethod
+    def of(cls, population: int, requested: int, checked: int, differed: int) -> Coverage:
+        return cls(
+            population,
+            requested,
+            checked,
+            differed,
+            None if population == 0 else (population - checked) / population,
+            None if checked == 0 else _affected_for_95(population, checked),
+        )
+
+    @property
+    def scope(self) -> str:
+        """``"exhaustive"`` (every candidate checked), ``"sampled"``, ``"none"`` (candidates but
+        none checked) or ``"empty"`` (no candidates of this kind)."""
+        if self.population == 0:
+            return "empty"
+        if self.checked == self.population:
+            return "exhaustive"
+        return "sampled" if self.checked else "none"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "population": self.population,
+            "requested": self.requested,
+            "checked": self.checked,
+            "differed": self.differed,
+            "scope": self.scope,
+            "miss_if_one": self.miss_if_one,
+            "affected_for_95": self.affected_for_95,
+        }
+
+
+def _coverage_line(label: str, c: Coverage) -> str:
+    line = f"  {label}: {c.checked} of {c.population} checked ({c.scope}), {c.differed} differed"
+    if c.scope == "sampled" and c.affected_for_95 is not None:
+        line += (
+            f"; one affected time is missed with probability {c.miss_if_one:.3f}, and the sample "
+            f"includes one with probability >= 0.95 only from {c.affected_for_95} affected times "
+            f"({c.affected_for_95 / c.population:.1%})"
+        )
+    elif c.scope == "none":
+        line += "; a fault at these times is not tested"
+    return line
+
+
 @dataclass(frozen=True, slots=True)
 class LookaheadReport:
     status: str  # "pass", "biased" or "inconclusive"
     message: str
-    n_decision_times: int
-    n_order_times: int
-    n_sampled: int
+    n_decision_times: int  # candidate times: every symbol has started, not the last timestamp
+    n_order_times: int  # candidate times with orders
+    n_sampled: int  # distinct candidate times checked (sampled or all)
     n_runs: int
     biased_entry_signals: int
     biased_exit_signals: int
     biased_quiet: int
     biased_fields: tuple[FieldBias, ...]
     differences: tuple[Difference, ...]
+    signal_coverage: Coverage  # candidate times with orders
+    quiet_coverage: Coverage  # candidate times without orders
+    n_before_start: int  # timestamps before every symbol has started: never checked
+    n_before_start_orders: int  # of those, the ones with orders
+    checked_ts_ns: tuple[int, ...]  # the checked times, ascending
+    # False when every run used a strategy built without that run's data (a Strategy instance,
+    # or a factory without a data parameter): a signal it computed beforehand from the whole
+    # sample is the same in every truncated run, so this audit cannot see it
+    received_data: bool = True
+
+    @property
+    def scope(self) -> str:
+        """``"exhaustive"`` if every candidate time was checked, ``"none"`` if none was, else
+        ``"sampled"``.  Timestamps before every symbol has started are never candidates."""
+        strata = (self.signal_coverage, self.quiet_coverage)
+        if not self.n_sampled:
+            return "none"
+        return "exhaustive" if all(c.checked == c.population for c in strata) else "sampled"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
             "message": self.message,
+            "received_data": self.received_data,
+            "scope": self.scope,
             "n_decision_times": self.n_decision_times,
             "n_order_times": self.n_order_times,
             "n_sampled": self.n_sampled,
@@ -247,10 +375,20 @@ class LookaheadReport:
             "biased_entry_signals": self.biased_entry_signals,
             "biased_exit_signals": self.biased_exit_signals,
             "biased_quiet": self.biased_quiet,
+            "coverage": {
+                "checked_times": self.n_sampled,
+                "signals": self.signal_coverage.to_dict(),
+                "quiet": self.quiet_coverage.to_dict(),
+                "not_checkable": {
+                    "before_start": self.n_before_start,
+                    "before_start_orders": self.n_before_start_orders,
+                },
+            },
             "biased_fields": [
                 {"field": b.field, "first_time": b.first_time, "count": b.count}
                 for b in self.biased_fields
             ],
+            "n_differences": len(self.differences),
             "differences": [
                 {
                     "time": d.time,
@@ -266,11 +404,20 @@ class LookaheadReport:
     def __str__(self) -> str:
         lines = [
             f"lookahead audit: {self.status.upper()} - {self.message}",
-            f"  sampled {self.n_sampled} of {self.n_decision_times} decision times "
-            f"({self.n_order_times} with orders), {self.n_runs} backtests",
+            f"  scope {self.scope}: {self.n_sampled} of {self.n_decision_times} candidate "
+            f"decision times checked, {self.n_runs} backtests",
+            _coverage_line("order times", self.signal_coverage),
+            _coverage_line("quiet times", self.quiet_coverage),
+            f"  not checkable: {self.n_before_start} times before every symbol started "
+            f"({self.n_before_start_orders} with orders); the last bar has no later data",
             f"  biased entry signals {self.biased_entry_signals}, "
             f"exit signals {self.biased_exit_signals}, quiet times {self.biased_quiet}",
         ]
+        if "sampled" in (self.signal_coverage.scope, self.quiet_coverage.scope):
+            lines.append(
+                "  (probabilities are over the seeded uniform sample for a fault at fixed times; "
+                "they are not the probability that the strategy looks ahead)"
+            )
         for bias in self.biased_fields:
             lines.append(
                 f"  field {bias.field}: first differs at {bias.first_time} ({bias.count}x)"
@@ -329,11 +476,15 @@ def audit_lookahead(
     ``strategy_factory(data)`` (or ``factory()``) must return a **fresh** strategy built from the
     data of the run it is for.  ``n_signals`` timestamps with orders and ``n_quiet`` (default
     ``max(1, n_signals // 4)``) timestamps without orders are sampled with ``seed`` from the
-    decision times at which every symbol has started; each costs one truncated backtest.  Orders
-    are compared exactly, recorded values to ``tolerance`` (relative and absolute).
+    candidate decision times: those at which every symbol has started, except the last timestamp
+    (no later data to remove).  A count at or above the number of candidates of its kind checks
+    all of them.  Each checked time costs one truncated backtest.  Orders are compared exactly,
+    recorded values to ``tolerance`` (relative and absolute).
 
-    Status ``"biased"`` if any sampled decision differs; ``"inconclusive"`` if none differs but the
-    full run has fewer than ``min_signals`` timestamps with orders; else ``"pass"``."""
+    Status ``"biased"`` if any checked decision differs; ``"inconclusive"`` if none differs but no
+    time was checked or the full run has fewer than ``min_signals`` timestamps with orders; else
+    ``"pass"``, which covers only the checked times (``report.scope``, ``report.signal_coverage``
+    and ``report.quiet_coverage`` say which)."""
     for name, value in (("n_signals", n_signals), ("min_signals", min_signals)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(f"{name} must be a nonnegative integer")
@@ -345,16 +496,15 @@ def audit_lookahead(
     full = record_decisions(strategy_factory, data, instruments, config)
     timeline = data.timeline
     gate = max(data.rows(s)[0].ts_ns for s in data.symbols)
-    decision_times = [t for t in timeline[:-1] if t >= gate]
+    start = bisect.bisect_left(timeline, gate)
+    decision_times = timeline[start:-1]
+    before_start = timeline[:start]  # the gate is on the timeline, so the last bar is never here
     ordered = [t for t in decision_times if full.orders.get(t)]
     quiet = [t for t in decision_times if not full.orders.get(t)]
     rng = random.Random(seed)
-    sampled = sorted(
-        [
-            *rng.sample(ordered, min(n_signals, len(ordered))),
-            *rng.sample(quiet, min(quiet_count, len(quiet))),
-        ]
-    )
+    signal_sample = rng.sample(ordered, min(n_signals, len(ordered)))
+    quiet_sample = rng.sample(quiet, min(quiet_count, len(quiet)))
+    sampled = sorted([*signal_sample, *quiet_sample])
     differences: list[Difference] = []
     for ts in sampled:
         cut_data, cut_config = truncate(data, config, ts)
@@ -370,16 +520,40 @@ def audit_lookahead(
     def count(category: str) -> int:
         return len({d.ts_ns for d in differences if d.category == category})
 
+    changed = {d.ts_ns for d in differences}
+    signal_changed = sum(1 for t in signal_sample if t in changed)
+    signals = Coverage.of(len(ordered), n_signals, len(signal_sample), signal_changed)
+    quiets = Coverage.of(len(quiet), quiet_count, len(quiet_sample), len(changed) - signal_changed)
     if differences:
         status, message = (
             "biased",
             "decisions changed when data after the decision time was removed",
         )
+    elif not sampled:
+        status = "inconclusive"
+        message = (
+            f"no decision time was checked ({len(ordered)} with orders and {len(quiet)} quiet "
+            f"candidates; n_signals={n_signals}, n_quiet={quiet_count})"
+        )
     elif len(ordered) < min_signals:
         status = "inconclusive"
         message = f"only {len(ordered)} timestamps with orders (min_signals={min_signals})"
+    elif len(sampled) == len(decision_times):
+        status = "pass"
+        message = f"no decision changed at any of the {len(sampled)} candidate decision times"
     else:
-        status, message = "pass", "no sampled decision depends on later data"
+        status = "pass"
+        message = (
+            f"no decision changed at the {len(sampled)} checked of {len(decision_times)} "
+            "candidate decision times; a sample cannot show that no decision looks ahead"
+        )
+    received = _receives_data(strategy_factory)
+    if not received and status != "biased":
+        message += (
+            "; the strategy never received the run's data (a Strategy instance or a factory "
+            "without a data parameter), so a signal it computed beforehand from the whole "
+            "sample is the same in every truncated run and is not tested"
+        )
     return LookaheadReport(
         status,
         message,
@@ -392,6 +566,12 @@ def audit_lookahead(
         count("quiet"),
         biased_fields,
         tuple(differences),
+        signals,
+        quiets,
+        len(before_start),
+        sum(1 for t in before_start if full.orders.get(t)),
+        tuple(sampled),
+        received,
     )
 
 

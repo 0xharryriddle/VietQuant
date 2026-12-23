@@ -114,12 +114,17 @@ def test_study_rejects_invalid_config(
 def test_study_rejects_missing_and_malformed_files(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    code, _, err = run(capsys, "study", str(tmp_path / "missing.json"))
-    assert code == 2 and err == "vietquant: error: unable to read or write a local file\n"
+    missing = tmp_path / "missing.json"
+    code, _, err = run(capsys, "study", str(missing))
+    assert code == 2
+    assert err == f"vietquant: error: cannot read {missing}: No such file or directory\n"
     broken = tmp_path / "broken.json"
     broken.write_text("{not json", encoding="utf-8")
     code, _, err = run(capsys, "study", str(broken))
-    assert code == 2 and err == "vietquant: error: invalid regime input\n"
+    assert code == 2 and err == (
+        f"vietquant: error: invalid JSON in {broken} at line 1, column 2: "
+        "Expecting property name enclosed in double quotes\n"
+    )
     duplicate = tmp_path / "dup.json"
     duplicate.write_text('{"data": {}, "data": {}}', encoding="utf-8")
     assert run(capsys, "study", str(duplicate))[0] == 2

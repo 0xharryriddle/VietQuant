@@ -8,8 +8,10 @@ from vietquant.card import Cost, Metric, ResearchCard
 
 
 def make_card(**over: Any) -> ResearchCard:
-    """A sealed, strategy-testing card that earns ``verified``; override any field."""
+    """A sealed, strategy-testing card that earns ``verified``; override any field.  Its claim
+    writes the Sharpe metric as displayed, so the claim check finds it consistent."""
     seed = over.pop("seed", 7)
+    sharpe = float(f"0.{seed}2")
     fields: dict[str, Any] = {
         "kind": "backtest",
         "title": "Moving-average crossover on synthetic bars",
@@ -18,7 +20,9 @@ def make_card(**over: Any) -> ResearchCard:
         "claim": f"Sharpe 0.{seed}2 over 1,260 bars; the benchmark was 0.31.",
         "verdict": "inconclusive",
         "lang": "en",
-        "metrics": (Metric("sharpe", "Sharpe", 0.42, "number", headline=True, context="vs 0.31"),),
+        "metrics": (
+            Metric("sharpe", "Sharpe", sharpe, "number", headline=True, context="vs 0.31"),
+        ),
         "evidence": {
             "trials": {"n": 12, "budget": 50},
             "deflated_sharpe": 0.41,

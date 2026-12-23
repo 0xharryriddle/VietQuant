@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from vietquant import analytics as va
@@ -14,7 +14,7 @@ from vietquant.core.domain import to_ms, to_ns
 from vietquant.core.spec import LabConfigError, _number, _object
 from vietquant.data.bars import MarketData
 from vietquant.data.spec import LoadedData
-from vietquant.lab.summary import _clean, _floats
+from vietquant.lab.summary import _clean, _equity_curve
 
 # --------------------------------------------------------------------------- regimes
 
@@ -110,22 +110,23 @@ def _regime_summary(
     gated: BacktestResult,
     unfiltered: BacktestResult,
     analysis: Mapping[str, Any],
+    risk_free: float | Sequence[float],
 ) -> dict[str, Any]:
     """Time share per regime, per-regime performance of the *unfiltered* strategy, exposure."""
     from vietquant.regimes import regime_performance
 
     ppy = analysis["periods_per_year"]
     stamps = list(unfiltered.timestamps)
-    returns = va.simple_returns(_floats(unfiltered.equity))
+    returns = va.simple_returns(_equity_curve(unfiltered))
     # return k spans stamps[k] -> stamps[k+1]; it is earned under the regime known at stamps[k].
     labels = [gate.regime_at(t) for t in stamps[:-1]]
-    performance = regime_performance(returns, labels, periods_per_year=ppy)
+    performance = regime_performance(returns, labels, periods_per_year=ppy, risk_free=risk_free)
     result = regime["result"]
     gated_gross, free_gross = _gross_weights(gated), _gross_weights(unfiltered)
 
     def headline(run: BacktestResult) -> dict[str, Any]:
         perf = va.performance_summary(
-            list(run.timestamps), _floats(run.equity), periods_per_year=ppy
+            list(run.timestamps), _equity_curve(run), periods_per_year=ppy, risk_free=risk_free
         )
         return {k: perf.get(k) for k in ("total_return", "cagr", "sharpe", "max_drawdown")}
 

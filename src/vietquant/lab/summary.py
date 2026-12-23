@@ -10,12 +10,14 @@ from decimal import Decimal
 from typing import Any
 
 from vietquant import analytics as va
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.execution import NoSlippage
 from vietquant.backtest.result import BacktestResult
 from vietquant.core.domain import Fill, Instrument, to_ms
 from vietquant.core.payload import SIMULATION_WARNING, metric
 from vietquant.data.bars import MarketData
 from vietquant.data.spec import LoadedData
-from vietquant.research.diagnostics import diagnose
+from vietquant.research.diagnostics import cash_interest_earned, diagnose
 from vietquant.viz import insights
 
 
@@ -39,31 +41,47 @@ def summarize(
     result: BacktestResult,
     instruments: Mapping[str, Instrument],
     *,
-    periods_per_year: int = 252,
+    periods_per_year: int | va.Annualization | None = None,
     risk_free: float | Sequence[float] = 0.0,
+    config: BacktestConfig | None = None,
 ) -> dict[str, Any]:
     """Performance, statistical-significance and trading statistics for one run.
 
+    ``periods_per_year`` is an explicit count, an :class:`~vietquant.analytics.Annualization`
+    the caller resolved, or ``None`` to infer it from the run's timestamps
+    (:func:`vietquant.analytics.resolve_periods_per_year`: 12 monthly, 52 weekly, the bars
+    present in a day times the sessions a year intraday, 252 daily; a result does not say
+    whether its bars are real, so daily bars on every day of the week get 252 and a warning,
+    where :func:`vietquant.lab.run_backtest_config` knows the source and gives real ones 365).
+    ``significance`` reports the value used and ``periods_per_year_inferred``; the
+    resolution's warning joins ``warnings``.
     ``risk_free`` is an annual rate (a number) or one simple risk-free return per return period
-    (a sequence, for a time-varying rate); it feeds Sharpe and Sortino only."""
+    (a sequence, for a time-varying rate); it feeds Sharpe, Sortino, alpha and Sharpe inference.
+    Pass the actual run's ``config`` to disclose omitted venue, margin and slippage models."""
+    clock = (
+        periods_per_year
+        if isinstance(periods_per_year, va.Annualization)
+        else va.resolve_periods_per_year(result.timestamps, periods_per_year)
+    )
+    periods_per_year = clock.periods_per_year
     equity = _equity_curve(result)
     benchmark = None if result.benchmark_equity is None else _floats(result.benchmark_equity)
-    constant = risk_free if isinstance(risk_free, int | float) else 0.0
     performance = va.performance_summary(
         list(result.timestamps),
         equity,
         benchmark,
         periods_per_year=periods_per_year,
-        risk_free=constant,
+        risk_free=risk_free,
     )
-    if not isinstance(risk_free, int | float):
-        period_returns = va.simple_returns(equity)
-        performance["sharpe"] = va.sharpe_ratio_series(period_returns, risk_free, periods_per_year)
-        performance["sortino"] = va.sortino_ratio_series(
-            period_returns, risk_free, periods_per_year
-        )
-    returns = va.simple_returns(equity)
-    significance: dict[str, Any] = {"probabilistic_sharpe": None, "sharpe_ci": None}
+    returns = va._excess_over(va.simple_returns(equity), risk_free, periods_per_year)
+    significance: dict[str, Any] = {
+        "probabilistic_sharpe": None,
+        "sharpe_ci": None,
+        "periods_per_year": periods_per_year,
+        "periods_per_year_inferred": clock.inferred,
+        "return_basis": va._sharpe_basis(risk_free),
+        "risk_free": risk_free if isinstance(risk_free, int | float) else None,
+    }
     sr = va.sharpe_ratio(returns, periods_per_year=1) if len(returns) > 3 else None
     if sr is not None:
         significance["probabilistic_sharpe"] = va.psr(returns)
@@ -71,9 +89,42 @@ def summarize(
             returns, n_boot=500, seed=0, block=5, periods_per_year=periods_per_year
         )
     fills = [_fill_dict(fill, instruments[fill.symbol]) for fill in result.fills]
-    trading = dict(va.trade_statistics(va.round_trips(fills)))
+    trading = dict(va.trade_statistics(va.round_trips(fills, result.event_rows(instruments))))
     trading["fees"] = sum(fill["fee"] for fill in fills)
-    trading["turnover"] = va.turnover(fills, equity)
+    trading["turnover"] = va.turnover(
+        fills, _floats(result.equity) if any(result.flows) else equity
+    )
+    warnings = [SIMULATION_WARNING, *result.warnings]
+    if clock.warning is not None:
+        warnings.append(clock.warning)
+    if isinstance(risk_free, int | float) and risk_free == 0 and cash_interest_earned(result):
+        warnings.append(
+            "Idle cash earned interest (financing.cash_apr) but no risk-free rate is set, so "
+            "Sharpe, Sortino and the probabilistic Sharpe count that interest as excess return. "
+            "Set analysis.risk_free to the cash rate."
+        )
+    diagnostics = diagnose(
+        result, instruments, risk_free=risk_free, periods_per_year=periods_per_year
+    )
+    if any(f["id"] == "costs_not_modelled" for f in diagnostics["findings"]):
+        warnings.append(
+            "No transaction fees were charged. Stress fees and slippage before comparing returns."
+        )
+    if config is not None:
+        if len(instruments) > 1 and config.universe is None:
+            warnings.append(
+                "No dated universe supplied. Check membership and delistings for survivorship bias."
+            )
+        missing = sum(symbol not in config.markets for symbol in instruments)
+        if missing:
+            warnings.append(
+                f"No venue rules for {missing} instrument(s). "
+                "Price bands, trading sessions and share settlement are not enforced for them."
+            )
+        if fills and isinstance(config.slippage, NoSlippage) and not config.auction_bps:
+            warnings.append("No slippage model. Fill prices do not include a slippage adjustment.")
+        if config.margin is None and config.max_leverage > 1:
+            warnings.append("A leverage cap is not a maintenance margin or liquidation model.")
     stamps = list(result.timestamps)
     out: dict[str, Any] = {
         "strategy": {"name": result.strategy_name, "params": result.strategy_params},
@@ -84,8 +135,8 @@ def summarize(
         "annual_returns": insights.annual_returns(stamps, equity, benchmark),
         "fills": len(fills),
         "orders": len(result.orders),
-        "warnings": [SIMULATION_WARNING, *result.warnings],
-        "diagnostics": diagnose(result, instruments),
+        "warnings": warnings,
+        "diagnostics": diagnostics,
     }
     if result.zero_volume_refused or result.volume_unknown:
         out["zero_volume"] = {
@@ -140,13 +191,14 @@ def backtest_payload(
     *,
     title: str,
     sweep: Mapping[str, Any] | None = None,
+    risk_free: float | Sequence[float] | None = None,
 ) -> dict[str, Any]:
     """Map a backtest onto the ``kind = "backtest"`` dashboard schema."""
     ts = [to_ms(t) for t in result.timestamps]
     equity = _equity_curve(result)
     returns = va.simple_returns(equity)
     window = analysis["rolling_window"]
-    ppy = analysis["periods_per_year"]
+    ppy = summary["significance"]["periods_per_year"]
     performance = summary["performance"]
     metrics = [
         metric(key, label, performance.get(key), fmt)
@@ -162,9 +214,14 @@ def backtest_payload(
     metrics.append(metric("win_rate", "Win rate", trading.get("win_rate"), "pct"))
     metrics.append(metric("fees", "Fees paid", trading.get("fees"), "money"))
     if sweep is not None:
-        metrics.append(metric("dsr", "Deflated Sharpe", sweep.get("deflated_sharpe"), "pct"))
+        metrics.append(metric("dsr", "Sweep winner DSR", sweep.get("deflated_sharpe"), "pct"))
 
-    rolling_sharpe = [None, *va.rolling_sharpe(returns, window, periods_per_year=ppy)]
+    if risk_free is None:
+        risk_free = analysis.get("risk_free", 0.0)
+    if isinstance(risk_free, Mapping) or risk_free is None:
+        raise ValueError("pass the resolved risk_free series to build the dashboard")
+    excess = va._excess_over(returns, risk_free, ppy)
+    rolling_sharpe = [None, *va.rolling_sharpe(excess, window, periods_per_year=ppy)]
     rolling_vol = [None, *va.rolling_volatility(returns, window, periods_per_year=ppy)]
     symbols = list(loaded.data.symbols)
     prices = {}
@@ -192,6 +249,8 @@ def backtest_payload(
     payload: dict[str, Any] = {
         "kind": "backtest",
         "title": title,
+        "return_basis": va._sharpe_basis(risk_free),
+        "periods_per_year": ppy,
         "subtitle": (
             f"{result.strategy_name} · {len(symbols)} instruments · {loaded.source} · "
             f"{len(ts)} periods"
@@ -251,8 +310,9 @@ def backtest_payload(
     payload["allocation"] = insights.allocation(
         ts, symbols, payload["weights"]["values"], top=_ALLOCATION_TOP
     )
-    payload["contribution"] = insights.symbol_contribution(fill_rows, last_prices)
-    payload["trades"] = insights.trade_table(fill_rows)
+    events = result.event_rows(loaded.instruments)
+    payload["contribution"] = insights.symbol_contribution(fill_rows, last_prices, events)
+    payload["trades"] = insights.trade_table(fill_rows, events=events)
     payload["qq"] = insights.qq_points(returns)
     series_out = payload["series"]
     series_out["turnover"], series_out["cum_fees"] = insights.cost_series(

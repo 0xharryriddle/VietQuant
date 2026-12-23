@@ -22,6 +22,7 @@ from typing import Any
 from vietquant.card.meter import Meter
 from vietquant.card.model import CardError, Metric, ResearchCard
 from vietquant.card.render import format_metric
+from vietquant.core.payload import SIMULATION_WARNING
 
 __all__ = [
     "card_from_fund_report",
@@ -110,10 +111,19 @@ def card_from_lab_payload(
     config: Mapping[str, Any],
     command: str,
     data_fingerprint: str = "",
+    inputs: Mapping[str, str] | None = None,
     lang: str = "en",
     meter: Meter | None = None,
 ) -> ResearchCard:
-    """A ``backtest`` card from a lab run (``BacktestRun.payload`` and ``.summary``)."""
+    """A ``backtest`` card from a lab run (``BacktestRun.payload`` and ``.summary``).
+
+    ``inputs`` are the SHA-256 digests of the files the config reads besides its bars (a
+    corporate-actions file, universe files), keyed like ``"corporate_actions.path"``; ``None``
+    when the config also reads a file or store whose content is not identified.  They go to
+    ``provenance.data.inputs``, so two runs on different action files never share provenance; a
+    config that reads no such file has no ``inputs`` entry.
+    The card keeps the first two run warnings after the standing simulation notice, which its
+    first limit already states."""
     perf = summary["performance"]
     name = summary.get("strategy", {}).get("name", "strategy")
     series = payload.get("series", {})
@@ -153,7 +163,7 @@ def card_from_lab_payload(
             "Chỉ một cấu hình được chạy và không có kiểm định chống quá khớp; đừng đọc Sharpe như bằng chứng.",
             "One configuration was run and nothing corrects for overfitting; do not read the Sharpe ratio as evidence.",
         ),
-        *[str(w) for w in summary.get("warnings", [])[:2]],
+        *[str(w) for w in summary.get("warnings", []) if w != SIMULATION_WARNING][:2],
     ]
     artifacts = []
     equity = _series(name, "equity", dates, series.get("equity", []), "backtest")
@@ -189,6 +199,11 @@ def card_from_lab_payload(
                 "source": str(payload.get("subtitle", "")),
                 "fingerprint": data_fingerprint,
                 "period": period,
+                **(
+                    {"inputs": None if inputs is None else dict(sorted(inputs.items()))}
+                    if inputs is None or inputs
+                    else {}
+                ),
             },
             "config": cfg,
             "command": command,
