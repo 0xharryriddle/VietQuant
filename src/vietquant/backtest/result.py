@@ -20,6 +20,7 @@ from vietquant.backtest.orders import (
 from vietquant.backtest.portfolio import Position
 from vietquant.core.domain import (
     Fill,
+    Instrument,
     Order,
     OrderStatus,
     OrderUpdate,
@@ -46,6 +47,51 @@ class OrderRecord:
     level: Decimal | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PositionEvent:
+    """A change the engine made to a position without a fill, at the bar ``ts_ns``.
+
+    ``before`` shares of ``symbol`` (signed, negative for a short) became ``after`` shares of
+    ``successor``.  ``kind`` says why:
+
+    * ``"split"`` / ``"stock_dividend"``: a split, reverse split, bonus issue or stock dividend
+      on its ex-date (``successor`` is ``symbol``; under ``oms="hedging"`` the net of both legs).
+    * ``"successor"``: the listing ended with a ticker change or share exchange; ``after``
+      counts the shares received for ``before``, a holding of ``successor`` already there is
+      added to (or netted against).
+    * ``"rights"`` / ``"reinvest"``: ``before`` is 0 and ``after`` shares were bought from cash
+      at ``price`` (rights subscribed on their payment date, a cash dividend reinvested).
+    * ``"seed"``: ``before`` is 0 and ``after`` (negative for a short) is a position of
+      ``BacktestConfig.initial_positions``, held from the first bar at its configured cost
+      ``price``; no cash moves (the cost is part of the initial equity).
+
+    ``cash`` is the cash the event credited: the payment for a fraction of a share at ``price``
+    (cash in lieu; negative when a short owes it), or minus the cost of the shares bought.
+    """
+
+    ts_ns: int
+    kind: str
+    symbol: str
+    successor: str
+    before: Decimal
+    after: Decimal
+    price: Decimal
+    cash: Decimal
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-safe form: Decimals as strings."""
+        return {
+            "ts_ns": self.ts_ns,
+            "kind": self.kind,
+            "symbol": self.symbol,
+            "successor": self.successor,
+            "before": str(self.before),
+            "after": str(self.after),
+            "price": str(self.price),
+            "cash": str(self.cash),
+        }
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class BacktestResult:
     """Result of one run.  ``flows`` (net external cash flow booked at each timestamp),
@@ -53,7 +99,11 @@ class BacktestResult:
     variation / flow cash entry) and ``margin_events`` are empty unless the matching option is
     on.  ``zero_volume_refused`` counts, per symbol, the fill attempts refused on bars with volume
     0 and ``volume_unknown`` lists the symbols whose bars never showed any volume (their
-    zero-volume bars were filled); see :class:`~vietquant.backtest.execution.ZeroVolumeGuard`."""
+    zero-volume bars were filled); see :class:`~vietquant.backtest.execution.ZeroVolumeGuard`.
+    ``position_events`` lists, in time order, every change made to a position without a fill
+    (:class:`PositionEvent`): seeded positions, corporate actions, ticker changes, rights
+    subscribed, dividends reinvested.  Fills alone do not add up to the positions when it is not
+    empty."""
 
     timestamps: tuple[int, ...]
     equity: tuple[Decimal, ...]
@@ -77,6 +127,7 @@ class BacktestResult:
     hedge_legs: tuple[tuple[str, Decimal, Decimal], ...] = ()
     zero_volume_refused: Mapping[str, int] = field(default_factory=dict)
     volume_unknown: tuple[str, ...] = ()
+    position_events: tuple[PositionEvent, ...] = ()
 
     def returns(self) -> list[float]:
         """Per-bar returns of the equity curve.  Without external cash flows these are simple
@@ -88,6 +139,35 @@ class BacktestResult:
         from vietquant.analytics import twr_returns
 
         return twr_returns(values, [float(f) for f in self.flows])
+
+    def event_rows(self, instruments: Mapping[str, Instrument]) -> list[dict[str, Any]]:
+        """``position_events`` as the mappings :func:`vietquant.analytics.round_trips` reads,
+        each with the contract ``multiplier`` of its ``successor``."""
+        return [
+            {**event.to_dict(), "multiplier": instruments[event.successor].multiplier}
+            for event in self.position_events
+        ]
+
+    def round_trips(self, instruments: Mapping[str, Instrument]) -> list[dict[str, Any]]:
+        """The closed round trips of the run: :func:`vietquant.analytics.round_trips` of its
+        fills, each with its symbol's contract multiplier (1 without an instrument), across its
+        ``position_events``."""
+        from vietquant.analytics import round_trips
+
+        one = Decimal(1)
+        fills = [
+            {
+                "ts_ns": f.ts_ns,
+                "symbol": f.symbol,
+                "side": f.side,
+                "quantity": f.quantity,
+                "price": f.price,
+                "fee": f.fee,
+                "multiplier": instruments[f.symbol].multiplier if f.symbol in instruments else one,
+            }
+            for f in self.fills
+        ]
+        return round_trips(fills, self.event_rows(instruments))
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-safe form: Decimals as strings, enums as values."""
@@ -121,6 +201,8 @@ class BacktestResult:
             out["zero_volume_refused"] = dict(self.zero_volume_refused)
         if self.volume_unknown:
             out["volume_unknown"] = list(self.volume_unknown)
+        if self.position_events:
+            out["position_events"] = [e.to_dict() for e in self.position_events]
         if self.flows:
             out["flows"] = _strs(self.flows)
         if self.unsettled:

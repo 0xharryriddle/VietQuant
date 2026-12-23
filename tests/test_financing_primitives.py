@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from datetime import date
 from decimal import ROUND_CEILING
 from decimal import Decimal as D
@@ -208,6 +209,81 @@ def test_lot_rounding_never_exceeds_the_position() -> None:
     equity = D("0.3") * 2500 * D("1.05")
     (request,) = plan_liquidation(policy, equity, [item])
     assert request.quantity % 100 == 0 or request.quantity == 250
+
+
+def _after(policy: MarginPolicy, equity: D, items: list[MarginItem], requests) -> str:
+    """Margin state once ``requests`` are filled at the marks and the fee is paid."""
+    closed = {r.symbol: r.quantity for r in requests}
+    traded = sum((closed.get(i.symbol, D(0)) * i.mark * i.multiplier for i in items), D(0))
+    left = [
+        MarginItem(i.symbol, q, i.mark, i.multiplier, D(0), i.maintenance)
+        for i in items
+        if (q := i.quantity - closed.get(i.symbol, D(0)))
+    ]
+    return assess(policy, equity - policy.liquidation_fee_rate * traded, left).state
+
+
+@pytest.mark.parametrize("order", ["largest_loss", "largest_position", "pro_rata"])
+def test_the_plan_pays_the_liquidation_fee_out_of_what_it_frees(order: str) -> None:
+    # 10,000 of stock at m = 0.4 needs 1.1 x 4,000; equity is 4,000.  One share frees 4.4 and
+    # costs 0.5, so 400 / 3.9 = 103 shares (two lots); without the fee one lot looks enough
+    item = _long("A", "1000", "10", "10", "0.4", lot="100")
+    terms = dict(initial=D("0.5"), maintenance=D("0.4"), buffer=D("0.1"), order=order)
+    free = MarginPolicy(**terms)
+    charged = MarginPolicy(**terms, liquidation_fee_rate=D("0.05"))
+    assert [r.quantity for r in plan_liquidation(free, D(4000), [item])] == [100]
+    (request,) = plan_liquidation(charged, D(4000), [item])
+    assert request.quantity == 200
+    assert D(4000) - 100 >= D("1.1") * D("0.4") * 8000  # the buffer holds after the fee
+
+
+@pytest.mark.parametrize("order", ["largest_loss", "largest_position", "pro_rata"])
+@pytest.mark.parametrize(("equity", "sold"), [("3900", 26), ("4000", 1)])
+def test_without_a_buffer_the_plan_still_ends_the_call(order: str, equity: str, sold: int) -> None:
+    # equity equal to the requirement is a call, so the plan has to go one unit past it
+    policy = MarginPolicy(initial=D("0.5"), maintenance=D("0.4"), buffer=D(0), order=order)
+    items = [_long("A", "1000", "10", "10", "0.4")]
+    assert assess(policy, D(equity), items).state == "call"
+    requests = plan_liquidation(policy, D(equity), items)
+    assert [r.quantity for r in requests] == [sold]
+    assert _after(policy, D(equity), items, requests) != "call"
+
+
+@pytest.mark.parametrize("order", ["largest_loss", "largest_position", "pro_rata"])
+def test_a_fee_above_the_relief_closes_the_whole_position(order: str) -> None:
+    # closing a unit at m = 0.02 and b = 0.1 frees 2.2% of its value and costs 3%
+    policy = MarginPolicy(
+        initial=D("0.02"), maintenance=D("0.02"), order=order, liquidation_fee_rate=D("0.03")
+    )
+    items = [_long("A", "1000", "10", "10", "0.02", lot="100")]
+    requests = plan_liquidation(policy, D(200), items)
+    assert [r.quantity for r in requests] == [1000]
+
+
+def test_random_books_leave_the_call_after_the_plan_and_its_fee() -> None:
+    rng = random.Random(12)
+    partial = 0
+    for case in range(600):
+        m = D(rng.choice(["0.1", "0.3", "0.5"]))
+        policy = MarginPolicy(
+            initial=D(1),
+            maintenance=m,
+            buffer=D(rng.choice(["0", "0.05", "0.3"])),
+            order=rng.choice(["largest_loss", "largest_position", "pro_rata"]),
+            liquidation_fee_rate=D(rng.choice(["0", "0.004", "0.02"])),
+        )
+        items = [
+            _long(name, str(rng.randint(1, 40) * 10), str(rng.randint(5, 90)), "50", str(m), "10")
+            for name in "ABC"[: rng.randint(1, 3)]
+        ]
+        requirement = sum((i.maintenance * i.value for i in items), D(0))
+        equity = requirement * D(rng.randint(60, 100)) / 100
+        requests = plan_liquidation(policy, equity, items)
+        closed = {r.symbol: r.quantity for r in requests}
+        whole = all(closed.get(i.symbol) == i.quantity for i in items)
+        partial += not whole
+        assert whole or _after(policy, equity, items, requests) != "call", case
+    assert partial > 300
 
 
 def test_margin_policy_validation_and_rule_margins() -> None:

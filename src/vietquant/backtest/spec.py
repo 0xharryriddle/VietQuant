@@ -3,7 +3,7 @@ financing, margin, futures, statuses, fills and boards, each strictly parsed."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -57,7 +57,14 @@ from vietquant.data.corporate import (
     parse_action,
 )
 from vietquant.data.spec import load_data
-from vietquant.markets import get_rulebook
+from vietquant.data.universe import (
+    Universe,
+    load_listings_csv,
+    load_memberships_csv,
+    parse_listing,
+    parse_membership,
+)
+from vietquant.markets import RULE_POLICIES, get_rulebook
 from vietquant.markets.rulebook import Rulebook
 from vietquant.markets.vn_status import StatusSpell, StatusTimeline, load_status_csv, parse_status
 
@@ -125,11 +132,23 @@ def _slippage_model(spec: object) -> SlippageModel:
     return SquareRootImpact(_decimal(spec.get("coefficient", "0.1"), "slippage.coefficient"))
 
 
-def _market(market_id: object, name: str) -> Rulebook:
-    if not isinstance(market_id, str):
-        raise LabConfigError(f"{name} must be a market id such as 'vn.hose'")
+def _market(market: object, name: str) -> Rulebook:
+    """A market id (its dated rulebook) or ``{"id": ..., "rules": policy}``: ``"dated"`` (the
+    default), ``"strict"`` (only versions documented in full) or ``"current"`` (today's profile
+    on every date, an explicit choice; see :func:`vietquant.markets.get_rulebook`)."""
+    policy = "dated"
+    if isinstance(market, dict):
+        entry = _object(market, name, required={"id"}, optional={"rules"})
+        market, policy = entry["id"], entry.get("rules", "dated")
+        if policy not in RULE_POLICIES:
+            raise LabConfigError(f"{name}.rules must be one of {list(RULE_POLICIES)}")
+    if not isinstance(market, str):
+        raise LabConfigError(
+            f"{name} must be a market id such as 'vn.hose' or an object "
+            '{"id": "vn.hose", "rules": "dated" | "strict" | "current"}'
+        )
     try:
-        return get_rulebook(market_id)
+        return get_rulebook(market, policy=policy)
     except ValueError as exc:
         raise LabConfigError(f"{name}: {exc}") from None
 
@@ -153,6 +172,16 @@ def _market_rules(spec: Mapping[str, Any], symbols: Sequence[str]) -> dict[str, 
     return rules
 
 
+def _config_path(value: object, where: str, base_dir: Path | None) -> Path:
+    """The file a config path string names: relative names resolve against ``base_dir`` (the
+    config file's directory) when given.  Callers that identify a file's content (the search
+    result cache) resolve it here too, so they read the file the engine reads."""
+    path = Path(_text(value, where))
+    if base_dir is not None and not path.is_absolute():
+        path = base_dir / path
+    return path
+
+
 def _corporate_actions(
     spec: object, base_dir: Path | None
 ) -> tuple[tuple[CorporateAction, ...], Decimal, bool, str]:
@@ -166,10 +195,9 @@ def _corporate_actions(
         raise LabConfigError("corporate_actions needs exactly one of path or actions")
     try:
         if "path" in spec:
-            path = Path(_text(spec["path"], "corporate_actions.path"))
-            if base_dir is not None and not path.is_absolute():
-                path = base_dir / path
-            actions = load_actions_csv(path)
+            actions = load_actions_csv(
+                _config_path(spec["path"], "corporate_actions.path", base_dir)
+            )
         else:
             records = spec["actions"]
             if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
@@ -495,10 +523,7 @@ def _statuses(spec: object, symbols: Sequence[str], base_dir: Path | None) -> St
         raise LabConfigError("statuses needs exactly one of path or spells")
     try:
         if "path" in spec:
-            path = Path(_text(spec["path"], "statuses.path"))
-            if base_dir is not None and not path.is_absolute():
-                path = base_dir / path
-            timeline = load_status_csv(path)
+            timeline = load_status_csv(_config_path(spec["path"], "statuses.path", base_dir))
         else:
             rows = spec["spells"]
             if not isinstance(rows, list):
@@ -530,6 +555,82 @@ def _statuses(spec: object, symbols: Sequence[str], base_dir: Path | None) -> St
         raise LabConfigError(f"statuses: {exc}") from None
     _symbols_in(list(timeline.symbols), symbols, "statuses")
     return timeline
+
+
+def _universe(spec: object, symbols: Sequence[str], base_dir: Path | None) -> Universe | None:
+    """``universe``: the listings as ``listings`` (``[{symbol, market, start, end?,
+    delist_value?, reason?, successor?, ratio?}]``) or ``listings_file`` (a listings CSV), and
+    optionally the index memberships as ``memberships`` (``[{index, symbol, start, end?}]``) or
+    ``memberships_file`` (a memberships CSV); files resolve against ``base_dir``.  Every data
+    symbol needs a listing."""
+    if spec is None:
+        return None
+    spec = _object(
+        spec,
+        "universe",
+        required=set(),
+        optional={"listings", "listings_file", "memberships", "memberships_file"},
+    )
+    if ("listings" in spec) == ("listings_file" in spec):
+        raise LabConfigError("universe needs exactly one of listings or listings_file")
+    if "memberships" in spec and "memberships_file" in spec:
+        raise LabConfigError("universe takes memberships or memberships_file, not both")
+    listings = _spell_rows(
+        spec, "listings", base_dir, load_listings_csv, parse_listing, _LISTING_FIELDS
+    )
+    members = _spell_rows(
+        spec, "memberships", base_dir, load_memberships_csv, parse_membership, _MEMBER_FIELDS
+    )
+    try:
+        universe = Universe(listings, members)
+    except ValueError as exc:
+        raise LabConfigError(f"universe: {exc}") from None
+    unknown = sorted(set(symbols) - set(universe.symbols))
+    if unknown:
+        raise LabConfigError(f"universe has no listing for the data symbols {unknown}")
+    return universe
+
+
+_LISTING_FIELDS = (
+    {"symbol", "market", "start"},
+    {"end", "delist_value", "reason", "successor", "ratio"},
+)
+_MEMBER_FIELDS = ({"index", "symbol", "start"}, {"end"})
+
+
+def _spell_rows(
+    spec: Mapping[str, Any],
+    key: str,
+    base_dir: Path | None,
+    load: Callable[[Path], list[Any]],
+    parse: Callable[..., Any],
+    fields: tuple[set[str], set[str]],
+) -> list[Any]:
+    """The records of ``universe.<key>`` (a list of string-valued objects) or of the CSV that
+    ``universe.<key>_file`` names; none when both are absent."""
+    name = f"universe.{key}"
+    try:
+        if f"{key}_file" in spec:
+            return load(_config_path(spec[f"{key}_file"], f"{name}_file", base_dir))
+        rows = spec.get(key, [])
+        if not isinstance(rows, list):
+            raise LabConfigError(f"{name} must be a list of objects")
+        out = []
+        for i, row in enumerate(rows):
+            where = f"{name}[{i}]"
+            row = _object(row, where, required=fields[0], optional=fields[1])
+            for field, value in row.items():
+                if value is not None and not isinstance(value, str):
+                    raise LabConfigError(f"{where}.{field} must be a string")
+            out.append(parse(row, where=where))
+        return out
+    except OSError as exc:
+        raise LabConfigError(f"{name}_file: {exc.strerror or exc}") from None
+    except ValueError as exc:
+        if isinstance(exc, LabConfigError):
+            raise
+        prefix = f"{name}_file: " if f"{key}_file" in spec else ""
+        raise LabConfigError(f"{prefix}{exc}") from None
 
 
 def _fill_policy(spec: object) -> TouchFill:

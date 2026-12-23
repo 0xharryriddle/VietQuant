@@ -101,19 +101,23 @@ def simulate(
     """Run ``P`` weight sets ``(P, T, N)`` at once; returns ``(equity, turnover, weights)``.
 
     ``equity``/``turnover`` are ``(P, T)``; ``weights`` is ``(P, T, N)`` end-of-bar weights when
-    ``keep_weights`` else ``None``.  The loop is over time; every step is a numpy operation over
-    the parameter and symbol axes.
+    ``keep_weights`` else ``None``.  When every set orders on at most ``1 / _SPARSE_RATIO`` of the
+    bars the simulation steps over the orders, otherwise over the bars; both give the same bits.
     """
     p_count, t_len, n = weights.shape
-    if not keep_weights and t_len > 3:
+    if t_len > 3:
         orders = (~np.isnan(weights)).any(axis=2)  # (P, T): a target is decided at this close
         orders[:, -1] = False  # an order decided on the last bar never executes
         if int(orders.sum(axis=1).max()) * _SPARSE_RATIO <= t_len:
-            return (
-                *_simulate_sparse(
-                    panel, weights, orders, initial_cash, costs_bps, slippage_bps, sell_tax_bps
-                ),
-                None,
+            return _simulate_sparse(
+                panel,
+                weights,
+                orders,
+                initial_cash,
+                costs_bps,
+                slippage_bps,
+                sell_tax_bps,
+                keep_weights,
             )
     return _simulate_dense(
         panel, weights, initial_cash, costs_bps, slippage_bps, sell_tax_bps, keep_weights
@@ -193,7 +197,8 @@ def _simulate_sparse(
     costs_bps: float,
     slippage_bps: float,
     sell_tax_bps: float,
-) -> tuple[Any, Any]:
+    keep_weights: bool,
+) -> tuple[Any, Any, Any | None]:
     """Same model as :func:`_simulate_dense`, stepping over order events instead of bars.
 
     Shares and cash only change at the open after an order bar, so each set's ``k``-th order is
@@ -228,15 +233,18 @@ def _simulate_sparse(
     executed[rows, bars + 1] = 1  # orders sit on bars < T - 1, so ``bars + 1`` is in range
     state = np.cumsum(executed, axis=1)  # number of fills so far, per set and bar
     equity = np.empty((p_count, t_len))
+    kept = np.empty((p_count, t_len, n)) if keep_weights else None
     block = max(1, _BLOCK_ELEMENTS // (t_len * n))
     for lo in range(0, p_count, block):
         part = slice(lo, lo + block)
         index = state[part]
         shares = held_after[part][np.arange(index.shape[0])[:, None], index]  # (b, T, N)
-        equity[part] = np.take_along_axis(cash_after[part], index, axis=1) + (shares * close).sum(
-            axis=2
-        )
-    return equity, turnover
+        marked = shares * close
+        equity[part] = np.take_along_axis(cash_after[part], index, axis=1) + marked.sum(axis=2)
+        if kept is not None:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                kept[part] = marked / equity[part, :, None]
+    return equity, turnover, kept
 
 
 _BLOCK_ELEMENTS = 4_000_000  # elements of one gathered (sets, T, N) share block
@@ -250,7 +258,7 @@ def backtest(
     costs_bps: float = 0.0,
     slippage_bps: float = 0.0,
     sell_tax_bps: float = 0.0,
-    periods_per_year: int = 252,
+    periods_per_year: int | None = None,
     stops: StopSpec | None = None,
     cash_flows: Any = None,
     tradable: Any = None,
@@ -266,6 +274,10 @@ def backtest(
     to the order-driven core of :mod:`vietquant.fast.portfolio`, which agrees with this engine
     to rounding error when none of them bites.  A stop-out leaves the position flat until the
     next non-``NaN`` weight row; ``FastResult.trades`` then holds the trade records.
+
+    ``periods_per_year`` annualises the statistics; ``None`` infers it from the panel's
+    timestamps (:meth:`~vietquant.fast.panel.Panel.periods_per_year`: 52 for weekly bars, 252
+    for daily bars or a panel without timestamps).
     """
     panel = as_panel(prices)
     _check_costs(
@@ -276,8 +288,7 @@ def backtest(
     )
     if initial_cash <= 0:
         raise ValueError("initial_cash must be positive")
-    if isinstance(periods_per_year, bool) or periods_per_year < 1:
-        raise ValueError("periods_per_year must be a positive integer")
+    periods_per_year = analytics.warn_annualization(panel._annualization(periods_per_year))
     w = check_weights(weights, panel.shape)
     if stops is not None or cash_flows is not None or tradable is not None:
         from vietquant.fast.portfolio import run_weights

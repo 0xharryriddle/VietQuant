@@ -13,13 +13,15 @@ from vietquant.backtest.boards import (
     HedgeBook,
     basket_report,
 )
+from vietquant.backtest.execution import BarExecutionModel, TransientImpact
+from vietquant.backtest.order_entry import OrderEntry
 from vietquant.backtest.orders import (
     BarOrder,
     BasketLink,
 )
 from vietquant.backtest.portfolio import Portfolio
 from vietquant.backtest.simstate import Ticket
-from vietquant.backtest.venue import SymbolClock
+from vietquant.backtest.venue import SymbolClock, day_order_end
 from vietquant.core.domain import (
     Bar,
     Fill,
@@ -36,7 +38,7 @@ _ZERO = Decimal(0)
 _RESTING = (TimeInForce.GTC, TimeInForce.GTD)
 
 
-class OrderWalk:
+class OrderWalk(OrderEntry):
     """Executes the pending orders of each bar."""
 
     # -- execution -----------------------------------------------------------------
@@ -45,6 +47,8 @@ class OrderWalk:
         ts = self._ts
         if self._gtd:
             self._expire_gtd()
+        if not self._daily:
+            self._expire_day()
         detail = self._config.detail
         if detail is None:
             steps = [self._bars]
@@ -80,8 +84,44 @@ class OrderWalk:
                         or closing_step[ticket.order.symbol] == k
                     ):
                         self._attempt(ticket, bar, volume_used)
-                if last and ticket.order.id in self._pending and ticket.order.tif not in _RESTING:
+                if (
+                    last
+                    and ticket.order.id in self._pending
+                    and ticket.order.tif not in _RESTING
+                    and self._lapses(ticket)
+                ):
                     self._finish(ticket, *self._lapse(ticket))
+
+    def _lapses(self, ticket: Ticket) -> bool:
+        """Whether a non-resting order ends with the current bar: IOC / FOK always, a DAY order on
+        daily bars too, on intraday bars only in the bar that closes its trading day."""
+        if self._daily or ticket.order.tif is not TimeInForce.DAY:
+            return True
+        end = ticket.day_end
+        return end is not None and self._ts >= end
+
+    def _expire_day(self) -> None:
+        """Intraday bars: fix the trading day of each DAY order when it is first eligible
+        (:func:`~vietquant.backtest.venue.day_order_end`) and end the orders whose day closed
+        before the current bar (the history records the end of the day)."""
+        ts, bars, pending = self._ts, self._bars, self._pending
+        day = TimeInForce.DAY
+        for ticket in [
+            t for t in pending.values() if t.order.tif is day and t.ready_ts < ts and not t.held
+        ]:
+            order = ticket.order
+            if order.id not in pending:  # ended by a linked order earlier in this pass
+                continue
+            end = ticket.day_end
+            if end is None:
+                end = ticket.day_end = day_order_end(
+                    self._clocks.get(order.symbol),
+                    order.type,
+                    ticket.ready_ts,
+                    ts if order.symbol in bars else None,
+                )
+            if end is not None and ts > end:
+                self._finish(ticket, OrderStatus.EXPIRED, "day order expired", end)
 
     def _ranked(self, eligible: list[Ticket], step: Mapping[str, Bar]) -> list[Ticket]:
         """Position-reducing orders first, then by priority; the members of a contingency group
@@ -144,6 +184,7 @@ class OrderWalk:
         *,
         reference: Decimal | None = None,
         fixed: tuple[Decimal, Liquidity] | None = None,
+        trial: BarExecutionModel | None = None,
     ) -> Fill | None:
         """Quote a plain order on the main board, or on its own board (PLO, negotiated, odd lot)."""
         boards = self._boards
@@ -154,7 +195,7 @@ class OrderWalk:
         ):
             assert clock is not None
             return boards.fill(order, quantity, bar, instrument, clock, used)
-        return self._exchange.execute(
+        return (trial or self._exchange).execute(
             order, quantity, bar, instrument, used, reference=reference, fixed=fixed
         )
 
@@ -187,6 +228,7 @@ class OrderWalk:
         trial = self._portfolio.copy()
         hedge = None if self._hedge is None else self._hedge.copy()
         tally = dict(volume_used)
+        model = self._exchange.basket_trial()
         acct = self._acct
         for ticket in live:
             order = ticket.order
@@ -215,7 +257,7 @@ class OrderWalk:
             key = self._boards.volume_key(order, None if ruled is None else ruled.rules)
             used = tally.get(key, _ZERO)
             fill = self._execute(
-                order, ticket.remaining, step[order.symbol], instrument, used, ruled
+                order, ticket.remaining, step[order.symbol], instrument, used, ruled, trial=model
             )
             if fill is None or fill.quantity < ticket.remaining:
                 return
@@ -319,6 +361,8 @@ class OrderWalk:
         instrument = self._instruments[order.symbol]
         key = self._boards.volume_key(order, None if ruled is None else ruled.rules)
         used = volume_used.get(key, _ZERO)
+        slip = self._exchange.slippage
+        previous = slip.checkpoint(bar.symbol) if isinstance(slip, TransientImpact) else None
         bo = ticket.bo
         if bo is None:
             if locked:
@@ -327,9 +371,13 @@ class OrderWalk:
         else:
             fill = self._plan_fill(ticket, bo, bar, instrument, used, ruled, locked)
         if fill is None:
+            if isinstance(slip, TransientImpact):
+                slip.restore(bar.symbol, previous)
             return
         reason = self._violation(fill)
         if reason:
+            if isinstance(slip, TransientImpact):
+                slip.restore(bar.symbol, previous)
             self._finish(ticket, OrderStatus.REJECTED, reason)
             return
         before = self._portfolio.position(order.symbol).quantity
@@ -350,15 +398,25 @@ class OrderWalk:
         if self._acct is not None:
             self._after_fill(fill, before, order.tag)
         volume_used[key] = used + fill.quantity
+        if key == order.symbol:
+            guard = self._exchange.guard
+            guard.booked(key, used, volume_used[key], bar.volume)
+            if ruled is not None:
+                guard.limit_fill(fill, ruled.day_limits())
         ticket.remaining -= fill.quantity
         ticket.notional += fill.quantity * fill.price
         if bo is not None:
-            self._notes(ticket, ord_.after_fill(bo, fill.price, ticket.remaining))
+            rest = None if clock is None else clock.mtl_rest_price
+            self._notes(ticket, ord_.after_fill(bo, fill.price, ticket.remaining, rest))
         full = ticket.remaining == 0
         actions = None
         if self._linked:
             actions = self._contingency.on_fill(
-                order.id, fill.quantity, order.quantity - ticket.remaining, full
+                order.id,
+                fill.quantity,
+                order.quantity - ticket.remaining,
+                full,
+                reduce_only=order.reduce_only,
             )
         if full:
             self._finish(ticket, OrderStatus.FILLED, "")
@@ -441,6 +499,7 @@ class OrderWalk:
             return False
         if not ticket.checked:
             ticket.checked = True
+            self._exchange.guard.ordered(order.symbol, rules)
             if order.type is OrderType.NEGOTIATED:
                 assert order.limit_price is not None
                 reason = self._boards.negotiated_issue(
@@ -530,24 +589,28 @@ class OrderWalk:
             trial_hedge = hedge.copy()
             multiplier = self._instruments[symbol].multiplier
             trial_hedge.apply(symbol, fill.side, fill.quantity, fill.price, multiplier)
-        if (
-            trial.equity <= 0
-            or self._requirement(trial, trial_hedge) > self._config.max_leverage * trial.equity
-        ):
+        equity, _, _, values = trial.exposures()  # one valuation for equity and requirement
+        # a dividend not paid yet is equity but funds nothing before its payment date
+        usable = equity - max(trial.dividends_receivable, _ZERO)
+        cap = self._config.max_leverage * usable
+        if equity <= 0 or self._requirement(trial, trial_hedge, values) > cap:
             return "leverage limit exceeded"
         if acct is not None and acct.settlement is not None and fill.side is Side.BUY:
             return acct.settlement_issue(fill, rules, self._today, self._leverage_cap())
         return ""
 
-    def _requirement(self, portfolio: Portfolio, hedge: HedgeBook | None = None) -> Decimal:
+    def _requirement(
+        self, portfolio: Portfolio, hedge: HedgeBook | None, values: list[tuple[str, Decimal]]
+    ) -> Decimal:
         """Collateral the book needs: full notional, ``margin`` x notional for margined rules, or
-        the margin model's initial fraction of notional.  Under hedging the notional is the gross
-        of both legs."""
+        the margin model's initial fraction of notional.  ``values`` are the book's ``(symbol,
+        market value)`` pairs (:meth:`Portfolio.exposures`); under hedging the notional is the
+        gross of both legs instead."""
         total = _ZERO
         acct = self._acct
         modelled = acct is not None and acct.margin is not None
         if hedge is None:
-            rows = [(p.symbol, abs(portfolio.market_value(p.symbol))) for p in portfolio.positions]
+            rows = [(symbol, abs(value)) for symbol, value in values]
         else:
             rows = []
             for symbol in hedge.symbols():

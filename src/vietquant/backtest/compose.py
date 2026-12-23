@@ -243,7 +243,7 @@ def apply_weights(
     options: Mapping[str, Any] | None = None,
     calendar: object = None,
     execution: str = "same_close",
-    periods_per_year: int = 252,
+    periods_per_year: int | None = None,
 ) -> ComposedResult:
     """Simulate a portfolio whose assets are the strategies of ``multi``.
 
@@ -260,6 +260,9 @@ def apply_weights(
     :func:`~vietquant.core.schedule.date_rule_from` mapping rebalances on those dates (on
     ``calendar``, default Monday-Friday).  ``drift`` adds a drift trigger (rebalance when held
     weights stray from the last target).  ``costs_bps`` is charged on the traded notional.
+    ``periods_per_year`` annualizes ``stats``; ``None`` infers it from the strategies' timeline
+    (:func:`vietquant.analytics.resolve_periods_per_year`; daily bars on every day of the week
+    get 252 and a :class:`UserWarning`, since the runs do not say whether their bars are real).
     """
     if execution not in ("same_close", "next_close"):
         raise ValueError("execution must be 'same_close' or 'next_close'")
@@ -380,10 +383,11 @@ def apply_weights(
         if value <= 0:
             raise ValueError("portfolio equity reached zero or below")
     rets = tuple(b / a - 1.0 for a, b in zip(equity, equity[1:], strict=False))
-    stats = analytics.performance_summary(
-        list(multi.timestamps), equity, periods_per_year=periods_per_year
+    ppy = analytics.warn_annualization(
+        analytics.resolve_periods_per_year(multi.timestamps, periods_per_year)
     )
-    stats["annual_turnover"] = math.fsum(turnover) / n * periods_per_year
+    stats = analytics.performance_summary(list(multi.timestamps), equity, periods_per_year=ppy)
+    stats["annual_turnover"] = math.fsum(turnover) / n * ppy
     stats["total_fees"] = math.fsum(fees)
     return ComposedResult(
         names, multi.timestamps, tuple(equity), rets, tuple(all_weights), tuple(turnover),

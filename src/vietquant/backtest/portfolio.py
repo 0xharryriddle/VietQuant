@@ -2,12 +2,14 @@
 
 Invariants (``m`` = instrument multiplier, sums over positions):
 
-* ``equity == cash + sum(quantity * mark * m) + receivable``
+* ``equity == cash + sum(quantity * mark * m) + receivable + dividends_receivable``
 * ``equity == initial_equity + realized_pnl + unrealized_pnl - fees_paid + dividends
   + rights_income + financing + flows``
 
-``dividends`` is the net cash received from cash dividends (negative for short positions, which
-pay them; zero unless the engine runs with corporate actions).  ``initial_equity`` is
+``dividends`` is the net of cash dividends earned on their ex-dates (negative for short
+positions, which pay them; zero unless the engine runs with corporate actions);
+``dividends_receivable`` is the part not paid yet (a dividend with a later payment date,
+:meth:`accrue_dividend`), which is equity but not cash.  ``initial_equity`` is
 ``initial_cash`` plus the cost of any seeded position (:meth:`seed_position`).  ``financing`` is
 the net of interest, borrow fees, funding and advance fees booked with :meth:`charge` (credits
 positive), ``flows`` the net external deposits (:meth:`deposit`) and ``rights_income`` the
@@ -28,10 +30,9 @@ exactly representable are rounded at the 28th digit.
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, Context, Decimal, getcontext
 
 from vietquant.backtest.financing import SettlementLedger
 from vietquant.core.domain import Fill, Instrument
@@ -108,6 +109,7 @@ class Portfolio:
         self.cash = initial_cash
         self.fees_paid = _ZERO
         self.dividends = _ZERO
+        self.dividends_receivable = _ZERO  # earned on the ex-date, paid on the payment date
         self.rights_income = _ZERO
         self.financing = _ZERO
         self.flows = _ZERO
@@ -119,13 +121,18 @@ class Portfolio:
         self._positions: dict[str, Position] = {}
         self._marks: dict[str, Decimal] = {}
         self._open: tuple[Position, ...] | None = None  # cache of ``positions``
+        # ``(net_exposure, decimal context it was summed in)``; every method that writes a
+        # position or a mark clears it
+        self._net: tuple[Decimal, Context] | None = None
 
     def copy(self) -> Portfolio:
         """Independent ledger for what-if fills; instruments are shared (immutable)."""
-        twin = copy.copy(self)
-        twin._positions = dict(self._positions)
-        twin._marks = dict(self._marks)
-        twin._rights = list(self._rights)
+        twin = object.__new__(Portfolio)
+        state = twin.__dict__
+        state.update(self.__dict__)
+        state["_positions"] = dict(self._positions)
+        state["_marks"] = dict(self._marks)
+        state["_rights"] = list(self._rights)
         return twin
 
     @property
@@ -139,7 +146,7 @@ class Portfolio:
         old = self.position(fill.symbol)
         new = _reduce(old, delta, fill.price, instrument.multiplier)
         self._positions[fill.symbol] = new
-        self._open = None
+        self._open = self._net = None
         self._marks[fill.symbol] = fill.price
         if fill.symbol in self._margined:
             self.cash += new.realized_pnl - old.realized_pnl - fill.fee
@@ -157,7 +164,7 @@ class Portfolio:
             raise ValueError("initial position cost must be positive")
         self._positions[symbol] = Position(symbol, quantity, avg_price)
         self._marks[symbol] = avg_price
-        self._open = None
+        self._open = self._net = None
         if symbol not in self._margined:
             self.seeded_cost += quantity * avg_price * instrument.multiplier
 
@@ -183,7 +190,7 @@ class Portfolio:
         self._positions[symbol] = Position(
             symbol, position.quantity, price, position.realized_pnl + variation
         )
-        self._open = None
+        self._open = self._net = None
         self.cash += variation
         return variation
 
@@ -223,11 +230,23 @@ class Portfolio:
         self.cash += amount
         self.dividends += amount
 
+    def accrue_dividend(self, amount: Decimal) -> None:
+        """Book a dividend earned on its ex-date and paid later: income and a receivable now,
+        cash on the payment date (:meth:`collect_dividend`); negative for a short paying it."""
+        self.dividends += amount
+        self.dividends_receivable += amount
+
+    def collect_dividend(self, amount: Decimal) -> None:
+        """Payment date: ``amount`` of the dividend receivable becomes cash."""
+        self.dividends_receivable -= amount
+        self.cash += amount
+
     def rescale_mark(self, symbol: str, factor: Decimal) -> None:
         """Multiply the last mark by an ex-date price ``factor`` (no-op without a mark)."""
         self._instrument(symbol)
         if symbol in self._marks:
             self._marks[symbol] *= factor
+            self._net = None
 
     def scale_position(self, symbol: str, ratio: Decimal, price: Decimal) -> Decimal:
         """Bonus/split: multiply the holding by ``ratio``, keeping the total cost basis.
@@ -247,8 +266,60 @@ class Portfolio:
         cash = fraction * price * instrument.multiplier
         realized = position.realized_pnl + fraction * (price - avg) * instrument.multiplier
         self._positions[symbol] = Position(symbol, whole, avg if whole else _ZERO, realized)
-        self._open = None
+        self._open = self._net = None
         self.cash += cash
+        return cash
+
+    def detach(self, symbol: str) -> Position:
+        """Ticker change or share exchange: take the holding of ``symbol`` (with its cost basis
+        and realized P&L) out for :meth:`attach`; cash does not change."""
+        position = self.position(symbol)
+        self._positions[symbol] = Position(symbol)
+        self._open = self._net = None
+        return position
+
+    def attach(self, position: Position, successor: str, ratio: Decimal, price: Decimal) -> Decimal:
+        """Ticker change or share exchange: the holding ``position`` (from :meth:`detach`)
+        becomes ``ratio`` shares of ``successor`` per share, with no trade.
+
+        Whole shares are kept (truncated toward zero) at the same total cost basis and the
+        fractional remainder is settled in cash at ``price`` per successor share, as in
+        :meth:`scale_position`; the realized P&L moves with the position.  A holding of
+        ``successor`` already there is added to (or netted against, realizing at the moved cost).
+        Without a mark, ``successor`` is marked at ``price``.  Cash changes only by the fraction.
+        Returns the cash credited."""
+        symbol = position.symbol
+        instrument = self._instrument(symbol)
+        target = self._instrument(successor)
+        if target.multiplier != instrument.multiplier or (symbol in self._margined) != (
+            successor in self._margined
+        ):
+            raise ValueError(
+                f"{symbol} cannot become {successor}: their multipliers or ledgers differ"
+            )
+        raw = position.quantity * ratio
+        whole = raw.to_integral_value(rounding=ROUND_DOWN)
+        fraction = raw - whole
+        avg = position.avg_price / ratio
+        realized = position.realized_pnl
+        cash = _ZERO
+        if fraction:
+            cash = fraction * price * instrument.multiplier
+            realized += fraction * (price - avg) * instrument.multiplier
+        held = self.position(successor)
+        if held.quantity == 0:
+            moved = Position(successor, whole, avg if whole else _ZERO, held.realized_pnl)
+        elif whole:
+            moved = _reduce(held, whole, avg, instrument.multiplier)
+        else:
+            moved = held
+        self._positions[successor] = Position(
+            successor, moved.quantity, moved.avg_price, moved.realized_pnl + realized
+        )
+        self._marks.setdefault(successor, price)
+        self._open = self._net = None
+        if fraction:
+            self.cash += cash
         return cash
 
     def reinvest(self, symbol: str, quantity: Decimal, price: Decimal) -> None:
@@ -257,7 +328,7 @@ class Portfolio:
         self._positions[symbol] = _reduce(
             self.position(symbol), quantity, price, instrument.multiplier
         )
-        self._open = None
+        self._open = self._net = None
         self.cash -= quantity * price * instrument.multiplier
 
     def mark(self, prices: Mapping[str, Decimal]) -> None:
@@ -266,11 +337,13 @@ class Portfolio:
             if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
                 raise ValueError("mark price must be a positive finite Decimal")
         self._marks.update(prices)
+        self._net = None
 
     def mark_bar_closes(self, prices: Mapping[str, Decimal]) -> None:
         """Mark from bar closes of known symbols; ``Bar`` already guarantees positive finite
         Decimals, so the checks of :meth:`mark` are skipped (the engine's per-bar hot path)."""
         self._marks.update(prices)
+        self._net = None
 
     def mark_of(self, symbol: str) -> Decimal | None:
         """Latest mark of ``symbol`` (``None`` before its first price)."""
@@ -302,6 +375,8 @@ class Portfolio:
 
     def _equity(self, net: Decimal) -> Decimal:
         total = self.cash + net
+        if self.dividends_receivable:
+            total += self.dividends_receivable
         if self._margined:
             total -= self._basis()
         if self._rights:
@@ -310,7 +385,12 @@ class Portfolio:
 
     @property
     def net_exposure(self) -> Decimal:
-        return sum(self._values(), _ZERO)
+        cached, context = self._net, getcontext()
+        if cached is not None and cached[1] is context:
+            return cached[0]
+        net = sum(self._values(), _ZERO)
+        self._net = (net, context)
+        return net
 
     @property
     def gross_exposure(self) -> Decimal:
@@ -326,6 +406,7 @@ class Portfolio:
         marks, instruments = self._marks, self._instruments
         values = [p.quantity * marks[p.symbol] * instruments[p.symbol].multiplier for p in held]
         net = sum(values, _ZERO)
+        self._net = (net, getcontext())
         gross = sum(map(abs, values), _ZERO)
         shown = [(p.symbol, v) for p, v in zip(held, values, strict=True)]
         return self._equity(net), gross, net, shown

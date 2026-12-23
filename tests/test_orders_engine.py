@@ -11,6 +11,7 @@ import pytest
 from vietquant import markets
 from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.engine import run_backtest
+from vietquant.backtest.exits import ExitRules, ExitStrategy
 from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import (
@@ -98,6 +99,89 @@ FLAT = (100, 101, 99, 100)
 
 
 # --------------------------------------------------------------------------- stops
+
+
+def protective(kind: str, price: Decimal, below: Decimal) -> Strategy:
+    """Buys 1,000 on the first bar and protects them ``below`` (a fraction) in one of the ways."""
+    level = price * (1 - below)
+    if kind == "exits block":
+        return ExitStrategy(Scripted({0: buy(1000)}), ExitRules(stop_loss_pct=below))
+    steps: dict[str, dict[int, Step]] = {
+        "bracket": {0: lambda ctx: ctx.bracket(A, D(1000), stop=level, target=price * 2)},
+        "stop": {0: buy(1000), 1: lambda ctx: ctx.stop(A, D(-1000), level, reduce_only=True)},
+        "trail": {0: buy(1000), 1: lambda ctx: ctx.trailing_stop(A, D(-1000), f"{below * 100}%")},
+        "amended stop": {
+            0: buy(1000),
+            1: lambda ctx: ctx.stop(A, D(-1000), level, reduce_only=True),
+            2: lambda ctx: ctx.modify(ctx.open_orders()[0].id, trigger=level),
+        },
+    }
+    return Scripted(steps[kind])
+
+
+@pytest.mark.parametrize("kind", ["exits block", "bracket", "stop", "trail", "amended stop"])
+@pytest.mark.parametrize(
+    ("venue", "price", "below", "tick", "fires"),
+    [
+        ("vn.hnx", 9_900, "0.01", 100, 9_800),  # 9,801 is between two steps
+        ("vn.hnx", 2_900, "0.03", 100, 2_800),
+        ("vn.upcom", 1_000, "0.05", 100, 900),
+        ("vn.hose", 1_500, "0.005", 10, 1_490),
+        ("vn.hnx", 25_000, "0.031", 100, 24_300),  # 24,225 is still rounded up
+        (None, 1_000, "0.05", 100, 900),  # no venue rules: the instrument's own tick
+    ],
+)
+def test_a_stop_narrower_than_a_price_step_does_not_sell_at_the_entry_price(
+    kind: str, venue: str | None, price: int, below: str, tick: int, fires: int
+) -> None:
+    def held(low: int) -> BacktestResult:
+        rows = [(price,) * 4] * 8 + [(price, price, low, price)] + [(price,) * 4] * 3
+        day, stamps = date(2025, 3, 3), []
+        while len(stamps) < len(rows):  # no bars on Saturday and Sunday
+            if day.weekday() < 5:
+                stamps.append(to_ns(datetime.combine(day, time(8), UTC)))
+            day += timedelta(days=1)
+        bars = [
+            Bar(A, ts, *(D(x) for x in row), D(10**7)) for ts, row in zip(stamps, rows, strict=True)
+        ]
+        return run_backtest(
+            MarketData.from_bars(bars),
+            {A: Instrument(A, tick_size=D(1 if venue else tick), lot_size=D(100), currency="VND")},
+            protective(kind, D(price), D(below)),
+            BacktestConfig(
+                initial_cash=D(10**9),
+                base_currency="VND",
+                markets={} if venue is None else {A: markets.get_rulebook(venue)},
+            ),
+        )
+
+    assert not flat(held(fires + tick))  # one step above, for most the entry price: nothing
+    sold = [f.price for f in held(fires).fills if f.side is Side.SELL]
+    assert sold == [D(fires)]
+
+
+def test_the_exits_block_keeps_its_stop_below_the_fill_price_not_only_the_last_close():
+    """Bought at the open, 9,900; the day closes at 10,000.  1% below the fill is 9,801."""
+    up = [(9_900,) * 4, (9_900, 10_000, 9_900, 10_000)]
+    rules = ExitRules(stop_loss_pct=D("0.01"))
+    for low, sold in ((9_900, []), (9_800, [D(9_800)])):
+        bars = make_bars([*up, *[(10_000, 10_000, low, 10_000)] * 3])
+        result = run_backtest(
+            MarketData.from_bars(bars),
+            {A: Instrument(A, tick_size=D(100))},
+            ExitStrategy(Scripted({0: buy(10)}), rules),
+            BacktestConfig(initial_cash=D(1_000_000)),
+        )
+        assert [f.price for f in result.fills if f.side is Side.SELL] == sold
+
+
+def test_a_breakout_buy_stop_is_not_rounded_down_onto_the_market():
+    """1% above 9,900 is 9,999; with a step of 100 the order waits for 10,000."""
+    still = [(9_900,) * 4] * 4
+    plan = {0: lambda ctx: ctx.stop(A, D(100), D(9_999))}
+    assert prices(run(still, plan, tick="100")) == []
+    rows = [*still, (9_900, 10_100, 9_900, 10_100)]
+    assert prices(run(rows, plan, tick="100")) == [("buy", D(100), D(10_000))]
 
 
 def test_gap_through_a_sell_stop_fills_at_the_open_not_the_stop():
@@ -402,6 +486,7 @@ def test_oto_children_wait_for_the_full_parent_fill_and_are_sized_to_it():
     released = next(h for h in stop.history if h.status is OrderStatus.RELEASED)
     assert released.ts_ns == result.fills[-1].ts_ns  # only when the third fill completed it
     assert stop.order.quantity == 500
+    assert any("filled up to 400" in w and "on_partial" in w for w in result.warnings)
 
 
 def test_oto_release_on_partial_sizes_children_to_the_filled_quantity():
@@ -412,8 +497,22 @@ def test_oto_release_on_partial_sizes_children_to_the_filled_quantity():
     released = next(h for h in stop.history if h.status is OrderStatus.RELEASED)
     assert released.ts_ns == result.fills[0].ts_ns and "sized to 200" in released.reason
     assert stop.order.quantity == 500  # grew with the parent's fills: 200, 400, 500
+    assert not any("exits were held" in w for w in result.warnings)
     sizes = [h.reason for h in stop.history if "sized to" in h.reason]
     assert any("sized to 400" in r for r in sizes) and any("sized to 500" in r for r in sizes)
+
+
+def test_volume_warning_counts_bars_not_orders_and_excludes_rejections():
+    rows = [(*FLAT, 100)] * 3
+    steps = {
+        0: lambda c: [c.order(A, D(n)) for n in (100, 10, 10)],
+        1: lambda c: c.order(A, D(50_000)),
+    }
+    result = run(rows, steps)
+    assert [f.quantity for f in result.fills] == [100, 10, 10]
+    assert sum("exceeded reported bar volume (A: 1)" in w for w in result.warnings) == 1
+    capped = run(rows, steps, max_participation=D(1))
+    assert not any("exceeded reported bar volume" in w for w in capped.warnings)
 
 
 def test_children_of_a_parent_that_never_fills_are_cancelled():
@@ -653,7 +752,7 @@ def protect(price):
     return hook
 
 
-def test_market_to_limit_fills_at_the_open_then_rests_the_remainder_at_that_price():
+def test_market_to_limit_fills_at_the_open_then_rests_the_remainder_one_tick_past_it():
     rows = [
         (25_000, 25_000, 25_000, 25_000, 5_000),
         (25_000, 25_100, 24_900, 25_050, 5_000),
@@ -668,11 +767,50 @@ def test_market_to_limit_fills_at_the_open_then_rests_the_remainder_at_that_pric
     )
     assert [(f.quantity, f.price, f.liquidity.value) for f in result.fills] == [
         (D(500), D(25_000), "taker"),  # the open of the first eligible bar
-        (D(500), D(25_000), "maker"),  # the rest, resting at that price, trades when reached
+        (D(500), D(25_050), "maker"),  # the rest is a limit one tick above, trades when reached
     ]
     rec = record(result, 1)
     assert rec.order.type is OrderType.MTL and rec.status is OrderStatus.FILLED
-    assert any("market-to-limit remainder rests at 25000" in h.reason for h in rec.history)
+    assert any("market-to-limit remainder rests at 25050" in h.reason for h in rec.history)
+
+
+@pytest.mark.parametrize(
+    ("market", "prices", "side", "rest"),
+    [
+        ("vn.hose", (50_000, 50_000), 1, 50_100),  # a buy steps up in the tick above the bound
+        ("vn.hose", (50_000, 50_000), -1, 49_950),  # a sell steps down in the tick below it
+        ("vn.hose", (25_000, 26_750), 1, 26_750),  # at the ceiling: no price above it
+        ("vn.hose", (25_000, 23_250), -1, 23_250),  # at the floor
+        ("vn.hnx", (25_000, 25_000), 1, 25_100),
+    ],
+)
+def test_the_market_to_limit_remainder_follows_the_venue_rule(market, prices, side, rest):
+    reference, traded = prices
+    rows = [(reference,) * 4 + (5_000,)] * 4 + [(traded, traded, traded - 50, traded, 5_000)]
+    if side < 0:
+        rows[-1] = (traded, traded + 50, traded, traded, 5_000)
+    rules = markets.get_market(market)
+    plan = {0: lambda ctx: ctx.order(A, D(1000)), 3: lambda ctx: ctx.order(A, D(-1000), type="mtl")}
+    if side > 0:
+        plan = {3: lambda ctx: ctx.order(A, D(1000), type="mtl")}
+    result = run_vn(vn_bars(rows, NOV9), plan, rules, type_participation={"mtl": D("0.1")})
+    rec = result.orders[-1]
+    rests = [h.reason for h in rec.history if "remainder rests" in h.reason]
+    assert [f.price for f in result.fills if f.order_id == rec.order.id] == [D(traded)]
+    assert rests == [f"market-to-limit remainder rests at {rest}"]
+
+
+def test_before_krx_the_hose_market_order_remainder_rests_at_its_last_price():
+    book = markets.get_rulebook("vn.hose")
+    before, after = (book.at(day).rules for day in (date(2025, 5, 4), date(2025, 5, 5)))
+    assert (before.mtl_rest_ticks, after.mtl_rest_ticks) == (0, 1)
+    assert before.mtl_rest_price(Side.BUY, D(25_000), None) == D(25_000)
+    assert after.mtl_rest_price(Side.BUY, D(25_000), None) == D(25_050)
+    band = (D(9_300), D(10_700))  # an ordinary day; the fills below come from a wider one
+    assert after.mtl_rest_price(Side.BUY, D(10_700), band) == D(10_700)
+    assert after.mtl_rest_price(Side.SELL, D(9_300), band) == D(9_300)
+    assert after.mtl_rest_price(Side.BUY, D(11_500), band) == D(11_500)
+    assert after.mtl_rest_price(Side.SELL, D(8_600), band) == D(8_600)
 
 
 def test_mok_and_mak_follow_fok_and_ioc_and_must_be_listed_by_the_venue():

@@ -115,9 +115,10 @@ def _cut(array: Any, lo: int, hi: int) -> Any:
     return array if array is None or array.shape[0] == 1 else array[lo:hi]
 
 
-def _periods(freq: str | int | None) -> int:
-    if freq is None:
-        return 252
+def _periods(freq: str | int | None, panel: Panel) -> int:
+    """Periods per year of ``freq``; ``None`` infers them from the panel's timestamps."""
+    if freq is None:  # the warning names the caller of from_signals / from_orders
+        return analytics.warn_annualization(panel._annualization(None), stacklevel=3)
     if isinstance(freq, bool):
         raise ValueError("freq must be a positive integer or one of " + ", ".join(_FREQ))
     if isinstance(freq, int | np.integer) and freq >= 1:
@@ -1051,8 +1052,10 @@ def _numba_kernel() -> Any:
     except ModuleNotFoundError as exc:
         if exc.name != "numba":
             raise
+        from vietquant.distribution import extra_install_command
+
         raise ModuleNotFoundError(
-            "engine='numba' needs numba; install vietquant[jit] (or pip install numba), "
+            f"engine='numba' needs numba; {extra_install_command('jit')} (or pip install numba), "
             "or use engine='numpy'",
             name="numba",
         ) from None
@@ -1311,7 +1314,9 @@ def from_signals(
     ``(T,)`` or ``(P, T)``; ``init_cash`` is a number, a per-set array or ``"auto"`` (the least
     cash that makes every order payable, for ``amount``/``value`` sizes only).  ``leverage``
     caps gross exposure over equity for order increases (``None`` disables it).  ``freq`` is
-    ``"D"``, ``"W"``, ``"M"``, ``"Q"``, ``"Y"`` or periods per year (default 252).
+    ``"D"``, ``"W"``, ``"M"``, ``"Q"``, ``"Y"`` or periods per year; ``None`` (the default)
+    infers it from the panel's timestamps (:meth:`~vietquant.fast.panel.Panel.periods_per_year`:
+    52 for weekly bars, 252 for daily bars or a panel without timestamps).
 
     Returns a :class:`PortfolioResult`; ``result.fast(0)`` is the engine's ``FastResult``."""
     panel = as_panel(prices)
@@ -1358,7 +1363,7 @@ def from_signals(
         panel,
         common,
         mode_p=_fit({**sig, "size": size_grid}, t, n),
-        periods_per_year=_periods(freq),
+        periods_per_year=_periods(freq, panel),
         stops=stops,
         size=size_grid,
         size_type=size_type,
@@ -1434,7 +1439,7 @@ def from_orders(
         panel,
         common,
         mode_p=_fit(fit, t, n),
-        periods_per_year=_periods(freq),
+        periods_per_year=_periods(freq, panel),
         stops=stops,
         size=size_grid,
         size_type=size_type,

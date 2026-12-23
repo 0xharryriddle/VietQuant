@@ -13,7 +13,11 @@ For those symbols the ledger changes from "pay the notional" to the exchange's w
 * on a contract's expiry date, after that day's variation, the position closes at the final
   settlement price (FSP): ``final_prices[symbol]``, else the VSDC computation on ``index_ticks``
   (:func:`vietquant.markets.vn30f.final_settlement_price`), else the contract's last close.  The
-  closing fill is synthetic, has no fee and carries the tag ``expiry``;
+  closing fill is synthetic, carries the tag ``expiry`` and pays no commission or per-contract
+  fee; when the venue fee schedule is in use (no ``BacktestConfig.cost``) it pays the tax the
+  venue levies on it (:func:`expiry_tax`);
+* a contract still held at the end of the run although its bars ended earlier (no expiry known,
+  or an expiry after the data) was never settled: the run warns;
 * ``investor_type`` applies :func:`vietquant.markets.vn30f.check_position_limit` to each futures
   symbol's net position;
 * ``roll`` lists :class:`RollSpec` (see :func:`roll_specs`): on the last bar before a roll date
@@ -118,6 +122,20 @@ class FuturesConfig:
         from vietquant.markets.vn30f import check_position_limit
 
         return check_position_limit(self.investor_type, int(abs(position)))
+
+
+def expiry_tax(
+    rules: MarketRules | None, quantity: Decimal, price: Decimal, multiplier: Decimal
+) -> Decimal:
+    """Tax on closing ``quantity`` contracts at expiry at the final settlement ``price``.
+
+    On ``vn.vn30f`` this is the derivative personal income tax, 0.1% of the notional times the
+    initial-margin rate / 2 (0.85 bps of the notional at a 17% margin), which the profile's fee
+    schedule carries as ``commission_bps``.  Other venues levy none.
+    """
+    if rules is None or rules.id != "vn.vn30f":
+        return Decimal(0)
+    return abs(quantity) * price * multiplier * rules.fees.commission_bps / 10_000
 
 
 def futures_symbols(

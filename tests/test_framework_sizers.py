@@ -156,6 +156,9 @@ def test_sizer_from_spec_and_validation():
         PercentOfEquity(0)
     with pytest.raises(ValueError, match="float"):
         FixedSize(1.5)
+    for spec in ({"name": "fixed", "size": True}, {"name": "fixed_risk", "stop_distance": True}):
+        with pytest.raises(ValueError, match="not a bool"):  # JSON true is not one share
+            sizer_from_spec(spec)
     with pytest.raises(ValueError, match="direction"):
         PercentOfEquity(10).order(ctx_with(), "A", "sideways")
 

@@ -40,7 +40,7 @@ import itertools
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import Decimal
 from typing import Any, Protocol
 
 from vietquant.backtest.strategy import Context, OrderSink, OrderSpec, Strategy
@@ -78,7 +78,8 @@ _CHILD_TYPES = {
 class ChildSpec:
     """A child order an algorithm asks for: positive ``quantity`` (rounded down to lots by the
     wrapper), ``kind`` ``market`` / ``limit`` / ``at_open`` / ``at_close``, a ``limit`` price for
-    limit children and the time in force (``day`` by default: the child lapses after one bar)."""
+    limit children and the time in force (``day`` by default: on daily bars the child lapses after
+    its bar; on intraday bars it works until its trading day ends, counted as open quantity)."""
 
     quantity: Decimal
     kind: str = "market"
@@ -158,7 +159,7 @@ class BarView:
         self._wrapper = wrapper
         self.parent = parent
         self.bar = bar
-        self.instrument = ctx.instruments[parent.symbol]
+        self.instrument = ctx.priced(parent.symbol)  # prices on the venue's tick ladder
         self.open_quantity = open_quantity  # unfilled quantity of the parent's open children
 
     @property
@@ -183,9 +184,7 @@ class BarView:
         """``(floor, ceiling)`` of the daily price band around the current close (the band the
         next bar trades in), from the wrapper's ``rules`` or ``band``; ``None`` without either.
         Tick-rounded inward, as the engine defines it."""
-        return self._wrapper._limits(
-            self.parent.symbol, self.bar, self.bar.close, self.instrument.tick_size
-        )
+        return self._wrapper._limits(self.bar, self.bar.close, self.instrument)
 
 
 class ExecAlgo(Protocol):
@@ -385,8 +384,8 @@ class Iceberg:
         if parent.limit is not None:
             price = parent.limit
         else:
-            shift = -parent.side.sign * self.offset_ticks * inst.tick_size
-            price = inst.round_price(view.bar.close + shift, parent.side)
+            passive = inst.shift_price(view.bar.close, -parent.side.sign * self.offset_ticks)
+            price = inst.round_price(passive, parent.side)
         state = parent.state
         if view.open_quantity > 0:
             if not (self.reprice and parent.limit is None and state.get("price") != price):
@@ -535,8 +534,9 @@ class ScheduleAlgo:
     child is priced at the parent's limit, else at the last close moved ``limit_ticks`` ticks
     through the market (buys up, sells down; ``0`` = the last close), clipped into the daily price
     band of the wrapper's ``rules`` / ``band`` (:meth:`BarView.band`) and snapped to the tick grid
-    passively (buys down, sells up); a day limit order that does not fill lapses and is carried
-    into the next slice.
+    passively (buys down, sells up).  An unfilled day limit child lapses after its bar on daily
+    bars and is carried into the next slice; on intraday bars it keeps working at its price until
+    its trading day ends, and the slices only send what it does not already cover.
     """
 
     model: str
@@ -614,7 +614,7 @@ class ScheduleAlgo:
         if parent.limit is not None:
             price = parent.limit
         else:
-            price = view.bar.close + parent.side.sign * self.limit_ticks * instrument.tick_size
+            price = instrument.shift_price(view.bar.close, parent.side.sign * self.limit_ticks)
         band = view.band()
         if band is not None:
             price = min(max(price, band[0]), band[1])
@@ -813,20 +813,21 @@ class AlgoStrategy(Strategy):
         )
 
     def _limits(
-        self, symbol: str, bar: Bar, previous: Decimal, tick: Decimal
+        self, bar: Bar, previous: Decimal, instrument: Instrument
     ) -> tuple[Decimal, Decimal] | None:
         """``(floor, ceiling)`` for ``bar`` given the previous close, or ``None``.
 
-        ``band`` (explicit override) gives ``previous * (1 -/+ band)`` rounded to the instrument
-        tick (floor up, ceiling down).  Otherwise the symbol's rules decide:
+        ``band`` (explicit override) gives ``previous * (1 -/+ band)`` rounded to the instrument's
+        price grid (floor up, ceiling down).  Otherwise the symbol's rules decide:
         ``rules.limits(previous)`` of the rule version in force on the bar's venue date (the
         engine's definition; the wide first-day band is not applied)."""
         if self.band is not None:
-            floor = (previous * (1 - self.band) / tick).to_integral_value(ROUND_CEILING) * tick
-            ceiling = (previous * (1 + self.band) / tick).to_integral_value(ROUND_FLOOR) * tick
-            return floor, ceiling
+            return (
+                instrument.round_price(previous * (1 - self.band), Side.SELL),
+                instrument.round_price(previous * (1 + self.band), Side.BUY),
+            )
         rules = self.rules
-        source = rules.get(symbol) if isinstance(rules, Mapping) else rules
+        source = rules.get(bar.symbol) if isinstance(rules, Mapping) else rules
         if source is None:
             return None
         from vietquant.markets.rulebook import rules_on
@@ -834,12 +835,14 @@ class AlgoStrategy(Strategy):
         tz = (source.latest.rules if hasattr(source, "latest") else source).calendar.tz
         return rules_on(source, from_ns(bar.ts_ns).astimezone(tz).date()).limits(previous)
 
-    def _locked(self, side: Side, bar: Bar, previous: Decimal | None, tick: Decimal) -> bool:
+    def _locked(
+        self, side: Side, bar: Bar, previous: Decimal | None, instrument: Instrument
+    ) -> bool:
         """Whether the bar is locked against ``side``: all four prices equal at the ceiling (a
         buy) or floor (a sell) of the day's price band."""
         if previous is None or not bar.open == bar.high == bar.low == bar.close:
             return False
-        limits = self._limits(bar.symbol, bar, previous, tick)
+        limits = self._limits(bar, previous, instrument)
         if limits is None:
             return False
         floor, ceiling = limits
@@ -849,7 +852,7 @@ class AlgoStrategy(Strategy):
         bar = ctx.data.bar(parent.symbol)
         if bar is None:
             return
-        instrument = ctx.instruments[parent.symbol]
+        instrument = ctx.priced(parent.symbol)
         closes = ctx.history(parent.symbol, 2)
         previous = closes[0] if len(closes) == 2 else None
         parent.last_close = bar.close
@@ -857,7 +860,7 @@ class AlgoStrategy(Strategy):
             if parent.remaining <= 0:
                 parent.status = "done"
                 return
-            if self._locked(parent.side, bar, previous, instrument.tick_size):
+            if self._locked(parent.side, bar, previous, instrument):
                 return
             view = BarView(ctx, self, parent, bar, self._open_quantity(ctx, parent))
             for spec in parent.algo.children(parent, view):

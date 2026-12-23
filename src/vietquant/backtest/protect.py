@@ -176,7 +176,7 @@ class ProtectedStrategy(Strategy):
                 ctx.ts_ns,
                 bar,
                 self._last_close.get(symbol),
-                ctx.instruments[symbol].tick_size,
+                ctx.priced(symbol).tick_at(bar.close),
             )
             self._last_close[symbol] = bar.close
         self.inner.on_bar(self._wrap(ctx))

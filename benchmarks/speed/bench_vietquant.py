@@ -16,7 +16,6 @@ import json
 import os
 import platform
 import statistics
-import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -80,23 +79,19 @@ def time_runs(fn: Callable[[], Any]) -> tuple[dict[str, Any], Any]:
 
 
 def machine_info() -> dict[str, Any]:
-    cpu = platform.processor() or platform.machine()
-    if sys.platform == "darwin":
-        try:
-            cpu = subprocess.run(
-                ["sysctl", "-n", "machdep.cpu.brand_string"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=True,
-            ).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            pass
+    """The machine and the state that changes the numbers, taken before the first timed run:
+    code version (``+g<sha>[.dirty]`` in a git checkout), native core, collector settings."""
+    from vietquant.fast.speedbench import machine_info as package_info
+
+    info = package_info()
     return {
-        "cpu": cpu,
-        "cores": os.cpu_count(),
-        "os": platform.platform(),
-        "load_average_start": os.getloadavg(),
+        "cpu": info["cpu"],
+        "cores": info["cpu_count"],
+        "os": info["platform"],
+        "load_average_start": info["load_average"],
+        "code_version": info["code_version"],
+        "native": info["native"],
+        "gc": info["gc"],
     }
 
 
@@ -288,13 +283,15 @@ def main() -> None:
     args = parser.parse_args()
     import vietquant
 
+    machine = machine_info()
     rows: list[dict[str, Any]] = []
     for label in EVENT_WORKLOADS:
         rows += bench_event(label)["rows"]
         print(f"done {label}", file=sys.stderr)
     rows += bench_sweep()["rows"]
+    machine["load_average_end"] = os.getloadavg()
     report = {
-        "machine": machine_info(),
+        "machine": machine,
         "python": platform.python_version(),
         "versions": {"vietquant": getattr(vietquant, "__version__", "unknown")},
         "rows": rows,

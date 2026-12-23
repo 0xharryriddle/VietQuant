@@ -1,11 +1,12 @@
-"""Per-run state objects of the bar engine: order tickets, the benchmark, rules in force."""
+"""Per-run state of the bar engine: order tickets, the benchmark, rules in force, and the
+attributes the parts of a run share."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vietquant.backtest.orders import (
     BarOrder,
@@ -20,7 +21,87 @@ from vietquant.core.domain import (
 )
 from vietquant.markets.base import MarketRules
 
+if TYPE_CHECKING:
+    from datetime import date, tzinfo
+
+    from vietquant.backtest.account import BarAccount
+    from vietquant.backtest.boards import BoardRuntime, HedgeBook
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.execution import BarExecutionModel
+    from vietquant.backtest.futures_lifecycle import RollSpec
+    from vietquant.backtest.orders import BarPolicy, ContingencyManager
+    from vietquant.backtest.portfolio import Portfolio
+    from vietquant.backtest.result import PositionEvent
+    from vietquant.backtest.strategy import Strategy
+    from vietquant.core.domain import Bar, Fill, Instrument
+    from vietquant.data.bars import MarketData
+    from vietquant.data.corporate import CorporateAction
+    from vietquant.data.universe import Listing
+
 _ZERO = Decimal(0)
+
+
+class RunState:
+    """What one run holds: set by :class:`~vietquant.backtest.simulation.Simulation`, read by the
+    classes it is made of (:class:`~vietquant.backtest.order_walk.OrderWalk` and
+    :class:`~vietquant.backtest.account_events.AccountEvents`).  Declarations only."""
+
+    time_state: Any
+    _acct: BarAccount | None
+    _action_warnings: list[str]
+    _actions: dict[str, list[CorporateAction]]
+    _bars: dict[str, Bar]  # bars closing at the current timestamp
+    _basket_links: dict[str, BasketLink]
+    _baskets: dict[str, list[int]]
+    _benchmark: Benchmark
+    _boards: BoardRuntime
+    _clocks: dict[str, SymbolClock]
+    _config: BacktestConfig
+    _contingency: ContingencyManager[int]
+    _ctx: Any  # the strategy's Context of the current bar
+    _daily: bool
+    _data: MarketData
+    _delist_at: dict[int, list[tuple[str, Listing]]]
+    _delist_end: list[tuple[str, Listing]]
+    _delist_warnings: list[str]
+    _exchange: BarExecutionModel
+    _fills: list[Fill]
+    _futures_warnings: list[str]
+    _gtd: set[int]
+    _hedge: HedgeBook | None
+    _instruments: Mapping[str, Instrument]
+    _joined: dict[str, date]  # symbol -> date shares were last converted into it
+    _pending: dict[int, Ticket]
+    _policy: BarPolicy
+    _portfolio: Portfolio
+    _position_events: list[PositionEvent]
+    _records: dict[str, list[tuple[int, float]]]
+    _roll_at: dict[int, list[RollSpec]]
+    _stale_references: set[str]  # symbols already warned about a stale ex-date reference
+    _strategy: Strategy
+    _tickets: dict[int, Ticket]
+    _today: date
+    _trailing: dict[int, Ticket]
+    _ts: int
+    _tz_all: tzinfo
+
+    if TYPE_CHECKING:  # methods of one part that another calls
+
+        def _after_fill(self, fill: Fill, before: Decimal, tag: str) -> None: ...
+
+        def _finish(
+            self, ticket: Ticket, status: OrderStatus, reason: str, at: int | None = None
+        ) -> None: ...
+
+        def _local_date(self, ts_ns: int, tz: tzinfo) -> date: ...
+
+        def _priced(self, instrument: Instrument, clock: SymbolClock | None) -> Instrument: ...
+
+        def _rules_of(self, symbol: str) -> MarketRules | None: ...
+
+        def _tz_of(self, symbol: str | None) -> tzinfo: ...
+
+        submit: Any
 
 
 @dataclass(slots=True)
@@ -34,6 +115,7 @@ class Ticket:
     prio: int = 0  # queue priority: lower runs first; a modify takes a fresh, later one
     ready_ts: int = 0  # first eligible at a bar strictly after this timestamp
     trail_since: int = 0  # trailing stops fold in bars at or after this timestamp
+    day_end: int | None = None  # intraday DAY order: when its trading day ends, once known
     bo: BarOrder | None = None  # conditional / extended state (None for a plain order)
     held: bool = False  # contingent child waiting for its parent
     room: bool = False  # FOL room already taken (or checked) for this buy order
@@ -62,7 +144,10 @@ class Ticket:
 class Benchmark:
     """Buy-and-hold of equal capital slices, each entered at its symbol's first close.
 
-    A slice stays in cash until its symbol has a first bar; costs are ignored.
+    A slice stays in cash until its symbol has a first bar; costs are ignored.  When the listing
+    of a slice's security ends, the slice is paid out (:meth:`settle`: frozen at the payoff) or
+    converted into the successor's shares (:meth:`leave`, then :meth:`join`); closes printed
+    later under the old ticker no longer move it.
     """
 
     def __init__(self, symbols: tuple[str, ...], initial_cash: Decimal) -> None:
@@ -72,6 +157,8 @@ class Benchmark:
         self._terms: dict[str, Decimal] = {}  # slice * last / first, in ``_first`` order
         self._symbols = symbols
         self._members = frozenset(symbols)
+        # successor symbol -> slices that follow its closes (keyed by their original symbol)
+        self._followers: dict[str, list[str]] = {}
         self._value: Decimal | None = None  # ``equity`` until a close or a rescale changes it
         self._pad_n = -1
         self._pad = _ZERO
@@ -87,13 +174,62 @@ class Benchmark:
             last[symbol] = close
             terms[symbol] = self._slice * close / start
             self._value = None
+        if self._followers:
+            for source, keys in self._followers.items():
+                close = closes.get(source)
+                if close is None:
+                    continue
+                for key in keys:
+                    start = first.get(key)
+                    if start is None:
+                        start = first[key] = close
+                    last[key] = close
+                    terms[key] = self._slice * close / start
+                self._value = None
+
+    def _slices_of(self, symbol: str) -> list[str]:
+        """The slices priced by ``symbol``'s closes: its own (while held) and its followers."""
+        keys = list(self._followers.get(symbol, ()))
+        if symbol in self._members:
+            keys.append(symbol)
+        return keys
 
     def rescale(self, symbol: str, factor: Decimal) -> None:
         """Ex-date price ``factor``: keeps the slice's total return continuous."""
-        if symbol in self._first:
-            self._first[symbol] *= factor
-            self._terms[symbol] = self._slice * self._last[symbol] / self._first[symbol]
-            self._value = None
+        for key in self._slices_of(symbol):
+            if key in self._first:
+                self._first[key] *= factor
+                self._terms[key] = self._slice * self._last[key] / self._first[key]
+                self._value = None
+
+    def settle(self, symbol: str, price: Decimal | None) -> None:
+        """The listing of ``symbol``'s security ended paying ``price`` per share (``None``: its
+        last close): the slices it prices take that value and stay frozen."""
+        keys = self._slices_of(symbol)
+        self._followers.pop(symbol, None)
+        self._members = self._members - {symbol}
+        for key in keys:
+            if price is not None and key in self._first:
+                self._last[key] = price
+                self._terms[key] = self._slice * price / self._first[key]
+        self._value = None
+
+    def leave(self, symbol: str, ratio: Decimal) -> list[str]:
+        """``symbol``'s shares become ``ratio`` shares of a successor each: the slices it prices
+        keep their value, stop moving with its closes and are returned for :meth:`join`."""
+        keys = self._slices_of(symbol)
+        self._followers.pop(symbol, None)
+        self._members = self._members - {symbol}
+        for key in keys:
+            if key in self._first:
+                self._first[key] /= ratio
+                self._last[key] /= ratio
+        return keys
+
+    def join(self, successor: str, keys: list[str]) -> None:
+        """The slices ``keys`` (from :meth:`leave`) move with ``successor``'s closes from now on."""
+        if keys:
+            self._followers.setdefault(successor, []).extend(keys)
 
     @property
     def equity(self) -> Decimal:

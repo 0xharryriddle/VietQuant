@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from decimal import Decimal
 
-from vietquant.analytics import round_trips
 from vietquant.backtest.result import BacktestResult, OrderRecord
 from vietquant.core.domain import Instrument, from_ns
 from vietquant.tables import Table
@@ -53,8 +52,10 @@ def result_tables(
       (``contingency``, ``group_id``, ``parent_id``), ``emulated`` and ``history`` (every state
       transition with its reason).
     - ``fills``: executions with ``fee`` and ``notional`` (price x quantity x multiplier).
-    - ``trades``: FIFO round trips (``vietquant.analytics.round_trips``) with entry/exit
-      times, prices, ``fees``, ``pnl``, ``return`` and ``holding_seconds``.
+    - ``trades``: FIFO round trips (``vietquant.analytics.round_trips``, across the run's
+      ``position_events``) with entry/exit times, prices, ``fees``, ``pnl``, ``return`` and
+      ``holding_seconds``; ``entry_symbol`` is the symbol the trade was opened in (another
+      than ``symbol`` across a ticker change), prices are per share after any split.
     - ``positions``: final open positions.
 
     Money columns are ``float`` (tables are for analysis; the result keeps exact decimals).
@@ -151,23 +152,11 @@ def result_tables(
         },
         name="fills",
     )
-    trips = round_trips(
-        [
-            {
-                "ts_ns": f.ts_ns,
-                "symbol": f.symbol,
-                "side": f.side,
-                "quantity": f.quantity,
-                "price": f.price,
-                "fee": f.fee,
-                "multiplier": multiplier(f.symbol),
-            }
-            for f in fills
-        ]
-    )
+    trips = result.round_trips(instruments)
     tables["trades"] = Table(
         {
             "symbol": [t["symbol"] for t in trips],
+            "entry_symbol": [t["entry_symbol"] for t in trips],
             "direction": [t["direction"] for t in trips],
             "quantity": [t["quantity"] for t in trips],
             "entry_ts": [from_ns(int(t["entry_ts_ns"])) for t in trips],  # type: ignore[call-overload]

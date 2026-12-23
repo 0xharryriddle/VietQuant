@@ -22,7 +22,8 @@ Semantics (bar data; ``O H L C`` are the bar's prices)
   rests as an ordinary limit from the next bar.
 * **Trailing stop** (sell side; mirror for buys).  The level is
   ``max(previous level, highest completed high - offset)`` with the offset absolute, in basis
-  points of the extreme or in ticks, snapped passively to the tick ladder.  It uses completed
+  points of the extreme or in price steps of the venue's tick ladder (the instrument's tick
+  without venue rules), snapped to that ladder by :func:`stop_level`.  It uses completed
   bars only and is checked against the *next* bar with the gap rule; ``trail_update="intrabar"``
   also ratchets with the current bar's high after the first check.  An optional activation price
   starts trailing once a completed bar's high reaches it.  The extreme starts at the reference
@@ -216,12 +217,18 @@ class CondState:
     active: bool = False
 
 
-def _offset(trail: Trail, extreme: Decimal, instrument: Instrument) -> Decimal:
-    if trail.kind is TrailKind.PRICE:
-        return trail.offset
-    if trail.kind is TrailKind.BPS:
-        return extreme * trail.offset / _BPS
-    return trail.offset * instrument.tick_size
+def stop_level(
+    side: Side, raw: Decimal, instrument: Instrument, *guarded: Decimal | None
+) -> Decimal:
+    """The trigger of a stop on the price grid: a sell stop is rounded up and a buy stop down, but
+    not onto or past a ``guarded`` price (the entry, the last price, the extreme of a trail) that
+    ``raw`` leaves room to.  With a tick of 100, a sell stop 3% below 2,900 (2,813) is 2,800: at
+    2,900 it would sell although the price has not moved."""
+    level = instrument.round_price(raw, side)
+    for price in guarded:
+        if price is not None and (raw < price <= level or raw > price >= level):
+            return instrument.round_price(raw, side.opposite)
+    return level
 
 
 def trail_level(
@@ -231,11 +238,14 @@ def trail_level(
     instrument: Instrument,
     previous: Decimal | None = None,
 ) -> Decimal:
-    """Stop level for ``extreme``: ``extreme -/+ offset`` snapped passively (a sell level up, a buy
-    level down), never loosened relative to ``previous``."""
-    offset = _offset(trail, extreme, instrument)
-    raw = extreme - offset if side is Side.SELL else extreme + offset
-    level = instrument.round_price(raw, side)
+    """Stop level for ``extreme``: ``extreme -/+ offset`` on the price grid (:func:`stop_level`),
+    never loosened relative to ``previous``."""
+    if trail.kind is TrailKind.TICKS:
+        raw = instrument.shift_price(extreme, side.sign * trail.offset)
+    else:
+        bps = trail.kind is TrailKind.BPS
+        raw = extreme + side.sign * (extreme * trail.offset / _BPS if bps else trail.offset)
+    level = stop_level(side, raw, instrument, extreme)
     if previous is None:
         return level
     return max(previous, level) if side is Side.SELL else min(previous, level)
@@ -284,6 +294,31 @@ def update_trail(order: Order, state: CondState, bar: Bar, instrument: Instrumen
             else min(state.extreme, favourable)
         )
     state.level = trail_level(order.side, trail, state.extreme, instrument, state.level)
+
+
+def price_hit(side: Side, level: Decimal, price: Decimal, *, stop: bool) -> bool:
+    """Tick path: whether ``price`` reaches ``level``.  A stop is adverse (sell
+    ``price <= level``, buy ``price >= level``), a touch (MIT / LIT) favourable."""
+    if stop:
+        return price <= level if side is Side.SELL else price >= level
+    return price >= level if side is Side.SELL else price <= level
+
+
+def trail_tick(
+    side: Side, trail: Trail, state: CondState, price: Decimal, instrument: Instrument
+) -> bool:
+    """Tick path of a trailing stop: it activates once ``price`` reaches the activation price,
+    then ``price`` is folded into the extreme and the level (``state``); returns whether
+    ``price`` reached the level."""
+    if not state.active:
+        if trail.activation is not None and not _reached(side, trail.activation, price, price):
+            return False
+        state.active = True
+    sell = side is Side.SELL
+    extreme = state.extreme
+    state.extreme = price if extreme is None else (max if sell else min)(extreme, price)
+    state.level = trail_level(side, trail, state.extreme, instrument, state.level)
+    return price_hit(side, state.level, price, stop=True)
 
 
 # ---------------------------------------------------------------------------- intrabar path
@@ -595,21 +630,28 @@ def plan_bar(
         or (order.contingency is not None and order.contingency.parent_id is not None)
     )
     if exit_like and sell and position > 0 and sellable is not None:
-        free = instrument.round_quantity(max(sellable, _ZERO))
-        if free <= 0:
-            bo.settle_blocked = True
-            return Plan("skip", notes=tuple(notes))
-        quantity = min(quantity, free)
+        if sellable < quantity:  # only the settled part, in whole lots; the rest waits
+            quantity = instrument.round_quantity(max(sellable, _ZERO))
+            if quantity <= 0:
+                bo.settle_blocked = True
+                return Plan("skip", notes=tuple(notes))
     return Plan("fill", w, quantity, reference, fixed, notes=tuple(notes))
 
 
-def after_fill(bo: BarOrder, price: Decimal, remaining: Decimal) -> tuple[Note, ...]:
+def after_fill(
+    bo: BarOrder,
+    price: Decimal,
+    remaining: Decimal,
+    rest_price: Callable[[Side, Decimal], Decimal] | None = None,
+) -> tuple[Note, ...]:
     """Bookkeeping after a fill at ``price`` leaving ``remaining``: a market-to-limit order's
-    remainder rests as a limit at the fill price."""
+    remainder rests as a limit at that price, or where the venue puts it (``rest_price``, see
+    :meth:`~vietquant.markets.base.MarketRules.mtl_rest_price`)."""
     w = bo.effective
     if w.type is OrderType.MTL and remaining > 0:
-        bo.work = _plain(w, OrderType.LIMIT, price)
-        return ((OrderStatus.ACCEPTED, f"market-to-limit remainder rests at {price}"),)
+        rest = price if rest_price is None else rest_price(w.side, price)
+        bo.work = _plain(w, OrderType.LIMIT, rest)
+        return ((OrderStatus.ACCEPTED, f"market-to-limit remainder rests at {rest}"),)
     return ()
 
 
@@ -712,10 +754,23 @@ class ContingencyManager(Generic[K]):
         group = self._groups.get(self._group_of.get(order_id, ""))
         return [] if group is None else [m for m in group.members if m != order_id]
 
-    def on_fill(self, order_id: K, quantity: Decimal, filled_total: Decimal, full: bool) -> list:
+    def on_fill(
+        self,
+        order_id: K,
+        quantity: Decimal,
+        filled_total: Decimal,
+        full: bool,
+        *,
+        reduce_only: bool = False,
+    ) -> list:
         """Actions after ``order_id`` filled ``quantity`` (``filled_total`` so far; ``full`` when
         it is completely filled): sibling effects, then releases of its held children."""
         actions: list = []
+        # An exit that already started closing a partial entry must not leave the entry
+        # working: it could refill after the stop or the whole exit group has ended.
+        parent = self._parent_of.get(order_id)
+        if reduce_only and parent is not None and parent not in self._done:
+            actions.append(Cancel(parent, f"exit {order_id} filled; cancel remaining entry"))
         gid = self._group_of.get(order_id)
         if gid is not None:
             group = self._groups[gid]

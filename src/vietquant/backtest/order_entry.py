@@ -21,7 +21,8 @@ from vietquant.backtest.orders import (
     Reduce,
     Release,
 )
-from vietquant.backtest.simstate import Ticket
+from vietquant.backtest.simstate import RunState, Ticket
+from vietquant.backtest.venue import SymbolClock
 from vietquant.core.domain import (
     Contingency,
     ContingencyKind,
@@ -37,7 +38,7 @@ _ZERO = Decimal(0)
 _NO_SPEC = OrderSpec()
 
 
-class OrderEntry:
+class OrderEntry(RunState):
     """The order channel of a run (the strategy context's ``OrderSink``) and ticket bookkeeping."""
 
     # -- OrderSink -----------------------------------------------------------------
@@ -61,6 +62,8 @@ class OrderEntry:
         clock = self._clocks.get(symbol)
         rules = None if clock is None else clock.rules
         if rules is not None:
+            if trigger is not None and order_type in ord_.STOP_TYPES:
+                trigger = self._stop_trigger(symbol, side, trigger, clock, spec.contingency)
             quantity, limit_price, trigger, reason = self._conform(
                 rules, side, quantity, limit_price, trigger, order_type
             )
@@ -181,6 +184,29 @@ class OrderEntry:
             return reason, False
         return "", conditional and not rules.supports_order_type(name)
 
+    def _stop_trigger(
+        self,
+        symbol: str,
+        side: Side,
+        raw: Decimal,
+        clock: SymbolClock | None,
+        link: Contingency | None = None,
+    ) -> Decimal:
+        """A stop's trigger on the venue's tick ladder, not rounded onto the last price or the
+        limit of the entry it waits for (:func:`~vietquant.backtest.orders.stop_level`)."""
+        if self._config.rounding == "reject":
+            return raw
+        last = self._data.last_bar(symbol, self._ts)
+        parent_id = None if link is None else link.parent_id
+        parent = self._tickets.get(parent_id) if isinstance(parent_id, int) else None
+        return ord_.stop_level(
+            side,
+            raw,
+            self._priced(self._instruments[symbol], clock),
+            None if last is None else last.close,
+            None if parent is None else parent.order.limit_price,
+        )
+
     def _conform(
         self,
         rules: MarketRules,
@@ -299,6 +325,8 @@ class OrderEntry:
         clock = self._clocks.get(order.symbol)
         rules = None if clock is None else clock.rules
         if rules is not None:
+            if trigger_price is not None and order.type in ord_.STOP_TYPES:
+                new_trigger = self._stop_trigger(order.symbol, order.side, trigger_price, clock)
             new_quantity, new_limit, new_trigger, why = self._conform(
                 rules, order.side, new_quantity, new_limit, new_trigger
             )

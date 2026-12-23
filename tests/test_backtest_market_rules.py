@@ -29,6 +29,7 @@ from vietquant.core.domain import (
     to_ns,
 )
 from vietquant.data.bars import MarketData
+from vietquant.data.corporate import ActionType, CorporateAction
 from vietquant.markets.base import (
     FeeSchedule,
     MarketRules,
@@ -309,6 +310,188 @@ def test_sell_unsettled_true_allows_immediate_resale() -> None:
     data = daily([flat(25_000)] * 4)
     result = run(data, {0: buy(100), 1: sell(100)}, rules=vn_rules(sell_unsettled=True))
     assert [f.side for f in result.fills] == [Side.BUY, Side.SELL]
+
+
+# ---------------------------------------------- corporate actions while shares settle (case 9)
+
+# Independent expectation: a bonus or a split changes how many shares there are, not whether they
+# have settled.  Every share keeps its lock, a fraction derived from a locked share is never freed
+# by rounding, and settled + locked = shares held at each step.  Calendar: Mon 2026-11-09 on, one
+# bar per calendar day, Mon 11-16 a holiday.
+
+
+def _fills(result: BacktestResult) -> list[tuple[Side, D, D, int]]:
+    return [(f.side, f.quantity, f.price, f.ts_ns) for f in result.fills]
+
+
+def test_split_during_t_plus_2_keeps_the_unsettled_lot_locked() -> None:
+    # bought Tue 11-10 (settles Thu 11-12); 2-for-1 ex Wed 11-11: none of the 2,000 has settled
+    data = daily([flat(25_000)] * 2 + [flat(12_500)] * 3)
+    split = CorporateAction(SYMBOL, date(2026, 11, 11), ActionType.SPLIT, D(2))
+    plan = {0: buy(1000), 1: sell(1000), 2: sell(2000)}
+    result = run(data, plan, rules=vn_rules(), corporate_actions=(split,))
+    assert _fills(result) == [
+        (Side.BUY, D(1000), D(25_000), data.timeline[1]),
+        (Side.SELL, D(2000), D(12_500), data.timeline[3]),  # Thu: the whole scaled lot settles
+    ]
+    assert status(result, 2) == (
+        OrderStatus.REJECTED,
+        "selling 1000 but only 0 shares are settled "
+        "(T+2 on test.vn, 2026-11-11; next shares sellable from 2026-11-12)",
+    )
+    assert result.final_positions == ()
+
+
+def test_reverse_split_keeps_the_settled_part_sellable() -> None:
+    # 1,000 bought Tue 11-10 (settled Thu 11-12) + 1,000 bought Fri 11-13 (settles Wed 11-18, Mon
+    # 11-16 being a holiday); 1-for-2 ex Tue 11-17: 500 settled + 500 locked
+    data = daily([flat(25_000)] * 8 + [flat(50_000)] * 3)
+    reverse = CorporateAction(SYMBOL, date(2026, 11, 17), ActionType.SPLIT, D("0.5"))
+    plan = {
+        0: buy(1000),
+        3: buy(1000),
+        7: lambda ctx: (ctx.order(SYMBOL, D(-600)), ctx.order(SYMBOL, D(-500))),  # tried Tue
+        8: sell(500),  # tried Wed 11-18: the second lot has settled
+    }
+    result = run(data, plan, rules=vn_rules(), corporate_actions=(reverse,))
+    assert _fills(result) == [
+        (Side.BUY, D(1000), D(25_000), data.timeline[1]),
+        (Side.BUY, D(1000), D(25_000), data.timeline[4]),
+        (Side.SELL, D(500), D(50_000), data.timeline[8]),
+        (Side.SELL, D(500), D(50_000), data.timeline[9]),
+    ]
+    assert status(result, 3) == (
+        OrderStatus.REJECTED,
+        "selling 600 but only 500 shares are settled "
+        "(T+2 on test.vn, 2026-11-17; next shares sellable from 2026-11-18)",
+    )
+    assert result.final_positions == ()
+
+
+def test_bonus_with_a_listing_date_locks_unsettled_parents_and_unlisted_shares_apart() -> None:
+    # 1,000 settled Thu 11-12 + 1,000 settling Tue 11-17; 1:2 bonus ex Fri 11-13, listed Thu 11-19
+    data = daily([flat(30_000)] * 4 + [flat(20_000)] * 8)
+    bonus = CorporateAction(
+        SYMBOL,
+        date(2026, 11, 13),
+        ActionType.STOCK_DIVIDEND,
+        D("0.5"),
+        listing_date=date(2026, 11, 19),
+    )
+    both = lambda ctx: (ctx.order(SYMBOL, D(-1100)), ctx.order(SYMBOL, D(-1000)))  # noqa: E731
+    plan = {0: buy(1000), 2: buy(1000), 3: both, 8: both, 9: sell(1000)}
+    result = run(data, plan, rules=vn_rules(), corporate_actions=(bonus,))
+    # Fri: 3,000 = 1,000 free + 1,000 unsettled + 1,000 unlisted; Wed: 1,000 free + 1,000 unlisted
+    assert _fills(result) == [
+        (Side.BUY, D(1000), D(30_000), data.timeline[1]),
+        (Side.BUY, D(1000), D(30_000), data.timeline[3]),
+        (Side.SELL, D(1000), D(20_000), data.timeline[4]),
+        (Side.SELL, D(1000), D(20_000), data.timeline[9]),
+        (Side.SELL, D(1000), D(20_000), data.timeline[10]),
+    ]
+    assert status(result, 3) == (
+        OrderStatus.REJECTED,
+        "selling 1100 but only 1000 shares are settled and listed (2026-11-13)",
+    )
+    assert status(result, 5) == (
+        OrderStatus.REJECTED,
+        "selling 1100 but only 1000 shares are listed (bonus shares list on 2026-11-19, "
+        "2026-11-18)",
+    )
+    assert result.final_positions == ()
+
+
+def test_a_fraction_derived_from_a_locked_share_is_not_freed_by_rounding() -> None:
+    # 1 share settled + 1 settling Tue 11-17; 1:2 bonus ex Fri 11-13 (no listing date): 3 shares,
+    # 1.5 settled and 1.5 locked; the half share stays locked, so only 1 is sellable on Friday
+    data = daily([flat(30_000)] * 4 + [flat(20_000)] * 8)
+    bonus = CorporateAction(SYMBOL, date(2026, 11, 13), ActionType.STOCK_DIVIDEND, D("0.5"))
+    plan = {
+        0: buy(1),
+        2: buy(1),
+        3: lambda ctx: (ctx.order(SYMBOL, D(-2)), ctx.order(SYMBOL, D(-1))),  # tried Fri
+        8: sell(2),  # tried Wed 11-18
+    }
+    result = run(data, plan, rules=vn_rules(lot_size=D(1)), corporate_actions=(bonus,))
+    assert [(side, q, ts) for side, q, _, ts in _fills(result)] == [
+        (Side.BUY, D(1), data.timeline[1]),
+        (Side.BUY, D(1), data.timeline[3]),
+        (Side.SELL, D(1), data.timeline[4]),
+        (Side.SELL, D(2), data.timeline[9]),
+    ]
+    assert status(result, 3) == (
+        OrderStatus.REJECTED,
+        "selling 2 but only 1 shares are settled "
+        "(T+2 on test.vn, 2026-11-13; next shares sellable from 2026-11-17)",
+    )
+
+
+def test_reinvested_dividend_shares_leave_an_unsettled_lot_locked() -> None:
+    # lots settle Thu 11-12 and Fri 11-13; dividend 5,000 ex Thu (reference 25,000 -> 20,000),
+    # reinvested: 2,000 x 5,000 / 20,000 = 500 shares, so Thursday has 2,500 = 1,500 free + 1,000
+    data = daily([flat(25_000)] * 3 + [flat(20_000)] * 4)
+    dividend = CorporateAction(SYMBOL, date(2026, 11, 12), ActionType.CASH_DIVIDEND, D(5_000))
+    plan = {
+        0: buy(1000),
+        1: buy(1000),
+        2: lambda ctx: (ctx.order(SYMBOL, D(-1600)), ctx.order(SYMBOL, D(-1500))),  # tried Thu
+        3: sell(1000),  # tried Fri
+    }
+    result = run(
+        data,
+        plan,
+        rules=vn_rules(),
+        corporate_actions=(dividend,),
+        reinvest_dividends=True,
+    )
+    assert [(side, q, ts) for side, q, _, ts in _fills(result)] == [
+        (Side.BUY, D(1000), data.timeline[1]),
+        (Side.BUY, D(1000), data.timeline[2]),
+        (Side.SELL, D(1500), data.timeline[3]),
+        (Side.SELL, D(1000), data.timeline[4]),
+    ]
+    assert status(result, 3) == (
+        OrderStatus.REJECTED,
+        "selling 1600 but only 1500 shares are settled "
+        "(T+2 on test.vn, 2026-11-12; next shares sellable from 2026-11-13)",
+    )
+    assert result.final_positions == ()
+
+
+def test_subscribed_rights_lock_until_listing_beside_an_unsettled_lot() -> None:
+    # lots settle Thu 11-12 and Fri 11-13; rights 1 per 10 at 10,000, ex and paid Thu, listed Thu
+    # 11-19 (TERP (21,000 + 0.1 x 10,000) / 1.1 = 20,000): Thursday holds 2,200 = 1,000 free +
+    # 1,000 unsettled + 200 unlisted
+    data = daily([flat(21_000)] * 3 + [flat(20_000)] * 9)
+    rights = CorporateAction(
+        SYMBOL,
+        date(2026, 11, 12),
+        ActionType.RIGHTS,
+        D("0.1"),
+        price=D(10_000),
+        payment_date=date(2026, 11, 12),
+        listing_date=date(2026, 11, 19),
+    )
+    plan = {
+        0: buy(1000),
+        1: buy(1000),
+        2: lambda ctx: (ctx.order(SYMBOL, D(-1100)), ctx.order(SYMBOL, D(-1000))),  # tried Thu
+        3: sell(1000),  # tried Fri
+        9: sell(200),  # tried Thu 11-19
+    }
+    result = run(data, plan, rules=vn_rules(), corporate_actions=(rights,))
+    assert [(side, q, ts) for side, q, _, ts in _fills(result)] == [
+        (Side.BUY, D(1000), data.timeline[1]),
+        (Side.BUY, D(1000), data.timeline[2]),
+        (Side.SELL, D(1000), data.timeline[3]),
+        (Side.SELL, D(1000), data.timeline[4]),
+        (Side.SELL, D(200), data.timeline[10]),
+    ]
+    assert status(result, 3) == (
+        OrderStatus.REJECTED,
+        "selling 1100 but only 1000 shares are settled and listed (2026-11-12)",
+    )
+    assert result.final_positions == ()
 
 
 # --------------------------------------------------------------------------- shorts and fees

@@ -5,13 +5,28 @@ OrderBoards slice).  A change in any of them means a result changed.
 
 Regenerated after the audit fixes that change results on purpose: on-ladder slippage and trailing
 levels for ruled symbols, same-ex-date cash dividends before share changes, order_target_* netting
-resting orders.
+resting orders.  The ``*/uni/*`` and ``*/vn_ca_uni/*`` digests changed when the benchmark started
+to settle a delisted symbol's slice at its payoff (0 for ``uni``, the last close for
+``vn_ca_uni``) instead of following its later bars, and again when the run started to warn, once
+per symbol, about bars outside a symbol's listings (these universes list S00 until d1 while its
+bars go on, and in ``us3`` list S01 and S02 from 2025-03-01 after their first bars).  Only
+``benchmark_equity`` from the delisting bar on and that one warning per symbol differ; fills,
+orders and equity are unchanged.  Eleven of them (``us1/uni/{brk0,brk1,ivol,messy}`` and every
+``vn4/vn_ca_uni``) changed once more when a listing end started to take effect before the ex-dates
+of its bar: S00 is delisted on d1, the date of its own split (``us1``) and 10% stock dividend
+(``vn4``), and those no longer apply to shares already paid out.  ``vn4`` no longer pays the
+bonus shares and their cash in lieu at S00's pre-ex-date close, a windfall (``ivol``: 2381
+instead of 2619 shares closed at 99,500, equity 23,690,045.45 VND lower on d1); its benchmark
+slice is no longer inflated by the bonus factor, and later sizing follows the lower equity.  In
+``us1`` the payoff is 0 either way: only the closing fill (8316 shares of S00 for ``ivol``, not
+16632), the orders and warnings around it and the decimal exponent of the equity values differ.
 """
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import fields
+import re
+from dataclasses import fields, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
@@ -125,12 +140,55 @@ def make(seed, n, periods, vn=False):
     return insts, MarketData.from_bars(bars)
 
 
+_RELEASE_NOTE = re.compile(r"; next shares sellable from \d{4}-\d{2}-\d{2}\)$")
+
+
+def _historical_diagnostics(res):
+    """Project calendar, share release, price-limit and delisting notes to the original vocabulary.
+
+    Keep the original financial oracle. The dated-rules tests check the actual release date;
+    these 140 consecutive calendar days contain 50 non-sessions per HOSE symbol.
+    """
+    calendar = tuple(w for w in res.warnings if " daily bar(s) " in w and " on days " in w)
+    at_limit = tuple(w for w in res.warnings if "fill(s) at the day's price limit" in w)
+    if not calendar:
+        assert not at_limit
+        return res
+    # one message for the four symbols: same calendar, same count, same first bar
+    assert len(calendar) == 1 and calendar[0].startswith(
+        "S00, S01, S02, S03: 50 daily bar(s) each fall on days vn.hose does not trade"
+    )
+    orders = tuple(
+        replace(
+            order,
+            reason=_RELEASE_NOTE.sub(")", order.reason),
+            history=tuple(
+                replace(step, reason=_RELEASE_NOTE.sub(")", step.reason)) for step in order.history
+            ),
+        )
+        if _RELEASE_NOTE.search(order.reason)
+        else order
+        for order in res.orders
+    )
+    # The fallback price is part of the oracle. Only its explanation is new.
+    warnings = tuple(
+        _RELEASE_NOTE.sub(")", w).replace(
+            "(last close; no delisting payoff supplied, assumed 0% return)", "(last close)"
+        )
+        for w in res.warnings
+        if w not in calendar + at_limit
+    )
+    return replace(res, orders=orders, warnings=warnings)
+
+
 def digest(res):
     # the zero-volume report fields came after the digests were taken (empty on these runs)
     skip = {"zero_volume_refused", "volume_unknown"}
     assert not any(getattr(res, name) for name in skip)
+    # so did position_events: it records changes the digested fills, positions and equity show
+    later = skip | {"position_events"}
     blob = "\n".join(
-        f"{f.name}={getattr(res, f.name)!r}" for f in fields(res) if f.name not in skip
+        f"{f.name}={getattr(res, f.name)!r}" for f in fields(res) if f.name not in later
     )
     return hashlib.sha256(blob.encode()).hexdigest()[:16], len(res.fills)
 
@@ -288,13 +346,13 @@ GOLDEN: dict[str, tuple[str, int]] = {
     "us1/trail_live/mom": ("1602d7370b1b90fd", 0),
     "us1/trail_live/sma": ("30209f4279481c83", 17),
     "us1/trail_live/zs": ("03511b531a69637f", 74),
-    "us1/uni/brk0": ("79eb26716c44dae4", 18),
-    "us1/uni/brk1": ("0b24aa34199247bc", 20),
-    "us1/uni/ivol": ("bc224869b78c12d1", 19),
-    "us1/uni/messy": ("01dccb249ffd807b", 33),
-    "us1/uni/mom": ("c7d018ebe3e40702", 0),
-    "us1/uni/sma": ("55c6cb1d26062c3e", 4),
-    "us1/uni/zs": ("58e4fb42fbaac819", 16),
+    "us1/uni/brk0": ("4fb876c5961284ba", 18),
+    "us1/uni/brk1": ("b1b3adadb2e5968e", 20),
+    "us1/uni/ivol": ("acdb303f9f01869c", 19),
+    "us1/uni/messy": ("14b62c976ad24654", 33),
+    "us1/uni/mom": ("f56965a2f9699be2", 0),
+    "us1/uni/sma": ("91c84a3a16374b83", 4),
+    "us1/uni/zs": ("32765a87332e72bd", 16),
     "us3/bench_long/brk0": ("c95eed29cbcc1422", 120),
     "us3/bench_long/brk1": ("a9dcf2d0ff2a0bb6", 95),
     "us3/bench_long/ivol": ("2e8673e34811a203", 132),
@@ -351,13 +409,13 @@ GOLDEN: dict[str, tuple[str, int]] = {
     "us3/trail_live/mom": ("7fc65f2a7cca6981", 0),
     "us3/trail_live/sma": ("33b2a42f7b5ce832", 45),
     "us3/trail_live/zs": ("e9df72a1b9d9a820", 129),
-    "us3/uni/brk0": ("b85b4bde1104aea1", 64),
-    "us3/uni/brk1": ("78b9e9a75aba0bfa", 44),
-    "us3/uni/ivol": ("7ef931763eb24f21", 76),
-    "us3/uni/messy": ("741535e02a96fab3", 124),
-    "us3/uni/mom": ("4b6dc4e8ac2db2a4", 0),
-    "us3/uni/sma": ("fe7c9988e6aa139e", 14),
-    "us3/uni/zs": ("7ce58692b61599ca", 52),
+    "us3/uni/brk0": ("0501389603b3148e", 64),
+    "us3/uni/brk1": ("73624a34b81347e4", 44),
+    "us3/uni/ivol": ("6cf1e05799c226f1", 76),
+    "us3/uni/messy": ("f3215b4b2fdf4d1e", 124),
+    "us3/uni/mom": ("ecba7f0b80794b07", 0),
+    "us3/uni/sma": ("07824616a892c5a3", 14),
+    "us3/uni/zs": ("896902a3036c42f9", 52),
     "vn4/bench_long/brk0": ("ada6a34203d2b997", 144),
     "vn4/bench_long/brk1": ("831a3696345c62eb", 139),
     "vn4/bench_long/ivol": ("bde02a868a2a4968", 176),
@@ -421,13 +479,13 @@ GOLDEN: dict[str, tuple[str, int]] = {
     "vn4/vn_ca_reinv/mom": ("4d1ddca24a7a697d", 11),
     "vn4/vn_ca_reinv/sma": ("1d941764c1fc7227", 36),
     "vn4/vn_ca_reinv/zs": ("bde0417675820e86", 51),
-    "vn4/vn_ca_uni/brk0": ("ff89c58473f4083d", 82),
-    "vn4/vn_ca_uni/brk1": ("82ed6a23bf3ab35f", 81),
-    "vn4/vn_ca_uni/ivol": ("99b277bc998f5968", 154),
-    "vn4/vn_ca_uni/messy": ("4a1d64de07571904", 171),
-    "vn4/vn_ca_uni/mom": ("fd597419fdc6388a", 11),
-    "vn4/vn_ca_uni/sma": ("4c05d490326cf892", 30),
-    "vn4/vn_ca_uni/zs": ("2674ee1edc95615c", 44),
+    "vn4/vn_ca_uni/brk0": ("c0757509013c90ec", 82),
+    "vn4/vn_ca_uni/brk1": ("36eb5b293c6dd311", 81),
+    "vn4/vn_ca_uni/ivol": ("69f67e03511f72c2", 154),
+    "vn4/vn_ca_uni/messy": ("497d70da34b605be", 171),
+    "vn4/vn_ca_uni/mom": ("1954d20667208d33", 11),
+    "vn4/vn_ca_uni/sma": ("4e4a251826dfdffa", 30),
+    "vn4/vn_ca_uni/zs": ("f8899d44244ec062", 44),
     "vn4/vn_fin/brk0": ("000923de48c2d381", 106),
     "vn4/vn_fin/brk1": ("4acd75077b6fda96", 105),
     "vn4/vn_fin/ivol": ("8a79f504a2368af0", 176),
@@ -461,7 +519,7 @@ GOLDEN: dict[str, tuple[str, int]] = {
 
 def _run_all():
     return {
-        key: digest(run_backtest(data, insts, mk(), cfg))
+        key: digest(_historical_diagnostics(run_backtest(data, insts, mk(), cfg)))
         for key, (data, insts, mk, cfg) in _cases().items()
     }
 

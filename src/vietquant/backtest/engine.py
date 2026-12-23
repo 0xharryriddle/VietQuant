@@ -50,14 +50,18 @@ before a rulebook's first version is an error).  Symbols without rules, and runs
 * Without an explicit ``cost`` model, fees come from ``rules.fees`` (including the sell tax).
 * ``allow_short`` is the conjunction of the config and the rules.  With T+n settlement and
   ``sell_unsettled=False``, shares bought on date D are sellable from
-  ``calendar.add_trading_days(D, n)``; a sell of more settled shares is rejected.  Sale proceeds
-  are usable immediately unless ``cash_settlement`` holds them back until the same date.
+  :func:`~vietquant.markets.vn_history.share_release` of D (``calendar.add_trading_days(D, n)``,
+  and for the Vietnamese stock venues the documented cycle of D with its local release time on
+  intraday bars); a sell of more settled shares is rejected.  Sale proceeds are usable
+  immediately unless ``cash_settlement`` holds them back until the same date.
 
 Corporate actions (opt-in, ``BacktestConfig.corporate_actions``) apply at the first bar dated on or
-after the ex-date, before that bar's orders: cash dividends are credited to holders of the
-previous close (net of ``dividend_tax``; shorts pay gross), bonus/split shares are added with the
-cost basis preserved and fractional shares paid in cash at the ex-date reference price, marks and
-benchmark are rescaled, and resting limit orders are cancelled on share-changing actions.  Bonus
+after the ex-date, before that bar's orders: cash dividends are earned by holders of the previous
+close (net of ``dividend_tax``; shorts pay gross) and credited as cash on the ex-date, or, with a
+later ``payment_date``, held as a receivable (equity, not usable cash) until that date;
+bonus/split shares are added with the cost basis preserved and fractional shares paid in cash at
+the ex-date reference price, unsettled lots scale with them, marks and benchmark are rescaled,
+and resting limit orders are cancelled on share-changing actions.  Bonus
 shares are credited on the ex-date; with ``CorporateAction.listing_date`` the new shares cannot be
 sold before that date (real VN bonus shares list weeks after the ex-date).  Rights issues follow a
 policy (``subscribe`` pays the subscription price on the payment date for the new shares, ``sell``
@@ -100,9 +104,11 @@ import gc
 import os
 import threading
 from collections.abc import Mapping
+from decimal import localcontext
 from typing import TYPE_CHECKING, Any
 
 from vietquant import diagnostics as diag
+from vietquant.backtest.execution import BAR_CONTEXT
 from vietquant.backtest.simulation import Simulation
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Instrument
@@ -170,6 +176,7 @@ def run_backtest(
 ) -> BacktestResult:
     """Run ``strategy`` over ``data``; the strategy object is reset through ``on_start``.
 
+    A local Decimal context (28 digits, half even) covers the simulation and its callbacks.
     While a run is in progress the objects that already exist (the bars) are frozen out of the
     cyclic garbage collector with ``gc.freeze`` unless something is already frozen; set the
     environment variable ``VIETQUANT_GC_FREEZE=0`` to leave the collector untouched."""
@@ -213,14 +220,15 @@ def run_backtest(
         if unknown:
             raise ValueError(f"futures config names symbols not in the data: {', '.join(unknown)}")
     held = {s: instruments[s] for s in data.symbols}
-    sim = Simulation(data, held, strategy, config)
-    _freeze_heap()
-    try:
-        with _RUN:
-            result = sim.run(_timed_on_bar)
-            diag.count(__name__, "bars", len(result.timestamps))
-            diag.count(__name__, "fills", len(result.fills))
-            return result
-    finally:
-        sim.release()
-        _thaw_heap()
+    with localcontext(BAR_CONTEXT):
+        sim = Simulation(data, held, strategy, config)
+        _freeze_heap()
+        try:
+            with _RUN:
+                result = sim.run(_timed_on_bar)
+                diag.count(__name__, "bars", len(result.timestamps))
+                diag.count(__name__, "fills", len(result.fills))
+                return result
+        finally:
+            sim.release()
+            _thaw_heap()

@@ -19,11 +19,11 @@ from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.execution import (
     BarExecutionModel,
     MarketFees,
+    TransientImpact,
     ZeroCost,
     on_ladder,
 )
 from vietquant.backtest.futures_lifecycle import RollSpec, futures_symbols
-from vietquant.backtest.order_entry import OrderEntry
 from vietquant.backtest.order_walk import OrderWalk
 from vietquant.backtest.orders import (
     BarPolicy,
@@ -31,10 +31,10 @@ from vietquant.backtest.orders import (
     ContingencyManager,
 )
 from vietquant.backtest.portfolio import Portfolio
-from vietquant.backtest.result import BacktestResult
+from vietquant.backtest.result import BacktestResult, PositionEvent
 from vietquant.backtest.simstate import Benchmark, InForce, Ticket
 from vietquant.backtest.strategy import Context, Strategy
-from vietquant.backtest.venue import DAILY_GAP_NS, SymbolClock
+from vietquant.backtest.venue import SymbolClock, daily_timeline
 from vietquant.core.domain import (
     Bar,
     Fill,
@@ -48,14 +48,15 @@ from vietquant.data.corporate import (
     CorporateAction,
     action_order,
 )
-from vietquant.data.universe import Universe
+from vietquant.data.sessions import mixed_daily_clocks, off_calendar_daily
+from vietquant.data.universe import Listing, Universe
 from vietquant.markets.base import MarketRules
 from vietquant.markets.rulebook import Rulebook, latest_rules
 
 _ZERO = Decimal(0)
 
 
-class Simulation(OrderEntry, OrderWalk, AccountEvents):
+class Simulation(OrderWalk, AccountEvents):
     """One backtest run; also the order channel handed to the strategy context."""
 
     def __init__(
@@ -70,8 +71,11 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
         self._strategy = strategy
         self._config = config
         timeline = data.timeline
-        gaps = [b - a for a, b in zip(timeline, timeline[1:], strict=False)]
-        self._daily = not gaps or min(gaps) >= DAILY_GAP_NS
+        self._daily = daily_timeline(timeline)
+        if not self._daily:  # daily series on two clocks would silently run as intraday bars
+            mixed = mixed_daily_clocks(data)
+            if mixed is not None:
+                raise ValueError(mixed)
         self._clocks = self._build_clocks()
         cost = config.cost
         if cost is None:
@@ -80,9 +84,10 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
                 if config.markets
                 else ZeroCost()
             )
+        slip = config.slippage
         self._exchange = BarExecutionModel(
             cost,
-            config.slippage,
+            slip.fresh() if isinstance(slip, TransientImpact) else slip,
             config.max_participation,
             replace(config.fill),  # the queue policy keeps per-order state: one copy per run
             config.type_participation,
@@ -100,7 +105,7 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
         )
         bench = (config.benchmark,) if config.benchmark else data.symbols
         self._benchmark = Benchmark(bench, config.initial_cash)
-        self._ctx: Context | None = None
+        self._ctx = None
         self.time_state: Any = None  # StrategyTime's TimeState, set in run() (Context reads it)
         # [symbol, rows, number of rows, cursor]: each symbol's cursor only ever moves forward
         self._walk = [[s, data.rows(s), len(data.rows(s)), 0] for s in data.symbols]
@@ -120,20 +125,28 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
         self._fills: list[Fill] = []
         self._records: dict[str, list[tuple[int, float]]] = {}
         self._ruined_at: int | None = None
-        self._delist_at: dict[int, list[str]] = {}
-        self._delist_end: list[str] = []
+        self._delist_at: dict[int, list[tuple[str, Listing]]] = {}
+        self._delist_end: list[tuple[str, Listing]] = []
+        self._joined: dict[str, date] = {}
         self._delist_warnings: list[str] = []
         self._plan_delistings()
         self._actions: dict[str, list[CorporateAction]] = {}
         for action in sorted(config.corporate_actions, key=action_order):
             self._actions.setdefault(action.symbol, []).append(action)
         self._acct: BarAccount | None = None
-        self._rights_possible = any(a.type is ActionType.RIGHTS for a in config.corporate_actions)
+        # rights and cash dividends paid after the ex-date need the bar date every bar
+        self._payments_possible = any(
+            a.type is ActionType.RIGHTS or a.payment_date is not None
+            for a in config.corporate_actions
+        )
         self._tz_all = self._tz_of(None)
         self._today = date.min
         self._fprio = 0  # forced orders (margin_call) run before every other order
-        self._rights_due: list[tuple[CorporateAction, Decimal, str]] = []
-        self._rights_warnings: list[str] = []
+        # (action, rights shares or dividend amount, rights policy or "dividend") by payment date
+        self._payments_due: list[tuple[CorporateAction, Decimal, str]] = []
+        self._action_warnings: list[str] = []
+        self._stale_references: set[str] = set()
+        self._position_events: list[PositionEvent] = []
         self._futures_warnings: list[str] = []
         self._margin_state = "ok"
         self._roll_at: dict[int, list[RollSpec]] = {}
@@ -143,6 +156,12 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
         self._basket_links: dict[str, BasketLink] = {}
         for symbol, (quantity, cost_basis) in sorted(config.initial_positions.items()):
             self._portfolio.seed_position(symbol, quantity, cost_basis)
+            if quantity:  # held from the first bar, opened at its cost (no cash moves)
+                self._position_events.append(
+                    PositionEvent(
+                        data.timeline[0], "seed", symbol, symbol, _ZERO, quantity, cost_basis, _ZERO
+                    )
+                )
         if self._hedge is not None:
             for symbol, (quantity, cost_basis) in sorted(config.initial_positions.items()):
                 self._hedge.seed(symbol, quantity, cost_basis)
@@ -220,6 +239,16 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
         clock = self._clocks.get(symbol)
         return None if clock is None else clock.rules
 
+    def rules_in_force(self, symbol: str) -> MarketRules | None:
+        """The rules the engine applies to ``symbol`` at the current bar: the rulebook version of
+        the venue date and the stock status (``None`` for an unruled symbol).  Executors size and
+        round with these, so they agree with the engine on the same bar."""
+        return self._rules_of(symbol)
+
+    def priced(self, symbol: str) -> Instrument:
+        """``symbol`` on the tick ladder in force (``Context.priced``)."""
+        return self._priced(self._instruments[symbol], self._clocks.get(symbol))
+
     def _priced(self, instrument: Instrument, clock: SymbolClock | None) -> Instrument:
         """``instrument`` as the fill models see it: for a ruled symbol, prices snap to the tick
         ladder in force (not to the flat ``Instrument.tick_size`` that sizes orders)."""
@@ -246,7 +275,7 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
         bench: list[Decimal] = []
         portfolio = self._portfolio
         acct = self._acct
-        dated = acct is not None or self._rights_possible
+        dated = acct is not None or self._payments_possible
         # Per-bar hot path: everything that never changes during the run is bound once.
         add_row, add_weights, add_bench = rows.append, weights.append, bench.append
         data, instruments = self._data, self._instruments
@@ -267,13 +296,14 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
                 self._today = self._local_date(ts, self._tz_all)
             if acct is not None:
                 acct.begin_bar(ts, self._today, closes)
+            if delist_at:  # a listing end comes first: the bar's ex-dates see the successor
+                ends = delist_at.get(ts)
+                if ends:
+                    self._end_spells(ends)
             if clocks:
                 self._begin_bar()
-            if self._rights_due:
-                self._pay_rights()
-            if delist_at:
-                for symbol in delist_at.get(ts, ()):
-                    self._liquidate(symbol)
+            if self._payments_due:
+                self._pay_due()
             if pending:
                 self._execute_pending()
             if trailing:
@@ -299,7 +329,10 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
             if roll_at:
                 self._roll(ts)
         if self._ruined_at is None and self._delist_end:
-            closed = [self._liquidate(symbol, at_end=True) for symbol in self._delist_end]
+            closed = [
+                self._liquidate(symbol, spell, at_end=True) for symbol, spell in self._delist_end
+            ]
+            bench[-1] = benchmark_equity.equity  # the payoffs settle the benchmark slices too
             if any(closed):  # the last recorded state predates the liquidation
                 equity, gross, net, values = portfolio.exposures()
                 rows[-1] = (equity, portfolio.cash, gross, net)
@@ -333,6 +366,7 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
             hedge_legs=self._hedge_legs(),
             zero_volume_refused=dict(self._exchange.guard.refused),
             volume_unknown=tuple(sorted(self._exchange.guard.unknown)),
+            position_events=tuple(self._position_events),
         )
 
     def release(self) -> None:
@@ -380,9 +414,10 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
             bar = bars.get(symbol)
             if bar is None:
                 continue
+            previous = clock.date
             clock.advance(bar)
             if clock.rolled:
-                self._ex_dates(symbol, clock)
+                self._ex_dates(symbol, clock, previous)
             clock.finish(bar)
 
     def _halt(self, ts: int) -> None:
@@ -390,6 +425,35 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
         self._ruined_at = ts
         for ticket in list(self._pending.values()):
             self._finish(ticket, OrderStatus.CANCELLED, "account equity exhausted")
+
+    def _partial_entry_warnings(self) -> list[str]:
+        """Quantify the largest partial entry while its bracket exits were held."""
+        parents = {
+            c.parent_id
+            for t in self._tickets.values()
+            if (c := t.order.contingency) is not None
+            and c.release == "on_fill"
+            and isinstance(c.parent_id, int)
+            and t.order.reduce_only
+            and any(status is OrderStatus.HELD for _, status, _, _ in t.history)
+        }
+        messages = []
+        for oid in sorted(parents):
+            entry = self._tickets[oid]
+            peak = max(
+                (
+                    qty
+                    for _, status, _, qty in entry.history
+                    if status is OrderStatus.PARTIALLY_FILLED
+                ),
+                default=_ZERO,
+            )
+            if peak:
+                messages.append(
+                    f"{entry.order.symbol}: entry {oid} filled up to {peak} while its on_fill "
+                    "exits were held. Consider release=on_partial."
+                )
+        return messages
 
     def _warnings(self) -> tuple[str, ...]:
         for ticket in self._pending.values():
@@ -399,9 +463,43 @@ class Simulation(OrderEntry, OrderWalk, AccountEvents):
         )
         warnings = [f"{n} order(s) rejected: {reason}" for reason, n in sorted(issues.items())]
         warnings.extend(self._delist_warnings)
-        warnings.extend(self._rights_warnings)
+        warnings.extend(self._action_warnings)
         warnings.extend(self._futures_warnings)
+        if self._daily:
+            warnings.extend(
+                off_calendar_daily(
+                    self._data,
+                    {
+                        s: c.rules.calendar
+                        for s, c in self._clocks.items()
+                        if c.rules is not None and c.windows
+                    },
+                )
+            )
         warnings.extend(self._exchange.guard.notes())
+        if self._linked:
+            warnings.extend(self._partial_entry_warnings())
+        unsettled = self._unsettled_contracts()
+        warnings.extend(unsettled.values())
+        for position in self._portfolio.positions:
+            symbol = position.symbol
+            if symbol in unsettled:
+                continue
+            last = self._data.last_bar(symbol, self._ts)
+            if last is None or last.ts_ns >= self._ts:
+                continue
+            zone = self._tz_of(symbol)
+            marked = self._local_date(last.ts_ns, zone)
+            end = self._local_date(self._ts, zone)
+            rules = self._rules_of(symbol)
+            if marked >= end or (
+                rules is not None and rules.calendar.next_trading_day(marked) > end
+            ):
+                continue
+            warnings.append(
+                f"{symbol}: final position uses a mark from {marked}, before {end}. "
+                "Check missing bars, suspensions and the delisting payoff."
+            )
         acct = self._acct
         if acct is not None:
             warnings.extend(acct.warnings)

@@ -138,7 +138,9 @@ def _sma_grid(panel: Any, base: Mapping[str, Any], sets: Sequence[Mapping[str, A
 def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
     """Vectorised twins of the :mod:`vietquant.analytics` formulas for ``(P, T)`` equity.
 
-    Sample (``ddof=1``) standard deviation, the analytics flat-series rule and ``NaN`` where
+    Sample (``ddof=1``) standard deviation, the analytics flat-series rule, the analytics
+    near-constant rule for the Sharpe ratio (undefined when the standard deviation is at most
+    :data:`vietquant.analytics.NEAR_CONSTANT` times the absolute mean) and ``NaN`` where
     analytics returns ``None`` (reported as ``None`` by :func:`_opt`); a path that touches zero
     equity is additionally marked undefined.  ``tests/test_metrics_conventions.py`` pins the
     parity with :func:`vietquant.analytics.sharpe_ratio` and ``max_drawdown``.
@@ -151,6 +153,7 @@ def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
         std = r.std(axis=1, ddof=1) if periods > 1 else np.full(len(r), np.nan)
         flat = std <= _FLAT * np.maximum(np.abs(mean), _FLAT)
         std = np.where(flat | ruined, np.nan, std)
+        sr = np.where(std <= analytics.NEAR_CONSTANT * np.abs(mean), np.nan, mean / std)
         growth = equity[:, -1] / equity[:, 0]
         peak = np.maximum.accumulate(equity, axis=1)
         centred = r - mean[:, None]
@@ -161,11 +164,11 @@ def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
             "total_return": growth - 1.0,
             "cagr": np.where(growth > 0, np.abs(growth) ** (ppy / periods) - 1.0, np.nan),
             "volatility": std * math.sqrt(ppy),
-            "sharpe": mean / std * math.sqrt(ppy),
+            "sharpe": sr * math.sqrt(ppy),
             "max_drawdown": (equity / peak - 1.0).min(axis=1),
             "annual_turnover": turnover.mean(axis=1) * ppy,
             "ruined": ruined,
-            "_sr": mean / std,
+            "_sr": sr,
             "_skew": np.where(m2 > 0, (squared * centred).mean(axis=1) / m2**1.5, np.nan),
             "_kurt": np.where(m2 > 0, (squared * squared).mean(axis=1) / m2**2, np.nan),
         }
@@ -188,6 +191,32 @@ def _plain(value: Any) -> Any:
     if callable(value):
         return getattr(value, "__name__", repr(value))
     return value
+
+
+def _check_sealed(panel: Any, study: Study | None) -> None:
+    """A sweep recorded to a sealed ``study`` may only see bars before its lockbox.
+
+    The panel must carry market timestamps (row numbers always look earlier than the seal) and
+    end before the seal; otherwise the sweep is refused before any signal, condition or
+    simulation runs.  It is not cut silently: pass ``study.research_view(data)`` instead."""
+    if study is None:
+        return
+    start = study.sealed_start_ns
+    if start is None:
+        return
+    from vietquant.research.study import _iso
+
+    sealed = f"study {study.name!r} is sealed from {_iso(start)}"
+    if panel._uses_row_numbers():
+        raise ValueError(
+            f"{sealed} but the panel's timestamps are row numbers, not market time; build it "
+            "from MarketData or pass ts_ns"
+        )
+    if int(panel.ts_ns[-1]) >= start:
+        raise ValueError(
+            f"{sealed} and the panel has bars at or after the seal; sweep "
+            "study.research_view(data) (the bars before the lockbox) instead"
+        )
 
 
 def _record_trials(
@@ -521,7 +550,7 @@ def sweep(
     costs_bps: float = 0.0,
     slippage_bps: float = 0.0,
     sell_tax_bps: float = 0.0,
-    periods_per_year: int = 252,
+    periods_per_year: int | None = None,
     skip_invalid: bool = False,
     max_chunk_mb: float = 256.0,
     study: Study | None = None,
@@ -543,7 +572,8 @@ def sweep(
     ``(P, T, N)`` (built-in ``zscore_reversion`` supports this and is much faster).
     ``fixed`` params are passed to every call.  Invalid sets raise ``ValueError`` naming the
     set, or are listed in ``skipped`` with ``skip_invalid=True`` (not available with
-    ``batched``).  Costs and timing are those of :func:`vietquant.fast.backtest`.
+    ``batched``).  Costs, timing and the ``periods_per_year`` of the statistics (``None``
+    infers it from the panel's timestamps) are those of :func:`vietquant.fast.backtest`.
 
     ``condition`` (a callable ``params -> bool`` or an expression such as ``"fast < slow"``)
     drops parameter sets before anything runs.  ``search="random"`` with ``n`` evaluates a
@@ -571,17 +601,22 @@ def sweep(
     set as a trial (``source="sweep"``, ``label`` = the params), so repeated sweeps accumulate
     in one ledger.  ``SweepResult.dsr`` deflates only for the sets of *this* call; the study's
     report deflates for all sweeps and every other recorded trial.  Rejected (skipped) sets are
-    not trials.  Equity that hits zero contributes ``0.0`` returns after ruin.
+    not trials, and the trials carry no ``data_fingerprint``: hashing the bars would cost about
+    as much as a small sweep.  Equity that hits zero contributes ``0.0`` returns after ruin.  A
+    sealed study needs a panel with market timestamps that ends before the seal
+    (``study.research_view``); anything else is refused before any set runs.
     """
     panel = as_panel(prices)
+    _check_sealed(panel, study)
     _check_costs(
         initial_cash=initial_cash,
         costs_bps=costs_bps,
         slippage_bps=slippage_bps,
         sell_tax_bps=sell_tax_bps,
     )
-    if initial_cash <= 0 or periods_per_year < 1 or max_chunk_mb <= 0:
-        raise ValueError("initial_cash, periods_per_year and max_chunk_mb must be positive")
+    if initial_cash <= 0 or max_chunk_mb <= 0:
+        raise ValueError("initial_cash and max_chunk_mb must be positive")
+    periods_per_year = analytics.warn_annualization(panel._annualization(periods_per_year))
     if batched and skip_invalid:
         raise ValueError("skip_invalid is not available with batched=True")
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:

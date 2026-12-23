@@ -1,6 +1,8 @@
-"""Golden comparison of the event engine: digests of full BacktestResults over 504 configs.
+"""Golden comparison of the event engine: digests of full BacktestResults over 840 cases.
 
-Run `python golden_engine.py out.json` before and after an engine change and `cmp` the two files.
+Six seeds, each run on a USD universe (6 configs) and a VND universe under HOSE rules (8
+configs), with 10 strategies per config.  Run `python golden_engine.py out.json` before and
+after an engine change and `cmp` the two files.
 """
 
 import hashlib
@@ -217,7 +219,7 @@ def main():
                     except Exception as e:
                         out[key] = f"EXC {type(e).__name__}: {e}"[:200]
     json.dump(out, open(sys.argv[1], "w"), indent=0, sort_keys=True)
-    nf = sum(1 for v in out.values() if isinstance(v, list) and v[2] > 0)
+    nf = sum(1 for v in out.values() if isinstance(v, tuple) and v[2] > 0)
     print(
         len(out),
         "cases;",

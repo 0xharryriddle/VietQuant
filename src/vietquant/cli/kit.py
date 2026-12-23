@@ -58,8 +58,11 @@ def _app(args: argparse.Namespace) -> int:
         return 2
     try:
         server = AppServer(port=args.port, workspace=workspace)
-    except OSError:
-        print(f"vietquant: error: cannot listen on 127.0.0.1:{args.port}", file=sys.stderr)
+    except OSError as exc:
+        reason = exc.strerror or exc
+        print(
+            f"vietquant: error: cannot listen on 127.0.0.1:{args.port}: {reason}", file=sys.stderr
+        )
         return 2
     print(f"VietQuant app: {server.url}  (workspace {workspace}; Ctrl+C to stop)", file=sys.stderr)
     if args.open:

@@ -231,11 +231,11 @@ def test_negotiated_trades_do_not_use_the_boards_volume_participation() -> None:
 
 def test_negotiated_listing_day_and_step_checks() -> None:
     runtime = BoardRuntime(NEG, BarExecutionModel())
-    day = SimpleNamespace(listing_day=False, wide=False, reference=D(10_000))
+    day = SimpleNamespace(matching_only=False, listing_day=False, wide=False, reference=D(10_000))
     assert runtime.negotiated_issue(D(20_000), D(10_000), HOSE, day) is None
-    first_day = SimpleNamespace(listing_day=True, wide=False, reference=None)
+    first_day = SimpleNamespace(matching_only=False, listing_day=True, wide=False, reference=None)
     assert "first listing day" in runtime.negotiated_issue(D(20_000), D(10_000), HOSE, first_day)
-    back = SimpleNamespace(listing_day=False, wide=True, reference=D(10_000))
+    back = SimpleNamespace(matching_only=False, listing_day=False, wide=True, reference=D(10_000))
     assert "25+ day suspension" in runtime.negotiated_issue(D(20_000), D(10_000), HOSE, back)
     assert "step" in runtime.negotiated_issue(D(20_000), D("10000.5"), HOSE, day)
 

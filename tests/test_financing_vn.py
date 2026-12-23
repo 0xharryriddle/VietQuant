@@ -713,7 +713,7 @@ def test_an_empty_status_timeline_changes_nothing() -> None:
 # ------------------------------------------------------------ forced sales obey the venue
 
 
-def test_a_forced_sale_waits_for_t_plus_2_settlement() -> None:
+def test_a_forced_sale_sells_what_is_settled_and_waits_for_the_rest() -> None:
     from vietquant.backtest.margin import MarginPolicy
 
     policy = MarginPolicy(initial=D("0.9"), maintenance=D("0.9"), warn=D(0), buffer=D("0.05"))
@@ -723,10 +723,32 @@ def test_a_forced_sale_waits_for_t_plus_2_settlement() -> None:
     result = hose_run(
         bars, {0: lambda ctx: ctx.order("AAA", D(1100))}, cash=19_800_000, margin=policy
     )
-    forced = [r for r in result.orders if r.order.tag == "margin_call"]
-    assert [r.status for r in forced[:2]] == [OrderStatus.REJECTED, OrderStatus.FILLED]
-    assert "settled" in forced[0].reason
-    fill = next(f for f in result.fills if f.order_id == forced[1].order.id)
+    (forced,) = [r for r in result.orders if r.order.tag == "margin_call"]
+    assert forced.order.reduce_only and forced.status is OrderStatus.FILLED
+    (fill,) = [f for f in result.fills if f.order_id == forced.order.id]
     assert from_ns(fill.ts_ns).date() == DAYS[3]  # the first day the shares can be sold
     assert fill.side is Side.SELL and fill.quantity % 100 == 0
     assert sum(1 for e in result.margin_events if e.kind == "call") == 1
+
+
+def test_a_forced_sale_takes_the_settled_shares_first() -> None:
+    from vietquant.backtest.margin import MarginPolicy
+
+    policy = MarginPolicy(initial=D("0.9"), maintenance=D("0.9"), warn=D(0), buffer=D("0.1"))
+    # 100 settled shares and 1,000 bought on the day of the call.  Equity 18.26M carries
+    # 18.26M / 0.99 = 18.44M of the 20.46M held: 109 shares too many, so two lots are sold
+    bars = path_bars("AAA", [20_000, 18_600, 18_600, 18_600, 18_600, 18_600], DAYS[:6])
+    result = hose_run(
+        bars,
+        {0: lambda ctx: ctx.order("AAA", D(1000))},
+        cash=17_800_000,
+        margin=policy,
+        initial_positions={"AAA": (D(100), D(20_000))},
+    )
+    (forced,) = [r for r in result.orders if r.order.tag == "margin_call"]
+    sold = [
+        (from_ns(f.ts_ns).date(), f.quantity) for f in result.fills if f.order_id == forced.order.id
+    ]
+    assert forced.order.quantity == 200
+    assert sold == [(DAYS[2], D(100)), (DAYS[3], D(100))]  # the settled lot goes at once
+    assert not any(r.status is OrderStatus.REJECTED for r in result.orders)

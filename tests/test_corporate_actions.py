@@ -13,6 +13,7 @@ import pytest
 from vietquant import lab
 from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.engine import run_backtest
+from vietquant.backtest.financing import CashSettlement
 from vietquant.backtest.portfolio import Portfolio
 from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import Context, Strategy
@@ -137,6 +138,23 @@ def test_parse_action_rejects_unknown_and_missing_fields() -> None:
         )
     with pytest.raises(ValueError, match="missing fields"):
         parse_action({"symbol": "A", "type": "split", "value": "2"})
+
+
+def test_cash_dividends_take_a_payment_date_on_or_after_the_ex_date() -> None:
+    ex, paid = date(2026, 1, 8), date(2026, 2, 3)
+    dividend = CorporateAction(SYM, ex, ActionType.CASH_DIVIDEND, D(500), payment_date=paid)
+    assert dividend.pays_on == paid and cash_div("500", ex).pays_on == ex
+    with pytest.raises(ValueError, match="payment_date must be on or after ex_date"):
+        CorporateAction(SYM, ex, ActionType.CASH_DIVIDEND, D(500), payment_date=START)
+    for kind, value in ((ActionType.STOCK_DIVIDEND, "0.1"), (ActionType.SPLIT, "2")):
+        with pytest.raises(ValueError, match="do not take payment_date"):
+            CorporateAction(SYM, ex, kind, D(value), payment_date=paid)
+    with pytest.raises(ValueError, match="do not take record_date"):
+        CorporateAction(SYM, ex, ActionType.CASH_DIVIDEND, D(500), record_date=paid)
+    text = "symbol,ex_date,type,value,payment_date\nXYZ,2026-01-08,dividend,500,2026-02-03\n"
+    assert load_actions_csv(io.StringIO(text)) == [dividend]
+    record = {"symbol": SYM, "ex_date": "2026-01-08", "type": "cash", "value": "500"}
+    assert parse_action({**record, "payment_date": "2026-02-03"}) == dividend
 
 
 # --------------------------------------------------------------------------- adjusted bars
@@ -330,6 +348,124 @@ def test_cash_dividend_without_reinvestment_is_not_the_adjusted_total_return() -
     reinvested = run(raw, {0: hold(900)}, [act], reinvest_dividends=True)
     assert cash_run.equity[-1] != reinvested.equity[-1]  # the dividend sits idle in cash
     assert reinvested.final_positions[0].quantity == D(1000)  # 900 + 900 * 10 / 90
+
+
+def test_hedging_legs_follow_a_split() -> None:
+    raw = series([100, 100, 100, 50, 50])
+    split = action(ActionType.SPLIT, "2", date(2026, 1, 8))
+    held = run(raw, {0: hold(1000)}, [split], oms="hedging")
+    assert held.final_positions[0].quantity == D(2000)
+    assert held.hedge_legs == ((SYM, D(2000), D(0)),)
+    # a reduce-only sell of the whole scaled leg closes it (no phantom leg is left)
+    close = {0: hold(1000), 3: lambda ctx: ctx.order(SYM, D(-2000), reduce_only=True)}
+    closed = run(raw, close, [split], oms="hedging")
+    assert [f.quantity for f in closed.fills] == [D(1000), D(2000)]
+    assert closed.final_positions == () and closed.hedge_legs == ()
+    # both legs open: 3 long / 1 short -> 6 / 2, net 2 -> 4, no fraction to settle
+    pair = run(
+        raw,
+        {0: lambda ctx: (ctx.order(SYM, D(3)), ctx.order(SYM, D(-1)))},
+        [split],
+        oms="hedging",
+    )
+    assert pair.hedge_legs == ((SYM, D(6), D(2)),)
+    assert pair.final_positions[0].quantity == D(4)
+    assert pair.cash[3] == pair.cash[2]
+
+
+def test_hedging_refuses_a_split_its_rounded_legs_cannot_net() -> None:
+    # 1 long / 2 short, net -1; x1.5 rounds the legs to 1 / 3 (net -2) but the position to -1
+    raw = series([90, 90, 90, 60, 60])
+    plan = {0: lambda ctx: (ctx.order(SYM, D(1)), ctx.order(SYM, D(-2)))}
+    with pytest.raises(ValueError, match="oms='hedging' does not support this action"):
+        run(raw, plan, [action(ActionType.SPLIT, "1.5", date(2026, 1, 8))], oms="hedging")
+
+
+def test_reinvested_dividends_join_the_long_hedge_leg() -> None:
+    raw = series([100, 100, 100, 95, 97, 99])
+    result = run(
+        raw,
+        {0: hold(900)},
+        [cash_div("10", date(2026, 1, 8))],
+        reinvest_dividends=True,
+        oms="hedging",
+    )
+    assert result.final_positions[0].quantity == D(1000)  # 900 + 900 * 10 / 90
+    assert result.hedge_legs == ((SYM, D(1000), D(0)),)
+
+
+# Dividend payment dates.  Independent expectation: the holding at the previous close earns the
+# dividend on the ex-date (equity is continuous across the price drop) but the cash arrives on the
+# payment date; until then it funds nothing, and a reinvestment uses only prices known by then.
+# Calendar: one bar per day from Mon 2026-01-05 (index 3 = Thu 01-08, index 6 = Sun 01-11).
+
+
+def dividend_paid(value: str, ex: date, paid: date) -> CorporateAction:
+    return CorporateAction(SYM, ex, ActionType.CASH_DIVIDEND, D(value), payment_date=paid)
+
+
+def test_a_dividend_is_a_receivable_until_its_payment_date() -> None:
+    raw = series([100, 100, 100, 98, 98, 98, 98])
+    result = run(raw, {0: hold(1000)}, [dividend_paid("2", date(2026, 1, 8), date(2026, 1, 10))])
+    bought = CASH - D(1000) * D(100)
+    assert list(result.cash) == [CASH, bought, bought, bought, bought, bought + 2000, bought + 2000]
+    # the price drop of 2 x 1,000 on the ex-date is offset by the receivable, not by cash
+    assert result.equity[3] == result.equity[2] == result.equity[5] == bought + 98_000 + 2000
+    short = run(raw, {0: hold(-100)}, [dividend_paid("2", date(2026, 1, 8), date(2026, 1, 10))])
+    assert short.cash[4] == short.cash[2] and short.cash[5] - short.cash[4] == D(-200)
+    assert short.equity[3] == short.equity[2]
+
+
+def test_an_unpaid_dividend_funds_no_buy() -> None:
+    # 99,000 shares at 100 leave 100,000 of cash; the 2 x 99,000 = 198,000 dividend is paid on
+    # 01-11 (index 6).  A 1,500-share buy at 98 (147,000) needs it: refused on the ex-date's next
+    # bar, filled once paid.  Without a payment date the old assumption funds it at once.
+    raw = series([100, 100, 100, 98, 98, 98, 98, 98, 98])
+    plan = {0: hold(99_000), 3: hold(1_500), 6: hold(1_500)}
+    paid = run(raw, plan, [dividend_paid("2", date(2026, 1, 8), date(2026, 1, 11))])
+    assert [r.status for r in paid.orders] == [
+        OrderStatus.FILLED,
+        OrderStatus.REJECTED,
+        OrderStatus.FILLED,
+    ]
+    assert paid.orders[1].reason == "leverage limit exceeded"
+    assert paid.fills[-1].ts_ns == raw.timeline[7]
+    at_once = run(raw, plan, [cash_div("2", date(2026, 1, 8))])
+    assert at_once.orders[1].status is OrderStatus.FILLED
+    assert at_once.fills[1].ts_ns == raw.timeline[4]
+
+
+def test_a_dividend_is_reinvested_on_its_payment_date_at_a_known_price() -> None:
+    # 900 shares, 10 per share paid on 01-11 (index 6), when the price falls from 90 to 60: the
+    # reinvestment uses 90, the last close known at the start of the date, not 60
+    raw = series([100, 100, 100, 90, 90, 90, 60, 60])
+    act = dividend_paid("10", date(2026, 1, 8), date(2026, 1, 11))
+    result = run(raw, {0: hold(900)}, [act], reinvest_dividends=True)
+    bought = CASH - D(900) * D(100)
+    assert result.final_positions[0].quantity == D(1000)  # 900 + 9,000 / 90
+    assert result.cash[3] == result.cash[5] == result.cash[6] == bought
+    assert result.equity[6] == bought + D(1000) * D(60)
+    # a position closed before the payment date takes the cash, not new shares
+    sold = run(raw, {0: hold(900), 4: hold(-900)}, [act], reinvest_dividends=True)
+    assert sold.final_positions == ()
+    assert sold.cash[6] - sold.cash[5] == D(9000)
+
+
+def test_cash_settlement_warns_when_a_dividend_has_no_payment_date() -> None:
+    raw = series([100, 100, 100, 98, 98])
+    undated = run(
+        raw, {0: hold(10)}, [cash_div("2", date(2026, 1, 8))], cash_settlement=CashSettlement()
+    )
+    assert (
+        f"{SYM} cash dividend 2026-01-08: no payment_date, so it is credited as cash on the ex-date"
+    ) in undated.warnings
+    dated = run(
+        raw,
+        {0: hold(10)},
+        [dividend_paid("2", date(2026, 1, 8), date(2026, 1, 9))],
+        cash_settlement=CashSettlement(),
+    )
+    assert not any("payment_date" in w for w in dated.warnings)
 
 
 def test_ex_date_on_a_day_without_a_bar_applies_at_the_next_bar_once() -> None:
