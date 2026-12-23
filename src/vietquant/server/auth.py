@@ -6,8 +6,12 @@ time taken does not reveal which (or whether any) digest matched a prefix.
 
 Token specification (``VIETQUANT_SERVER_TOKENS`` or ``--tokens``): either the path of a file or
 a comma-separated list; entries (or file lines, ``#`` comments allowed) are ``name:sha256hex``
-(role ``read``) or ``name:role:sha256hex``.  Roles: ``read`` (GET + WebSocket subscriptions) and
-``trader`` (everything ``read`` can do, plus submit jobs and, once registered, control nodes).
+(role ``read``) or ``name:role:sha256hex``.  Roles: ``read`` (GET + WebSocket subscriptions),
+``trader`` (everything ``read`` can do, plus submit jobs and, once registered, start, stop and
+halt nodes) and ``risk`` (``read``, halt and re-arm a node's kill switch; no jobs, no start).
+Re-arming is the ``risk`` role's alone, so whoever trades cannot undo a stop (the anonymous
+principal of a server without tokens is ``trader``).  A route names the permission it needs:
+``read``, ``trader``, ``halt`` or ``rearm`` (:data:`PERMISSIONS`).
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from pathlib import Path
 
 __all__ = [
     "AuthError",
+    "PERMISSIONS",
     "Principal",
     "RateLimiter",
     "ROLES",
@@ -33,7 +38,13 @@ __all__ = [
     "role_allows",
 ]
 
-ROLES = ("read", "trader")  # ascending privilege
+ROLES = ("read", "trader", "risk")
+_GRANTS = {
+    "read": frozenset({"read"}),
+    "trader": frozenset({"read", "trader", "halt"}),
+    "risk": frozenset({"read", "halt", "rearm"}),
+}
+PERMISSIONS = ("read", "trader", "halt", "rearm")
 _NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _HEX_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -59,7 +70,8 @@ def new_token() -> str:
 
 
 def role_allows(role: str, required: str) -> bool:
-    return ROLES.index(role) >= ROLES.index(required)
+    """Whether ``role`` holds the permission ``required`` (one of :data:`PERMISSIONS`)."""
+    return required in _GRANTS.get(role, frozenset())
 
 
 class TokenStore:

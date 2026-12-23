@@ -164,8 +164,10 @@ def build_audit_report(
     try:
         charts = audit_charts(sheet, brand=brand, langs=langs)
     except ImportError:
+        from vietquant.distribution import extra_install_command
+
         sheet.notes.append(
-            "Charts skipped: matplotlib is not installed (pip install 'vietquant-agents[studio]')."
+            f"Images skipped: matplotlib is not installed ({extra_install_command('studio')})."
         )
     if client:
         sheet.add("client", client, "text", label_vi="Khách hàng", label_en="Client")

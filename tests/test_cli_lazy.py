@@ -34,6 +34,19 @@ def test_table_names_and_help_match_the_fully_built_parser(full: argparse.Argume
         assert helps[name] == entry.help, name
 
 
+def test_help_lists_the_main_commands_first(full: argparse.ArgumentParser) -> None:
+    names = list(_helps(full))
+    assert names[:3] == ["lab", "live", "data"]
+    assert names.index("trapbench") < names.index("doctor") < names.index("store-init")
+
+
+def test_video_help_describes_an_editing_kit_not_an_encoded_video(
+    full: argparse.ArgumentParser,
+) -> None:
+    assert "editing kit" in (_helps(full)["video"] or "")
+    assert "mp4" not in full.format_help()
+
+
 def test_help_listing_is_identical_without_importing_any_command(
     full: argparse.ArgumentParser,
 ) -> None:

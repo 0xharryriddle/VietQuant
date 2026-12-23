@@ -15,10 +15,12 @@ from contextlib import contextmanager
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from vietquant import analytics as va
 from vietquant import lab
 from vietquant.app.errors import ApiError
 from vietquant.data.spec import load_data
 from vietquant.distribution import AgentsNotInstalled, needs_agents
+from vietquant.viz.provenance import attach_data_provenance
 
 if TYPE_CHECKING:
     from vietquant.app.server import AppServer
@@ -468,6 +470,7 @@ def optimize_run(app: AppServer, config: object) -> dict[str, Any]:
         except _research_errors() as exc:
             raise _expected(exc) from None
         payload = optimization_payload(result, walk_forward=walk_result, study=study, title=title)
+        attach_data_provenance(payload, base["data"])
         best_config = apply_params(base, last)
         summary: dict[str, Any] = {
             "objective": payload["objective"],
@@ -627,6 +630,7 @@ def _factor_report(app: AppServer, body: Mapping[str, Any], expression: str) -> 
     except ValueError as exc:
         raise _invalid(str(exc)) from None
     payload = factor_payload(report, table=table, title=_title(body, f"Factor {expression}"))
+    attach_data_provenance(payload, spec)
     summary = report.summary
     first = str(horizons[0])
     return {
@@ -659,6 +663,7 @@ def factor_eval(app: AppServer, config: object) -> dict[str, Any]:
 
 def factor_mine(app: AppServer, config: object) -> dict[str, Any]:
     from vietquant.research.mining import GrammarRandom, Mutator, mine
+    from vietquant.viz.builders_research import study_eligibility
 
     body = _object(
         config,
@@ -693,7 +698,10 @@ def factor_mine(app: AppServer, config: object) -> dict[str, Any]:
     )
 
     def build() -> dict[str, Any]:
-        data = _load(app, spec).data
+        loaded = _load(app, spec)
+        data = loaded.data
+        # the app knows whether the bars are synthetic; mine() alone could not tell
+        clock = va.resolve_periods_per_year(data.timeline, synthetic=loaded.source == "synthetic")
         study = open_study(app, study_name, "vietquant app factor mining")
         generator = GrammarRandom(seed, depth=depth, batch=batch)
         proposer = (
@@ -709,10 +717,12 @@ def factor_mine(app: AppServer, config: object) -> dict[str, Any]:
             result = mine(
                 study, data, proposer, rounds=rounds, metric=metric, horizon=horizon,
                 holdout=holdout, min_names=min_names, top=top,
+                periods_per_year=clock.periods_per_year,
             )  # fmt: skip
         except ValueError as exc:
             raise _invalid(str(exc)) from None
         report = result.report.to_dict()
+        eligibility, eligibility_reasons = study_eligibility(report)
         rows = [dict(r) for r in result.leaderboard.rows()]
         best_payload = None
         if rows:
@@ -739,7 +749,10 @@ def factor_mine(app: AppServer, config: object) -> dict[str, Any]:
             "n_invalid": result.n_invalid,
             "n_duplicates": result.n_duplicates,
             "n_trials": result.n_trials,
+            # the numerical label; eligibility says how far it may be relied on
             "verdict": report["verdict"],
+            "eligibility": eligibility,
+            "eligibility_reasons": eligibility_reasons,
             "deflated_sharpe": report.get("deflated_sharpe"),
             "pbo": report.get("pbo"),
             "holdout": holdout,
@@ -759,8 +772,9 @@ def factor_mine(app: AppServer, config: object) -> dict[str, Any]:
 
 def _returns(
     data: Any, lookback: int | None
-) -> tuple[list[str], list[list[float]], dict[str, float]]:
-    """Simple returns on the dates every symbol has a bar, and the last close per symbol."""
+) -> tuple[list[str], list[list[float]], dict[str, float], list[int]]:
+    """Simple returns on the dates every symbol has a bar, the last close per symbol and those
+    dates (the clock of the returns)."""
     closes: dict[str, dict[int, float]] = {}
     for symbol in data.symbols:
         stamps, values = data.series(symbol, "close")
@@ -778,7 +792,7 @@ def _returns(
     if lookback is not None:
         rows = rows[-lookback:]
     last = {s: closes[s][common[-1]] for s in names}
-    return names, rows, last
+    return names, rows, last, common
 
 
 def _group_lines(raw: object, names: list[str]) -> tuple[dict[str, list[str]], dict[str, float]]:
@@ -831,7 +845,7 @@ def portfolio_run(app: AppServer, config: object) -> dict[str, Any]:
     objective = _choice(body, "objective", "min_risk", ("min_risk", "ratio"))
     covariance = _choice(body, "covariance", "ledoit_wolf", estimators)
     lookback = _number(body, "lookback", 252, 30, MAX_PORTFOLIO_LOOKBACK, integer=True)
-    ppy = _number(body, "periods_per_year", 252, 1, 1_000_000, integer=True)
+    ppy = _number(body, "periods_per_year", None, 1, 1_000_000, integer=True)
     cons = _object(
         body.get("constraints", {}), "constraints", {"max_weight", "max_assets", "groups"}
     )
@@ -861,8 +875,9 @@ def portfolio_run(app: AppServer, config: object) -> dict[str, Any]:
     )
 
     def build() -> dict[str, Any]:
-        data = _load(app, spec).data
-        names, rows, last = _returns(data, lookback)
+        loaded = _load(app, spec)
+        names, rows, last, common = _returns(loaded.data, lookback)
+        clock = va.resolve_periods_per_year(common, ppy, synthetic=loaded.source == "synthetic")
         if len(names) < 3:
             raise _invalid("The portfolio dashboard needs at least three symbols.", "data")
         groups, caps = _group_lines(cons.get("groups"), names)
@@ -908,9 +923,10 @@ def portfolio_run(app: AppServer, config: object) -> dict[str, Any]:
                 constraints=plain,
                 frontier_measures=frontier,
                 frontier_points=8,
-                periods_per_year=ppy,
+                periods_per_year=clock.periods_per_year,
                 title=title,
             )
+            attach_data_provenance(payload, spec)
             lots = None
             if alloc_spec is not None:
                 weights = {
@@ -1013,7 +1029,8 @@ def _hft_config(app: AppServer, body: Mapping[str, Any]) -> dict[str, Any]:
     elif source == "synthetic":
         if "file" in data:
             raise _invalid("data.file belongs to a tape; remove it or choose a tape.", "data.file")
-        _number(data, "seed", 0, 0, 2**32 - 1, integer=True, where="data.")
+        # written back so the dashboard records the seed the tape was generated with
+        data["seed"] = _number(data, "seed", 0, 0, 2**32 - 1, integer=True, where="data.")
         _number(data, "duration_s", 60.0, 1, MAX_HFT_DURATION_S, where="data.")
         _number(data, "depth", 10, 1, MAX_HFT_DEPTH, integer=True, where="data.")
         _number(
@@ -1107,7 +1124,7 @@ def hft_run(app: AppServer, config: object) -> dict[str, Any]:
     def build() -> dict[str, Any]:
         try:
             result, asset = run_hft_config(cfg)
-            payload = hft_payload(result, asset, title=title)
+            payload = attach_data_provenance(hft_payload(result, asset, title=title), cfg["data"])
         except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
             if isinstance(exc, ApiError):
                 raise
@@ -1172,17 +1189,19 @@ def _not_understood(exc: Exception) -> ApiError:
     return ApiError(400, "not_understood", str(exc), "question", {"suggestions": suggestions})
 
 
-def _plan(ask: Any, question: str, lang: str | None) -> Any:
+def _plan(ask: Any, body: object) -> Any:
+    question, lang, obj = _ask_request(body)
+    seed = _number(obj, "seed", None, 0, 2**32 - 1, integer=True)
+    trials = _number(obj, "max_trials", None, 1, MAX_ASK_TRIALS, integer=True)
     try:
-        return ask.plan_question(question, lang=lang)
+        return ask.plan_question(question, lang=lang, seed=seed, max_trials=trials)
     except ask.AskError as exc:
         raise _not_understood(exc) from None
 
 
 def ask_plan(body: object) -> dict[str, Any]:
     """What a question would run, shown before anything runs."""
-    question, lang, _ = _ask_request(body)
-    return {"plan": _plan(_ask_engine(), question, lang).to_dict()}
+    return {"plan": _plan(_ask_engine(), body).to_dict()}
 
 
 def ask_run(app: AppServer, body: object) -> dict[str, Any]:
@@ -1190,18 +1209,16 @@ def ask_run(app: AppServer, body: object) -> dict[str, Any]:
     from the client, so a request cannot ask for steps the planner would not produce."""
     ask = _ask_engine()
     with _agents_feature("the card endpoint"):
-        from vietquant.card.render import to_html, to_markdown
+        from vietquant.card.badge import assess
+        from vietquant.card.render import _findings, to_html, to_markdown
 
-    question, lang, obj = _ask_request(body)
-    seed = _number(obj, "seed", None, 0, 2**32 - 1, integer=True)
-    trials = _number(obj, "max_trials", MAX_ASK_TRIALS, 1, MAX_ASK_TRIALS, integer=True)
-    plan = _plan(ask, question, lang)
+    plan = _plan(ask, body)
 
     def build() -> Any:
         # A fresh study per run (study_dir=None): the card is self-contained and its command
         # repeats it, so nothing is kept in the workspace.
         try:
-            return ask.run_plan(plan, roots=(app.workspace,), max_trials=trials, seed=seed)
+            return ask.run_plan(plan, roots=(app.workspace,))
         except ask.AskError as exc:
             raise _invalid(str(exc)) from None
 
@@ -1210,6 +1227,8 @@ def ask_run(app: AppServer, body: object) -> dict[str, Any]:
     return {
         "plan": result.plan.to_dict(),
         "card": card.to_dict(),
+        "assessment": assess(card).to_dict(),
+        "findings": _findings(card),
         "transcript": list(result.transcript),
         "outputs": list(result.outputs),
         "exports": {"json": card.to_json(), "html": to_html(card), "md": to_markdown(card)},

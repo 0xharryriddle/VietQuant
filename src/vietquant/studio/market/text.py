@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import replace
 
 from vietquant.studio.facts import FactSheet
 from vietquant.studio.market.compute import (
@@ -428,7 +429,17 @@ def market_article(sheet: FactSheet, lang: str, *, charts: Collection[str] | Non
         )
     available = CHART_NAMES if charts is None else charts
     names = [chart_name(n, lang) for n in CHART_NAMES if n in available]
-    return article_markdown(sheet, lang, sections, charts=names)
+    shown = replace(sheet, notes=_article_notes(sheet, lang))
+    return article_markdown(shown, lang, sections, charts=names)
+
+
+def _article_notes(sheet: FactSheet, lang: str) -> list[str]:
+    """The method notes of the article in ``lang``: the ``lang: …`` entries of the sheet.
+
+    Other notes (images skipped, LLM rewrites) are for the publisher and stay in ``facts.json``.
+    """
+    prefix = f"{lang}: "
+    return [note.removeprefix(prefix) for note in sheet.notes if note.startswith(prefix)]
 
 
 def market_titles(sheet: FactSheet, lang: str) -> dict[str, str]:

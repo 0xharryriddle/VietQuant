@@ -143,20 +143,28 @@ def _recipe_run(session: ResearchSession, args: dict[str, Any]) -> dict[str, Any
 
 
 def _card_verify(session: ResearchSession, args: dict[str, Any]) -> dict[str, Any]:
-    from vietquant.card import CardError, ResearchCard, load_card, verify_card
+    from vietquant.card import CardError, ResearchCard, check_display, load_card, verify_card
+    from vietquant.card.badge import assess
 
+    path = None
     try:
         if "card" in args:
             card = ResearchCard.from_dict(args["card"])
         elif "path" in args:
-            card = load_card(session.contain_file(args["path"], "path"))
+            path = session.contain_file(args["path"], "path")
+            card = load_card(path)
         else:
             raise ToolError("give card or path")
     except (CardError, ValueError) as exc:
         raise ToolError(f"not a valid card: {exc}") from None
     problems = verify_card(card)
-    return {"ok": not problems, "problems": problems, "id": card.id,
-            "result_sha256": card.result_sha256, "verdict": card.verdict}  # fmt: skip
+    out: dict[str, Any] = {"id": card.id, "result_sha256": card.result_sha256,
+                           "verdict": card.verdict, "assessment": assess(card).to_dict()}  # fmt: skip
+    if path is not None:  # a .md or .html file: its visible text against the sealed JSON
+        display = check_display(path, card)
+        problems += display.problems
+        out["display"] = {"status": display.status, "problems": list(display.problems)}
+    return {"ok": not problems, "problems": problems, **out}
 
 
 def install(session: ResearchSession) -> None:
@@ -198,8 +206,15 @@ def install(session: ResearchSession) -> None:
     session.add_tool(Tool(
         "card_verify", "Verify a Research Card",
         "Re-hash a Research Card (given inline or as a path under --root) and report whether it was "
-        "edited after it was sealed.",
+        "edited after it was sealed; for a .md or .html path, also whether its visible title, claim, "
+        "verdict and page description are the sealed ones (display). ok covers only these checks. "
+        "assessment reports every other check on its own and runs nothing: replay support (the "
+        "command is parsed, never run), the structured claim and evidence checks (the rest of the "
+        "claim's wording is never checked), the lockbox state the card reports about itself, and the "
+        "badges under the current policy. A hash that verifies does not make the claim true.",
         _obj({"card": _OBJ, "path": _STR}),
-        _out({"ok": _BOOL, "problems": {"type": "array", "items": _STR}, "id": _STR}, ["ok", "problems"]),
+        _out({"ok": _BOOL, "problems": {"type": "array", "items": _STR}, "id": _STR,
+              "result_sha256": _STR, "verdict": _STR, "assessment": _OBJ, "display": _OBJ},
+             ["ok", "problems"]),  # fmt: skip
         lambda args: _card_verify(session, args), _READ,
     ))  # fmt: skip

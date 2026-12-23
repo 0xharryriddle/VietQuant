@@ -7,7 +7,7 @@ Anything that wants to add endpoints (the live runtime node, for example) provid
     def register_routes(table: RouteTable, server: ApiServer) -> None:
         table.add(
             "POST", "/nodes/{name}/halt", halt_handler,
-            role="trader", summary="Halt a node", tags=("nodes",),
+            role="halt", summary="Halt a node", tags=("nodes",),
             response={"type": "object"},
         )
         server.hub.add_topic("node")  # WebSocket topics "node" and "node:<anything>"
@@ -17,6 +17,7 @@ handler is ``async def handler(req: Request) -> dict | Response``; it may raise
 :class:`ApiError`.  ``req.server.hub.publish(topic, event_dict, owner=None)`` pushes a
 ``runtime.events`` JSON dict to WebSocket subscribers; ``req.server.jobs.submit(...)`` runs
 blocking work on the bounded job pool.  Every route registered is listed in ``/openapi.json``.
+``role`` names the permission a route needs (:data:`vietquant.server.auth.PERMISSIONS`).
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from importlib import metadata
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
-from vietquant.server.auth import Principal
+from vietquant.server.auth import PERMISSIONS, Principal
 
 if TYPE_CHECKING:
     from vietquant.server.app import ApiServer
@@ -164,8 +165,8 @@ class RouteTable:
     ) -> Route:
         if method not in ("GET", "POST", "PUT", "DELETE") or not path.startswith("/"):
             raise ValueError(f"invalid route {method} {path}")
-        if role not in ("read", "trader"):
-            raise ValueError("role must be 'read' or 'trader'")
+        if role not in PERMISSIONS:
+            raise ValueError(f"role must be one of {list(PERMISSIONS)}")
         if any(r.method == method and r.path == path for r in self._routes):
             raise ValueError(f"route {method} {path} is already registered")
         if not summary:
@@ -251,7 +252,9 @@ def restrict_data(spec: object, workspace: str | None, where: str) -> None:
     """Allow only ``synthetic`` data or a workspace-relative ``csv``; no parquet/sql/plugins."""
     if not isinstance(spec, dict):
         return  # the config parser reports the shape error
-    extra = set(spec) - {"synthetic", "csv", "instruments"}
+    from vietquant.lab.untrusted import UNTRUSTED_DATA_FORMS
+
+    extra = set(spec) - UNTRUSTED_DATA_FORMS
     if extra:
         raise ApiError(
             400,

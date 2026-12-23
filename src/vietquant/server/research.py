@@ -169,9 +169,9 @@ def _lab_config(value: object, req: Request, where: str = "config") -> dict[str,
     for key in _LAB_FORBIDDEN:
         if key in config:
             raise _bad(f"{where}.{key} is not accepted here: the server keeps its own study.")
-    config = restrict_lab_files(config, _workspace(req))
+    # the client's data path is checked as given; restrict_lab_files then makes it absolute
     _data_spec(config.get("data"), req, f"{where}.data")
-    return config
+    return restrict_lab_files(config, _workspace(req))
 
 
 def _evaluator(config: dict[str, Any], req: Request) -> Any:
@@ -491,6 +491,7 @@ async def _factor_mine(req: Request) -> dict | Response:
     engine = _choice(body, "engine", "auto", _ENGINES)
 
     def job() -> dict[str, Any]:
+        from vietquant.analytics import resolve_periods_per_year
         from vietquant.research.mining import GrammarRandom, Mutator, mine
 
         with _invalid():
@@ -503,6 +504,10 @@ async def _factor_mine(req: Request) -> dict | Response:
                     batch=batch,
                     generator=GrammarRandom(seed + 1, depth=min(depth, 2), batch=batch),
                 )
+            # the request names its data source; mine() alone could not tell synthetic bars
+            clock = resolve_periods_per_year(
+                loaded.data.timeline, synthetic=loaded.source == "synthetic"
+            )
             with _study("factor-mine", "POST /factor/mine") as study:
                 result = mine(
                     study,
@@ -515,6 +520,7 @@ async def _factor_mine(req: Request) -> dict | Response:
                     min_names=min_names,
                     top=top,
                     engine=engine,
+                    periods_per_year=clock.periods_per_year,
                 )
             payload = result.to_dict()
             report = payload.pop("report")

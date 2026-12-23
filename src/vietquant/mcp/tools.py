@@ -22,8 +22,9 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-from vietquant import lab, plugins
+from vietquant import analytics, lab, plugins
 from vietquant import markets as market_registry
+from vietquant.backtest.config import research_view_config
 from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import build_strategy
@@ -90,6 +91,7 @@ class Dataset:
     data: MarketData
     instruments: dict[str, Instrument]
     fingerprint: str
+    synthetic_seed: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +174,13 @@ _STRATEGY_FIELDS: dict[str, Any] = {
         {"max_participation": _DECIMAL, "rounding": {"type": "string", "enum": ["round", "reject"]}}
     ),
     "benchmark": {"type": "string", "description": "data symbol used as the benchmark"},
-    "periods_per_year": {"type": "integer", "minimum": 1, "maximum": 1_000_000},
+    "periods_per_year": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1_000_000,
+        "description": "bars per year for Sharpe, volatility and CAGR; omitted: inferred from "
+        "the bar spacing (12 monthly, 52 weekly, observed sessions intraday, 252 daily)",
+    },
 }
 _RUN_KEYS = ("market", "markets", "costs", "slippage", "account", "execution", "benchmark")
 
@@ -372,6 +380,10 @@ _EVIDENCE_SCHEMA = _out(
 )
 
 
+def _same_bars(a: MarketData, b: MarketData) -> bool:
+    return a is b or (a.symbols == b.symbols and all(a.rows(s) == b.rows(s) for s in a.symbols))
+
+
 def _reject_file_params(value: Any) -> None:
     """Strategy ``*_file`` parameters read paths; the agent gets no path access."""
     if isinstance(value, dict):
@@ -450,12 +462,34 @@ class ResearchSession:
         }
 
     # ------------------------------------------------------------------ datasets
-    def _register(self, source: str, data: MarketData, instruments: dict[str, Instrument]) -> dict:
+    def _register(
+        self,
+        source: str,
+        data: MarketData,
+        instruments: dict[str, Instrument],
+        *,
+        synthetic_seed: int | None = None,
+    ) -> dict:
+        """Bind a handle to one dataset for the life of the session.  The same bars,
+        instruments and source get the handle they already have; anything else gets a new one,
+        even when its fingerprint shares the handle's prefix or equals it in full."""
         digest = fingerprint(data)
-        handle = f"ds_{digest[:10]}"
-        if handle not in self.datasets and len(self.datasets) >= MAX_DATASETS:
+        base = handle = f"ds_{digest[:10]}"
+        n = 1
+        while (known := self.datasets.get(handle)) is not None:
+            if (
+                known.fingerprint == digest
+                and known.source == source
+                and known.synthetic_seed == synthetic_seed
+                and known.instruments == instruments
+                and _same_bars(known.data, data)
+            ):
+                return self._describe(known)
+            n += 1
+            handle = f"{base}_{n}"
+        if len(self.datasets) >= MAX_DATASETS:
             raise ToolError(f"dataset registry is full ({MAX_DATASETS})")
-        self.datasets[handle] = Dataset(handle, source, data, instruments, digest)
+        self.datasets[handle] = Dataset(handle, source, data, instruments, digest, synthetic_seed)
         return self._describe(self.datasets[handle])
 
     def _visible(self, data: MarketData) -> MarketData:
@@ -559,7 +593,12 @@ class ResearchSession:
             loaded = load_data({"synthetic": synthetic})
         except lab.LabConfigError as exc:
             raise ToolError(str(exc)) from None
-        return self._register(f"synthetic(seed={args['seed']})", loaded.data, loaded.instruments)
+        return self._register(
+            f"synthetic(seed={args['seed']})",
+            loaded.data,
+            loaded.instruments,
+            synthetic_seed=args["seed"],
+        )
 
     def _resolve_csv(self, raw: str) -> Path:
         if not self.roots:
@@ -593,7 +632,12 @@ class ResearchSession:
     def _dataset_load_csv(self, args: dict[str, Any]) -> dict[str, Any]:
         path = self._resolve_csv(args["path"])
         try:
-            loaded = load_data({"csv": str(path)})
+            dates = {
+                key: args[key]
+                for key in ("session", "market", "close", "off_calendar", "tz")
+                if key in args
+            }
+            loaded = load_data({"csv": str(path), **dates})
         except (lab.LabConfigError, ValueError, OSError) as exc:
             raise ToolError(f"cannot load bars: {exc}") from None
         if len(loaded.data.symbols) > _MAX_SYMBOLS:
@@ -668,16 +712,33 @@ class ResearchSession:
             view = self._visible(dataset.data)
         except StudyError as exc:
             raise ToolError(str(exc)) from None
+        config = research_view_config(config, dataset.data.symbols, view, cut=sealed)
+        instruments = {s: instruments[s] for s in view.symbols}
         result = self._run(view, instruments, strategy, config)
-        ppy = args.get("periods_per_year", 252)
-        summary = lab.summarize(result, instruments, periods_per_year=ppy)
+        clock = analytics.resolve_periods_per_year(
+            result.timestamps,
+            args.get("periods_per_year"),
+            synthetic=dataset.synthetic_seed is not None,
+        )
+        ppy = clock.periods_per_year
+        summary = lab.summarize(result, instruments, periods_per_year=clock, config=config)
         label = f"{strategy['name']} on {dataset.handle}"
+        view_print = self._view_fingerprint(dataset, view)
         try:
             trial = self.study.record_backtest(
-                result, config=record_config, source="agent", label=label
+                result,
+                config=record_config,
+                source="agent",
+                label=label,
+                periods_per_year=ppy,
+                data_fingerprint=view_print,
             )
         except StudyError as exc:
             raise ToolError(f"result not recorded, so not returned: {exc}") from None
+        # Use the ledger's per-period moments, not annualised Sharpe and excess kurtosis.
+        summary["significance"].update(
+            trial_sharpe=trial.sharpe, trial_skew=trial.skew, trial_kurtosis=trial.kurtosis
+        )
         self.runs.add(
             RunRecord(
                 trial_id=str(trial.id),
@@ -707,7 +768,7 @@ class ResearchSession:
                 "diagnostics": summary["diagnostics"],
                 "evidence": {
                     "config_hash": trial.config_hash,
-                    "data_fingerprint": self._view_fingerprint(dataset, view),
+                    "data_fingerprint": view_print,
                     "code_version": code_version(),
                     "study": self.study.name,
                     "trial_id": trial.id,
@@ -732,6 +793,8 @@ class ResearchSession:
     def _lockbox_open(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.study.sealed_start_ns is None:
             raise ToolError("the study has no sealed lockbox; start the server with --seal DATE")
+        if args.get("force"):
+            raise ToolError("MCP cannot force a lockbox open; a repeated look is not out-of-sample")
         dataset, config, instruments, strategy, record_config = self._prepare(args)
         researched = any(
             t.config_hash == fingerprint_config(record_config)
@@ -748,11 +811,16 @@ class ResearchSession:
                 dataset.data,
                 evaluate,
                 config=record_config,
-                force=bool(args.get("force", False)),
-                periods_per_year=args.get("periods_per_year", 252),
+                periods_per_year=analytics.resolve_periods_per_year(
+                    dataset.data.timeline,
+                    args.get("periods_per_year"),
+                    synthetic=dataset.synthetic_seed is not None,
+                ).periods_per_year,
             )
-        except LockboxSpent as exc:
-            raise ToolError(str(exc)) from None
+        except LockboxSpent:
+            raise ToolError(
+                "the lockbox was already opened; MCP cannot take a second look"
+            ) from None
         except StudyError as exc:
             raise ToolError(str(exc)) from None
         return sanitize(
@@ -774,16 +842,6 @@ class ResearchSession:
     # ------------------------------------------------------------------ tool table
     def _build_tools(self) -> list[Tool]:
         run_schema = _obj(_STRATEGY_FIELDS, ["dataset", "strategy"])
-        lockbox_schema = _obj(
-            {
-                **_STRATEGY_FIELDS,
-                "force": {
-                    **_BOOL,
-                    "description": "record a second look and mark the study contaminated",
-                },
-            },
-            ["dataset", "strategy"],
-        )
         dataset_out = _out(
             {
                 "dataset": _STR,
@@ -843,7 +901,20 @@ class ResearchSession:
                 "Load bars CSV",
                 "Load a bars CSV (symbol,timestamp,open,high,low,close,volume) from under an "
                 "allowed --root and register it. Disabled without --root.",
-                _obj({"path": {"type": "string", "minLength": 1}}, ["path"]),
+                _obj(
+                    {
+                        "path": {"type": "string", "minLength": 1},
+                        "session": {
+                            "type": "string",
+                            "enum": ["close", "end", "start", "utc_date"],
+                        },
+                        "market": _STR,
+                        "close": _STR,
+                        "tz": _STR,
+                        "off_calendar": {"type": "string", "enum": ["raise", "keep", "drop"]},
+                    },
+                    ["path"],
+                ),
                 dataset_out,
                 self._dataset_load_csv,
             ),
@@ -870,14 +941,20 @@ class ResearchSession:
             Tool(
                 "study_report",
                 "Study report",
-                "Search-adjusted verdict on every trial so far: deflated Sharpe, PBO, best "
-                "trial, lockbox state and contamination.",
+                "Read eligibility and eligibility_reasons first. Verdict is only a numeric DSR "
+                "diagnostic for the recorded trials, not a certificate of research validity.",
                 _obj({}),
                 _out(
                     {
                         "name": _STR,
                         "n_trials": _INT,
                         "by_source": _OBJ,
+                        "eligibility": {
+                            "type": "string",
+                            "enum": ["blocked", "limited", "eligible_within_record"],
+                        },
+                        "eligibility_reasons": {"type": "array", "items": _STR},
+                        "cohorts": {"type": "array", "items": _OBJ},
                         "verdict": {
                             "type": "string",
                             "enum": ["insufficient", "not_significant", "significant"],
@@ -885,16 +962,22 @@ class ResearchSession:
                         "lockbox": _OBJ,
                         "notes": {"type": "array", "items": _STR},
                     },
-                    ["name", "n_trials", "verdict", "lockbox"],
+                    [
+                        "name",
+                        "n_trials",
+                        "eligibility",
+                        "eligibility_reasons",
+                        "verdict",
+                        "lockbox",
+                    ],
                 ),
                 self._study_report,
             ),
             Tool(
                 "lockbox_open",
                 "Open the lockbox",
-                "Evaluate ONE frozen config on the sealed segment. Allowed once; a second "
-                "call errors unless force=true, which is recorded and contaminates the study.",
-                lockbox_schema,
+                "Evaluate ONE frozen config on the sealed segment. No forced reopening over MCP.",
+                run_schema,
                 _out(
                     {
                         "lockbox": _OBJ,

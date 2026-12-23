@@ -6,7 +6,7 @@ the first 8 hex of the data sha256 and a short disclaimer.  Output is determinis
 inputs give identical bytes (fixed DejaVu Sans font, no PNG ``Software`` metadata, no randomness).
 
 matplotlib is imported lazily with the Agg backend; a missing install raises ``ImportError``
-naming ``pip install 'vietquant-agents[studio]'``.  Tick and value labels go through
+naming the command that installs the ``studio`` extra.  Tick and value labels go through
 :func:`vietquant.studio.facts.format_value` so Vietnamese output uses the decimal comma.
 """
 
@@ -63,8 +63,10 @@ def _plt() -> Any:
         matplotlib.use("Agg", force=True)
         import matplotlib.pyplot as plt
     except ImportError as exc:  # pragma: no cover - exercised only without the extra
+        from vietquant.distribution import extra_install_command
+
         raise ImportError(
-            "vietquant.studio.charts needs matplotlib: pip install 'vietquant-agents[studio]'"
+            f"vietquant.studio.charts needs matplotlib: {extra_install_command('studio')}"
         ) from exc
     return plt
 

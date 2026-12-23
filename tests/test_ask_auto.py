@@ -30,6 +30,20 @@ def test_hypotheses_share_one_study_and_the_summary_counts_every_trial(tmp_path:
     assert all(verify_card(c) == [] for c in result.cards)
     assert len({c.result_sha256 for c in result.cards}) == len(result.cards)
     assert [h["id"] for h in summary.evidence["hypotheses"]] == [c.id for c in result.cards]
+    winner = max(result.cards, key=lambda c: next(m.value for m in c.metrics if m.key == "sharpe"))
+    assert summary.hypothesis == winner.hypothesis
+    assert summary.evidence["lookahead_checked"] == winner.evidence["lookahead_checked"]
+    assert summary.evidence["lookahead_candidates"] == winner.evidence["lookahead_candidates"]
+
+
+def test_auto_cost_summary_uses_both_commission_levels_in_the_final_study():
+    result = research_auto(
+        "Does the 20/50 SMA crossover survive 25 bps of costs?", max_hypotheses=1
+    )
+    (pair,) = result.cards
+    assert result.summary.evidence["trials"]["n"] == 2
+    assert result.summary.evidence["deflated_sharpe"] == pair.evidence["deflated_sharpe"]
+    assert result.summary.verdict == pair.verdict
 
 
 def test_files_are_written_and_load_back(tmp_path: Path):
@@ -90,6 +104,23 @@ def test_summary_never_reports_a_best_result_without_trials_or_probability_conte
     claim = result.summary.claim
     assert "4 related hypotheses" in claim and "4 trials counted" in claim
     assert result.summary.evidence["deflated_sharpe"] is not None
+
+
+@pytest.mark.parametrize("pbo, verdict", [(None, "inconclusive"), (0.2, "supported")])
+def test_summary_never_counts_a_pbo_that_was_not_computed_as_a_pass(
+    monkeypatch: pytest.MonkeyPatch, pbo: float | None, verdict: str
+) -> None:
+    from vietquant.mcp.tools import ResearchSession
+
+    real = ResearchSession._study_report
+
+    def report(self: ResearchSession, args: dict) -> dict:
+        return {**real(self, args), "deflated_sharpe": 0.99, "pbo": pbo, "eligibility": "limited"}
+
+    monkeypatch.setattr(ResearchSession, "_study_report", report)
+    result = research_auto("Is there a January effect?", max_hypotheses=2, min_trials=50)
+    assert result.summary.verdict == verdict
+    assert "a computed PBO of at most 0.5" in result.summary.evidence["rejection_rule"]
 
 
 def test_unsuitable_and_invalid_requests_fail_clearly():

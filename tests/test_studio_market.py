@@ -232,9 +232,18 @@ def test_build_report_without_charts(tmp_path, monkeypatch):
     assert verify_bundle(out) == []
     assert not (out / "charts").exists()
     facts = json.loads((out / "facts.json").read_text(encoding="utf-8"))
-    assert any("charts skipped" in n for n in facts["notes"])
+    assert any(n.startswith("Images skipped") for n in facts["notes"])
     assert "[ảnh" not in (out / "thread.vi.txt").read_text(encoding="utf-8")
     assert "charts/" not in (out / "article.en.md").read_text(encoding="utf-8")
+    # the developer note stays in facts.json; each article has the notes of its language only
+    en_text = (out / "article.en.md").read_text(encoding="utf-8")
+    vi_text = (out / "article.vi.md").read_text(encoding="utf-8")
+    assert "skipped" not in en_text + vi_text and "pip install" not in en_text + vi_text
+    en = [n.removeprefix("en: ") for n in facts["notes"] if n.startswith("en: ")]
+    vi = [n.removeprefix("vi: ") for n in facts["notes"] if n.startswith("vi: ")]
+    assert len(en) == len(vi) >= 4
+    assert all(f"- {n}\n" in en_text and n not in vi_text for n in en)
+    assert all(f"- {n}\n" in vi_text and n not in en_text for n in vi)
 
 
 def test_build_report_with_charts(tmp_path):
@@ -280,7 +289,8 @@ def test_build_report_single_language_and_llm_note(tmp_path, monkeypatch):
     assert verify_bundle(out) == []
     assert (out / "thread.vi.txt").exists() and not (out / "thread.en.txt").exists()
     facts = json.loads((out / "facts.json").read_text(encoding="utf-8"))
-    assert any(n.startswith("vi: LLM rewrite unavailable") for n in facts["notes"])
+    assert any(n.startswith("LLM (vi): LLM rewrite unavailable") for n in facts["notes"])
+    assert "LLM rewrite" not in (out / "article.vi.md").read_text(encoding="utf-8")
 
 
 def test_synthetic_source_is_disclosed():

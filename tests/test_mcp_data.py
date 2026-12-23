@@ -1,17 +1,21 @@
-"""MCP data tools: study / dataset / run resources, paged tables, lockbox hiding, eviction."""
+"""MCP data tools: study / dataset / run resources, dataset handles, paged tables, lockbox
+hiding, eviction."""
 
 from __future__ import annotations
 
 import csv
 import io
 import json
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import pytest
 
+from vietquant.data.bars import MarketData
+from vietquant.experiments.registry import fingerprint
 from vietquant.mcp.data_tools import dashboard_payload, run_record
 from vietquant.mcp.registry import ResourceNotFound, SessionOptions
 from vietquant.mcp.server import McpServer
@@ -22,14 +26,24 @@ from vietquant.viz.dashboard import validate_payload
 SEAL = "2020-06-01"
 SEAL_NS = int(datetime(2020, 6, 1, tzinfo=UTC).timestamp() * 1e9)
 HEADER = "symbol,timestamp,open,high,low,close,volume"
+CLASH = "0123456789" * 6 + "abcd"
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, *, seal: str | None = None, max_runs: int = 32):
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        seal: str | None = None,
+        max_runs: int = 32,
+        roots: Sequence[Path] = (),
+    ):
         self.study = Study.open("t", path=tmp_path / "s.db")
         if seal:
             self.study.seal(seal)
-        self.session = ResearchSession(self.study, options=SessionOptions(max_runs=max_runs))
+        self.session = ResearchSession(
+            self.study, roots=roots, options=SessionOptions(max_runs=max_runs)
+        )
         self.server = McpServer(self.session)
         self._id = 0
 
@@ -55,10 +69,11 @@ class Harness:
         assert result["isError"] is True, result
         return result["content"][0]["text"]
 
+    def synthetic(self, seed: int = 7) -> dict[str, Any]:
+        return self.ok("dataset_synthetic", {"seed": seed, "days": 400, "start": "2020-01-01"})
+
     def dataset(self) -> str:
-        return self.ok("dataset_synthetic", {"seed": 7, "days": 400, "start": "2020-01-01"})[
-            "dataset"
-        ]
+        return self.synthetic()["dataset"]
 
     def backtest(self, handle: str, fast: int = 10) -> str:
         out = self.ok(
@@ -81,6 +96,16 @@ def h(tmp_path: Path) -> Harness:
     return Harness(tmp_path)
 
 
+def test_mcp_daily_labels_apply_inside_allowed_csv_roots(tmp_path: Path):
+    h = Harness(tmp_path, roots=[tmp_path])
+    path = tmp_path / "days.csv"
+    path.write_text(HEADER + "\nAAA,2026-01-09T17:00:00Z,100,100,100,100,12\n")
+    spec = {"path": path.name, "session": "end"}
+    assert "go together" in h.err("dataset_load_csv", spec)
+    ds = h.ok("dataset_load_csv", {**spec, "market": "vn.hose"})
+    assert ds["period"]["start_ns"] == int(datetime(2026, 1, 9, 8, tzinfo=UTC).timestamp() * 1e9)
+
+
 def test_run_resources(h: Harness) -> None:
     handle = h.dataset()
     tid = h.backtest(handle)
@@ -101,6 +126,8 @@ def test_run_resources(h: Harness) -> None:
     assert h.rows(f"{base}/positions.csv")[0] == ["symbol", "quantity", "avg_price", "realized_pnl"]
     dash = json.loads(h.read(f"{base}/dashboard.json"))
     assert dash["kind"] == "backtest"
+    assert dash["data_provenance"] == {"source": "synthetic", "seed": 7}
+    assert dash["benchmark_method"] == "equal_weight_no_costs"
 
 
 def test_dataset_and_study_resources(h: Harness) -> None:
@@ -151,6 +178,105 @@ def test_sealed_hides_lockbox(tmp_path: Path) -> None:
     assert late["total"] == 0
     stats = h.ok("dataset_stats", {"dataset": handle})
     assert datetime.fromisoformat(stats["period"]["end"]).timestamp() * 1e9 < SEAL_NS
+
+
+def test_a_symbol_only_in_the_lockbox_does_not_stop_a_sealed_run(tmp_path: Path) -> None:
+    h = Harness(tmp_path, seal=SEAL, roots=[tmp_path])
+    lines, day = [HEADER], date(2020, 1, 1)
+    while day < date(2020, 8, 1):
+        if day.weekday() < 5:
+            price = 100 + day.toordinal() % 7
+            for symbol in ("AAA", "BBB") if day >= date(2020, 7, 1) else ("AAA",):
+                lines.append(
+                    f"{symbol},{day}T20:00:00Z,{price},{price + 1},{price - 1},{price},1000"
+                )
+        day += timedelta(days=1)
+    (tmp_path / "bars.csv").write_text("\n".join(lines) + "\n")
+    handle = h.ok("dataset_load_csv", {"path": "bars.csv"})["dataset"]
+    # the venue applies to every symbol, BBB too, whose bars all lie in the lockbox
+    run = {"dataset": handle, "strategy": "buy_and_hold", "params": {"gross": 0.5}}
+    run["market"] = "us.equity"
+    out = h.ok("backtest", run)
+    assert out["evidence"]["research_view"] is True and out["period"]["end_ns"] < SEAL_NS
+    assert out["metrics"]["fills"] == 1  # AAA bought; BBB is not in the run
+    assert not [w for w in out["warnings"] if w.startswith("No venue rules")]
+    search = {**run, "space": {"gross": [0.5, 0.9]}, "sampler": "grid", "n_trials": 2}
+    assert h.ok("optimize", search)["trials"]["recorded"] == 2
+    # a symbol in no data is still refused
+    typo = h.err("backtest", {**run, "markets": {"CCC": "us.equity"}})
+    assert "instruments names symbols not in the data: ['CCC']" in typo
+
+
+def _same_prefix(*inputs: object) -> str:
+    return CLASH[:10] + fingerprint(*inputs)[10:]
+
+
+def _same_digest(*inputs: object) -> str:
+    return CLASH
+
+
+@pytest.mark.parametrize("fake", [_same_prefix, _same_digest], ids=["prefix", "digest"])
+def test_a_handle_keeps_its_bars_when_fingerprints_clash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: Any
+) -> None:
+    monkeypatch.setattr("vietquant.mcp.tools.fingerprint", fake)
+    h = Harness(tmp_path, roots=[tmp_path])
+
+    def load(close: str) -> dict[str, Any]:
+        row = f"AAA,2024-01-02T00:00:00Z,100,200,1,{close},34"
+        (tmp_path / "bars.csv").write_text(f"{HEADER}\n{row}\n")
+        return h.ok("dataset_load_csv", {"path": "bars.csv"})
+
+    def close_of(loaded: dict[str, Any]) -> str:
+        return h.ok("dataset_bars", {"dataset": loaded["dataset"]})["rows"][0][5]
+
+    first = load("12")
+    second = load("13")  # same file and source, other bars
+    assert second["data_fingerprint"][:10] == first["data_fingerprint"][:10]
+    assert (second["data_fingerprint"] == first["data_fingerprint"]) is (fake is _same_digest)
+    assert second["dataset"] != first["dataset"]
+    assert close_of(first) == "12" and close_of(second) == "13"
+    # loading either version again returns the handle it already has
+    assert load("13") == second and load("12") == first
+    assert sorted(h.session.datasets) == sorted([first["dataset"], second["dataset"]])
+
+
+def test_a_clashing_dataset_keeps_its_research_view_and_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = Harness(tmp_path, seal=SEAL)
+
+    def clash_whole_data(data: MarketData) -> str:
+        # whole datasets reach past the seal and clash; research views keep their own digest
+        return CLASH if data.timeline[-1] >= SEAL_NS else fingerprint(data)
+
+    monkeypatch.setattr("vietquant.mcp.tools.fingerprint", clash_whole_data)
+    run = {"strategy": "sma_crossover", "params": {"fast": 10, "slow": 40}}
+    first = h.synthetic(seed=7)
+    seen = h.ok("backtest", {**run, "dataset": first["dataset"]})["evidence"]["data_fingerprint"]
+    second = h.synthetic(seed=8)
+    assert second["dataset"] != first["dataset"] and second["data_fingerprint"] == CLASH
+    assert first["period"]["end_ns"] < SEAL_NS and second["period"]["end_ns"] < SEAL_NS
+    again = h.ok(
+        "backtest", {**run, "dataset": first["dataset"], "params": {"fast": 12, "slow": 40}}
+    )
+    assert again["evidence"]["data_fingerprint"] == seen
+    other = h.ok("backtest", {**run, "dataset": second["dataset"]})
+    assert other["evidence"]["data_fingerprint"] not in (seen, CLASH)
+
+
+def test_same_bars_from_another_file_get_another_handle(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    root.mkdir()
+    for name in ("a.csv", "b.csv"):
+        (root / name).write_text(f"{HEADER}\nAAA,2024-01-02T00:00:00Z,100,200,1,12,34\n")
+    h = Harness(tmp_path, roots=[root])
+    a = h.ok("dataset_load_csv", {"path": "a.csv"})
+    assert h.ok("dataset_load_csv", {"path": "a.csv"}) == a
+    b = h.ok("dataset_load_csv", {"path": "b.csv"})
+    assert b["data_fingerprint"] == a["data_fingerprint"] and b["dataset"] != a["dataset"]
+    assert b["source"] == "csv:b.csv"
+    assert json.loads(h.read(f"vietquant://datasets/{a['dataset']}/summary.json")) == a
 
 
 def test_run_table_paging_and_csv(h: Harness) -> None:

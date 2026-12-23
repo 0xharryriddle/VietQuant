@@ -30,6 +30,8 @@ def test_l1_plain_config_runs():
         {"execution": {"detail": {"bars": {"csv": "/etc/hosts"}}}},
         {"corporate_actions": {"path": "/etc/hosts"}},
         {"statuses": {"path": "/etc/hosts"}},
+        {"universe": {"listings_file": "/etc/hosts"}},
+        {"universe": {"listings": [], "memberships_file": "/etc/hosts"}},
         {"study": {"name": "x", "path": "/tmp/vq-l1-study.db"}},
         {"macro": {"store": "/etc/hosts"}},
         {"strategy": {"name": "ml", "params": {"model_file": "/etc/hosts"}}},

@@ -71,6 +71,12 @@ def test_check_numbers() -> None:
         "múc đi anh em",
         "Mua ngay!",
         "chắc chắn tăng",
+        "Bạn nên gom cổ phiếu này ngay.",
+        "Hãy gom hàng trước phiên chiều",
+        "nhà đầu tư nên gom mua dần",
+        "bắt đáy ngay hôm nay",
+        "Khuyến nghị tích luỹ HPG",  # the other placement of the tone mark
+        "cổ phiếu này không thể lỗ",
     ],
 )
 def test_compliance_vi_positive(text: str) -> None:
@@ -86,6 +92,15 @@ def test_compliance_vi_positive(text: str) -> None:
         "mục tiêu của nghiên cứu là đo độ lệch",
         "nên muas",  # not the phrase
         "Thống kê từ dữ liệu quá khứ, không phải khuyến nghị đầu tư.",
+        "khối ngoại gom hàng ba phiên liên tiếp",  # describes the market
+        "tách hay gom nhóm theo ngành",  # "hay gom" (or group), not "hãy gom"
+        "anh ấy bật dậy ngay khi chuông reo",  # not "bắt đáy ngay"
+        "không thể lo hết mọi rủi ro",  # not "không thể lỗ"
+        "Mỗi cây nến gồm giá mở cửa, cao nhất, thấp nhất và đóng cửa.",
+        "Danh mục nên gồm nhiều ngành để so sánh.",
+        "Dữ liệu nền gồm 20 phiên.",
+        "Nhóm này nên gom lại thành một bảng.",
+        "Danh mục nền gồm cổ phiếu vốn hoá lớn.",  # folds to "nen gom co phieu"
     ],
 )
 def test_compliance_vi_negative(text: str) -> None:
@@ -94,7 +109,19 @@ def test_compliance_vi_negative(text: str) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["You should buy this", "STRONG BUY", "Price target: 10", "we recommend it", "To the moon!"],
+    [
+        "You should buy this",
+        "STRONG BUY",
+        "Price target: 10",
+        "we recommend it",
+        "To the moon!",
+        "I recommend accumulating this stock.",
+        "You should accumulate on every dip",
+        "Go long now, you cannot go wrong",
+        "go short now before the print",
+        "Load up on shares before earnings",
+        "You can't go wrong with this one",
+    ],
 )
 def test_compliance_en_positive(text: str) -> None:
     assert compliance_issues(text, "en")
@@ -106,6 +133,11 @@ def test_compliance_en_positive(text: str) -> None:
         "Foreigners net bought 5bn",
         "net sold for 3 sessions",
         "Historical statistics, not investment advice.",
+        "An arbitrage is a risk-free profit.",
+        "Foreign funds accumulated shares for three sessions.",
+        "Interest should accumulate daily in the cash account.",
+        "Fees should accumulate until the crystallisation date.",
+        "The trader can load up on evidence first.",
     ],
 )
 def test_compliance_en_negative(text: str) -> None:

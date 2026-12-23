@@ -14,6 +14,7 @@ recorded into the card's cost.  Tests pass a ``transport`` instead of touching t
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -25,6 +26,7 @@ from typing import Any
 from vietquant.ask.intents import ALIASES, INTENTS, detect_lang, parse_question
 from vietquant.ask.plan import AskError, ResearchPlan, finish_plan
 from vietquant.card import Meter
+from vietquant.core.jsonio import _refusal_reason
 
 __all__ = ["Transport", "llm_settings", "plan_with_llm", "validate_proposal"]
 
@@ -116,10 +118,14 @@ def _urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: f
         request.add_unredirected_header("Authorization", auth)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.read(MAX_RESPONSE_BYTES + 1)
+            reply: bytes = response.read(MAX_RESPONSE_BYTES + 1)
+            if response.length and len(reply) <= MAX_RESPONSE_BYTES:  # read(n) takes it as whole
+                raise http.client.IncompleteRead(reply, response.length)
+            return reply
     except urllib.error.HTTPError as exc:
-        raise AskError(f"language-model service answered HTTP {exc.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        why = _refusal_reason(exc, auth)
+        raise AskError(f"language-model service answered HTTP {exc.code}{why}") from None
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         # a ValueError ("Invalid header value b'Bearer ...'") quotes the key: the type only
         reason = getattr(exc, "reason", exc)
         raise AskError(f"language-model service unreachable: {type(reason).__name__}") from None
@@ -153,8 +159,9 @@ def _extract_json(text: str) -> Any:
         text = text[start : end + 1]
     try:
         return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise AskError(f"language-model reply is not valid JSON ({exc.msg})") from None
+    except (ValueError, RecursionError) as exc:  # also too deep, or a number of 4,300 digits
+        reason = getattr(exc, "msg", "too deep or too long")
+        raise AskError(f"language-model reply is not valid JSON ({reason})") from None
 
 
 def _check(intent: str, name: str, value: Any, kind: str, bound: Any) -> Any:
@@ -309,7 +316,7 @@ def plan_with_llm(
     try:
         reply = json.loads(raw)
         content = reply["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, IndexError, TypeError):
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
         raise AskError("language-model reply is not an OpenAI-style chat completion") from None
     if not isinstance(content, str):
         raise AskError("language-model reply has no text content")

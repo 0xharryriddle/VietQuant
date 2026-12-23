@@ -841,14 +841,16 @@ BASE_SYMBOLS = ["AAA", "BBB", "CCC", "DDD"]
 
 _STRAT_RULE = {
     "vi": (
-        "Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong {n} cấu hình đã thử "
-        "dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. "
-        "Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu."
+        "Bác bỏ nếu kiểm tra nhìn trước thất bại hoặc Sharpe không dương hay không tính được. "
+        "Nếu kiểm tra chưa kết luận hoặc thiếu xác suất Sharpe giảm phát của chính cấu hình được hỏi sau khi đếm mọi lần thử thì chưa đủ bằng chứng. "
+        "Nếu có, bác bỏ khi PBO vượt 0,5. Nếu xác suất dưới 0,95, mẫu ngắn hơn mức tối thiểu thì chưa đủ bằng chứng, còn lại bác bỏ. "
+        "Xác suất từ 0,95 trở lên nhưng không tính được PBO thì chưa đủ bằng chứng."
     ),
     "en": (
-        "Reject if the deflated Sharpe probability of the best of the {n} configurations tried is "
-        "below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. "
-        "Inconclusive if the sample is shorter than the minimum track record length."
+        "Reject if the look-ahead audit fails or Sharpe is nonpositive or undefined. "
+        "An incomplete audit or missing deflated Sharpe probability for the requested configuration after counting all trials is inconclusive. "
+        "Otherwise reject if PBO exceeds 0.5. Below 0.95 probability, a short track record is inconclusive; otherwise reject that low probability. "
+        "A probability of at least 0.95 without a computable PBO is inconclusive."
     ),
 }
 
@@ -869,16 +871,7 @@ def _strategy_draft(lang: str, alias_id: str, params: dict[str, Any], market: st
         f"The {label} strategy {tag}earns a positive Sharpe ratio that remains statistically "
         "significant after costs and after counting every configuration tried.",
     )
-    rule = _STRAT_RULE[lang].format(n=len(variants))
-    if solo:
-        rule = rule.replace(
-            _t(lang, "trong 1 cấu hình đã thử", "of the 1 configurations tried"),
-            _t(
-                lang,
-                "trong mọi cấu hình đã thử trong nghiên cứu chung cho đến nay",
-                "of all configurations tried in the shared study so far",
-            ),
-        )
+    rule = _STRAT_RULE[lang]
     meta = {
         "test": "strategy",
         "alias": alias_id,
@@ -1108,18 +1101,22 @@ def _price_band_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft
     hypothesis = _t(
         lang,
         f"Sau khi một mã kịch {dir_word} ({mk}), lợi suất {horizon} phiên kế tiếp "
-        f"{'cao hơn' if side == 'up' else 'thấp hơn'} các phiên còn lại (xu hướng tiếp diễn).",
+        f"{'cao hơn' if side == 'up' else 'thấp hơn'} của các mã khác cùng ngày (xu hướng tiếp "
+        "diễn).",
         f"After a stock closes {dir_word} ({mk}), its next {horizon}-day return is "
-        f"{'higher' if side == 'up' else 'lower'} than on other days (continuation).",
+        f"{'higher' if side == 'up' else 'lower'} than that of the other names on the same day "
+        "(continuation).",
     )
     rule = _t(
         lang,
-        "Kịch biên độ là mức thay đổi giá đóng cửa ít nhất 98% biên độ của sàn. Bác bỏ trừ khi "
-        "p-value một phía của kiểm định Welch (sau sự kiện so với các phiên còn lại) nhỏ hơn 0,05; "
-        "dưới 10 sự kiện là chưa đủ bằng chứng.",
-        "A hit is a close-to-close move of at least 98% of the venue's price band. Reject unless "
-        "the one-sided Welch p-value (after-event versus other days) is below 0.05; fewer than 10 "
-        "events is inconclusive.",
+        "Kịch biên độ là mức thay đổi giá đóng cửa ít nhất 98% biên độ của sàn. Mỗi ngày sự kiện "
+        "là một quan sát: lợi suất sau đó của các mã kịch biên độ trừ của các mã khác cùng ngày. "
+        "Bác bỏ trừ khi p-value một phía của trung bình đó (sai số Bartlett theo số phiên nắm giữ) "
+        "nhỏ hơn 0,05; dưới 10 ngày sự kiện là chưa đủ bằng chứng.",
+        "A hit is a close-to-close move of at least 98% of the venue's price band. Each event day "
+        "is one observation: the forward return of the names that hit minus that of the other "
+        "names on the same day. Reject unless the one-sided p-value of its mean (Bartlett error "
+        "over the horizon) is below 0.05; fewer than 10 event days is inconclusive.",
     )
     steps = [
         ("stat_limit_hits", {"dataset": "$data", "market": mk, "side": side, "horizon": horizon})
@@ -1193,15 +1190,13 @@ def _lookahead_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     label = alias.label(lang, {**alias.defaults, **params})
     hypothesis = _t(
         lang,
-        f"Quyết định của {label} chỉ dùng dữ liệu đã biết tại thời điểm đó (không nhìn trước).",
-        f"Every decision of {label} uses only data known at that time (no look-ahead).",
+        f"Các quyết định được kiểm của {label} không đổi khi bỏ dữ liệu tương lai.",
+        f"The checked decisions of {label} are unchanged when later data is removed.",
     )
     rule = _t(
         lang,
-        "Bác bỏ nếu kiểm tra cắt cụt dữ liệu tại các thời điểm mẫu cho thấy bất kỳ quyết định "
-        "nào thay đổi khi dữ liệu tương lai bị bỏ đi.",
-        "Reject if truncating the data at sampled decision times changes any decision, which "
-        "means the strategy used later data.",
+        "Bác bỏ nếu có quyết định được kiểm thay đổi. Không suy rộng sang thời điểm chưa kiểm.",
+        "Reject if any checked decision changes. Draw no conclusion about unchecked times.",
     )
     steps = [("audit_lookahead", {**bt, "n_signals": 10, "seed": 0})]
     return Draft(
@@ -1275,6 +1270,10 @@ def _volatility_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft
     return _compare_draft(lang, q, market)
 
 
+def _stressed_costs(costs: dict[str, Any]) -> dict[str, Any]:
+    return {**costs, "commission_bps": _bps(float(costs.get("commission_bps", 0)) * 1.5)}
+
+
 def _cost_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     alias_id = p.get("alias", "sma")
     alias = ALIASES[alias_id]
@@ -1285,14 +1284,13 @@ def _cost_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     if sell_tax:
         costs["sell_tax_bps"] = _bps(sell_tax)
     variants = alias.neighbours({**alias.defaults, **params})[:1]
-    harsher = {"commission_bps": _bps(bps * 1.5)}
-    if sell_tax:
-        harsher["sell_tax_bps"] = _bps(sell_tax)
+    harsher = _stressed_costs(costs)
     steps = [
         ("backtest", alias.backtest_args(variants[0], costs=costs, market=market)),
         ("backtest", alias.backtest_args(variants[0], costs=harsher, market=market)),
     ]
-    steps.append(("audit_lookahead", {**steps[0][1], "n_signals": 6, "seed": 0}))
+    for i in (0, 1):
+        steps.append(("audit_lookahead", {**steps[i][1], "n_signals": 6, "seed": 0}))
     label = alias.label(lang, variants[0])
     cost_text = f"{bps:g} bps" + (
         f" + {sell_tax:g} bps " + _t(lang, "thuế bán", "sell tax") if sell_tax else ""
@@ -1300,11 +1298,15 @@ def _cost_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     hypothesis = _t(
         lang,
         f"{label} vẫn có tỷ lệ Sharpe dương có ý nghĩa sau khi tính phí {cost_text} mỗi lệnh "
-        "(và khi phí tăng thêm 50%).",
+        "(và khi phí giao dịch tăng thêm 50%, giữ nguyên thuế bán).",
         f"{label} keeps a positive, significant Sharpe ratio after {cost_text} per trade (and "
-        "when costs are 50% higher).",
+        "when commission is 50% higher, with sell tax unchanged).",
     )
-    rule = _STRAT_RULE[lang].format(n=2)
+    rule = _STRAT_RULE[lang] + _t(
+        lang,
+        " Cả hai mức phí đều phải đạt; thuế bán không đổi.",
+        " Both commission levels must pass; sell tax is unchanged.",
+    )
     meta = {"test": "strategy", "alias": alias_id, "label": label, "primary": 0,
             "n_variants": 2, "audit_step": 2, "costs": costs}  # fmt: skip
     return Draft(hypothesis, rule, steps, meta, _alias_data(alias_id))

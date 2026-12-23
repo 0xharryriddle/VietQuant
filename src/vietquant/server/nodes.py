@@ -10,6 +10,13 @@ Events of a node stream to WebSocket topic ``node:<name>`` as ``event.to_dict()`
 (orders, fills, positions, account, logs; trades/quotes/bars only when ``market_data_ms`` is
 set, at most one per kind and instrument per interval of *event* time).
 
+Control: ``start`` and ``stop`` need the ``trader`` role, ``halt`` (the kill switch) ``trader``
+or ``risk``, ``rearm`` the ``risk`` role only, so whoever trades cannot undo a stop.  A re-arm
+appends who did it and why to the node's kill-switch audit file and syncs it before anything is
+cleared; a node without kill-switch files (a paper config without ``killswitch.state_file``)
+cannot be re-armed over HTTP.  ``SIGUSR1`` to a server process whose event loop runs in the
+main thread (``vietquant serve``) halts every running node, as ``halt`` does for one.
+
 Wire it with ``serve(config, extensions=[node_extension(load_node_specs(paths))])``.
 """
 
@@ -17,9 +24,11 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import dataclasses
 import json
 import logging
+import signal
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -191,6 +200,10 @@ def node_extension(
     def register_routes(table: RouteTable, server: ApiServer) -> None:
         server.hub.add_topic("node")
         ext = _Nodes(entries, server, make, allow_live, interval_ns)
+        usr1 = getattr(signal, "SIGUSR1", None)
+        if usr1 is not None:  # no loop, or not the main thread: no handler (tests, notebooks)
+            with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
+                asyncio.get_running_loop().add_signal_handler(usr1, ext.halt_all)
         tags = ("nodes",)
         obj = {"type": "object"}
         paging = (
@@ -251,22 +264,32 @@ def node_extension(
                 },
                 max_body=_WEBHOOK_MAX_BODY,
             )
-        for action, text, status in (
-            ("start", "Start a node (backtests run on the job pool, paper nodes live)", 202),
-            ("stop", "Gracefully stop a running paper node", 202),
-            ("halt", "Kill switch: block new orders and cancel open ones", 200),
-            ("rearm", "Clear the kill switch of a running node", 200),
+        for action, text, status, role in (
+            (
+                "start",
+                "Start a node (backtests run on the job pool, paper nodes live)",
+                202,
+                "trader",
+            ),
+            ("stop", "Gracefully stop a running paper node", 202, "trader"),
+            ("halt", "Kill switch: block new orders and cancel open ones", 200, "halt"),
+            (
+                "rearm",
+                "Clear the kill switch of a running node (role 'risk'; audited before it acts)",
+                200,
+                "rearm",
+            ),
         ):
             body = (
                 {"type": "object", "properties": {"reason": {"type": "string"}}}
-                if action == "halt"
+                if action in ("halt", "rearm")
                 else None
             )
             table.add(
                 "POST",
                 f"/nodes/{{name}}/{action}",
                 getattr(ext, action),
-                role="trader",
+                role=role,
                 summary=text,
                 tags=tags,
                 request=body,
@@ -616,27 +639,60 @@ class _Nodes:
 
     async def halt(self, req: Request) -> dict[str, Any]:
         entry = self._entry(req)
-        reason = "halted via API"
-        if req.body:
-            body = req.json()
-            if not isinstance(body, dict) or set(body) - {"reason"}:
-                raise ApiError(400, "invalid_body", 'The body must be {"reason": "..."}.')
-            value = body.get("reason", reason)
-            if not isinstance(value, str) or not value.strip() or len(value) > 200:
-                raise ApiError(400, "invalid_body", "reason must be 1-200 characters.")
-            reason = value.strip()
+        reason = _reason(req, "halted via API")
         node = self._running_paper(entry, "halted")
         node.runtime.kill_switch(f"{reason} (by {req.principal.name})")
         return self._brief(entry)
 
+    def halt_all(self) -> None:
+        """SIGUSR1: arm the kill switch of every running paper, testnet or live node."""
+        from vietquant.runtime.killswitch import Code
+
+        for entry in self.entries.values():
+            node = entry.node
+            if node is None or entry.mode == "backtest" or entry.state not in _BUSY[1:]:
+                continue
+            node.runtime.kill_switch("SIGUSR1 received by the API server", Code.SIGNAL)
+            self._announce(entry, "warning", "kill switch armed by SIGUSR1")
+
     async def rearm(self, req: Request) -> dict[str, Any]:
         entry = self._entry(req)
+        reason = _reason(req, "")
         node = self._running_paper(entry, "rearmed")
         if not node.runtime.risk.killed:
             raise ApiError(409, "not_halted", f"Node {entry.name!r} is not halted.")
-        node.reset_kill_switch()
+        if node.audit_file is None:
+            raise ApiError(
+                409,
+                "no_audit",
+                f"Node {entry.name!r} has no kill-switch files to audit a re-arm in: set "
+                "killswitch.state_file in its config.",
+            )
+        try:
+            node.reset_kill_switch(by=f"api:{req.principal.name}", reason=reason)
+        except OSError as exc:
+            log.error("rearm of %s failed: %s", entry.name, exc)
+            raise ApiError(
+                503,
+                "audit_failed",
+                "The re-arm could not be completed on disk (audit line, request file or state "
+                "file); the kill switch stays armed.",
+            ) from None
         self._announce(entry, "warning", f"kill switch cleared by {req.principal.name}")
         return self._brief(entry)
+
+
+def _reason(req: Request, default: str) -> str:
+    """The optional ``{"reason": "..."}`` body of ``halt`` and ``rearm`` (1-200 characters)."""
+    if not req.body:
+        return default
+    body = req.json()
+    if not isinstance(body, dict) or set(body) - {"reason"}:
+        raise ApiError(400, "invalid_body", 'The body must be {"reason": "..."}.')
+    value = body.get("reason", default)
+    if not isinstance(value, str) or not value.strip() or len(value) > 200:
+        raise ApiError(400, "invalid_body", "reason must be 1-200 characters.")
+    return value.strip()
 
 
 def _webhook_strategy(node: TradingNode) -> Any:

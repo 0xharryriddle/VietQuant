@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,11 +16,20 @@ from vietquant.adapters import _http
 from vietquant.adapters.base import AdapterError
 from vietquant.app import AppServer
 from vietquant.app.server import MAX_LIVE_STREAMS
+from vietquant.ask.llm import _urllib_transport as ask_transport
+from vietquant.ask.plan import AskError
+from vietquant.evalbench.runners import TransportError
+from vietquant.evalbench.runners import urllib_transport as bench_transport
 from vietquant.market.spec import book_spec
 from vietquant.mcp import http as mcp_http
 from vietquant.mcp.http import make_server
 from vietquant.mcp.tools import ResearchSession
+from vietquant.news.ingest import fetch_feed
+from vietquant.news.store import NewsError
+from vietquant.publish.hf import PublishError, _Client
 from vietquant.research.study import Study
+from vietquant.studio.llm import LLMError
+from vietquant.studio.llm import _urllib_transport as studio_transport
 
 # ------------------------------------------------------------------------------------ L2
 
@@ -169,11 +179,53 @@ def test_l3_same_host_redirect_keeps_headers():
         httpd.shutdown()
 
 
+def _published(url: str) -> None:
+    client = _Client(SimpleNamespace(endpoint=url), "token")
+    status, _, data = client.call("GET", url)
+    client.ok(status, data, "test")
+
+
 def test_l3_https_to_http_redirect_is_refused():
     handler = _http._SafeRedirects()
     req = _http.urllib.request.Request("https://example.test/a", headers={"X-Key": "k"})
     with pytest.raises(_http.urllib.error.HTTPError):
         handler.redirect_request(req, None, 302, "Found", {}, "http://example.test/b")
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        b"nonsense\r\n\r\n",
+        b'HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{"choices": [',
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n<rss",
+        b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 500\r\n\r\n<html>",
+        b'HTTP/1.1 400 Bad Request\r\nContent-Length: 500\r\n\r\n{"error": ',
+    ],
+    ids=["no http", "short", "short chunk", "short error page", "short refusal"],
+)
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        (lambda url: bench_transport(5)(url, {}, b"{}"), TransportError),
+        (lambda url: ask_transport(url, {}, b"{}", 5), AskError),
+        (lambda url: studio_transport(5)(url, {}, b"{}"), LLMError),
+        (lambda url: fetch_feed(url, timeout=5), NewsError),
+        (lambda url: _published(url), PublishError),
+    ],
+    ids=["evalbench", "ask", "studio", "news", "publish"],
+)
+def test_a_reply_that_breaks_off_is_an_error_of_its_client(call, error, sent: bytes) -> None:
+    # the errors of http.client are no OSErrors: they used to escape as a traceback
+    def serve(server: socket.socket) -> None:
+        connection, _ = server.accept()
+        with connection:
+            connection.recv(65_536)
+            connection.sendall(sent)
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        threading.Thread(target=serve, args=(server,), daemon=True).start()
+        with pytest.raises(error):
+            call(f"http://127.0.0.1:{server.getsockname()[1]}/v1")
 
 
 def test_l3_response_size_is_capped(monkeypatch):

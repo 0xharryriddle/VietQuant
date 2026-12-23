@@ -248,12 +248,11 @@ def test_seal_hides_lockbox_and_lockbox_opens_once(spawn) -> None:
     assert first["config_previously_researched"] is True
     assert first["lockbox"]["n_obs"] > 10
     second = client.call("lockbox_open", _bt(handle, 8))
-    assert second["isError"] is True and "force=True" in second["content"][0]["text"]
-    assert client.ok("study_report")["lockbox"].get("contaminated") in (False, None)
-    forced = client.ok("lockbox_open", {**_bt(handle, 8), "force": True})
-    assert forced["contaminated"] is True and forced["lockbox"]["forced"] is True
+    assert second["isError"] is True and "already opened" in second["content"][0]["text"]
+    forced = client.call("lockbox_open", {**_bt(handle, 8), "force": True})
+    assert forced["isError"] is True
     report = client.ok("study_report")
-    assert report["lockbox"]["contaminated"] is True
+    assert report["lockbox"]["opened"] == 1 and not report["lockbox"]["contaminated"]
     assert report["n_trials"] == 3  # opening the lockbox is not a research trial
 
 
@@ -331,6 +330,28 @@ def test_file_roots(spawn, tmp_path: Path) -> None:
         },
     )
     assert result["isError"] is True and "file" in result["content"][0]["text"]
+
+
+def test_loading_other_bars_never_rebinds_a_handle(spawn, tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    root.mkdir()
+    for name, close, volume in (("bar0.csv", 12, 34), ("bar1.csv", 123, 4)):
+        (root / name).write_text(
+            "symbol,timestamp,open,high,low,close,volume\n"
+            f"A,2024-01-01T00:00:00Z,100,200,1,{close},{volume}\n"
+        )
+    client = spawn("--root", str(root))
+
+    def close_and_volume(handle: str) -> list[str]:
+        return client.ok("dataset_bars", {"dataset": handle})["rows"][0][5:]
+
+    first = client.ok("dataset_load_csv", {"path": "bar0.csv"})
+    assert close_and_volume(first["dataset"]) == ["12", "34"]
+    second = client.ok("dataset_load_csv", {"path": "bar1.csv"})
+    assert second["dataset"] != first["dataset"]
+    assert close_and_volume(first["dataset"]) == ["12", "34"]
+    assert close_and_volume(second["dataset"]) == ["123", "4"]
+    assert client.ok("dataset_load_csv", {"path": "bar0.csv"}) == first
 
 
 def test_stdout_only_protocol_and_clean_eof(spawn) -> None:

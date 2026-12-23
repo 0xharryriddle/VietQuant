@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import re
 from collections.abc import Callable
@@ -485,7 +486,7 @@ def _series_from_file(item: dict[str, Any], base_dir: Path | None) -> list[list[
             if isinstance(points, dict):
                 points = points.get("points")
             return [list(p) for p in points]
-        rows = list(csv.DictReader(text.splitlines()))
+        rows = list(csv.DictReader(io.StringIO(text, newline=None)))
         return [[r["date"], float(r["value"])] for r in rows]
     except (ValueError, KeyError, TypeError) as exc:
         raise ProductError(

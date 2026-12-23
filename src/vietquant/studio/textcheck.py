@@ -155,6 +155,15 @@ FORBIDDEN: dict[str, tuple[str, ...]] = {
         "lãi chắc",
         "x2 tài khoản",
         "phím hàng",
+        "khuyến nghị tích lũy",
+        "nên gom cổ phiếu",
+        "nên gom hàng",
+        "nên gom mua",
+        "hãy gom cổ phiếu",
+        "hãy gom hàng",
+        "hãy gom mua",
+        "bắt đáy ngay",
+        "không thể lỗ",
     ),
     "en": (
         "should buy",
@@ -176,12 +185,36 @@ FORBIDDEN: dict[str, tuple[str, ...]] = {
         "cannot lose",
         "sure profit",
         "to the moon",
+        "recommend accumulating",
+        "you should accumulate",
+        "go long now",
+        "go short now",
+        "load up on shares",
+        "load up on stock",
+        "load up on the stock",
+        "can't go wrong",
+        "cannot go wrong",
     ),
 }
 
-# Phrases whose accent-stripped form collides with common words ("múc" vs "mục"/"mức") are
-# matched accent-sensitively.
-_ACCENT_STRICT = frozenset({"múc"})
+# Phrases whose accent-stripped form collides with common words are matched accent-sensitively:
+# "múc" with "mục"/"mức", the "gom" phrases with "nến gồm"/"nền gồm" ("a candle consists of")
+# and "hay gom" ("or group"), "bắt đáy ngay" with "bật dậy ngay" ("jump up at once"), "không
+# thể lỗ" with "không thể lo"/"không thể lộ".  "gom" alone also means "gather" ("nên gom lại
+# thành một bảng"), so the phrases name what is bought.
+_ACCENT_STRICT = frozenset(
+    {
+        "múc",
+        "nên gom cổ phiếu",
+        "nên gom hàng",
+        "nên gom mua",
+        "hãy gom cổ phiếu",
+        "hãy gom hàng",
+        "hãy gom mua",
+        "bắt đáy ngay",
+        "không thể lỗ",
+    }
+)
 
 
 def _fold(text: str) -> str:

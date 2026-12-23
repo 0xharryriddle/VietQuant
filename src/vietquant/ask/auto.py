@@ -32,10 +32,16 @@ from vietquant.ask.plan import (
     expected_trials,
     finish_plan,
 )
-from vietquant.ask.run import execute_plan, format_claim_number
+from vietquant.ask.run import (
+    DSR_BAR,
+    PBO_BAR,
+    _strategy_inference,
+    execute_plan,
+    format_claim_number,
+)
 from vietquant.card import Meter, Metric, ResearchCard
 from vietquant.mcp.tools import ResearchSession, fingerprint_config
-from vietquant.research.study import Study
+from vietquant.research.study import Study, serial_correlation
 from vietquant.studio.textcheck import compliance_issues
 
 __all__ = ["AutoResult", "propose", "research_auto"]
@@ -44,8 +50,6 @@ DEFAULT_BUDGET = 40
 DEFAULT_HYPOTHESES = 6
 DEFAULT_MIN_TRIALS = 8
 DEFAULT_DSR_THRESHOLD = 0.5
-DSR_BAR = 0.95
-PBO_BAR = 0.5
 _FACTORS = ("momentum", "reversal", "low_vol", "flow", "volume", "ma_gap")
 _PORTFOLIO_TREAT = ("risk_parity", "min_var", "hrp", "inv_vol", "vol_target")
 
@@ -312,20 +316,29 @@ def _summary_card(
     best = report.get("best") or {}
     best_owner = results[owners.get(best.get("seq", -1), 0)]
     best_card = best_owner.card
-    audits = [r.card.evidence.get("lookahead_audit", "not_run") for r in results]
-    audit = (
-        "fail"
-        if "fail" in audits
-        else ("pass" if audits and set(audits) == {"pass"} else "not_run")
-    )
-    best_audit = best_card.evidence.get("lookahead_audit", "not_run")
+    audit = best_card.evidence.get("lookahead_audit", "not_run") if best else "not_run"
     sharpe = best.get("annualized_sharpe")
-    if stopped == "insufficient" or dsr is None:
+    if best and best_owner.plan.meta["test"] == "strategy":
+        # Its original card saw only the prefix of the search up to that hypothesis.
+        steps = [step["output"] for step in best_owner.outputs if step["tool"] == "backtest"]
+        recorded = {trial.seq: trial for trial in study.trials()}
+        rhos = [
+            serial_correlation(recorded[out["evidence"]["trial_seq"]].statistical_returns)["rho"]
+            for out in steps
+        ]
+        verdict, dsr, _, _ = _strategy_inference(
+            [out["metrics"] for out in steps], report, audit, rhos
+        )
+    elif dsr is None or report.get("eligibility") == "blocked" or audit == "inconclusive":
         verdict = "inconclusive"
-    elif best_audit != "fail" and dsr >= DSR_BAR and (pbo is None or pbo <= PBO_BAR):
+    elif audit != "fail" and dsr >= DSR_BAR and pbo is not None and pbo <= PBO_BAR:
         verdict = "supported"
+    elif audit != "fail" and dsr >= DSR_BAR and pbo is None:
+        verdict = "inconclusive"  # a PBO that could not be computed never counts as a pass
     else:
         verdict = "not_supported"
+    if stopped == "insufficient":
+        verdict = "inconclusive"
     words = {
         "vi": {
             "supported": "được ủng hộ",
@@ -357,7 +370,9 @@ def _summary_card(
     label = best_card.title.split(": ", 1)[-1]
     if "seasonality" in best_card.tags and best.get("label"):
         label = str(best["label"]).split(":", 1)[-1]
-    if sharpe is None:
+    if not best:
+        best_text = t("không xác định được trên cùng cơ sở", "not comparable on a common basis")
+    elif sharpe is None:
         best_text = best_card.title
     else:
         best_text = t(f"{label} với Sharpe hằng năm {f(sharpe, 'number', 2, lang)}",
@@ -371,11 +386,11 @@ def _summary_card(
     if compliance_issues(claim, lang):
         raise AskError("generated summary failed the compliance check")
     rule = t(
-        f"Bác bỏ nếu xác suất Sharpe giảm phát của kết quả tốt nhất trong mọi lần thử dưới 0,95, hoặc PBO vượt 0,5, "
-        f"hoặc kiểm tra nhìn trước của nó thất bại. Dừng sớm (chưa đủ bằng chứng) nếu sau {min_trials} lần thử "
+        f"Chỉ ủng hộ khi xác suất Sharpe giảm phát của giả thuyết được chọn đạt 0,95, PBO tính được và không vượt 0,5, "
+        f"và kiểm tra nhìn trước bắt buộc đã đạt. Dừng sớm (chưa đủ bằng chứng) nếu sau {min_trials} lần thử "
         f"xác suất tốt nhất vẫn dưới {dsr_threshold:g}.",
-        f"Reject if the deflated Sharpe probability of the best of all trials is below 0.95, or PBO exceeds 0.5, "
-        f"or its look-ahead audit fails. Stop early (evidence insufficient) if after {min_trials} trials the best "
+        f"Support requires a deflated Sharpe probability of at least 0.95 for the selected hypothesis, a computed PBO of at most 0.5, "
+        f"and any required look-ahead audit to pass. Stop early (evidence insufficient) if after {min_trials} trials the best "
         f"probability is still below {dsr_threshold:g}.",
     )
     metrics = [
@@ -394,6 +409,20 @@ def _summary_card(
         ),
         *best_card.limits[:2],
     ]
+    if audit != "not_run":
+        limits.append(
+            t(
+                "Kiểm tra nhìn trước chỉ áp dụng cho các quyết định đã kiểm của giả thuyết được chọn.",
+                "The audit covers only the checked decisions of the selected hypothesis.",
+            )
+        )
+    if best_owner.plan.intent == "cost":
+        limits.append(
+            t(
+                "Sharpe cao nhất chọn cặp mức phí. Cả hai phải đạt; xác suất hiển thị là mức thấp hơn.",
+                "The highest Sharpe selects the fee pair. Both must pass; the lower probability is shown.",
+            )
+        )
     if stopped != "completed":
         limits.append(t(f"Chạy dừng sau {len(results)} trong {planned} giả thuyết đề xuất.",
                         f"The run stopped after {len(results)} of {planned} proposed hypotheses."))  # fmt: skip
@@ -404,10 +433,16 @@ def _summary_card(
         "findings": best_card.evidence.get("findings", []),
         "rejection_rule": rule,
         "stopped": stopped,
+        "eligibility": report.get("eligibility", "limited"),
+        "eligibility_reasons": report.get("eligibility_reasons", []),
         "hypotheses": [
             {"id": r.card.id, "title": r.card.title, "verdict": r.card.verdict} for r in results
         ],
     }  # fmt: skip
+    if best:
+        for key in ("lookahead_scope", "lookahead_checked", "lookahead_candidates"):
+            if key in best_card.evidence:
+                evidence[key] = best_card.evidence[key]
     first = results[0].card.provenance
     prov = {k: first[k] for k in ("data", "dataset") if k in first}
     prov.update(
@@ -416,14 +451,17 @@ def _summary_card(
                                         "hypotheses": [r.plan.to_dict() for r in results]}),
         code_version=first.get("code_version", ""), command=command,
     )  # fmt: skip
+    heading = t(f"Tổng hợp: {question}", f"Summary: {question}")
+    if plan_first.data.kind == "synthetic":
+        heading = t("[Dữ liệu mô phỏng] ", "[Synthetic data] ") + heading
     card = ResearchCard(
         kind="study",
-        title=t(f"Tổng hợp: {question}", f"Summary: {question}")[:200],
+        title=heading[:200],
         question=question,
         claim=claim,
         verdict=verdict,
         lang=lang,
-        hypothesis=results[0].plan.hypothesis,
+        hypothesis=best_owner.plan.hypothesis if best else "",
         metrics=tuple(metrics),
         evidence=evidence,
         limits=tuple(limits),

@@ -97,6 +97,10 @@ def test_non_json_and_malformed_replies_are_errors():
         plan_with_llm("Does it work?", transport=FakeTransport("sure, buy VNM"))
     with pytest.raises(AskError, match="not valid JSON"):
         plan_with_llm("Does it work?", transport=FakeTransport("{intent: trend}"))
+    # a model that loops: thousands of levels, or a number of thousands of digits
+    for looped in ('{"intent":' * 20_000 + "1" + "}" * 20_000, '{"days": ' + "9" * 5_000 + "}"):
+        with pytest.raises(AskError, match="not valid JSON"):
+            plan_with_llm("Does it work?", transport=FakeTransport(looped))
 
     def junk(url, headers, body, timeout):
         return b'{"unexpected": true}'

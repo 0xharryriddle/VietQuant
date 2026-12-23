@@ -121,7 +121,7 @@ def test_plugged_in_recipe_is_listed_asked_and_run(monkeypatch: pytest.MonkeyPat
         assert recipe in list_recipes("seasonality")
         assert plan_question(recipe.question["en"]).recipe == recipe.id
         card = check_recipe(recipe.id)
-        assert card.title == recipe.title["en"]
+        assert card.title.endswith(recipe.title["en"]) and "Synthetic" in card.title
     finally:
         layers.unplug("recipes", recipe.id)
     assert list_recipes() == RECIPES

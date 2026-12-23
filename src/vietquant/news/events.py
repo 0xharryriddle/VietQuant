@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import math
 import statistics
@@ -70,6 +71,7 @@ from typing import Any
 
 from vietquant.card import Cost, Metric, ResearchCard
 from vietquant.core.domain import from_ns, to_ns
+from vietquant.core.jsonio import _json_lines
 from vietquant.data.bars import MarketData
 from vietquant.news.store import NewsError, NewsItem, format_time, parse_time
 
@@ -262,17 +264,16 @@ def events_from_file(path: str | Path, *, tz: Any = None) -> list[Event]:
         raise StudyError(f"{target}: cannot read the events file") from None
     rows: list[Mapping[str, Any]] = []
     if target.suffix.lower() == ".csv":
-        rows = list(csv.DictReader(text.splitlines()))
+        rows = list(csv.DictReader(io.StringIO(text)))
     else:
-        for number, line in enumerate(text.splitlines(), 1):
-            if line.strip():
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    raise StudyError(f"{target.name} line {number}: not valid JSON") from None
-                if not isinstance(row, dict):
-                    raise StudyError(f"{target.name} line {number}: expected an object")
-                rows.append(row)
+        for number, line in _json_lines(text):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                raise StudyError(f"{target.name} line {number}: not valid JSON") from None
+            if not isinstance(row, dict):
+                raise StudyError(f"{target.name} line {number}: expected an object")
+            rows.append(row)
     events = []
     for i, row in enumerate(rows, 1):
         where = f"{target.name} row {i}"

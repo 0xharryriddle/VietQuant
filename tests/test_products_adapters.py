@@ -109,11 +109,12 @@ def test_video_brief_missing_series_says_what_is_missing() -> None:
         video_brief_from_card(make_card(artifacts=no_subject))
 
 
-def test_video_brief_reads_csv_series_and_checks_the_hash(tmp_path: Path) -> None:
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_video_brief_reads_csv_series_and_checks_the_hash(tmp_path: Path, line_end: str) -> None:
     import hashlib
 
-    rows = "date,value\n" + "\n".join(f"2025-03-{d:02d},{100 + d}" for d in range(3, 9))
-    (tmp_path / "eq.csv").write_text(rows, encoding="utf-8")
+    rows = line_end.join(["date,value", *(f"2025-03-{d:02d},{100 + d}" for d in range(3, 9))])
+    (tmp_path / "eq.csv").write_bytes(rows.encode())
     sha = hashlib.sha256(rows.encode()).hexdigest()
     art = {"kind": "series", "id": "equity", "role": "subject", "path": "eq.csv", "sha256": sha}
     brief = video_brief_from_card(make_card(artifacts=(art,)), base_dir=tmp_path)

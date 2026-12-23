@@ -48,10 +48,18 @@ def test_ask_run_counts_trials_in_the_session_and_obeys_its_budget(session: Rese
     second = call(session, "ask_run", {"question": "Does the 15/45 SMA crossover work?", "seed": 9})
     # every trial of both questions is counted, and the session budget of 8 stops the next step
     assert session.study.n_trials == 6
-    assert second["card"]["evidence"]["trials"]["n"] == 6
+    assert second["card"]["evidence"]["trials"] == {"n": 6, "budget": 8}
     third = call(session, "ask_run", {"question": "Does the 8/24 SMA crossover work?"})
     assert session.study.n_trials == 8
     assert third["verdict"] == "inconclusive" or third["card"]["evidence"]["trials"]["n"] == 8
+
+
+def test_session_budget_cannot_override_a_tighter_plan_cap(session: ResearchSession):
+    call(session, "ask_run", {"question": "Does the 15/45 SMA crossover work?", "max_trials": 1})
+    assert session.study.n_trials == 1
+    result = call(session, "ask_run", {"question": "Does volatility cluster?"})
+    assert result["card"]["evidence"]["trials"] == {"n": 1, "budget": 8}
+    assert result["card"]["evidence"]["deflated_sharpe"] is None
 
 
 def test_ask_run_accepts_a_plan_but_not_both_forms(session: ResearchSession):
@@ -102,3 +110,28 @@ def test_card_verify_detects_edits_and_reads_only_under_roots(
     assert call(session, "card_verify", {"path": "c.json"})["ok"]
     with pytest.raises(ToolError):
         call(session, "card_verify", {"path": "/etc/passwd"})
+
+
+def test_card_verify_reports_the_assessment_and_the_visible_text(
+    session: ResearchSession, tmp_path: Path
+):
+    from vietquant.card import ResearchCard
+
+    card = call(session, "ask_run", {"question": "Is there a Monday effect?"})["card"]
+    result = call(session, "card_verify", {"card": card})
+    assert set(result) >= {"ok", "problems", "id", "result_sha256", "verdict", "assessment"}
+    assessment = result["assessment"]
+    assert assessment["integrity"] == "sealed" and assessment["prose_unchecked"] is True
+    assert assessment["replay_supported"] is True  # parsed, never run
+    assert assessment["claim"]["status"] in ("partly_checked", "unchecked")
+    assert assessment["lockbox"]["self_reported"] is True and "display" not in result
+    sealed = ResearchCard.from_dict(card)
+    page = sealed.write(tmp_path / "c.md")
+    shown = call(session, "card_verify", {"path": "c.md"})
+    assert shown["ok"] and shown["display"]["status"] == "matches"
+    text = page.read_text(encoding="utf-8")
+    page.write_text(text.replace(f"**{sealed.claim}**", "**Mondays pay.**"), encoding="utf-8")
+    edited = call(session, "card_verify", {"path": "c.md"})
+    assert not edited["ok"] and edited["display"]["status"] == "contradicted"
+    assert edited["problems"] == ["the visible claim differs from the sealed claim"]
+    assert edited["assessment"]["integrity"] == "sealed"  # the embedded JSON is intact

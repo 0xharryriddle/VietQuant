@@ -5,16 +5,15 @@ autocorrelation, volatility regimes, price-band limit hits and Kelly sizing, plu
 block bootstrap used to compare two strategies.  Every function takes plain floats and returns
 plain JSON-safe dicts; the executor decides what a result means for the verdict.
 
-Honest limits: p-values use the normal approximation to Welch's t (fine from about 30
-observations per group); events from different symbols on the same day are pooled, so they are
-not independent; classifying a day as high or low volatility uses the sample median, which is
-descriptive and not a tradable rule.
+Honest limits: p-values use the normal approximation (to Welch's t for group comparisons, fine
+from about 30 observations per group); price-band events count once per event day, against the
+names that did not hit that day; classifying a day as high or low volatility uses the sample
+median, which is descriptive and not a tradable rule.
 """
 
 from __future__ import annotations
 
 import math
-import random
 import statistics
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -22,6 +21,7 @@ from statistics import NormalDist
 
 from vietquant import analytics
 from vietquant.data.bars import MarketData
+from vietquant.stats.overfitting import _circular_block_starts
 
 _N = NormalDist()
 DOW = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
@@ -191,7 +191,13 @@ def regime_split(
 
 
 def autocorr(rets: Sequence[float], *, transform: str, lag: int) -> dict:
-    """Autocorrelation of ``rets`` (or its absolute value / square) at ``lag``."""
+    """Autocorrelation of ``rets`` (or its absolute value / square) at ``lag``.
+
+    ``rho`` is the sample autocorrelation.  The test statistic is robust to volatility
+    clustering: with ``p_t = (x_t - m)(x_{t-lag} - m)``, ``t = sum p_t / sqrt(sum p_t^2)``
+    (normal approximation), so a few large moves next to each other do not count as evidence
+    the way they would with ``t = rho * sqrt(n)``.
+    """
     if transform == "abs":
         x = [abs(r) for r in rets]
     elif transform == "square":
@@ -204,10 +210,12 @@ def autocorr(rets: Sequence[float], *, transform: str, lag: int) -> dict:
     if n <= lag + 2:
         return {"rho": 0.0, "t": 0.0, "p_two_sided": 1.0, "n_obs": n, "lag": lag}
     m = statistics.fmean(x)
-    den = sum((v - m) ** 2 for v in x)
-    num = sum((x[i] - m) * (x[i - lag] - m) for i in range(lag, n))
+    den = math.fsum((v - m) ** 2 for v in x)
+    products = [(x[i] - m) * (x[i - lag] - m) for i in range(lag, n)]
+    num = math.fsum(products)
     rho = num / den if den > 0 else 0.0
-    t = rho * math.sqrt(n)
+    scale = math.sqrt(math.fsum(p * p for p in products))
+    t = num / scale if scale > 0 else 0.0
     return {
         "rho": rho,
         "t": t,
@@ -221,42 +229,76 @@ def autocorr(rets: Sequence[float], *, transform: str, lag: int) -> dict:
 # ------------------------------------------------------------------------- limit hits
 
 
+def _bartlett_mean_se(values: Sequence[float], positions: Sequence[int], horizon: int) -> float:
+    """Standard error of the mean of ``values`` observed at bar ``positions`` (increasing).
+
+    Observations whose ``horizon``-bar windows overlap are correlated, so pairs ``d`` bars apart
+    get the Bartlett weight ``1 - d / horizon`` (zero from ``horizon`` bars on).  The triangular
+    kernel is positive definite, so the variance is never negative.
+    """
+    n = len(values)
+    m = statistics.fmean(values)
+    dev = [v - m for v in values]
+    total = math.fsum(d * d for d in dev)
+    for i in range(n):
+        for j in range(i + 1, n):
+            gap = positions[j] - positions[i]
+            if gap >= horizon:
+                break
+            total += 2.0 * (1.0 - gap / horizon) * dev[i] * dev[j]
+    return math.sqrt(max(total, 0.0) / (n * (n - 1)))
+
+
 def limit_hits(data: MarketData, *, band: float, side: str, horizon: int) -> dict:
     """Forward ``horizon``-day return after a close within 2% of the daily price band.
 
-    A hit is a close-to-close move of at least ``0.98 * band`` in ``side`` (up or down).
-    Compared with the forward return on all other symbol-days (Welch, one-sided in the
-    continuation direction: higher after up hits, lower after down hits).
+    A hit is a close-to-close move of at least ``0.98 * band`` in ``side`` (up or down).  Names
+    that hit on the same day share that day's news, so each event day is one observation: the
+    mean forward return of the names that hit minus the mean of the names that did not hit that
+    day.  A day on which every name hit has no same-day comparison and is left out, so at least
+    two symbols are needed.  The mean difference is tested one-sided in the continuation
+    direction (higher after up hits, lower after down hits) with a Bartlett standard error over
+    ``horizon`` bars, because the forward windows of event days less than ``horizon`` bars apart
+    overlap.  ``n_hit_days`` counts the days with a hit, ``n_event_days`` (and ``min_group``)
+    those of them with a comparison.  ``mean_after`` and ``mean_other`` are ``None`` without an
+    event day; ``t`` and ``p_one_sided`` are ``None`` with fewer than two event days or no
+    spread between them.
     """
-    after: list[float] = []
-    other: list[float] = []
-    timed: dict[int, list[float]] = {}
     threshold = 0.98 * band
+    by_day: dict[int, tuple[list[float], list[float]]] = {}
+    n_events = 0
     for symbol in data.symbols:
         stamps, closes = data.series(symbol, "close")
         for i in range(1, len(closes) - horizon):
             ret = float(closes[i] / closes[i - 1] - 1)
             fwd = float(closes[i + horizon] / closes[i] - 1)
             hit = ret >= threshold if side == "up" else ret <= -threshold
-            if hit:
-                after.append(fwd)
-                timed.setdefault(stamps[i + 1], []).append(fwd / horizon)
-            else:
-                other.append(fwd)
-    if side == "up":
-        t, p = welch(after, other)
-    else:
-        t, p = welch(other, after)
+            n_events += hit
+            by_day.setdefault(stamps[i], ([], []))[0 if hit else 1].append(fwd)
+    position = {ts: k for k, ts in enumerate(sorted(by_day))}
+    days = sorted(ts for ts, (hits, rest) in by_day.items() if hits and rest)
+    after = [statistics.fmean(by_day[ts][0]) for ts in days]
+    other = [statistics.fmean(by_day[ts][1]) for ts in days]
+    excess = [a - b for a, b in zip(after, other, strict=True)]
+    t: float | None = None
+    p: float | None = None
+    if len(excess) >= 2:
+        se = _bartlett_mean_se(excess, [position[ts] for ts in days], horizon)
+        if se > 0:
+            t = statistics.fmean(excess) / se * (1.0 if side == "up" else -1.0)
+            p = 1.0 - _N.cdf(t)
     return {
         "side": side,
         "horizon": horizon,
         "band": band,
-        "n_events": len(after),
-        "mean_after": statistics.fmean(after) if after else 0.0,
-        "mean_other": statistics.fmean(other) if other else 0.0,
+        "n_events": n_events,
+        "n_hit_days": sum(1 for hits, _ in by_day.values() if hits),
+        "n_event_days": len(days),
+        "mean_after": statistics.fmean(after) if after else None,
+        "mean_other": statistics.fmean(other) if other else None,
         "t": t,
         "p_one_sided": p,
-        "min_group": len(after),
+        "min_group": len(days),
     }
 
 
@@ -323,7 +365,10 @@ def paired_bootstrap(
     """Probability that ``treat`` beats ``base`` on ``metric`` under a paired block bootstrap.
 
     ``periods_per_year`` annualises Sharpe and volatility; take it from the trials being
-    compared (:func:`vietquant.analytics.infer_periods_per_year`), not from a constant.
+    compared (:func:`vietquant.analytics.infer_periods_per_year`), not from a constant.  The
+    resampling is the circular block bootstrap of
+    :func:`vietquant.stats.overfitting.sharpe_difference_test`, which gives a studentised p-value
+    for a Sharpe difference.
     """
     metric_fn, higher = METRICS[metric]
 
@@ -332,15 +377,10 @@ def paired_bootstrap(
         return 0.0 if value is None else value
 
     n = len(base)
-    rng = random.Random(seed)
     wins = 0
     diffs: list[float] = []
-    for _ in range(n_boot):
-        idx: list[int] = []
-        while len(idx) < n:
-            start = rng.randrange(n)
-            idx.extend((start + j) % n for j in range(block))
-        idx = idx[:n]
+    for starts in _circular_block_starts(n, block, n_boot, seed):
+        idx = [(start + j) % n for start in starts for j in range(block)][:n]
         a = fn([base[i] for i in idx])
         b = fn([treat[i] for i in idx])
         diffs.append(b - a)

@@ -47,6 +47,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from vietquant.core.jsonio import _json_lines
 from vietquant.news.store import (
     DEFAULT_DEDUPE_WINDOW,
     NewsError,
@@ -156,9 +157,7 @@ def _canonical(raw: Mapping[str, Any], where: str) -> dict[str, Any]:
 
 def _parse_jsonl(text: str) -> list[tuple[str, dict[str, Any]]]:
     rows = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip():
-            continue
+    for number, line in _json_lines(text):
         where = f"line {number}"
         try:
             raw = json.loads(line)
@@ -438,6 +437,7 @@ def fetch_feed(
     long: a longer one (by ``Content-Length`` or by reading) raises instead of truncating.
     The URL's query string is left out of error messages because it may hold a key.
     """
+    import http.client
     import urllib.error
     import urllib.request
     from urllib.parse import urlsplit
@@ -462,9 +462,11 @@ def fetch_feed(
             if declared is not None and declared.isdigit() and int(declared) > max_bytes:
                 raise NewsError(f"{shown}: response is {declared} bytes, over the {max_bytes} cap")
             body = response.read(max_bytes + 1)
+            if response.length and len(body) <= max_bytes:  # read(n) takes a cut body as whole
+                raise http.client.IncompleteRead(body, response.length)
     except urllib.error.HTTPError as exc:
         raise NewsError(f"{shown}: HTTP {exc.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (OSError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", exc)
         raise NewsError(f"{shown}: request failed ({reason})") from None
     if len(body) > max_bytes:

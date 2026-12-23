@@ -18,7 +18,7 @@ def add_video_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``video`` and its subcommands on the top-level parser."""
     video = commands.add_parser(
         "video",
-        help="make a finance/quant explainer video from a JSON brief (frames, captions, mp4)",
+        help="make a finance/quant video editing kit from a JSON brief (frames, captions)",
         description=(
             "Agents gather market data and news, write a JSON brief, and VietQuant analyzes it "
             f"and produces the video assets. Stages: {_STAGES}. Run `vietquant video guide` for "

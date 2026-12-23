@@ -106,7 +106,7 @@ def build_myth_report(
 ) -> Path:
     """Run a myth, then write a verified bundle (threads, articles, charts, trades and daily CSV).
 
-    Without matplotlib charts are skipped, with a note in the method block.
+    Without matplotlib images are skipped, with a note in ``facts.json``.
     """
     result = run_myth(dataset, name, **run_kw)
     sheet = myth_facts(result, dataset)

@@ -95,6 +95,20 @@ def test_bundle_round_trip_and_tamper(tmp_path: Path) -> None:
     assert verify_bundle(root) == ["missing file: notes/x.txt"]
 
 
+def test_bundle_records_the_commit_of_the_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vietquant.experiments import registry
+
+    # what code_version() returns in a git checkout with uncommitted changes
+    monkeypatch.setattr(registry, "_VERSION", "0.4.0+g0123456789ab.dirty")
+    sheet = _sheet()
+    root = write_bundle(tmp_path / "b", sheet, _draft(sheet))
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["code_version"] == "0.4.0+g0123456789ab.dirty"
+    assert verify_bundle(root) == []
+
+
 def test_verify_rechecks_numbers_and_compliance(tmp_path: Path) -> None:
     sheet = _sheet()
     root = write_bundle(tmp_path / "b", sheet, _draft(sheet))
@@ -188,7 +202,13 @@ def test_rewrite_request_shape_and_key_use() -> None:
 
 @pytest.mark.parametrize(
     "raw",
-    [b"not json", json.dumps({"choices": []}).encode(), _reply(["only one"])],
+    [
+        b"not json",
+        json.dumps({"choices": []}).encode(),
+        _reply(["only one"]),
+        json.dumps({"choices": [{"message": {"content": '{"posts":' * 20_000}}]}).encode(),
+    ],
+    ids=["text", "no choice", "one post", "nested"],
 )
 def test_rewrite_rejects_bad_replies(raw: bytes) -> None:
     with pytest.raises(LLMError):

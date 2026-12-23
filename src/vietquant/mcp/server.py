@@ -16,10 +16,10 @@ import json
 import os
 import sys
 import traceback
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, BinaryIO
 
+import vietquant
 from vietquant.mcp._args import add_arguments
 from vietquant.mcp.registry import (
     APP_EXTENSION,
@@ -250,11 +250,7 @@ class McpServer:
         self.client_ui = isinstance(mimes, list) and APP_MIME in mimes
         if self.client_ui and not self.session.options.client_ui:
             self.session.options = dataclasses.replace(self.session.options, client_ui=True)
-        try:
-            server_version = version("vietquant")
-        except PackageNotFoundError:
-            server_version = "unknown"
-        info: dict[str, Any] = {"name": "vietquant", "version": server_version}
+        info: dict[str, Any] = {"name": "vietquant", "version": vietquant.__version__}
         if self._since("2025-06-18"):
             info["title"] = "VietQuant research harness"
         caps: dict[str, Any] = {

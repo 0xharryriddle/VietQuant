@@ -304,8 +304,6 @@ def expected_trials(steps: tuple[Step, ...] | list[Step]) -> int:
                 total += 12
             else:
                 total += 1
-        elif tool == "stat_limit_hits":
-            total += 1
     return total
 
 
@@ -395,6 +393,15 @@ def finish_plan(
         spec.pop("symbols", None)
         spec["symbols"] = ["CSV"]  # replaced by the file's own symbols when it is loaded
     data = DataSpec.from_dict({**{"kind": "synthetic"}, **spec})
+    if data.kind == "synthetic" and draft.meta["test"] not in {"refused", "rules"}:
+        # No security master or sector universe is resolved from a free-text question.
+        # State the boundary even for a plausible ticker or a recognised exchange profile.
+        note = (
+            "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+            if lang == "vi"
+            else "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+        )
+        draft.meta["scope_limit"] = note
     steps = tuple(_check_step(i, t, a) for i, (t, a) in enumerate(draft.steps))
     budget = expected_trials(steps)
     if max_trials is not None:
@@ -408,7 +415,7 @@ def finish_plan(
         question=question,
         lang=lang,
         intent=intent,
-        hypothesis=draft.hypothesis,
+        hypothesis=" ".join(filter(None, (draft.hypothesis, draft.meta.get("scope_limit")))),
         rejection_rule=draft.rejection_rule,
         data=data,
         steps=steps,

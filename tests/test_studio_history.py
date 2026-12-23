@@ -185,6 +185,7 @@ def test_articles_pass_verification_via_report_without_images(
     assert verify_bundle(root) == []
     assert not (root / "charts").exists()
     assert "Images skipped" in (root / "facts.json").read_text(encoding="utf-8")
+    assert "Images skipped" not in (root / "article.en.md").read_text(encoding="utf-8")
     assert "[ảnh:" not in (root / "thread.vi.txt").read_text(encoding="utf-8")
     assert "|" in history_article(history_facts(demo), "en")
 
