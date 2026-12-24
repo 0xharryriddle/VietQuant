@@ -306,6 +306,7 @@ class MakerKit:
             out["alpha_cap_bps"] = self.alpha.cap_bps
         if self.book is not None:
             out["as_prior_bps"] = self.book.prior_bps
+            out["as_half_life_fills"] = self.book.half_life_fills
         if self.model is not None:
             for name in ("min_margin_bps", "premium_weight", "gamma"):
                 if name in self.model.tunable():

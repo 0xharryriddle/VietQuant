@@ -171,8 +171,11 @@ class Quote:
 class MarketMaker(Protocol):
     """Agent quoting every ``refresh_s`` seconds; ``inventory`` is signed units."""
 
-    name: str
-    refresh_s: float
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def refresh_s(self) -> float: ...
 
     def quote(self, now_s: float, inventory: float, mid: float) -> Quote: ...
 
@@ -687,7 +690,7 @@ class _Engine:
         inventory = self.inventory * self.lot
         mid = snapshot.mid
         pnl = cash if mid is None else cash + inventory * mid
-        quotes = self.quotes
+        bid, ask = self.quotes[True], self.quotes[False]
         fills = tuple(self.agent_fills)
         self.agent_fills.clear()
         return AgentState(
@@ -695,8 +698,8 @@ class _Engine:
             inventory,
             cash,
             pnl,
-            None if quotes[True] is None else quotes[True].price * self.tick,
-            None if quotes[False] is None else quotes[False].price * self.tick,
+            None if bid is None else bid.price * self.tick,
+            None if ask is None else ask.price * self.tick,
             fills,
         )
 

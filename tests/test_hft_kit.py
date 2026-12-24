@@ -309,6 +309,7 @@ def test_with_no_fills_the_premium_is_the_prior():
     b = book(prior_bps=0.8)
     assert b.premium(1, 0.0) == pytest.approx(0.8) and b.premium(-1, -0.9) == pytest.approx(0.8)
     assert book().premium(1, 0.0) == 0.0
+    assert book(prior_bps=2.0, prior_fills=0.0).premium(1, 0.0) == 2.0  # no weight, no fills
 
 
 def test_a_fill_is_scored_only_after_the_horizon():
@@ -424,6 +425,21 @@ def test_online_intensity_recovers_a_planted_decay_and_falls_back_before_enough_
     assert fresh.current is None  # too few fills for its own threshold
 
 
+def test_online_intensity_drops_its_fit_when_the_window_runs_out_of_fills():
+    """Ten minutes with fills at 1 and 3 bps give a fit; after a window (10 minutes) without a
+    fill the window holds no fills, so the quote model must fall back to its prior."""
+    fit = OnlineIntensity(window_s=600, block_s=60, bin_bps=0.5, min_fills=10)
+    for i in range(600):
+        depth = 1.0 if i % 2 else 3.0
+        fit.expose(i * SEC, depth, depth)
+        if (i % 2 and i % 5 == 1) or (not i % 2 and i % 23 == 0):
+            fit.fill(1 if i % 2 else -1)
+    assert fit.current is not None
+    for i in range(600, 600 + 660):
+        fit.expose(i * SEC, 1.0, 1.0)
+    assert fit.current is None
+
+
 def test_online_intensity_rejects_bad_settings():
     for kwargs in ({"window_s": 0.0}, {"block_s": 1e9}, {"min_fills": 1}, {"bin_bps": -1.0}):
         with pytest.raises(ValueError):
@@ -531,6 +547,9 @@ def test_kit_params_and_tuning():
     kit.set_param("quote_gamma", 0.2)
     assert kit.model.gamma == 0.2  # type: ignore[union-attr]
     kit.set_param("as_prior_bps", 0.4)
+    assert MakerKit(as_premium={"half_life_fills": 50}).params()["as_half_life_fills"] == 50.0
+    assert kit.set_param("as_half_life_fills", 80.0) == 80.0
+    assert kit.params()["as_prior_bps"] == 0.4 and kit.params()["as_half_life_fills"] == 80.0
     with pytest.raises(ValueError, match="not enabled"):
         MakerKit().set_param("alpha_cap_bps", 1.0)
     with pytest.raises(ValueError, match="not a kit parameter"):

@@ -5,9 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from vietquant.cli.common import _file_error
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
+
+if TYPE_CHECKING:
+    from vietquant.hft.asset import HftAsset
 
 
 def add_hft_parser(commands: argparse._SubParsersAction) -> None:
@@ -55,9 +60,21 @@ def _fail(message: str) -> int:
     return 2
 
 
+#: Files the hft subcommands read, and the file outputs of each subcommand.
+_INPUTS = ("config", "tape", "ref", "fills", "source", "orders", "calibration", "tifs")
+_OUTPUTS = {
+    "run": ("out", "html"),
+    "study": ("json", "card"),
+    "fees": ("json",),
+    "calibrate": ("out",),
+    "divergence": ("out",),
+}
+
+
 def run_hft(args: argparse.Namespace) -> int:
     """Dispatch an hft subcommand; invalid input exits 2 with a short message."""
     try:
+        _refuse_input_overwrite(args, _INPUTS, _OUTPUTS.get(args.hft_command, ()))
         return _HANDLERS[args.hft_command](args)
     except OSError as exc:
         return _fail(_file_error(exc))
@@ -91,15 +108,30 @@ def _run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _validate(args: argparse.Namespace) -> int:
-    from decimal import Decimal
+def _decimal(text: str, flag: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        value = Decimal("NaN")
+    if not value.is_finite():
+        raise ValueError(f"{flag} must be a finite decimal number, got {text!r}")
+    return value
 
+
+def _asset(args: argparse.Namespace) -> HftAsset:
     from vietquant.hft.asset import HftAsset
+
+    return HftAsset(
+        tick_size=_decimal(args.tick_size, "--tick-size"),
+        lot_size=_decimal(args.lot_size, "--lot-size"),
+    )
+
+
+def _validate(args: argparse.Namespace) -> int:
     from vietquant.hft.data import load_csv
     from vietquant.hft.events import validate_event_order
 
-    asset = HftAsset(tick_size=Decimal(args.tick_size), lot_size=Decimal(args.lot_size))
-    report = validate_event_order(load_csv(args.tape, asset))
+    report = validate_event_order(load_csv(args.tape, _asset(args)))
     for name in report.__dataclass_fields__:
         print(f"{name}: {getattr(report, name)}")
     print(f"ok: {report.ok}")
@@ -107,17 +139,13 @@ def _validate(args: argparse.Namespace) -> int:
 
 
 def _synth(args: argparse.Namespace) -> int:
-    from decimal import Decimal
-
-    from vietquant.hft.asset import HftAsset
     from vietquant.hft.data import save_csv, synthetic_events
 
-    asset = HftAsset(tick_size=Decimal(args.tick_size), lot_size=Decimal(args.lot_size))
     asset, events = synthetic_events(
-        asset=asset,
+        asset=_asset(args),
         seed=args.seed,
         duration_s=args.duration_s,
-        initial_price=args.initial_price,
+        initial_price=_decimal(args.initial_price, "--initial-price"),
         feed_latency_ns=args.feed_latency_ns,
     )
     save_csv(events, args.out, asset)

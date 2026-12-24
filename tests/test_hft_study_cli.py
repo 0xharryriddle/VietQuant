@@ -256,6 +256,36 @@ def test_fills_are_scored_by_markout(
     )
 
 
+def test_fills_of_a_vn30_future_are_priced_with_its_contract_multiplier(
+    planted_csv: Path, tmp_path: Path
+) -> None:
+    """39,000 VND on one contract at 1,300 points (130,000,000 VND) is 3 bp."""
+    inst = "HNXDS:VN30F1M"
+    sink = JsonlSink(tmp_path / "fills")
+    sink.write(
+        rt.FillEvent(
+            ts_event=20_000_000_000,
+            ts_init=20_000_000_000,
+            client_order_id="c",
+            instrument=inst,
+            side=Side.BUY,
+            price=Decimal("1300.0"),
+            quantity=Decimal(1),
+            fee=Decimal(39_000),
+            liquidity="taker",
+        )
+    )
+    sink.close()
+    out = tmp_path / "out.json"
+    code = _run(
+        str(planted_csv), "--tick-size", "0.01", "--signal", "ofi", "--horizons", "100ms",
+        "--folds", "3", "--no-audit", "--fills", str(tmp_path / "fills"), "--json", str(out),
+    )  # fmt: skip
+    assert code == 0
+    (group,) = json.loads(out.read_text())["fill_markouts"]["by_liquidity"]
+    assert group["fee_bps"] == pytest.approx(3.0)
+
+
 def test_bad_input_exits_2_with_a_short_message(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:

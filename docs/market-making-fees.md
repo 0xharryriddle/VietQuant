@@ -84,7 +84,7 @@ vietquant hft fees $HOME/vq-ft/mmfees/rec1 --instrument BINANCE_USDM:BTCUSDT \
 ```
 
 ```text
-tape jsonl:rec1: 489.2 s, 760363 events, BTCUSDT
+tape jsonl:rec1: 489.2 s, 760332 events, BTCUSDT
 strategy touch_maker, queue risk_averse, exchange no_partial, entry latency 10 ms, native no
 
 scenario              maker   taker    gross      fees        net    fee/spr
@@ -101,6 +101,10 @@ spread per update: median 0.1 = 1 ticks = 0.020 bps; mean 0.294609; p90 0.3; one
 break-even maker fee: -1.057 bps (taker rate 5.00 bps of binance_regular on 0 taker fills)
 verdict: gross P&L is -2.8689 before any fee: even a zero maker fee loses; break-even needs a rebate of 1.06 bps. Replay, not live.
 ```
+
+Rerun on 2026-12-23 with the current loader, which keeps each print of an exchange stamp once and before the book
+change that shows it: every number on this page is the same as on 2026-12-10 except the event count of `rec1`
+(760,332, was 760,363).
 
 Money is in the quote currency (USDT). The same command on a second recording (`rec2`, started 04:23:12 UTC, 489.2 s,
 863,013 events) printed:

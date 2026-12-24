@@ -22,10 +22,11 @@ the matching engine uses; the strategy-visible local book still shows the feed):
   ``S`` in ticks moves with our taker volume: after a fill of ``n`` lots ``S += side * g * n`` and
   it decays as ``S(t) = S(t0) * exp(-(t - t0) / decay_ns)``.  A taker fill of ``n`` lots at book
   price
-  ``p`` and time ``t`` executes at ``p + round(S(t-) + side * g * n / 2)`` ticks (``g`` =
+  ``p`` and time ``t`` executes at ``p + side * round(side * S(t-) + g * n / 2)`` ticks (``g`` =
   ``shift_ticks_per_lot``; half the instantaneous impact of the slice, as the average price of a
   linear-impact block); limit orders are never filled beyond their limit and the price stays
-  at least 1 tick.  ``round`` is round-half-up (``floor(x + 0.5)``).
+  at least 1 tick.  ``round`` is ``floor(x + 0.5)``, so half a tick rounds away from the touch
+  for both sides and a sell mirrors a buy.
 
 Needs a market-by-price feed with a non-L3 queue model (market-by-order tapes raise ``ValueError``).
 The Rust core implements the same rules; :func:`exp_neg` uses only IEEE ``+ - * /`` so both give

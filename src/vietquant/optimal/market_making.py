@@ -430,7 +430,7 @@ def fit_intensity(
         raise ValueError("depths and counts must have the same length >= 2")
     d = [_num("depth", x) for x in depths]
     n = [_num("count", x, 0.0) for x in counts]
-    if isinstance(durations, (int, float)) and not isinstance(durations, bool):
+    if isinstance(durations, (int, float)):
         t = [_num("duration", durations, 0.0, open_low=True)] * n_bins
     else:
         if len(durations) != n_bins:

@@ -385,7 +385,7 @@ class CrossVenueMaker(Strategy):
         self._live: dict[Side, tuple[str, Decimal]] = {}
         self._basis: float | None = None
         self._t_basis = self._start = self._ref_t = 0
-        self._last_ref: Decimal | None = None
+        self._last_ref: object = None  # the reference mid, or its quote with stale_on_silence
         self.quotes_sent = 0
         self.replaced = 0
         self.stale_pulls = 0
@@ -635,7 +635,8 @@ class CrossVenueMaker(Strategy):
             self._seen_ns[event.instrument] = event.ts_event or event.ts_init
 
     def on_trade(self, event: TradeTick) -> None:
-        if self._feed is not None and event.instrument == self.instrument:
+        # an odd lot or a put-through trade is no flow of the book the maker quotes in
+        if self._feed is not None and event.instrument == self.instrument and not event.off_book:
             side = 0 if event.aggressor is None else 1 if event.aggressor is Side.BUY else -1
             lot = self.rules(self.instrument).lot_size
             self._trades.append((side, max(1, int(event.size / lot))))
@@ -727,6 +728,7 @@ class CrossVenueMaker(Strategy):
         now: int,
         mid: float,
         ref: float,
+        ref_mid: Decimal,
         base: float,
         touch: tuple[Decimal, Decimal, Decimal, Decimal],
     ) -> None:
@@ -740,7 +742,7 @@ class CrossVenueMaker(Strategy):
                 rules = self.rules(self.instrument)
                 self._ticks = (
                     rules.ticks.tick(touch[0]),
-                    self.rules(self.reference).ticks.tick(self.cache.mid(self.reference)),
+                    self.rules(self.reference).ticks.tick(ref_mid),
                     rules.lot_size,
                 )
             tick, ref_tick, lot = self._ticks
@@ -799,7 +801,7 @@ class CrossVenueMaker(Strategy):
         kit = self._kit
         base = ref * math.exp(self._basis)
         if kit is not None:
-            self._kit_observe(kit, now, mid_f, ref, base, touch)
+            self._kit_observe(kit, now, mid_f, ref, ref_mid, base, touch)
         if now - self._start < self._warmup_ns:
             return
         stale = self._max_age_ns > 0 and now - self._ref_t > self._max_age_ns
@@ -842,6 +844,7 @@ class CrossVenueMaker(Strategy):
         bid: Decimal | None
         ask: Decimal | None
         if kit is not None and kit.model is not None:
+            fees = rules.fees
             depths = kit.depths(
                 fair=fair_f,
                 sigma_bps=regime.sigma_bps / math.sqrt(regime.vol_tau / _NS),
@@ -850,7 +853,7 @@ class CrossVenueMaker(Strategy):
                 max_inventory=float(self.max_position),
                 size=float(size),
                 tick=float(rules.ticks.tick(Decimal(repr(fair_f)))),
-                fee_bps=float(rules.fees.maker_bps),
+                fee_bps=float(fees.commission_bps if fees.maker_bps is None else fees.maker_bps),
                 imbalance=_imbalance(touch[2], touch[3]),
             )
             fair = Decimal(repr(fair_f))

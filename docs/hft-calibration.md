@@ -178,7 +178,9 @@ the local clock sits inside both numbers exactly as it sits in the feed latency 
 round trip is unaffected and the two stay consistent. With at least 30 answered orders the model is
 the empirical, time-varying `IntpOrderLatency` table (rows are repaired to a non-decreasing
 exchange clock and counted in `monotone_fixes`); with fewer, constants at the medians; with no
-order at all, the feed latency as order latency, which the output flags as an assumption.
+order at all, the feed latency as order latency, which the output flags as an assumption. A
+negative feed latency (a local clock behind the venue's) counts as 0 there, as the replay shows
+those events at their exchange stamp, so on such a recording this fallback is a lower bound.
 
 ### Queue model
 
@@ -393,6 +395,10 @@ sim vs real divergence  [identical]
 
 `divergence` also takes `--queue NAME_OR_JSON`, `--entry-ns`, `--response-ns` (override the
 recording), `--funding-venue` (charge the `FundingEvent` s of the tape), `--json` and `--out FILE`.
+
+Fees are fitted per notional, so a futures contract needs its multiplier. `calibrate`,
+`divergence` and `hft study --fills` use 100,000 for a VN30 future (`VN30F...`, `41I1...`), else
+1; `--multiplier N` sets it for any other contract.
 
 ## Diagnostics
 

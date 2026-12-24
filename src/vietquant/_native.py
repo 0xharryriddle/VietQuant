@@ -32,8 +32,10 @@ from typing import Any, NamedTuple
 
 ENV_VAR = "VIETQUANT_NATIVE"
 BUILD_COMMAND = "maturin develop --release -m rust/vietquant-core/Cargo.toml"
-PROTOCOL = 1
-"""Interface version this package speaks; ``PROTOCOL`` in ``rust/vietquant-core/src/lib.rs``."""
+PROTOCOL = 2
+"""Interface version this package speaks; ``PROTOCOL`` in ``rust/vietquant-core/src/lib.rs``.
+Raised with it whenever a binding changes or the core computes a different result for the same
+input, so a build from older sources is refused."""
 MAX_UNITS = 2**40
 """Largest price (ticks) and quantity (lots) either book accepts (``book::MAX_UNITS`` in Rust)."""
 

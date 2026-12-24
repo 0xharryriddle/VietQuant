@@ -1068,7 +1068,10 @@ impl Core {
 
     fn x_rest(&mut self, o: &mut Order, ts: i64) {
         o.status = if o.exec_qty != 0 { S_PARTIAL } else { S_NEW };
-        o.rest_ts = ts;
+        if o.rest_ts < 0 {
+            // a modified order keeps the time it first rested
+            o.rest_ts = ts;
+        }
         self.rest_seq += 1;
         o.rest_seq = self.rest_seq;
         let level = self.x_depth.qty_at(o.side, o.price);
@@ -1256,7 +1259,8 @@ impl Core {
         }
         let s = self.imp_s * exp_neg((ts - self.imp_t) as f64 / c.decay);
         let inst = g * (qty as f64);
-        let shift = (s + (o.side as f64) * (inst * 0.5) + 0.5).floor() as i64;
+        // a sell mirrors a buy: both round half a tick away from the touch
+        let shift = o.side as i64 * ((o.side as f64) * s + inst * 0.5 + 0.5).floor() as i64;
         let mut px = price + shift;
         if o.otype == LIMIT {
             px = if o.side > 0 {

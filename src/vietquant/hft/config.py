@@ -59,6 +59,7 @@ adds its reference feed as ``"ref"``.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -103,7 +104,8 @@ def build_asset(cfg: dict[str, Any]) -> tuple[HftAsset, Any]:
             rules, None if ref is None else Decimal(str(ref)), str(cfg.get("symbol", "SIM"))
         ), rules
     _only(cfg, {"symbol", "tick_size", "lot_size", "multiplier"}, "asset")
-    return HftAsset(**{k: (v if k == "symbol" else Decimal(str(v))) for k, v in cfg.items()}), None
+    symbol = str(cfg.pop("symbol", "SIM"))
+    return replace(HftAsset(symbol), **{k: Decimal(str(v)) for k, v in cfg.items()}), None
 
 
 def build_events(cfg: dict[str, Any], asset: HftAsset) -> tuple[HftAsset, list[Event]]:
@@ -297,4 +299,4 @@ def run_config(cfg: dict[str, Any]) -> HftResult:
     """Run one config and return the :class:`~vietquant.hft.stats.HftResult`."""
     bt, _ = build_backtest(cfg)
     make_strategy(cfg.get("strategy", {"name": "market_maker"}))(bt)
-    return bt.finish()  # type: ignore[return-value]
+    return bt.finish()

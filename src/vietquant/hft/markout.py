@@ -186,7 +186,8 @@ def executions_from_runtime(
 
     ``clock`` picks ``ts_event`` (``"exch"``) or ``ts_init`` (``"local"``).  Prices and sizes
     are converted to ticks and lots without requiring them to sit on the grid (an average fill
-    price need not).  The fee is taken as quote-currency cash, as on a perpetual future.
+    price need not).  The fee is taken as quote-currency cash and becomes basis points of the
+    notional ``price * quantity * asset.multiplier``.
     """
     from vietquant.core.domain import Side
 
@@ -196,7 +197,7 @@ def executions_from_runtime(
             continue
         if instrument is not None and f.instrument != instrument:
             continue
-        notional = Decimal(f.price) * Decimal(f.quantity)
+        notional = Decimal(f.price) * Decimal(f.quantity) * asset.multiplier
         bps = float(Decimal(f.fee) / notional * 10_000) if notional else None
         out.append(
             Execution(

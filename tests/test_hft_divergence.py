@@ -16,7 +16,9 @@ from vietquant.core.domain import Side
 from vietquant.hft import ConstantLatency, FeeModel
 from vietquant.hft import fees as hf
 from vietquant.hft.divergence import (
+    ObservedFill,
     OrderIntent,
+    RealOrder,
     diverge,
     implied_fee_model,
     latency_from_orders,
@@ -62,7 +64,20 @@ def test_recording_parses_back_into_the_intents_that_made_it(w, recorded) -> Non
     # latency and fees are what the world used
     lat = latency_from_orders(orders)
     assert (lat.entry_ns, lat.response_ns) == (LATENCY.entry_ns, LATENCY.response_ns)
-    assert implied_fee_model(orders) == FEES
+    assert implied_fee_model(orders, multiplier=D(1)) == FEES
+
+
+def test_implied_fees_are_bps_of_the_contract_notional() -> None:
+    """VN30F: 1,300.0 points * 100,000 VND * 1 contract; 39,000 VND is 3 bps, 65,000 VND 5."""
+
+    def order(fee, liquidity):
+        fill = ObservedFill(1, 2, D("1300.0"), D(1), D(fee), liquidity)
+        return RealOrder(OrderIntent("a", 1, D(1), 0, D("1300.0")), "filled", 1, 2, (fill,))
+
+    fees = implied_fee_model(
+        [order(39_000, "maker"), order(65_000, "taker")], multiplier=D(100_000)
+    )
+    assert (fees.maker_bps, fees.taker_bps) == (D(3), D(5))
 
 
 def test_a_simulation_compared_with_itself_diverges_nowhere(w, recorded) -> None:

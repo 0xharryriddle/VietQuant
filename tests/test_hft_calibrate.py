@@ -335,15 +335,15 @@ def test_probe_orders_are_passive_two_sided_and_never_overlap_per_slot() -> None
 def test_fee_fit_recovers_maker_taker_bps_and_the_nearest_tier() -> None:
     w = world(seed=2, n_events=30_000)
     _, orders = real_orders(w, queue="risk_averse", fees=hf.fee_model("binance-usdm", 0))
-    fit = fit_fees(orders, hf.BINANCE_USDM_USDT)
+    fit = fit_fees(orders, hf.BINANCE_USDM_USDT, multiplier=D(1))
     assert (fit.maker_bps, fit.taker_bps) == (D(2), D(5))  # Regular tier of the fee page
     assert fit.maker_fills > 20 and fit.taker_fills > 5
     assert fit.nearest_tier == "BINANCE_USDM USDT-margined: Regular" and fit.tier_distance_bps == 0
     _, mixed = real_orders(w, queue="risk_averse", fees=FEES)
-    near = fit_fees(mixed, hf.SCHEDULES["HYPERLIQUID"])
+    near = fit_fees(mixed, hf.SCHEDULES["HYPERLIQUID"], multiplier=D(1))
     assert (near.maker_bps, near.taker_bps) == (FEES.maker_bps, FEES.taker_bps)
     assert near.nearest_tier.startswith("HYPERLIQUID")
-    assert fit_fees([]) is None
+    assert fit_fees([], multiplier=D(1)) is None
 
 
 # ---- the whole calibration ---------------------------------------------------------------------
@@ -498,6 +498,68 @@ def _tifs(tmp_path):
     return path
 
 
+@pytest.mark.parametrize(
+    ("instrument", "flags", "bps"),
+    [
+        ("HNXDS:VN30F1M", [], "3"),  # no --instrument: the recorded fill says what traded
+        ("HNXDS:41I1G4000", ["--instrument", "HNXDS:41I1G4000"], "3"),
+        ("HNXDS:VN30F1M", ["--multiplier", "1"], "300000"),
+    ],
+)
+def test_cli_calibrate_takes_the_multiplier_of_a_vn30_future(
+    instrument, flags, bps, tmp_path, capsys
+) -> None:
+    """One contract at 1,300 points is 130,000,000 VND, so a fee of 39,000 VND is 3 bp."""
+    events = [
+        rt.QuoteTick(
+            ts_event=k * SEC,
+            ts_init=k * SEC,
+            instrument=instrument,
+            bid=Decimal("1299.9"),
+            bid_size=Decimal(5),
+            ask=Decimal("1300.0"),
+            ask_size=Decimal(6 + k % 2),
+        )
+        for k in range(1, 20)
+    ]
+    events.append(
+        rt.FillEvent(
+            ts_event=5 * SEC,
+            ts_init=5 * SEC,
+            client_order_id="o1",
+            instrument=instrument,
+            side=Side.BUY,
+            price=Decimal("1300.0"),
+            quantity=Decimal(1),
+            fee=Decimal(39_000),
+            liquidity="taker",
+        )
+    )
+    events.append(
+        rt.OrderEvent(
+            ts_event=5 * SEC,
+            ts_init=5 * SEC,
+            client_order_id="o1",
+            instrument=instrument,
+            state=rt.OrderState.FILLED,
+            side=Side.BUY,
+            quantity=Decimal(1),
+            order_type="limit",
+            price=Decimal("1300.0"),
+            filled=Decimal(1),
+        )
+    )
+    sink = JsonlSink(tmp_path / "rec")
+    for event in sorted(events, key=lambda e: e.ts_init):
+        sink.write(event)
+    sink.close()
+    args = _parser().parse_args(
+        ["calibrate", str(tmp_path / "rec"), "--no-queue", "--json", *flags]
+    )
+    assert HANDLERS[args.hft_command](args) == 0
+    assert Decimal(json.loads(capsys.readouterr().out)["fees"]["taker_bps"]) == Decimal(bps)
+
+
 def test_the_feed_latency_report_shows_the_minimum_and_flags_a_clock_behind_the_venue() -> None:
     skewed = [
         *_market("X:Y", 200, -500_000, kind="quote"),
@@ -515,3 +577,21 @@ def test_the_feed_latency_report_shows_the_minimum_and_flags_a_clock_behind_the_
     )
     assert "min=0.500 ms" in sound.report() and "NEGATIVE" not in sound.report()
     assert not any("behind the venue" in n for n in sound.notes)
+
+
+def test_a_recording_without_orders_whose_clock_is_behind_still_accepts_orders() -> None:
+    """The feed latency is the order latency when no order was recorded.  With the local clock
+    50 ms behind it is negative, which as an entry latency would reject every order; the replay
+    shows those events at their exchange stamp, so the latency is 0 and an order rests."""
+    from vietquant.hft.data import synthetic_events
+    from vietquant.hft.orders import Status
+
+    asset, tape = synthetic_events(seed=2, duration_s=20, feed_latency_ns=0)
+    behind = [e._replace(local_ts=max(e.exch_ts - 50_000_000, 0)) for e in tape]
+    cal = calibrate(runtime_from_events(behind, asset, "SIM:X"), instrument="SIM:X", queue=False)
+    assert cal.latency.model["model"] == "feed"
+    bt = HftBacktest(behind, asset, **cal.backtest_kwargs(behind))
+    bt.elapse(2 * SEC)
+    bt.submit_buy_ticks(1, bt.depth.best_bid_tick, 1)
+    bt.wait_order_response(1)
+    assert bt.orders[1].status is Status.NEW

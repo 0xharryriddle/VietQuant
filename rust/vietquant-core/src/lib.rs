@@ -8,10 +8,11 @@ pub mod book;
 pub mod hft;
 pub mod quote;
 
-/// Version of the Python-facing interface (classes, signatures, record layouts, code tables).
-/// `vietquant._native.PROTOCOL` must equal it, or the Python package refuses this build; raise
-/// both together whenever a binding changes.
-pub const PROTOCOL: u32 = 1;
+/// Version of the Python-facing interface (classes, signatures, record layouts, code tables) and
+/// of the results behind it. `vietquant._native.PROTOCOL` must equal it, or the Python package
+/// refuses this build; raise both together whenever a binding changes or the core computes a
+/// different result for the same input.
+pub const PROTOCOL: u32 = 2;
 
 #[cfg(feature = "python")]
 mod hft_py;

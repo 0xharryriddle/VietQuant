@@ -369,6 +369,8 @@ def infer_asset(
     for e in events:
         if instrument is not None and getattr(e, "instrument", instrument) != instrument:
             continue
+        if getattr(e, "off_book", False):  # odd lots and put-through: not the book's lot or grid
+            continue
         kind = getattr(e, "kind", "")
         if kind == "book":
             for lv in (*e.bids, *e.asks):
@@ -916,16 +918,19 @@ class FeeFit:
 
 
 def fit_fees(
-    orders: Sequence[RealOrder], schedule: FeeSchedule | Sequence[FeeSchedule] | None = None
+    orders: Sequence[RealOrder],
+    schedule: FeeSchedule | Sequence[FeeSchedule] | None = None,
+    *,
+    multiplier: Decimal,
 ) -> FeeFit | None:
-    """Effective maker/taker bps of the recorded fills (median of ``fee / notional``) and the
-    nearest tier (smallest sum of absolute bps differences) of ``schedule``.  ``None`` without
-    fills."""
+    """Effective maker/taker bps of the recorded fills (median of ``fee / notional``, with the
+    contract ``multiplier`` of the asset in the notional) and the nearest tier (smallest sum of
+    absolute bps differences) of ``schedule``.  ``None`` without fills."""
     with _FEES:
         fills = [f for o in orders for f in o.fills]
         if not fills:
             return None
-        model = implied_fee_model(orders)
+        model = implied_fee_model(orders, multiplier=multiplier)
         nearest = None
         dist: Decimal | None = None
         schedules = (
@@ -1149,7 +1154,7 @@ def calibrate(
                 )
             except ValueError as exc:
                 notes.append(f"queue model not fitted: {exc}")
-        fees = fit_fees(orders, fee_schedules) if orders else None
+        fees = fit_fees(orders, fee_schedules, multiplier=asset.multiplier) if orders else None
         skewed = {k: st for k, st in feed.items() if "/" not in k and st.negative}
         for key, st in skewed.items():
             notes.append(

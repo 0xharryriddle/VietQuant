@@ -377,11 +377,8 @@ class CostSummary:
     impact_bps: float | None
 
 
-def _group_bps(rows: Sequence[ShortfallDecomposition], notional: float, name: str) -> float | None:
-    values = [getattr(r, name) for r in rows]
-    if any(v is None for v in values):
-        return None
-    return math.fsum(values) / notional * _BPS
+def _bps(costs: Iterable[float], notional: float) -> float:
+    return math.fsum(costs) / notional * _BPS
 
 
 def summarize_costs(
@@ -399,18 +396,19 @@ def summarize_costs(
     out: dict[str, CostSummary] = {}
     for label, rows in groups.items():
         notional = math.fsum(r.paper_notional for r in rows)
-
+        timing = [r.timing for r in rows if r.timing is not None]
+        impact = [r.impact for r in rows if r.impact is not None]
         out[label] = CostSummary(
             orders=len(rows),
             notional=notional,
             fill_rate=math.fsum(r.filled * r.decision_price for r in rows) / notional,
-            total_bps=_group_bps(rows, notional, "total"),
-            delay_bps=_group_bps(rows, notional, "delay"),
-            trading_bps=_group_bps(rows, notional, "trading"),
-            opportunity_bps=_group_bps(rows, notional, "opportunity"),
-            fees_bps=_group_bps(rows, notional, "fees"),
-            timing_bps=_group_bps(rows, notional, "timing"),
-            impact_bps=_group_bps(rows, notional, "impact"),
+            total_bps=_bps((r.total for r in rows), notional),
+            delay_bps=_bps((r.delay for r in rows), notional),
+            trading_bps=_bps((r.trading for r in rows), notional),
+            opportunity_bps=_bps((r.opportunity for r in rows), notional),
+            fees_bps=_bps((r.fees for r in rows), notional),
+            timing_bps=_bps(timing, notional) if len(timing) == len(rows) else None,
+            impact_bps=_bps(impact, notional) if len(impact) == len(rows) else None,
         )
     return out
 
