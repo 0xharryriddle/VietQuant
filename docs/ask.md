@@ -136,11 +136,11 @@ The strategy named in the question has to clear its own test. Neighbours contrib
 | `cost` | "Does the 20/50 SMA crossover survive 25 bps of costs?" | the strategy at both the stated commission and +50%, tax unchanged; two audits | require both to pass; the lower DSR is not a joint probability |
 | `compare`, `portfolio` | "Does risk parity beat equal weight?", "Does monthly rebalancing beat quarterly?" | both strategies, audit of the tested one | reject unless the paired block-bootstrap probability that the tested one is better on the metric is at least 0.95 |
 | `volatility` | "Does volatility targeting reduce portfolio volatility?" | volatility-targeted portfolio against equal weight | same as `compare` |
-| `seasonality` | "Is there a January effect?", "Ngày trong tuần có ảnh hưởng đến lợi suất không?" | mean return in the bucket against all other days; every bucket is a trial | reject unless the one-sided Welch p-value is below 0.05 (omnibus questions: two-sided, times the number of buckets) |
+| `seasonality` | "Is there a January effect?", "Do stocks fall on Mondays?", "Ngày trong tuần có ảnh hưởng đến lợi suất không?" | mean return in the weekday or month against all other days, or against the other one the question names; every bucket is a trial | reject unless the Welch p-value is below 0.05: one-sided when the question has a direction, two-sided when it has none, times the number of buckets when it names none |
 | `regime` | "Does momentum crash in high-volatility markets?" | returns on high- against low-volatility days | reject unless the one-sided Welch p-value is below 0.05 |
 | `autocorr` | "Does volatility cluster?" | autocorrelation of returns, or of their size; the t statistic `Σxₜxₜ₋ₖ / √Σ(xₜxₜ₋ₖ)²` stays valid under volatility clustering | reject unless the two-sided p-value is below 0.05 |
-| `price_band` | "Does a HOSE limit-up close continue the next day?" | forward return after a close within 2% of the venue's band; each event day is one observation, the names that hit minus the other names that day, with a Bartlett error over the horizon | reject unless the one-sided p-value is below 0.05; fewer than 10 event days is inconclusive |
-| `factor` | "Does the 5-day reversal factor predict returns?", ``Does `Mean($close,5)/Mean($close,20)-1` predict returns?`` | rank IC of the factor and of its window variants | reject if the deflated probability of the best candidate is below 0.95 or its mean IC is not positive |
+| `price_band` | "Does a HOSE limit-up close continue the next day?", "Do prices fall after a limit-up?" | forward return after a close within 2% of the venue's band; each event day is one observation, the names that hit minus the other names that day, with a Bartlett error over the horizon | reject unless the one-sided p-value is below 0.05; fewer than 10 event days is inconclusive |
+| `factor` | "Does the 5-day reversal factor predict returns?", ``Does `Mean($close,5)/Mean($close,20)-1` predict returns?`` | rank IC of the factor and of its window variants, which only add to the trial count | reject if the deflated probability of the factor asked about is below 0.95 or its mean IC is not positive (not negative, when the question expects lower returns) |
 | `lookahead` | "Does the 20/50 SMA crossover look ahead?" | the look-ahead audit | reject if the audit finds any checked decision changed after truncation |
 | `market_rules` | "What is the daily price band on HOSE?", "What was the settlement cycle on HOSE in 2018?" | reads the dated rulebook of `vietquant.markets`: lot size, settlement, band and short selling, and the tick size, hours, fees, margin, order types, multiplier or order cap when asked | none (verdict `descriptive`, or `inconclusive` for a date before the recorded rules) |
 | `portfolio_risk`, `sizing` | "What is the risk of an equal-weight portfolio?", "What is the Kelly fraction…?" | VaR, CVaR and drawdown; Kelly fraction, with growth annualised by the periods per year of the bars (252 for daily bars on weekdays and for the seeded synthetic data, 365 for a CSV or pack with a bar every calendar day); symbols on different calendars (other bar sizes, bars at other times of day, a 7-day market beside a 5-day one) give an `inconclusive` card that names two of them. Only symbols with at least 20 bars are compared, so a thin symbol or a new listing does not count as another calendar | none (verdict `descriptive`) |
@@ -171,6 +171,22 @@ A number the test has no use for is not dropped in silence. The plan lists it in
 the card says so among its limits: This part of the question was not used in the test: “5%”. That
 goes for every date outside a market-rule question, because simulated data has no real dates, and
 for a sample length when the data comes from `--csv` or `--pack`, which are used whole.
+
+### The direction of a question
+
+A test looks for the direction the question names; `--plan` states it in the hypothesis.
+
+| In the question | Tested |
+| --- | --- |
+| "Do stocks fall on Mondays?", "Tháng 5 có hay giảm không?" | a lower mean return, one-sided |
+| "Is there a Monday effect?", "Is Monday different from Friday?" | a difference either way, two-sided. A January effect is by definition a higher return, so that one is tested one-sided |
+| "Is Friday better than Monday?" | Friday against Monday, not against all other days |
+| "Which month is the worst?" | the lowest of the twelve months, with a p-value multiplied by twelve |
+| "Do prices fall after a limit-up?", "Mã kịch sàn có hồi lại không?" | a reversal after the limit hit instead of a continuation |
+| "Does the volume factor predict lower returns?" | a negative rank IC |
+
+A second month, or a strategy named in a calendar question, has no part in that test. The card
+lists it as not used, like a number.
 
 A rule question that names no known venue is answered for HOSE, and the card says that too. The
 rules of a date can include values the sources of that period do not state; the card lists them.

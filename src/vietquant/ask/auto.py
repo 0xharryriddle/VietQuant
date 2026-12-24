@@ -119,7 +119,9 @@ def propose(intent: str, params: dict[str, Any]) -> list[Proposal]:
             for t in dict.fromkeys(order)
         ]
     if intent == "seasonality":
-        asked = {k: params[k] for k in ("effect", "value", "named") if k in params}
+        asked = {
+            k: params[k] for k in ("effect", "value", "named", "side", "against") if k in params
+        }
         menu = [
             {"effect": "day_of_week", "value": None, "named": False},
             {"effect": "month", "value": None, "named": False},
@@ -131,12 +133,13 @@ def propose(intent: str, params: dict[str, Any]) -> list[Proposal]:
     if intent == "factor":
         out: list[Proposal] = []
         ahead = {"horizon": params["horizon"]} if "horizon" in params else {}
+        sign = {"negative": True} if params.get("negative") else {}
         if params.get("expressions"):
-            out.append(("factor", {"expressions": list(params["expressions"]), **ahead}))
+            out.append(("factor", {"expressions": list(params["expressions"]), **ahead, **sign}))
         asked = list(params.get("presets", []))
         window = {"window": params["window"]} if "window" in params else {}
         for key in asked:
-            out.append(("factor", {"presets": [key], **window, **ahead}))
+            out.append(("factor", {"presets": [key], **window, **ahead, **sign}))
         out.extend(("factor", {"presets": [f], **ahead}) for f in _FACTORS if f not in asked)
         return out
     if intent == "regime":
@@ -153,6 +156,8 @@ def propose(intent: str, params: dict[str, Any]) -> list[Proposal]:
         return [("autocorr", p) for p in [asked, *(m for m in menu if m != asked)]]
     if intent == "price_band":
         asked = {"side": params.get("side", "up"), "horizon": params.get("horizon", 1)}
+        if params.get("reversal"):
+            asked["reversal"] = True
         menu = [{"side": s, "horizon": h} for s in ("up", "down") for h in (1, 5)]
         return [("price_band", p) for p in [asked, *(m for m in menu if m != asked)]]
     raise AskError(

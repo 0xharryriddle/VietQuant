@@ -26,9 +26,10 @@ from urllib.parse import urlsplit
 from vietquant import analytics
 from vietquant import markets as market_registry
 from vietquant.ask import analyses, venue
-from vietquant.ask.intents import _stressed_costs
+from vietquant.ask.intents import _stressed_costs, bucket_name
 from vietquant.ask.plan import AskError, ResearchPlan, plan_command, plan_question, unused_note
 from vietquant.card import Meter, Metric, ResearchCard, format_metric
+from vietquant.features.expr import compile_expr
 from vietquant.markets.rulebook import halt_status
 from vietquant.mcp.registry import ToolOutput
 from vietquant.mcp.tools import ResearchSession, ToolError, fingerprint_config
@@ -292,8 +293,9 @@ class _Run:
         if tool == "stat_seasonality":
             stamps, rets = self._market_series()
             res = analyses.seasonality(
-                stamps, rets, effect=args["effect"], value=args.get("value"), named=args["named"]
-            )
+                stamps, rets, effect=args["effect"], value=args.get("value"), named=args["named"],
+                side=args.get("side"), against=args.get("against"),
+            )  # fmt: skip
             need = res["k"]
             remaining = self.remaining()
             if need > remaining:
@@ -329,8 +331,9 @@ class _Run:
                 raise _StepError(f"{args['market']} has no daily price band")
             data = self._data()
             return analyses.limit_hits(
-                data, band=float(rules.band.pct), side=args["side"], horizon=args["horizon"]
-            )
+                data, band=float(rules.band.pct), side=args["side"], horizon=args["horizon"],
+                reversal=bool(args.get("reversal")),
+            )  # fmt: skip
         if tool == "stat_kelly":
             data = self._data()
             mixed = _calendar_mix(data)
@@ -1083,6 +1086,12 @@ def _p_verdict(p: float | None, min_group: int) -> str:
     return "supported" if p < P_BAR else "not_supported"
 
 
+def _bucket_words(lang: str, bucket: str) -> str:
+    if bucket in analyses.DOW:
+        return bucket_name(lang, "day_of_week", analyses.DOW.index(bucket))
+    return bucket_name(lang, "month", int(bucket.removeprefix("month ")))
+
+
 def _seasonality(run: _Run) -> _Outcome:
     plan, lang, meta = run.plan, run.plan.lang, run.plan.meta
     if not _need(run, 0):
@@ -1090,22 +1099,25 @@ def _seasonality(run: _Run) -> _Outcome:
     res = run.results[0]
     best = res["best"]
     verdict = _p_verdict(res["p_adjusted"], res["min_group"])
-    what = meta["what"] if res["named"] else best["bucket"]
+    what = meta["what"] if res["named"] else _bucket_words(lang, best["bucket"])
+    versus = meta.get("versus")
     adj = _f(res["p_adjusted"], "number", 3, lang)
     claim = _t(
         lang,
         f"Trên {_data_words(plan)}, lợi suất trung bình mỗi phiên của nhóm “{what}” là "
-        f"{_f(best['mean'], 'pct', 3, lang)} so với {_f(best['rest_mean'], 'pct', 3, lang)} ở các phiên "
-        f"còn lại (p = {adj} sau hiệu chỉnh cho {res['k']} nhóm), nên giả thuyết "
+        f"{_f(best['mean'], 'pct', 3, lang)} so với {_f(best['rest_mean'], 'pct', 3, lang)} ở "
+        f"{f'nhóm “{versus}”' if versus else 'các phiên còn lại'} "
+        f"(p = {adj} sau hiệu chỉnh cho {res['k']} nhóm), nên giả thuyết "
         f"{_verdict_word(lang, verdict)}.",
         f"On {_data_words(plan)}, the mean daily return of “{what}” was "
-        f"{_f(best['mean'], 'pct', 3, lang)} against {_f(best['rest_mean'], 'pct', 3, lang)} on all other "
-        f"days (p = {adj} after adjusting for {_count(res['k'], 'bucket')}), so the hypothesis is "
+        f"{_f(best['mean'], 'pct', 3, lang)} against {_f(best['rest_mean'], 'pct', 3, lang)} "
+        f"{f'for “{versus}”' if versus else 'on all other days'} "
+        f"(p = {adj} after adjusting for {_count(res['k'], 'bucket')}), so the hypothesis is "
         f"{_verdict_word(lang, verdict)}.",
     )
     metrics = [
         Metric("mean_inside", _t(lang, "Lợi suất TB trong nhóm", "Mean return in bucket"), best["mean"], "pct", 3, what, True),
-        Metric("mean_rest", _t(lang, "Lợi suất TB phần còn lại", "Mean return elsewhere"), best["rest_mean"], "pct", 3, "", True),
+        Metric("mean_rest", _t(lang, "Lợi suất TB phần còn lại", "Mean return elsewhere"), best["rest_mean"], "pct", 3, versus or "", True),
         Metric("p_adjusted", _t(lang, "p-value đã hiệu chỉnh", "Adjusted p-value"), res["p_adjusted"], "number", 3,
                _t(lang, "ngưỡng 0,05", "bar 0.05"), True),
         Metric("t_stat", _t(lang, "Thống kê t", "t statistic"), best["t"], "number", 2, "", True),
@@ -1311,9 +1323,16 @@ def _factor(run: _Run) -> _Outcome:
         return _missing(run)
     report = run.tool("study_report", {})
     n = report["n_trials"]
-    ic, ir, dsr = board["ic_mean"][0], board["ic_ir"][0], board["dsr"][0]
-    best_expr = board["expr"][0]
+    # the variants tried beside it only count as trials; of several named factors, the best ranked
+    names = {compile_expr(expr).hash(): name for expr, name in meta["asked"].items()}
+    row = next((i for i, key in enumerate(board["hash"]) if key in names), None)
+    if row is None:
+        return _missing(run)
+    label, expr = names[board["hash"][row]], board["expr"][row]
+    ic, ir, dsr = board["ic_mean"][row], board["ic_ir"][row], board["dsr"][row]
     positive = ic is not None and ic > 0
+    if meta.get("negative"):  # the step scored the factor times -1; the card shows the factor
+        ic, ir = (None if x is None else 0.0 - x for x in (ic, ir))
     if dsr is None or report["eligibility"] == "blocked":
         verdict = "inconclusive"
     elif positive and dsr >= DSR_BAR:
@@ -1323,7 +1342,11 @@ def _factor(run: _Run) -> _Outcome:
     if dsr is None:
         why = ""
     elif not positive:
-        why = _t(lang, ", và IC không dương", ", and the IC is not positive")
+        why = (
+            _t(lang, ", và IC không âm", ", and the IC is not negative")
+            if meta.get("negative")
+            else _t(lang, ", và IC không dương", ", and the IC is not positive")
+        )
     elif dsr < DSR_BAR:
         why = _t(
             lang,
@@ -1338,15 +1361,15 @@ def _factor(run: _Run) -> _Outcome:
         )
     claim = _t(
         lang,
-        f"Trên {_data_words(plan)}, yếu tố “{meta['label']}” có IC hạng trung bình {_f(ic, 'number', 3, lang)} "
+        f"Trên {_data_words(plan)}, yếu tố “{label}” có IC hạng trung bình {_f(ic, 'number', 3, lang)} "
         f"(IC/độ lệch {_f(ir, 'number', 2, lang)}); sau khi đếm {n} ứng viên, xác suất giảm phát là "
         f"{_f(dsr, 'pct', 0, lang)}{why}, nên giả thuyết {_verdict_word(lang, verdict)}.",
-        f"On {_data_words(plan)}, the factor “{meta['label']}” had a mean rank IC of {_f(ic, 'number', 3, lang)} "
+        f"On {_data_words(plan)}, the factor “{label}” had a mean rank IC of {_f(ic, 'number', 3, lang)} "
         f"(IC information ratio {_f(ir, 'number', 2, lang)}); after counting {_count(n, 'candidate')}, its deflated "
         f"probability is {_f(dsr, 'pct', 0, lang)}{why}, so the hypothesis is {_verdict_word(lang, verdict)}.",
     )
     metrics = [
-        Metric("ic_mean", _t(lang, "IC hạng trung bình", "Mean rank IC"), ic, "number", 3, meta["label"], True),
+        Metric("ic_mean", _t(lang, "IC hạng trung bình", "Mean rank IC"), ic, "number", 3, label, True),
         Metric("ic_ir", _t(lang, "IC / độ lệch chuẩn", "IC information ratio"), ir, "number", 2, "", True),
         Metric("deflated_sharpe", _t(lang, "Xác suất giảm phát", "Deflated probability"), dsr, "pct", 0,
                _t(lang, f"{n} ứng viên; ngưỡng 95%", f"{_count(n, 'candidate')}; bar 95%"), True),
@@ -1359,7 +1382,7 @@ def _factor(run: _Run) -> _Outcome:
             "IC đo trên toàn bộ mẫu nghiên cứu, không có lockbox riêng.",
             "IC is measured on the whole research sample; no separate lockbox.",
         ),
-        _t(lang, f"Biểu thức đã chuẩn hóa: {best_expr}", f"Canonical expression: {best_expr}"),
+        _t(lang, f"Biểu thức đã chuẩn hóa: {expr}", f"Canonical expression: {expr}"),
     ]
     evidence = {
         "trials": {"n": n, "budget": run.session.max_trials},

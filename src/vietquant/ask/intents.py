@@ -432,12 +432,12 @@ _RULES: tuple[tuple[str, str, int], ...] = (
     ),
     (
         "seasonality",
-        r"seasonal|mua vu|day[- ]of[- ]the[- ]week|day of week|weekday|ngay trong tuan|theo thu\b|thang trong nam|monday|tuesday|wednesday|thursday|friday|\bthu (hai|ba|tu|nam|sau)\b|\bjanuary\b|\bjan\b|thang (1|mot|gieng)\b|turn[- ]of[- ]the[- ]month|chuyen thang|dau thang|cuoi thang|sell in may|month of (the )?year|calendar (effect|anomal)|hieu ung (thang|ngay|lich)|\bthang nao\b|\bwhich month|\b(best|worst|strongest|weakest) month|quarter[- ]end|cuoi quy|december|thang 12|santa",
+        r"seasonal|mua vu|day[- ]of[- ]the[- ]week|day of week|weekday|ngay trong tuan|theo thu\b|thang trong nam|monday|tuesday|wednesday|thursday|friday|\bthu (hai|ba|tu|nam|sau)\b|\bjan\b|thang (1|mot|gieng)\b|(?<!from )(?<!to )(?<!since )(?<!until )\b(january|february|april|june|july|august|september|october|november|december)\b|\b(march|may) (effect|returns?|seasonality)\b|\breturns? (in|of|during) (march|may)\b|\bthang (1[0-2]|[2-9])\b(?! ?/| nam (19|20)).{0,30}\b(cao|thap|tang|giam|tot|xau|kem|am|loi suat)\b|loi suat (trong |cua )?thang \d|\bthu may\b|turn[- ]of[- ]the[- ]month|chuyen thang|dau thang|cuoi thang|\b(first|last)( \w+){0,2} (day|session)s? of (the |each |every |a )?month\b|\b(phien|ngay) (giao dich )?(dau|cuoi)( tien| cung)? (cua )?(moi )?thang\b|\breturns?\b.{0,25}\bby (calendar )?month\b|\bloi suat\b.{0,25}\btheo thang\b|sell in may|month of (the )?year|calendar (effect|anomal)|hieu ung (thang|ngay|lich)|\bthang nao\b|\bwhich month|\b(best|worst|strongest|weakest) month|quarter[- ]end|cuoi quy|thang 12|santa",
         8,
     ),
     (
         "price_band",
-        r"limit[- ]?(up|down|hits?)|hit (the )?(limit|ceiling|floor)|\b(kich|cham|ve|dong cua) (tran|san)\b|gia (tran|san)\b|\btang tran\b|\bgiam san\b|price[- ]band.{0,40}(contin|after|behav|next|follow)|(contin|after|next|behav).{0,40}(price[- ]band|limit)|bien do (gia )?.{0,30}(sau|tiep tuc|hanh vi)",
+        r"limit[- ]?(up|down|hits?)|hit(s|ting)? (the )?(limit|ceiling|floor)|\b(kich|cham|ve|dong cua) (tran|san)\b|gia (tran|san)\b|\btang tran\b|\bgiam san\b|price[- ]band.{0,40}(contin|after|behav|next|follow)|(contin|after|next|behav).{0,40}(price[- ]band|limit)|bien do (gia )?.{0,30}(sau|tiep tuc|hanh vi)",
         9,
     ),
     (
@@ -452,7 +452,7 @@ _RULES: tuple[tuple[str, str, int], ...] = (
     ),
     (
         "factor",
-        r"\bfactors?\b|yeu to|\balpha\b|rank ?ic|information coefficient|\$(close|open|high|low|volume)|\b(mean|ref|std|sum|corr|csrank)\(",
+        r"\bfactors?\b|yeu to|\balpha\b|rank ?ic|information coefficient|\b(volume|khoi luong|foreign flow|dong tien|khoi ngoai)\b.{0,30}\b(predicts?|du bao|du doan)\b|\$(close|open|high|low|volume)|\b(mean|ref|std|sum|corr|csrank)\(",
         9,
     ),
     (
@@ -480,6 +480,11 @@ _RULES: tuple[tuple[str, str, int], ...] = (
         "reversal",
         r"revers|mean[- ]revers|contrarian|\bpairs?\b|dao chieu|hoi quy|overreact|phan ung thai qua|oversold",
         5,
+    ),
+    (  # losers that beat winners are a reversal, whatever the question calls momentum
+        "reversal",
+        r"\blosers?\b.{0,40}\b(outperform|beat|better|win|rebound|bounce|recover)|\b(fell|fallen|dropped|declined)\b.{0,30}\b(rebound|bounce|recover)|\b(da giam|giam manh|thua)\b.{0,40}\b(thang|hoi|phuc hoi|tot hon|cao hon|bat lai)\b",
+        7,
     ),
     (
         "trend",
@@ -744,27 +749,122 @@ def _expression(question: str) -> str | None:
     return None
 
 
-def _parse_seasonality(folded: str) -> dict[str, Any]:
-    weekday_names = {
-        "monday": 0, "thu hai": 0, "tuesday": 1, "thu ba": 1, "wednesday": 2, "thu tu": 2,
-        "thursday": 3, "thu nam": 3, "friday": 4, "thu sau": 4,
-    }  # fmt: skip
-    for name, idx in weekday_names.items():
-        if re.search(rf"\b{name}\b", folded):
-            return {"effect": "day_of_week", "value": idx}
+_WEEKDAYS = {
+    "monday": 0, "thu hai": 0, "tuesday": 1, "thu ba": 1, "wednesday": 2, "thu tu": 2,
+    "thursday": 3, "thu nam": 3, "friday": 4, "thu sau": 4,
+}  # fmt: skip
+_MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "april": 4, "june": 6, "july": 7,
+    "august": 8, "aug": 8, "september": 9, "sept": 9, "october": 10, "oct": 10, "november": 11,
+    "nov": 11, "december": 12, "dec": 12, "santa": 12, "thang gieng": 1, "thang mot": 1,
+}  # fmt: skip
+# "may" is a verb and "tháng năm" loses its accent: only the forms that can be the fifth month
+_MAY = r"\b(?:in|of|during|than|is|does|do) may\b|\bmay (?:effect|returns?|seasonality)\b"
+_TURN_OF_MONTH = re.compile(
+    r"turn[- ]of[- ]the[- ]month|dau thang|cuoi thang|chuyen thang|"
+    r"\b(?:first|last)(?: \w+){0,2} (?:day|session)s? of (?:the |each |every |a )?month\b|"
+    r"\b(?:phien|ngay) (?:giao dich )?(?:dau|cuoi)(?: tien| cung)? (?:cua )?(?:moi )?thang\b"
+)
+_BUCKET = re.compile(
+    rf"\b(?P<name>{'|'.join([*_WEEKDAYS, *_MONTHS])})s?\b|(?P<may>{_MAY})|"
+    r"\bthang (?P<month>1[0-2]|0?[1-9])\b(?! ?/| nam (?:19|20))"
+)
+_LOWER = re.compile(
+    r"\b(?:lower|lowest|falls?|falling|fell|drops?|declin\w*|weak(?:er|est)?|worse|worst|"
+    r"negative|down|underperform\w*|loss(?:es)?|lose|giam|thap (?:hon|nhat)|kem|xau|am|"
+    r"te (?:hon|nhat))\b"
+)
+_HIGHER = re.compile(
+    r"\b(?:higher|highest|rises?|rising|rose|gains?|strong(?:er|est)?|better|best|positive|up|"
+    r"outperform\w*|tang|cao (?:hon|nhat)|tot|(?<!giam )manh)\b"
+)
+
+
+# a factor question that expects the losers: "predict lower returns", "a negative IC"
+_INVERSE = re.compile(
+    r"\b(?:lower|negative|worse|weaker)(?: \w+){0,3} (?:returns?|ic)\b|\binvers\w*|"
+    r"\bloi suat(?: \w+){0,3} (?:thap|am|kem|xau)\b|\bic(?: \w+){0,2} am\b|\bnguoc chieu\b"
+)
+_APART = re.compile(rf"{_VERSUS.pattern}|\b(?:differs?|different|from|khac|voi)\b")
+_BAND_EVENT = re.compile(
+    r"limit[- ]?(?:up|down|hits?)|\b(?:tang tran|giam san)\b|"
+    r"hit(?:s|ting)? (?:the )?(?:limit|ceiling|floor)"
+)
+
+
+def _reverses(folded: str, side: str) -> bool:
+    """Whether a price-band question expects the move to turn back rather than go on."""
+    rest = _BAND_EVENT.sub(" ", folded)
+    if re.search(r"\brevers\w*|\bdao chieu\b|\bpull(?:s|ed)? ?back\b|\bchinh lai\b", rest):
+        return True
+    if re.search(r"\bcontinu\w*|\bkeeps?\b|\btiep (?:tuc|dien)\b|\bfollow[- ]through\b", rest):
+        return False
+    if side == "down" and re.search(r"\b(?:re)?bound\w*|\bbounc\w*|\brecover\w*|\bhoi (?:phuc|lai)\b|\bphuc hoi\b|\bbat (?:lai|tang)\b", rest):  # fmt: skip
+        return True
+    return _side(rest) == ("lower" if side == "up" else "higher")
+
+
+def _side(folded: str) -> str | None:
+    """``lower`` or ``higher`` when the wording asks for one direction only."""
+    lower, higher = _LOWER.search(folded), _HIGHER.search(folded)
+    if bool(lower) == bool(higher):
+        return None
+    return "lower" if lower else "higher"
+
+
+def _parse_seasonality(folded: str) -> tuple[dict[str, Any], list[tuple[int, int]]]:
+    """The calendar test a question asks for, and where it names a weekday or month left out."""
+    side = _side(folded)
+    lower = {"side": "lower"} if side == "lower" else {}  # higher is what a named test asks
+    spans = [m.span() for m in _BUCKET.finditer(folded)]
     if re.search(r"sell in may|half[- ]year|nua nam", folded):
-        return {"effect": "half_year", "value": None}
-    if re.search(r"turn[- ]of[- ]the[- ]month|dau thang|cuoi thang|chuyen thang", folded):
-        return {"effect": "turn_of_month", "value": None}
+        return {"effect": "half_year", "value": None, "named": True}, []
+    if _TURN_OF_MONTH.search(folded):
+        return {"effect": "turn_of_month", "value": None, "named": True, **lower}, spans
     if re.search(r"quarter[- ]end|cuoi quy", folded):
-        return {"effect": "quarter_end", "value": None}
-    if re.search(r"\bjan(uary)?\b|thang (1|mot|gieng)\b", folded):
-        return {"effect": "month", "value": 1}
-    if re.search(r"december|santa|thang 12", folded):
-        return {"effect": "month", "value": 12}
-    if re.search(r"day[- ]of[- ]the[- ]week|day of week|weekday|theo thu|ngay trong tuan", folded):
-        return {"effect": "day_of_week", "value": None}
-    return {"effect": "month", "value": None}
+        return {"effect": "quarter_end", "value": None, "named": True, **lower}, spans
+    named = []
+    for m in _BUCKET.finditer(folded):
+        if m["name"] in _WEEKDAYS:
+            named.append(("day_of_week", _WEEKDAYS[m["name"]], m.start(), m.end()))
+        else:
+            month = 5 if m["may"] else int(m["month"]) if m["month"] else _MONTHS[m["name"]]
+            named.append(("month", month, m.start(), m.end()))
+    if named:
+        effect, value, _, end = named[0]
+        # with no direction in the question the test is two-sided; "the January effect" is by
+        # definition a higher return
+        one_sided = side is not None or (effect, value) == ("month", 1)
+        out = {"effect": effect, "value": value, "named": one_sided, **lower}
+        left = [span for (kind, v, *_), span in zip(named, spans, strict=True) if (kind, v) != (effect, value)]  # fmt: skip
+        for (kind, other, start, _), span in zip(named, spans, strict=True):
+            if kind != effect or other == value:
+                continue
+            between = folded[end:start]
+            which = re.search(r"\b(?:or|hay|hoac)\b", between) and _WHICH.search(folded)
+            if which or _APART.search(between):
+                out["against"] = other
+                left.remove(span)
+                if which:  # "better on Monday or on Friday": either answer is one
+                    out["named"] = False
+                    out.pop("side", None)
+                break
+        return out, left
+    either = {"named": False} | ({"side": side} if side else {})
+    if re.search(r"day[- ]of[- ]the[- ]week|day of week|weekday|theo thu|ngay trong tuan|thu may", folded):  # fmt: skip
+        return {"effect": "day_of_week", "value": None, **either}, []
+    return {"effect": "month", "value": None, **either}, []
+
+
+def _joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sorted spans of a text, with those that overlap or are one character apart made one."""
+    out: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if out and start <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        else:
+            out.append((start, end))
+    return out
 
 
 def parse_question(question: str, lang: str | None = None) -> Parsed | None:
@@ -781,21 +881,22 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
     data = _data_hints(question, folded)
     numbers = Numbers(folded)
     params: dict[str, Any] = {}
+    idle: list[tuple[int, int]] = []  # words that name something this test has no part for
 
     if intent in _STRATEGY_INTENTS:
         intent, params, numbers = _parse_strategy(intent, folded, numbers)
         if params.get("sell_tax_bps"):
             data.setdefault("market", "vn.hose")
     elif intent == "seasonality":
-        params.update(_parse_seasonality(folded))
-        params["named"] = params["value"] is not None or params["effect"] in (
-            "turn_of_month", "half_year", "quarter_end",
-        )  # fmt: skip
+        params, idle = _parse_seasonality(folded)
+        strategies = [(a, b) for a, b, name in _alias_hits(folded) if name != "ew"]
+        idle += strategies
         data.setdefault("days", 1260)
         # "the 12 months", "the first 3 days": the calendar, not a sample
         numbers.lengths = [
             x for x in numbers.lengths
-            if x.bars >= MIN_SAMPLE and not re.match(r"12[ -]?(?:months?|thang)\b", folded[x.start:])
+            if strategies
+            or (x.bars >= MIN_SAMPLE and not re.match(r"12[ -]?(?:months?|thang)\b", folded[x.start:]))
         ]  # fmt: skip
     elif intent == "regime":
         params.update(_parse_regime(folded, numbers))
@@ -829,6 +930,8 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
         window = None if expr else numbers.window()
         if window and window > 1:
             params["window"] = window
+        if _INVERSE.search(folded):
+            params["negative"] = True
         data.setdefault("symbols_n", 10)
     elif intent == "market_rules":
         data.pop("market", None)
@@ -845,6 +948,8 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
             if re.search(r"limit[- ]?down|floor|giam san|\bsan\b|cham san|kich san", folded)
             else "up"
         )
+        if _reverses(folded, params["side"]):
+            params["reversal"] = True
         params["horizon"] = numbers.horizon(MAX_BAND_HORIZON) or (
             5 if re.search(r"week|tuan|trend|xu huong", numbers.text) else 1
         )
@@ -857,7 +962,9 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
         length = numbers.sample()
         if length:
             data["days"], sample = length.bars, words[length.start : length.end]
-        unused = tuple(words[start:end] for start, end in numbers.unused())
+        if intent not in ("seasonality", "market_rules"):  # "... in May": the test takes every day
+            idle = [m.span() for m in _BUCKET.finditer(folded)]
+        unused = tuple(words[start:end] for start, end in _joined(numbers.unused() + idle))
     return Parsed(intent, params, data, lang, best, unused, sample)
 
 
@@ -1113,19 +1220,28 @@ def _compare_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     return Draft(hypothesis, rule, steps, meta, data)
 
 
+_MONTH_EN = ("January", "February", "March", "April", "May", "June", "July", "August",
+             "September", "October", "November", "December")  # fmt: skip
+_DOW_VI = ("thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu")
+_DOW_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
+
+
+def bucket_name(lang: str, effect: str, value: int) -> str:
+    """The weekday or month a seasonality bucket stands for, in the reader's language."""
+    if effect == "month":
+        return _t(lang, f"tháng {value}", _MONTH_EN[value - 1])
+    return _t(lang, _DOW_VI[value], _DOW_EN[value])
+
+
 def _seasonality_draft(lang: str, p: dict[str, Any]) -> Draft:
     effect, value = p["effect"], p.get("value")
     named = p.get("named", value is not None)
-    month_names_en = ["January", "February", "March", "April", "May", "June", "July", "August",
-                      "September", "October", "November", "December"]  # fmt: skip
-    dow_vi = ["thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu"]
-    dow_en = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
-    if effect == "month" and value:
-        what = _t(lang, f"tháng {value}", month_names_en[value - 1])
+    side, against = p.get("side"), p.get("against")
+    lower = side == "lower"
+    if effect in ("month", "day_of_week") and value is not None:
+        what = bucket_name(lang, effect, value)
     elif effect == "month":
         what = _t(lang, "một tháng nào đó trong năm", "some calendar month")
-    elif effect == "day_of_week" and value is not None:
-        what = _t(lang, dow_vi[value], dow_en[value])
     elif effect == "day_of_week":
         what = _t(lang, "một ngày nào đó trong tuần", "some weekday")
     elif effect == "turn_of_month":
@@ -1137,18 +1253,55 @@ def _seasonality_draft(lang: str, p: dict[str, Any]) -> Draft:
         what = _t(
             lang, "các tháng cuối quý (3, 6, 9, 12)", "quarter-end months (Mar, Jun, Sep, Dec)"
         )
+    versus = "" if against is None else bucket_name(lang, effect, against)
+    on = {"day_of_week": "on", "turn_of_month": "at"}.get(effect, "in")
+    way = _t(lang, "thấp hơn" if lower else "cao hơn", "lower" if lower else "higher")
     if named:
         hypothesis = _t(
             lang,
-            f"Lợi suất trung bình mỗi phiên trong {what} cao hơn các phiên còn lại.",
-            f"Mean daily return in {what} is higher than on all other days.",
+            f"Lợi suất trung bình mỗi phiên trong {what} {way} {versus or 'các phiên còn lại'}.",
+            f"Mean daily return {on} {what} is {way} than "
+            f"{f'{on} {versus}' if versus else 'on all other days'}.",
         )
         rule = _t(
             lang,
             "Bác bỏ trừ khi p-value một phía của kiểm định Welch (lợi suất trong nhóm so với "
-            "phần còn lại) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ bằng chứng.",
-            "Reject unless the one-sided Welch p-value (returns inside the bucket versus all "
-            "other days) is below 0.05. Fewer than 10 observations in the bucket is inconclusive.",
+            f"{versus or 'phần còn lại'}) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ "
+            "bằng chứng.",
+            "Reject unless the one-sided Welch p-value (returns inside the bucket versus "
+            f"{versus or 'all other days'}) is below 0.05. Fewer than 10 observations in the "
+            "bucket is inconclusive.",
+        )
+    elif value is not None:
+        hypothesis = _t(
+            lang,
+            f"Lợi suất trung bình mỗi phiên trong {what} khác {versus or 'các phiên còn lại'}.",
+            f"Mean daily return {on} {what} differs from "
+            f"{f'that {on} {versus}' if versus else 'all other days'}.",
+        )
+        rule = _t(
+            lang,
+            "Bác bỏ trừ khi p-value hai phía của kiểm định Welch (lợi suất trong nhóm so với "
+            f"{versus or 'phần còn lại'}) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ "
+            "bằng chứng.",
+            "Reject unless the two-sided Welch p-value (returns inside the bucket versus "
+            f"{versus or 'all other days'}) is below 0.05. Fewer than 10 observations in the "
+            "bucket is inconclusive.",
+        )
+    elif side:
+        hypothesis = _t(
+            lang,
+            f"Có ít nhất một nhóm ({what}) có lợi suất trung bình {way} phần còn lại.",
+            f"At least one bucket ({what}) has a {way} mean return than all other days.",
+        )
+        rule = _t(
+            lang,
+            f"Bác bỏ trừ khi p-value một phía của nhóm {'thấp' if lower else 'cao'} nhất, nhân với "
+            "số nhóm (hiệu chỉnh Bonferroni), nhỏ hơn 0,05. Dưới 10 quan sát trong một nhóm là "
+            "chưa đủ bằng chứng.",
+            f"Reject unless the one-sided p-value of the {'lowest' if lower else 'highest'} bucket, "
+            "multiplied by the number of buckets (Bonferroni), is below 0.05. Fewer than 10 "
+            "observations in a bucket is inconclusive.",
         )
     else:
         hypothesis = _t(
@@ -1165,17 +1318,17 @@ def _seasonality_draft(lang: str, p: dict[str, Any]) -> Draft:
             "of buckets (Bonferroni), is below 0.05. Fewer than 10 observations in a bucket is "
             "inconclusive.",
         )
-    steps = [
-        (
-            "stat_seasonality",
-            {"dataset": "$data", "effect": effect, "value": value, "named": bool(named)},
-        )
-    ]
+    args = {"dataset": "$data", "effect": effect, "value": value, "named": bool(named)}
+    if side:
+        args["side"] = side
+    if against is not None:
+        args["against"] = against
     return Draft(
         hypothesis,
         rule,
-        steps,
-        {"test": "seasonality", "what": what, "effect": effect},
+        [("stat_seasonality", args)],
+        {"test": "seasonality", "what": what, "effect": effect}
+        | ({"versus": versus} if versus else {}),
         {"days": 1260},
     )
 
@@ -1249,6 +1402,8 @@ def _autocorr_draft(lang: str, p: dict[str, Any]) -> Draft:
 
 def _price_band_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     side, horizon = p.get("side", "up"), int(p.get("horizon", 1))
+    reversal = bool(p.get("reversal"))
+    higher = (side == "up") != reversal
     mk = market or "vn.hose"
     dir_word = _t(
         lang, "trần" if side == "up" else "sàn", "limit-up" if side == "up" else "limit-down"
@@ -1256,11 +1411,11 @@ def _price_band_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft
     hypothesis = _t(
         lang,
         f"Sau khi một mã kịch {dir_word} ({mk}), lợi suất {horizon} phiên kế tiếp "
-        f"{'cao hơn' if side == 'up' else 'thấp hơn'} của các mã khác cùng ngày (xu hướng tiếp "
-        "diễn).",
+        f"{'cao hơn' if higher else 'thấp hơn'} của các mã khác cùng ngày "
+        f"({'đảo chiều' if reversal else 'xu hướng tiếp diễn'}).",
         f"After a stock closes {dir_word} ({mk}), its next {horizon}-day return is "
-        f"{'higher' if side == 'up' else 'lower'} than that of the other names on the same day "
-        "(continuation).",
+        f"{'higher' if higher else 'lower'} than that of the other names on the same day "
+        f"({'reversal' if reversal else 'continuation'}).",
     )
     rule = _t(
         lang,
@@ -1273,9 +1428,8 @@ def _price_band_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft
         "names on the same day. Reject unless the one-sided p-value of its mean (Bartlett error "
         "over the horizon) is below 0.05; fewer than 10 event days is inconclusive.",
     )
-    steps = [
-        ("stat_limit_hits", {"dataset": "$data", "market": mk, "side": side, "horizon": horizon})
-    ]
+    args = {"dataset": "$data", "market": mk, "side": side, "horizon": horizon}
+    steps = [("stat_limit_hits", args | ({"reversal": True} if reversal else {}))]
     data = {
         "market": mk,
         "days": 1260,
@@ -1293,29 +1447,41 @@ def _price_band_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft
 
 
 def _factor_draft(lang: str, p: dict[str, Any]) -> Draft:
+    negative = bool(p.get("negative"))
     exprs = list(p.get("expressions") or [])
-    labels: list[str] = []
+    asked = {expr: expr for expr in exprs}  # the factors the question names, with their labels
     for key in p.get("presets", []):
         preset = _FACTOR_PRESETS[key]
-        exprs.extend(preset.candidates(p.get("window")))
-        labels.append(preset.label(lang, p.get("window")))
-    if not labels:
-        labels = exprs[:1]
-    label = ", ".join(labels)
+        first, *others = preset.candidates(p.get("window"))
+        asked[first] = preset.label(lang, p.get("window"))
+        exprs.extend([first, *others])
+    if negative:
+        exprs = [f"-1*({expr})" for expr in exprs]
+        asked = {f"-1*({expr})": label for expr, label in asked.items()}
+    label = ", ".join(asked.values())
     horizon = int(p.get("horizon", 5))
+    n = len(set(exprs))
     hypothesis = _t(
         lang,
-        f"Yếu tố “{label}” có hệ số tương quan hạng (rank IC) dương với lợi suất {horizon} phiên "
-        "kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
-        f"The factor “{label}” has a positive rank IC with the next {horizon}-day return that "
-        "stays significant after counting every candidate tried.",
+        f"Yếu tố “{label}” có hệ số tương quan hạng (rank IC) {'âm' if negative else 'dương'} với "
+        f"lợi suất {horizon} phiên kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
+        f"The factor “{label}” has a {'negative' if negative else 'positive'} rank IC with the "
+        f"next {horizon}-day return that stays significant after counting every candidate tried.",
+    )
+    tested = _t(lang, "yếu tố", "the factor")
+    if len(asked) > 1:
+        tested = _t(lang, "yếu tố tốt nhất trong số đó", "the best of these factors")
+    counted = _t(
+        lang,
+        f", sau khi đếm cả {n} ứng viên đã thử,",
+        f", after counting all {n} candidates tried,",
     )
     rule = _t(
         lang,
-        f"Bác bỏ nếu xác suất Sharpe giảm phát của yếu tố tốt nhất trong {len(exprs)} ứng viên "
-        "dưới 0,95 hoặc IC trung bình không dương.",
-        f"Reject if the deflated Sharpe probability of the best of the {len(exprs)} candidate(s) "
-        "is below 0.95 or its mean IC is not positive.",
+        f"Bác bỏ nếu xác suất Sharpe giảm phát của {tested}{counted if n > 1 else ''} dưới 0,95 "
+        f"hoặc IC trung bình không {'âm' if negative else 'dương'}.",
+        f"Reject if the deflated Sharpe probability of {tested}{counted if n > 1 else ''} is below "
+        f"0.95 or its mean IC is not {'negative' if negative else 'positive'}.",
     )
     steps = [
         (
@@ -1333,7 +1499,8 @@ def _factor_draft(lang: str, p: dict[str, Any]) -> Draft:
         hypothesis,
         rule,
         steps,
-        {"test": "factor", "label": label, "expressions": exprs},
+        {"test": "factor", "label": label, "asked": asked}
+        | ({"negative": True} if negative else {}),
         {"symbols": XS_SYMBOLS + ["III", "JJJ"]},
     )
 

@@ -48,6 +48,7 @@ ENV = ("VIETQUANT_LLM_BASE_URL", "VIETQUANT_LLM_API_KEY", "VIETQUANT_LLM_MODEL")
 _INT = (int,)
 _METRICS = ("sharpe", "volatility", "max_drawdown", "total_return")
 _EFFECTS = ("day_of_week", "month", "turn_of_month", "half_year", "quarter_end")
+_CALENDAR = {"day_of_week": (0, 4), "month": (1, 12)}  # the values of the effects that have one
 _ALIAS = tuple(ALIASES)
 # a strategy's own parameters; "fast": 1 is the price itself
 _OWN: dict[str, tuple[str, Any]] = {
@@ -83,6 +84,8 @@ PARAMS: dict[str, dict[str, tuple[str, Any]]] = {
         "effect": ("choice", _EFFECTS),
         "value": ("int", (0, 12)),
         "named": ("bool", None),
+        "side": ("choice", ("higher", "lower")),
+        "against": ("int", (0, 12)),
     },  # fmt: skip
     "regime": {
         "subject": ("choice", ("market", "trend", "momentum")),
@@ -100,9 +103,14 @@ PARAMS: dict[str, dict[str, tuple[str, Any]]] = {
         "presets": ("presets", None),
         "window": _OWN["window"],
         "horizon": ("int", (1, MAX_FACTOR_HORIZON)),
+        "negative": ("bool", None),
     },
     "market_rules": {"market": ("market", None), "topics": ("topics", None), "on": ("date", None)},
-    "price_band": {"side": ("choice", ("up", "down")), "horizon": ("int", (1, MAX_BAND_HORIZON))},
+    "price_band": {
+        "side": ("choice", ("up", "down")),
+        "horizon": ("int", (1, MAX_BAND_HORIZON)),
+        "reversal": ("bool", None),
+    },
     "sizing": {},
     "portfolio_risk": {},
     "advice": {},
@@ -155,8 +163,11 @@ def _prompt(question: str, lang: str) -> list[dict[str, str]]:
         f"daily bars: {json.dumps(own)}. treat_params and base_params are objects of the "
         "parameters of the treat and base strategy; state every number the question gives. "
         f"Rule topics: {json.dumps(list(TOPICS))}; on is the date (YYYY-MM-DD) of a rule question. "
-        f'Seasonality effects: {json.dumps(_EFFECTS)}. Use intent "advice" for any request to buy, '
-        "sell, hold or predict prices. Never invent other keys."
+        f"Seasonality effects: {json.dumps(_EFFECTS)}; value is the weekday (0 is Monday) or month "
+        "asked about, against the one it is compared with, side the direction when the question "
+        "asks for one. reversal is true when a price-band move is expected to turn back, negative "
+        'when a factor is expected to predict lower returns. Use intent "advice" for any request '
+        "to buy, sell, hold or predict prices. Never invent other keys."
     )
     return [
         {"role": "system", "content": system},
@@ -279,9 +290,16 @@ def validate_proposal(raw: Any) -> tuple[str, dict[str, Any], dict[str, Any]]:
                 raise AskError(f"proposal.params.{need}: required for {intent}")
         params.setdefault("metric", "sharpe")
     if intent == "seasonality":
-        params.setdefault("effect", "month")
-        params.setdefault("value", None)
-        params.setdefault("named", params["value"] is not None)
+        effect = params.setdefault("effect", "month")
+        value = params.setdefault("value", None)
+        params.setdefault("named", value is not None or effect not in _CALENDAR)
+        for name in ("value", "against"):
+            if params.get(name) is not None:
+                if effect not in _CALENDAR:
+                    raise AskError(f"proposal.params.{name}: {effect} has no weekday or month")
+                _check(intent, name, params[name], "int", _CALENDAR[effect])
+        if "against" in params and value in (None, params["against"]):
+            raise AskError("proposal.params.against: another weekday or month than value")
     if intent == "regime":
         params.setdefault("subject", "market")
         params.setdefault("better", "low")

@@ -101,42 +101,68 @@ def _bucket_flags(stamps: Sequence[int], effect: str, value: int | None) -> dict
 
 
 def seasonality(
-    stamps: Sequence[int], rets: Sequence[float], *, effect: str, value: int | None, named: bool
+    stamps: Sequence[int],
+    rets: Sequence[float],
+    *,
+    effect: str,
+    value: int | None,
+    named: bool,
+    side: str | None = None,
+    against: int | None = None,
 ) -> dict:
     """Mean return inside each bucket versus all other days.
 
-    ``named`` tests one pre-stated bucket one-sided (higher inside); otherwise the strongest of
-    ``k`` buckets is tested two-sided and its p-value is multiplied by ``k`` (Bonferroni).
+    ``named`` tests one pre-stated bucket one-sided: higher inside, or lower with
+    ``side="lower"``; ``against`` compares it with one other bucket of the effect instead of all
+    other days.  Otherwise the strongest of ``k`` buckets is tested two-sided and its p-value is
+    multiplied by ``k`` (Bonferroni); with a ``side`` that is the strongest in this direction, and
+    the test is one-sided.
     """
+    if side not in (None, "higher", "lower"):
+        raise ValueError(f"side must be 'higher' or 'lower', not {side!r}")
+    if against is not None and (value is None or value == against):
+        raise ValueError("against needs a bucket to compare, other than itself")
     flags = _bucket_flags(stamps, effect, value)
+    other = None
+    if against is not None:
+        (other,) = _bucket_flags(stamps, effect, against).values()
     rows, series = [], {}
     for label, inside in flags.items():
         a = [r for r, k in zip(rets, inside, strict=True) if k]
-        b = [r for r, k in zip(rets, inside, strict=True) if not k]
-        t, p1 = welch(a, b)
+        rest = other if other is not None else [not k for k in inside]
+        b = [r for r, k in zip(rets, rest, strict=True) if k]
+        t, higher = welch(a, b)
+        # an undefined t (too few days, or no spread) supports neither side
+        lower = 1.0 if (t, higher) == (0.0, 1.0) else 1.0 - higher
         rows.append(
             {
                 "bucket": label,
                 "n": len(a),
+                "n_rest": len(b),
                 "mean": statistics.fmean(a) if a else 0.0,
                 "rest_mean": statistics.fmean(b) if b else 0.0,
                 "t": t,
-                "p_one_sided": p1,
-                "p_two_sided": min(1.0, 2 * min(p1, 1 - p1)),
+                "p_one_sided": lower if side == "lower" else higher,
+                "p_two_sided": min(1.0, 2 * min(higher, lower)),
             }
         )
         series[label] = _timed(stamps, rets, inside)
     k = len(rows)
-    best = max(rows, key=lambda r: abs(r["t"]) if not named else r["t"])
-    p = best["p_one_sided"] if named else min(1.0, k * best["p_two_sided"])
+    if side is None and not named:
+        best = max(rows, key=lambda r: abs(r["t"]))
+        p = min(1.0, k * best["p_two_sided"])
+    else:
+        best = max(rows, key=lambda r: -r["t"] if side == "lower" else r["t"])
+        p = min(1.0, k * best["p_one_sided"])
     return {
         "effect": effect,
         "named": named,
+        "side": side,
         "k": k,
         "buckets": rows,
         "best": best,
         "p_adjusted": p,
-        "min_group": min(r["n"] for r in rows),
+        "min_group": min(min(r["n"], r["n_rest"]) for r in rows),
         "n_obs": len(rets),
         "series": series,
     }
@@ -249,7 +275,9 @@ def _bartlett_mean_se(values: Sequence[float], positions: Sequence[int], horizon
     return math.sqrt(max(total, 0.0) / (n * (n - 1)))
 
 
-def limit_hits(data: MarketData, *, band: float, side: str, horizon: int) -> dict:
+def limit_hits(
+    data: MarketData, *, band: float, side: str, horizon: int, reversal: bool = False
+) -> dict:
     """Forward ``horizon``-day return after a close within 2% of the daily price band.
 
     A hit is a close-to-close move of at least ``0.98 * band`` in ``side`` (up or down).  Names
@@ -257,12 +285,12 @@ def limit_hits(data: MarketData, *, band: float, side: str, horizon: int) -> dic
     mean forward return of the names that hit minus the mean of the names that did not hit that
     day.  A day on which every name hit has no same-day comparison and is left out, so at least
     two symbols are needed.  The mean difference is tested one-sided in the continuation
-    direction (higher after up hits, lower after down hits) with a Bartlett standard error over
-    ``horizon`` bars, because the forward windows of event days less than ``horizon`` bars apart
-    overlap.  ``n_hit_days`` counts the days with a hit, ``n_event_days`` (and ``min_group``)
-    those of them with a comparison.  ``mean_after`` and ``mean_other`` are ``None`` without an
-    event day; ``t`` and ``p_one_sided`` are ``None`` with fewer than two event days or no
-    spread between them.
+    direction (higher after up hits, lower after down hits), or with ``reversal`` in the other
+    one, with a Bartlett standard error over ``horizon`` bars, because the forward windows of
+    event days less than ``horizon`` bars apart overlap.  ``n_hit_days`` counts the days with a
+    hit, ``n_event_days`` (and ``min_group``) those of them with a comparison.  ``mean_after`` and
+    ``mean_other`` are ``None`` without an event day; ``t`` and ``p_one_sided`` are ``None`` with
+    fewer than two event days or no spread between them.
     """
     threshold = 0.98 * band
     by_day: dict[int, tuple[list[float], list[float]]] = {}
@@ -285,7 +313,7 @@ def limit_hits(data: MarketData, *, band: float, side: str, horizon: int) -> dic
     if len(excess) >= 2:
         se = _bartlett_mean_se(excess, [position[ts] for ts in days], horizon)
         if se > 0:
-            t = statistics.fmean(excess) / se * (1.0 if side == "up" else -1.0)
+            t = statistics.fmean(excess) / se * (1.0 if (side == "up") != reversal else -1.0)
             p = 1.0 - _N.cdf(t)
     return {
         "side": side,
