@@ -978,10 +978,10 @@ def _sharpe(equity: Any, ppy: int) -> float:
 
 
 def test_fast_backtest_and_sweep_infer_weekly_bars_like_the_optimizer() -> None:
+    np = pytest.importorskip("numpy")
     from vietquant.fast import backtest, from_signals, sweep
     from vietquant.research.optimize import FastEvaluator
 
-    np = pytest.importorskip("numpy")
     panel = _weekly_panel()
     assert panel.periods_per_year() == 52
     weights = np.full(panel.shape, 0.3)
@@ -1001,9 +1001,9 @@ def test_fast_backtest_and_sweep_infer_weekly_bars_like_the_optimizer() -> None:
 
 
 def test_fast_panel_without_timestamps_keeps_252() -> None:
+    np = pytest.importorskip("numpy")
     from vietquant.fast import Panel
 
-    np = pytest.importorskip("numpy")
     close = 100 * np.cumprod(np.full((40, 2), 1.01), axis=0)
     panel = Panel.from_arrays(close, close)
     assert panel.periods_per_year() == 252 and panel.periods_per_year(52) == 52
@@ -1040,6 +1040,7 @@ def test_filter_walk_forward_and_holdout_infer_weekly_bars() -> None:
 def every_day() -> dict[str, Any]:
     """Synthetic bars on every calendar day, and runs on them: nothing in the data says that
     they are synthetic once they leave the lab."""
+    pytest.importorskip("numpy")
     from decimal import Decimal
 
     from vietquant.backtest.config import BacktestConfig
@@ -1048,7 +1049,6 @@ def every_day() -> dict[str, Any]:
     from vietquant.data.bars import MarketData
     from vietquant.fast import Panel
 
-    pytest.importorskip("numpy")
     symbols = [f"S{k}" for k in range(6)]
     start = datetime(2020, 1, 6, tzinfo=UTC)
     instruments, bars = synthetic_universe(symbols, start=start, periods=160, seed=4)

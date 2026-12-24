@@ -15,7 +15,6 @@ from decimal import Decimal as D
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import numpy as np
 import pytest
 
 from vietquant.backtest.config import BacktestConfig
@@ -26,8 +25,6 @@ from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Bar, Instrument, OrderStatus, from_ns, to_ns
 from vietquant.data.bars import MarketData
 from vietquant.data.consolidate import TimeBars
-from vietquant.fast.panel import Panel
-from vietquant.fast.portfolio import from_signals
 from vietquant.fund.universe import cme_rules
 from vietquant.markets import get_market
 from vietquant.markets.base import MarketRules
@@ -399,6 +396,10 @@ class Signals(Strategy):
 
 @pytest.mark.parametrize("market", MARKETS)
 def test_the_bar_engine_fills_the_midnight_bar_as_the_fast_engine_does(market: str) -> None:
+    np = pytest.importorskip("numpy")
+    from vietquant.fast.panel import Panel
+    from vietquant.fast.portfolio import from_signals
+
     rules = get_market(market)
     tz = rules.calendar.tz
     rng = np.random.default_rng(7)

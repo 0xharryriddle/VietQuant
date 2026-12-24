@@ -339,6 +339,7 @@ def test_a_scenario_on_vn_hnx_keeps_the_end_of_the_market():
 
 
 def test_fast_lock_mask_trades_nothing_on_suspended_days():
+    pytest.importorskip("numpy")
     from vietquant.fast.panel import as_panel
     from vietquant.fast.portfolio import limit_lock_mask
 

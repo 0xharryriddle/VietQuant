@@ -202,10 +202,13 @@ def test_cli_errors_name_the_file_and_the_cause(
     monkeypatch.chdir(tmp_path)
     missing = _cli_error(capsys, "lab", "backtest", "nofile.jsn")
     assert missing == "cannot read nofile.jsn: No such file or directory"
-    Path("comma.json").write_text('{\n  "title": "x",\n}\n', encoding="utf-8")
+    broken = '{\n  "title": "x",\n}\n'
+    Path("comma.json").write_text(broken, encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError) as python:  # its words changed in Python 3.13
+        json.loads(broken)
     assert _cli_error(capsys, "lab", "backtest", "comma.json") == (
-        "invalid JSON in comma.json at line 3, column 1: "
-        "Expecting property name enclosed in double quotes"
+        f"invalid JSON in comma.json at line {python.value.lineno}, column {python.value.colno}: "
+        f"{python.value.msg}"
     )
     _bars_with("abc", tmp_path / "bars.csv")
     config = {**SMALL_BACKTEST, "data": {"csv": "bars.csv"}}

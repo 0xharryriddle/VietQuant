@@ -26,6 +26,8 @@ The comparison is exact once runs of whitespace are collapsed and blank lines dr
   an object must list every key unless it holds ``…``, a list every item unless it holds ``…``,
   and a number must equal the real value rounded to the digits shown;
 * a line of names separated by commas, under a paragraph naming a JSON file, lists its keys;
+* numbers shown with all the digits of a float are compared at 12 significant digits: the last
+  ones depend on the Python version and the platform's math library;
 * masks: the run's directory (``/tmp/`` in a page is a directory of the run) and a recorder's
   ``run-<HHMMSS>-<id>`` folder, today's date and time, durations and speeds (``12,345 steps/s``)
   and the ``+g<commit>`` suffix of a version.
@@ -54,7 +56,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Pages whose every block runs offline in a few seconds on the core install.
+# Pages whose every block runs offline in a few seconds, on the core install or with the packages
+# that ``NEEDS`` lists.
 PAGES: tuple[str, ...] = (
     "docs/tutorials/01-first-backtest.md",
     "docs/tutorials/02-your-own-data.md",
@@ -70,6 +73,13 @@ PAGES: tuple[str, ...] = (
     "docs/hedge-fund.md",
     "docs/hft-calibration.md",
 )
+
+NEEDS: dict[str, str] = {
+    "docs/tutorials/01-first-backtest.md": "pandas",
+    "docs/tutorials/02-your-own-data.md": "pyarrow",
+    "docs/tutorials/04-feature-research.md": "pandas",
+    "docs/tutorials/09-vietnamese-market.md": "pandas",
+}
 
 # Pages with printed output that this test does not run, and why.
 NOT_COVERED: dict[str, str] = {
@@ -381,10 +391,11 @@ DURATION = re.compile(
 )
 VERSION_SUFFIX = re.compile(r"(\b\d+\.\d+\.\d+)\+g[0-9a-f]{7,40}(?:\.dirty)?")
 RUN_FOLDER = re.compile(r"\brun-\d{6}-[0-9a-f]{4}\b")  # a recorder's folder: time and random id
+FULL_FLOAT = re.compile(r"(?<![\w.])\d+\.\d{10,}(?:e[+-]?\d+)?(?![\w.])")
 
 
 def _norm(line: str) -> str:
-    return " ".join(line.split())
+    return FULL_FLOAT.sub(lambda m: f"{float(m[0]):.12g}", " ".join(line.split()))
 
 
 def _is_elision(line: str) -> bool:
@@ -813,6 +824,8 @@ def _check(
 
 @pytest.mark.parametrize("page", PAGES)
 def test_the_page_prints_what_it_shows(page: str, tmp_path: Path) -> None:
+    if page in NEEDS:
+        pytest.importorskip(NEEDS[page])
     run = run_page(ROOT / page, tmp_path)
     assert not run.problems, f"{page}:\n" + "\n".join(run.problems)
     assert any(c.compared for c in run.checks), f"{page}: no printed block was compared"

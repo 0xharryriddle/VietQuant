@@ -1,7 +1,8 @@
 """Lake coverage is evidence, not "asked": empty answers, trading calendars, legacy logs.
 
-These tests need no optional dependency: an empty answer stores no bars, and the coverage log
-is SQLite.  Calendar facts used as oracles (independent of the code under test):
+An empty answer stores no bars and the coverage log is SQLite; pyarrow is only needed to look
+for stored bars next to the range.  Calendar facts used as oracles (independent of the code under
+test):
 
 * HOSE was closed for Tet from Monday 16 to Friday 20 February 2026 (HOSE notice of the 2026
   trading calendar), so Saturday 14 to Sunday 22 February holds no session;
@@ -67,6 +68,7 @@ class SilentSsi(Silent):
 
 @pytest.fixture
 def lake(tmp_path: Path) -> Lake:
+    pytest.importorskip("pyarrow")
     return Lake(tmp_path / "lake")
 
 

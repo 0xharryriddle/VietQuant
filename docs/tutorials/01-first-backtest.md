@@ -200,7 +200,7 @@ python run.py
 <Table 'equity' 756 rows x 8 columns>
 ```
 
-The Sharpe ratio and drawdown match the CLI run of `cfg_costs.json`. `run.summary` is the same JSON the CLI prints, `run.payload` feeds the dashboard and `run.tables()` returns result tables you can convert with `.to_pandas()`, `.to_polars()` or `.to_parquet(...)`:
+The Sharpe ratio and drawdown match the CLI run of `cfg_costs.json`. `run.summary` is the same JSON the CLI prints, `run.payload` feeds the dashboard and `run.tables()` returns result tables you can convert with `.to_pandas()`, `.to_polars()` or `.to_parquet(...)`. These conversions need the `data` extra: `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"`:
 
 ```python
 tables["trades"].to_pandas().head(3)
