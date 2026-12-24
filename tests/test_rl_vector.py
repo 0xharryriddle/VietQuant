@@ -248,7 +248,7 @@ def test_sync_vector_matches_single_env_trajectories() -> None:
 
 
 # ------------------------------------------------------------------ NumPy fast path
-np = pytest.importorskip("numpy", reason="install the optional fast extra")
+np = pytest.importorskip("numpy")
 
 CONFIGS = {
     "default": {"episode_length": 40},

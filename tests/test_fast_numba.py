@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-np = pytest.importorskip("numpy", reason="install the optional fast extra")
-pytest.importorskip("numba", reason="numba is an optional accelerator")
+np = pytest.importorskip("numpy")
+pytest.importorskip("numba")
 
 from vietquant.fast import Panel, StopSpec, backtest, from_orders, from_signals  # noqa: E402
 

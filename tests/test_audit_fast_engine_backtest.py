@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-np = pytest.importorskip("numpy", reason="install the optional fast extra")
+np = pytest.importorskip("numpy")
 
 from vietquant.fast import INDICATORS, Panel, StopSpec, backtest, from_orders, sweep  # noqa: E402
 from vietquant.fast import signals as _signals  # noqa: E402  (registers the indicators)

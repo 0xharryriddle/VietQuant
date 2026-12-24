@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-np = pytest.importorskip("numpy", reason="install the optional fast extra")
+np = pytest.importorskip("numpy")
 
 from vietquant.fast import (  # noqa: E402
     INDICATORS,

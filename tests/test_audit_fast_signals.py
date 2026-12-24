@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-np = pytest.importorskip("numpy", reason="install the optional fast extra")
+np = pytest.importorskip("numpy")
 
 from vietquant.fast import Panel, StopSpec, from_orders, from_signals  # noqa: E402
 from vietquant.fast.signals import sma_crossover, sma_crossover_batch  # noqa: E402

@@ -6,8 +6,8 @@ import warnings
 
 import pytest
 
-gym = pytest.importorskip("gymnasium", reason="install the optional rl extra")
-np = pytest.importorskip("numpy", reason="install the optional rl extra")
+gym = pytest.importorskip("gymnasium")
+np = pytest.importorskip("numpy")
 
 from gymnasium.utils.env_checker import check_env  # noqa: E402
 

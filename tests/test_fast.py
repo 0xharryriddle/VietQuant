@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-np = pytest.importorskip("numpy", reason="install the optional fast extra")
+np = pytest.importorskip("numpy")
 
 from vietquant import analytics  # noqa: E402
 from vietquant.data.bars import MarketData, synthetic_universe, write_bars_csv  # noqa: E402

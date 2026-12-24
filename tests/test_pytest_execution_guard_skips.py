@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -37,3 +39,17 @@ def test_any_other_module_skip_fails_the_gate(tmp_path):
     assert "module skipped: test_gone.py: Skipped: no reason given" in done.stderr
     assert "refuses module skips outside the allowlist" in done.stderr
     assert "test_gone.py" in done.stderr.splitlines()[-1]
+
+
+def test_the_gate_accepts_the_module_skips_of_this_suite():
+    # with every extra installed nothing is skipped, and only a CI cell without them would show it
+    allowed = runpy.run_path(str(GUARD))["ALLOWED_MODULE_SKIPS"]
+    needed = {}
+    for path in sorted(Path(__file__).parent.glob("test_*.py")):
+        for statement in ast.parse(path.read_text(encoding="utf-8")).body:
+            call = getattr(statement, "value", None)
+            if isinstance(call, ast.Call) and ast.unparse(call.func) == "pytest.importorskip":
+                assert not call.keywords, f"{path.name}: the gate reads pytest's own reason"
+                needed.setdefault(ast.literal_eval(call.args[0]).partition(".")[0], path.name)
+    needed.pop("vietquant", None)
+    assert {"numpy", "pyarrow"} <= set(needed) <= allowed
