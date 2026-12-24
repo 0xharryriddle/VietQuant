@@ -10,10 +10,8 @@ unbox_config <- function(x, key = NULL) {
   if (is.null(x)) {
     return(NULL)
   }
-  if (inherits(x, "POSIXt")) {
-    x <- format(as.POSIXct(x), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-  } else if (inherits(x, "Date")) {
-    x <- format(x, "%Y-%m-%dT00:00:00Z")
+  if (inherits(x, c("POSIXt", "Date"))) {
+    x <- stats::setNames(iso_utc(x), names(x))
   } else if (is.factor(x)) {
     x <- as.character(x)
   }
@@ -26,6 +24,9 @@ unbox_config <- function(x, key = NULL) {
     return(out)
   }
   if (is.atomic(x) && !is.null(key) && !is.na(key) && nzchar(key) && key %in% array_keys) {
+    return(as.list(unname(x)))
+  }
+  if (is.atomic(x) && length(x) > 1L && !is.null(names(x))) {
     return(as.list(x))
   }
   x
@@ -37,7 +38,10 @@ unbox_config <- function(x, key = NULL) {
 #' decide what is an object, an array and a scalar:
 #'
 #' * a named list is an object, an unnamed list is an array;
-#' * an atomic vector of length one is a **scalar**, a longer one is an array;
+#' * a named vector longer than one is an object, so `c(value = 0.3, momentum = 0.7)`
+#'   maps each name to its value; a named scalar such as `quantile(x, 0.01)` or
+#'   `p["fast"]` stays a scalar;
+#' * an unnamed atomic vector of length one is a **scalar**, a longer one is an array;
 #' * wrap a length-one vector in `I()` or [list()] to force an array;
 #' * the keys `symbols` and `values` are always arrays, so
 #'   `symbols = "AAA"` works;
@@ -46,7 +50,9 @@ unbox_config <- function(x, key = NULL) {
 #'   `execution`, `exits`, `analysis`, `benchmark` and `sweep`, where it is `{}`;
 #' * `NULL` and `NA` become `null`;
 #' * strings stay strings, so decimals such as `"0.0015"` stay exact decimals;
-#' * `POSIXct` and `Date` become ISO-8601 UTC text, factors become text.
+#'   numbers are written with 17 significant digits, so Python reads the same double;
+#' * `POSIXct`, `POSIXlt` and `Date` become ISO-8601 UTC text with microseconds
+#'   (rounded), factors become text.
 #'
 #' @param config A named list.
 #' @return A JSON string.
@@ -59,28 +65,34 @@ vq_to_json <- function(config) {
     stop("`config` must be a list", call. = FALSE)
   }
   x <- unbox_config(config)
-  as.character(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", na = "null", digits = NA))
+  as.character(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", na = "null",
+                                digits = I(17)))
 }
 
-vq_condition <- function(message, class) {
-  structure(class = c(class, "vq_error", "error", "condition"),
-            list(message = message, call = NULL))
+vq_condition <- function(message, class, python_class) {
+  structure(class = unique(c(class, "vq_error", "error", "condition")),
+            list(message = message, call = NULL, python_class = python_class))
 }
 
-# Run `expr`, mapping Python exceptions raised by vietquant to R conditions:
-# LabConfigError -> vq_config_error, DataError -> vq_data_error, other vietquant errors
-# -> vq_error; plain Python ValueErrors (bad arguments) and OSErrors (a file that cannot be
-# read or written) also become vq_error. Anything else is re-raised unchanged.
+# Run `expr`, mapping every Python exception to an R condition: LabConfigError ->
+# vq_config_error, DataError -> vq_data_error, anything else -> vq_error. The condition
+# keeps the Python class name in `python_class`; the message is the exception text,
+# prefixed with that name unless it is a vietquant error, a ValueError or an OSError (whose
+# text says enough). R errors are re-raised unchanged.
 vq_try <- function(expr) {
   tryCatch(expr, error = function(e) {
-    from_vq <- any(grepl("^vietquant\\.", class(e))) ||
-      inherits(e, "python.builtin.ValueError") || inherits(e, "python.builtin.OSError")
-    if (!inherits(e, "python.builtin.BaseException") || !from_vq) {
+    if (!inherits(e, "python.builtin.BaseException")) {
       stop(e)
     }
     detail <- tryCatch(reticulate::py_last_error(), error = function(e2) NULL)
+    python_class <- detail$type %||% sub("^python\\.builtin\\.", "", class(e)[1L])
     msg <- if (!is.null(detail) && !is.null(detail$value)) detail$value else conditionMessage(e)
     msg <- sub("^vietquant\\.[A-Za-z_.]*Error: ", "", msg)
+    plain <- any(grepl("^vietquant\\.", class(e))) ||
+      inherits(e, "python.builtin.ValueError") || inherits(e, "python.builtin.OSError")
+    if (!plain) {
+      msg <- paste0(python_class, ": ", msg)
+    }
     cls <- if (inherits(e, "vietquant.core.spec.LabConfigError")) {
       "vq_config_error"
     } else if (inherits(e, "vietquant.data.frames.DataError")) {
@@ -88,6 +100,6 @@ vq_try <- function(expr) {
     } else {
       "vq_error"
     }
-    stop(vq_condition(msg, cls))
+    stop(vq_condition(msg, cls, python_class))
   })
 }

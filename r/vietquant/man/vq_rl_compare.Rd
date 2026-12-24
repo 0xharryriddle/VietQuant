@@ -27,10 +27,15 @@ environment's default baselines.}
 \item{seed}{Integer seed of the first episode.}
 }
 \value{
-A data frame with one row per policy: \code{policy}, \code{episodes},
-\code{mean_return}, \code{std_return}, \code{ci_low}, \code{ci_high}, \code{mean_steps} and the
-paired difference to the first policy (\code{diff_mean}, \code{diff_ci_low},
-\code{diff_ci_high}, \code{diff_pvalue}; \code{NA} on the reference row).
+A data frame of class \code{vq_rl_comparison} with one row per policy:
+\code{policy}, \code{episodes}, \code{distinct_episodes} (the number of different paths
+among the episodes), \code{mean_return}, \code{std_return}, \code{ci_low}, \code{ci_high},
+\code{mean_steps} and the paired difference to the first policy (\code{diff_mean},
+\code{diff_ci_low}, \code{diff_ci_high}, \code{diff_pvalue}; \code{NA} on the reference row).
+A policy whose episodes all replayed one path (\code{distinct_episodes} 1, for
+example a fixed data window without \code{random_start}) has \code{NA} for \code{ci_low}
+and \code{ci_high}, and the difference of two such policies has no interval or
+p-value: one path seen many times is not a sample. \code{print} says so.
 }
 \description{
 Runs rule baselines (for example buy-and-hold, TWAP or Avellaneda-Stoikov)

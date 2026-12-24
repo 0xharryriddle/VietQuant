@@ -35,8 +35,9 @@ vq_factor_mine(
 
 \item{horizon}{Forward-return horizon in bars.}
 
-\item{holdout}{Fraction of the history, a \code{POSIXct} time or a bar count kept
-out of the search for the final check; \code{NULL} for none.}
+\item{holdout}{Fraction of the history, a \code{POSIXct}/\code{Date}/text time (as for
+\code{start} in \code{\link[=vq_synthetic_bars]{vq_synthetic_bars()}}) or a bar count kept out of the search for the final
+check; \code{NULL} for none.}
 
 \item{min_names}{Minimum symbols per date.}
 

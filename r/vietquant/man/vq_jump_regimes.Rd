@@ -29,7 +29,8 @@ features; larger values give fewer, longer regimes.}
 \item{continuous}{Fit the continuous jump model (state probabilities on a
 simplex grid).}
 
-\item{train_end}{\code{POSIXct}/\code{Date}/ISO string; fit the centroids on bars up
+\item{train_end}{\code{POSIXct}/\code{Date}/text time (as for \code{start} in
+\code{\link[=vq_synthetic_bars]{vq_synthetic_bars()}}, UTC when it has no offset); fit the centroids on bars up
 to it. \code{NULL} fits on all bars (in-sample).}
 
 \item{online}{\code{TRUE} for causal labels, \code{FALSE} for the back-tracked path.}

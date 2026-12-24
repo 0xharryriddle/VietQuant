@@ -27,13 +27,18 @@ vector_json <- function(x, what) {
     stop("`", what, "` must be a numeric vector with one value per asset", call. = FALSE)
   }
   x <- if (is.null(names(x))) as.list(unname(x)) else as.list(x)
-  as.character(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", na = "null", digits = NA))
+  as.character(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", na = "null",
+                                digits = I(17)))
 }
 
 named_json <- function(x, what) {
   if (!is.list(x) || (length(x) && (is.null(names(x)) || any(!nzchar(names(x)))))) {
     stop("`", what, "` must be a named list", call. = FALSE)
   }
+  # per-asset values the bridge matches by name: a named one stays an object at any length
+  by_name <- names(x) %in% c("lower", "upper", "current", "budgets") &
+    vapply(x, function(v) is.atomic(v) && !is.null(names(v)), logical(1))
+  x[by_name] <- lapply(x[by_name], as.list)
   vq_to_json(x)
 }
 
@@ -65,7 +70,7 @@ constraint_keys <- c("long_only", "lower", "upper", "budget", "cash", "max_gross
 vq_covariance <- function(returns, method = "sample", ...) {
   require_feature("vietquant.portfolio", "estimate_covariance", "vq_covariance()")
   options <- named_json(list(...), "...")
-  res <- reticulate::py_to_r(vq_try(
+  res <- py_r(vq_try(
     bridge$covariance(returns_json(returns), check_string(method, "method"), options)
   ))
   cov_matrix(res$cov, unlist(res$names))
@@ -96,10 +101,13 @@ cov_matrix <- function(rows, names) {
 #' @param cov_options Named list of estimator options (`lam`, `ddof`, ...).
 #' @param constraints Named list of weight constraints: `long_only` (default
 #'   `TRUE`), `lower`, `upper`, `budget` (default 1), `cash`, `max_gross`,
-#'   `current` and `turnover_penalty`.
+#'   `current` and `turnover_penalty`. A named vector for `lower`, `upper` or
+#'   `current` is matched to the assets by name (an unknown or missing name is an
+#'   error); an unnamed one is in column order.
 #' @param ... Optimiser options: `risk_aversion` or `target_return`
 #'   (`"mean_variance"`), `risk_free` (`"max_sharpe"`), `budgets`
-#'   (`"risk_parity"`), `linkage` (`"hrp"`), `tol`.
+#'   (`"risk_parity"`, named by asset or in column order), `linkage` (`"hrp"`),
+#'   `tol`.
 #' @return A data frame with `asset` and `weight` and the attribute
 #'   `"allocation"`, a list with `method`, `budget`, `cash`, `objective`,
 #'   `converged`, `kkt`, `iterations` and `info`.
@@ -118,7 +126,7 @@ vq_optimize <- function(returns, method = "risk_parity", mu = NULL, covariance =
          paste(setdiff(names(constraints), constraint_keys), collapse = ", "),
          "; choose from ", paste(constraint_keys, collapse = ", "), call. = FALSE)
   }
-  res <- reticulate::py_to_r(vq_try(bridge$optimize(
+  res <- py_r(vq_try(bridge$optimize(
     returns_json(returns), check_string(method, "method"), vector_json(mu, "mu"),
     check_string(covariance, "covariance"), named_json(cov_options, "cov_options"),
     named_json(constraints, "constraints"), named_json(list(...), "...")
@@ -159,7 +167,7 @@ vq_risk_contributions <- function(returns, weights, covariance = "sample",
   if (missing(weights)) {
     stop("`weights` is required", call. = FALSE)
   }
-  res <- reticulate::py_to_r(vq_try(bridge$risk_contributions(
+  res <- py_r(vq_try(bridge$risk_contributions(
     returns_json(returns), vector_json(weights, "weights"),
     check_string(covariance, "covariance"), named_json(cov_options, "cov_options")
   )))

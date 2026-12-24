@@ -19,7 +19,10 @@ decide what is an object, an array and a scalar:
 \details{
 \itemize{
 \item a named list is an object, an unnamed list is an array;
-\item an atomic vector of length one is a \strong{scalar}, a longer one is an array;
+\item a named vector longer than one is an object, so \code{c(value = 0.3, momentum = 0.7)}
+maps each name to its value; a named scalar such as \code{quantile(x, 0.01)} or
+\code{p["fast"]} stays a scalar;
+\item an unnamed atomic vector of length one is a \strong{scalar}, a longer one is an array;
 \item wrap a length-one vector in \code{I()} or \code{\link[=list]{list()}} to force an array;
 \item the keys \code{symbols} and \code{values} are always arrays, so
 \code{symbols = "AAA"} works;
@@ -28,7 +31,9 @@ decide what is an object, an array and a scalar:
 \code{execution}, \code{exits}, \code{analysis}, \code{benchmark} and \code{sweep}, where it is \code{{}};
 \item \code{NULL} and \code{NA} become \code{null};
 \item strings stay strings, so decimals such as \code{"0.0015"} stay exact decimals;
-\item \code{POSIXct} and \code{Date} become ISO-8601 UTC text, factors become text.
+numbers are written with 17 significant digits, so Python reads the same double;
+\item \code{POSIXct}, \code{POSIXlt} and \code{Date} become ISO-8601 UTC text with microseconds
+(rounded), factors become text.
 }
 }
 \examples{

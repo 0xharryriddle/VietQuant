@@ -8,6 +8,15 @@ test_that("synthetic bars have the documented shape", {
   expect_true(all(bars$high >= bars$low))
 })
 
+test_that("synthetic bars start at a text date read as UTC", {
+  first <- function(start) vq_synthetic_bars("AAA", 2, 1, start = start)$ts[1]
+  midnight <- as.POSIXct("2020-01-01", tz = "UTC")
+  expect_equal(first("2020/01/01"), midnight)
+  expect_equal(first("2020-1-1"), midnight)
+  expect_equal(first("2020-01-01T09:00:00+07:00"), midnight + 2 * 3600)
+  expect_equal(first(as.POSIXlt("2020-01-01 09:00", tz = "Asia/Ho_Chi_Minh")), midnight + 2 * 3600)
+})
+
 test_that("CSV bars round-trip", {
   skip_without("vietquant.data.io", "write_bars")
   bars <- vq_synthetic_bars(c("AAA", "BBB"), periods = 40, seed = 1)

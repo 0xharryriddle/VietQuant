@@ -19,7 +19,7 @@ vq_install("r-vietquant", extras = "data")   # one-time: virtualenv with vietqua
 vq_available()                               # TRUE
 ```
 
-`vq_install()` installs `vietquant` from the GitHub repository by default. Use `source` for a different location, for example a local checkout: `vq_install("r-vietquant", extras = NULL, source = "file:///path/to/VietQuant")`. If you already have a Python ≥ 3.11 with `vietquant`, skip `vq_install()` and point reticulate at it before the first call into the package:
+`vq_install()` installs `vietquant` from the GitHub repository by default. Use `source` for a different location, for example a local checkout: `vq_install("r-vietquant", extras = NULL, source = "/path/to/VietQuant")` (the path is passed to pip as a `file://` URL). If you already have a Python ≥ 3.11 with `vietquant`, skip `vq_install()` and point reticulate at it before the first call into the package:
 
 ```r
 Sys.setenv(RETICULATE_PYTHON = "/path/to/python")
@@ -267,7 +267,7 @@ vq_regime_performance(reg$table$ret, lagged)
 4 range_volatile   411 0.144    -0.0121   0.450 -0.0268    0.487       -0.556
 ```
 
-**Hidden Markov model.** `train_end` must be time-zone aware. The model is fitted up to it and only filtered (causal) afterwards:
+**Hidden Markov model.** `train_end` is a `POSIXct`, a `Date` or ISO text (UTC when the text has no offset, so `"2024-12-31"` is the same cut). The model is fitted up to it and only filtered (causal) afterwards:
 
 ```r
 h <- vq_hmm_regimes(px, "IDX", n_states = 2, train_end = as.POSIXct("2024-12-31", tz = "UTC"))
@@ -341,7 +341,7 @@ vq_dashboard(st, "regimes.html", open = FALSE)
 
 ## 9. Handle errors
 
-Errors raised in Python arrive as R conditions with three classes: `vq_config_error` for invalid configs, `vq_data_error` for invalid bars, and `vq_error`, the parent of both, for everything else.
+Errors raised in Python arrive as R conditions with three classes: `vq_config_error` for invalid configs, `vq_data_error` for invalid bars, and `vq_error`, the parent of both, for every other Python exception. `e$python_class` keeps the name of the Python exception.
 
 ```r
 res <- tryCatch(vq_backtest(list(data = 1, strategy = 2)), vq_config_error = function(e) e)

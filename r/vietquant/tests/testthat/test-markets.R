@@ -49,4 +49,7 @@ test_that("trading days follow the market calendar", {
   expect_equal(length(vq_trading_days("crypto.spot", "2025-03-01", "2025-03-07")), 7L)
   expect_error(vq_trading_days("vn.hose", "2025-02-07", "2025-02-01"), class = "vq_error")
   expect_error(vq_trading_days("vn.hose", "soon", "2025-02-01"), "ISO date")
+  # 2025-02-04 00:30 in Ho Chi Minh City is still 2025-02-03 in UTC; the local day counts
+  end <- as.POSIXct("2025-02-04 00:30", tz = "Asia/Ho_Chi_Minh")
+  expect_equal(vq_trading_days("vn.hose", "2025-02-03", end), as.Date(c("2025-02-03", "2025-02-04")))
 })

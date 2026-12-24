@@ -10,8 +10,11 @@ vq_markets()
 A data frame with \code{id}, \code{name}, \code{currency}, \code{timezone}, \code{min_tick},
 \code{lot_size}, \code{odd_lot_allowed}, \code{band_pct} (fractional daily limit, \code{NA}
 without one), \code{settlement_days}, \code{allow_short}, \code{commission_bps},
-\code{sell_tax_bps}, \code{multiplier}, \code{margin} (\code{NA} when not margined) and
-\code{order_types} (comma separated). Decimal quantities arrive as doubles.
+\code{sell_tax_bps}, \code{multiplier}, \code{margin} (\code{NA} when not margined),
+\code{order_types} (comma separated), \code{suspended}, \code{suspended_from} and
+\code{halt_reason} (\code{NA} while the market trades; \code{vn.hnx} reads suspended from
+2026-12-24, when its shares moved to HOSE). Decimal quantities arrive as
+doubles.
 }
 \description{
 One row per market profile (Vietnam, US equities, crypto, FX, futures and

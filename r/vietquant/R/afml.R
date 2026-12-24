@@ -25,6 +25,7 @@ symbol_bars <- function(df, symbol) {
 }
 
 vec_or_scalar <- function(x) {
+  x <- unname(x)
   if (length(x) > 1L) as.list(x) else x
 }
 
@@ -97,7 +98,7 @@ vq_triple_barrier <- function(df, symbol = NULL, events = NULL, target = NULL, p
     intrabar = intrabar, entry = entry, market = market, use_ohlc = isTRUE(use_ohlc), ...
   ))
   options <- c(list(pt = pt, sl = sl), rest)
-  res <- reticulate::py_to_r(vq_try(
+  res <- py_r(vq_try(
     bridge$triple_barrier(df_to_json(sb$data), sb$symbol, vq_to_json(options))
   ))
   cols_df(res)
@@ -128,7 +129,7 @@ vq_cusum_events <- function(values, threshold, log = FALSE) {
     stop("`values` must not contain missing values", call. = FALSE)
   }
   num_vector(threshold, "threshold")
-  idx <- reticulate::py_to_r(vq_try(bridge$cusum_events(
+  idx <- py_r(vq_try(bridge$cusum_events(
     vec_json(values), value_json(threshold), isTRUE(log)
   )))
   as.integer(unlist(idx)) + 1L
@@ -174,7 +175,7 @@ vq_information_bars <- function(trades, kind = "volume", threshold = NULL, symbo
     stop("`trades` must be a data.frame with ts, price and volume", call. = FALSE)
   }
   check_string(kind, "kind")
-  res <- reticulate::py_to_r(vq_try(bridge$information_bars(
+  res <- py_r(vq_try(bridge$information_bars(
     df_to_json(trades), kind, value_json(threshold),
     symbol, obj_json(compact(list(...)))
   )))
@@ -206,7 +207,7 @@ vq_frac_diff <- function(x, d, thres = NULL, method = "ffd") {
   if (!is.null(thres)) {
     check_number(thres, "thres", 0)
   }
-  out <- reticulate::py_to_r(vq_try(bridge$frac_diff(
+  out <- py_r(vq_try(bridge$frac_diff(
     vec_json(x), as.numeric(d), thres, check_string(method, "method")
   )))
   out <- as.numeric(unlist(out))
@@ -238,8 +239,8 @@ vq_frac_diff <- function(x, d, thres = NULL, method = "ffd") {
 #' @param metric Path score: `"ic"` (correlation of prediction and label),
 #'   `"sign_accuracy"` or `"neg_mse"`.
 #' @return A list with `metrics` (one score per path), `paths` (data frame
-#'   `path`, `metric`, `n_rows`), `mean`, `std`, `n_splits`, `n_groups` and
-#'   `n_test_groups`.
+#'   `path` (numbered from 0), `metric`, `n_rows`), `mean`, `std`, `n_splits`,
+#'   `n_groups` and `n_test_groups`.
 #' @examples
 #' \dontrun{
 #' set.seed(1)
@@ -262,8 +263,9 @@ vq_cpcv <- function(panel, features, label, n_groups = 6, n_test_groups = 2, hor
     embargo = as.integer(embargo), label_end = label_end, model = model,
     model_params = if (length(model_params)) model_params else NULL, metric = metric
   ))
-  res <- reticulate::py_to_r(vq_try(bridge$cpcv(
-    df_to_json(panel), as.list(features), label, vq_to_json(options)
+  res <- py_r(vq_try(bridge$cpcv(
+    df_to_json(panel), as.list(datetime_columns(panel)), as.list(features), label,
+    vq_to_json(options)
   )))
   s <- res$summary
   list(
@@ -324,8 +326,9 @@ vq_feature_importance <- function(panel, features, label, n_splits = 5, horizon 
     seed = as.integer(seed), model = model,
     model_params = if (length(model_params)) model_params else NULL
   ))
-  res <- reticulate::py_to_r(vq_try(bridge$feature_importance(
-    df_to_json(panel), as.list(features), label, vq_to_json(options)
+  res <- py_r(vq_try(bridge$feature_importance(
+    df_to_json(panel), as.list(datetime_columns(panel)), as.list(features), label,
+    vq_to_json(options)
   )))
   cols_df(res)
 }

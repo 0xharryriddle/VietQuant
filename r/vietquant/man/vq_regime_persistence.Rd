@@ -22,6 +22,7 @@ counted as transitions; spells still open at the end are included.
 }
 \examples{
 \dontrun{
+bars <- vq_synthetic_bars("AAA", 600, 1)
 vq_regime_persistence(vq_regimes(bars, "AAA")$table$regime)
 }
 }

@@ -1,9 +1,9 @@
 # Market-regime research wrappers: ACF, rule-based and HMM regimes, persistence,
 # per-regime performance, trade-level analysis and the random-filter benchmark.
 
-# A vector as a JSON array (NA, NaN and Inf become null).
+# A vector as a JSON array (NA, NaN and Inf become null, doubles keep 17 significant digits).
 vec_json <- function(x) {
-  as.character(jsonlite::toJSON(x, na = "null", digits = NA))
+  as.character(jsonlite::toJSON(x, na = "null", digits = I(17)))
 }
 
 regime_palette <- c(
@@ -67,18 +67,26 @@ close_returns <- function(df, symbol = NULL) {
   c(NA_real_, cl[-1L] / cl[-length(cl)] - 1)
 }
 
-# A POSIXct, Date or ISO string as ISO-8601 UTC text for Python (NULL stays NULL).
+# A POSIXct, POSIXlt, Date or text time as ISO-8601 text for Python (NULL stays NULL). ISO text
+# with a "T" or a zone goes as is (the bridge reads it, UTC without an offset); other text is
+# read by as.POSIXct() as UTC, so "2020/01/01", "2020-1-1" and "2020-01-01 09:00" work.
 iso_instant <- function(x) {
   if (is.null(x)) {
     return(NULL)
   }
-  if (inherits(x, "POSIXt")) {
-    format(as.POSIXct(x), "%Y-%m-%dT%H:%M:%S+00:00", tz = "UTC")
-  } else if (inherits(x, "Date")) {
-    format(x, "%Y-%m-%dT00:00:00+00:00")
-  } else {
-    as.character(x)
+  if (inherits(x, c("POSIXt", "Date"))) {
+    return(iso_utc(x))
   }
+  x <- as.character(x)
+  plain <- !is.na(x) & !grepl("T|Z$|[+-][0-9]{2}:?[0-9]{2}$", x)
+  x[plain] <- vapply(x[plain], function(s) {
+    t <- as.POSIXct(s, tz = "UTC", optional = TRUE)
+    if (is.na(t)) {
+      stop("cannot read '", s, "' as a date or time", call. = FALSE)
+    }
+    iso_utc(t)
+  }, character(1))
+  x
 }
 
 #' Autocorrelation of returns (or absolute returns) with Ljung-Box tests
@@ -183,8 +191,8 @@ vq_regimes <- function(df, symbol, spec = list()) {
   res <- vq_try(bridge$regimes(df_to_bars(df), symbol, vq_to_json(spec)))
   new_vq_regimes(
     table = table_to_df(res$table), symbol = symbol, spec = spec,
-    n_switches = reticulate::py_to_r(res$n_switches),
-    look_ahead = reticulate::py_to_r(res$look_ahead), py = res
+    n_switches = py_r(res$n_switches),
+    look_ahead = py_r(res$look_ahead), py = res
   )
 }
 
@@ -235,7 +243,9 @@ label_runs <- function(lab) {
 #' @return `plot()` returns `x` invisibly; `autoplot()` a `ggplot`.
 #' @examples
 #' \dontrun{
+#' bars <- vq_synthetic_bars("AAA", 600, 1)
 #' plot(vq_regimes(bars, "AAA"))
+#' plot(vq_hmm_regimes(bars, "AAA"))
 #' }
 #' @name plot.vq_regimes
 #' @export
@@ -308,17 +318,19 @@ autoplot.vq_regimes <- function(object, ...) {
 #' @param n_states Number of hidden states (at least 2).
 #' @param features Any of `"ret"`, `"abs_ret"`, `"vol"` (20-bar volatility); the
 #'   first one orders the states.
-#' @param train_end `POSIXct`/`Date`/ISO string; fit on bars up to it. `NULL`
+#' @param train_end `POSIXct`/`Date`/text time (as for `start` in
+#'   [vq_synthetic_bars()], UTC when it has no offset); fit on bars up to it. `NULL`
 #'   fits on all bars.
 #' @param probabilities `"filtered"` or `"smoothed"`.
 #' @param seed Integer seed of the fit.
 #' @return An object of class `vq_hmm_regimes`: a list with `table` (`ts`,
-#'   `state`, `p_state_0`, ...), `model` (`means`, `variances`, `transmat`,
+#'   `state` (numbered from 0), `p_state_0`, ...), `model` (`means`, `variances`, `transmat`,
 #'   `loglik`), `features`, `probabilities`, `train_end`, `n_train`,
 #'   `n_states` and `look_ahead`. Methods: `print`, `plot`, `autoplot`.
 #' @examples
 #' \dontrun{
-#' h <- vq_hmm_regimes(bars, "AAA", n_states = 2)
+#' bars <- vq_synthetic_bars("AAA", 600, 1)
+#' h <- vq_hmm_regimes(bars, "AAA", n_states = 2, train_end = "2020-06-30")
 #' h$model$transmat
 #' }
 #' @export
@@ -336,7 +348,7 @@ vq_hmm_regimes <- function(df, symbol, n_states = 2, features = c("ret", "vol"),
     df_to_bars(df), symbol, as.integer(n_states), as.list(features), te, probabilities,
     as.integer(seed)
   ))
-  model <- reticulate::py_to_r(bridge$hmm_model(res))
+  model <- py_r(bridge$hmm_model(res))
   model <- lapply(model, function(m) if (is.list(m)) do.call(rbind, m) else m)
   tab <- table_to_df(res$table)
   tab$state <- as.character(tab$state)
@@ -346,9 +358,9 @@ vq_hmm_regimes <- function(df, symbol, n_states = 2, features = c("ret", "vol"),
       table = tab, symbol = symbol, model = model, features = features,
       probabilities = probabilities,
       train_end = if (is.null(train_end)) NULL else te,
-      n_train = reticulate::py_to_r(res$n_train),
+      n_train = py_r(res$n_train),
       n_states = as.integer(n_states),
-      look_ahead = reticulate::py_to_r(res$look_ahead),
+      look_ahead = py_r(res$look_ahead),
       close = bars$close[match(tab$ts, bars$ts)]
     ),
     class = "vq_hmm_regimes", py = res
@@ -406,6 +418,7 @@ autoplot.vq_hmm_regimes <- function(object, ...) {
 #'   `spells`, `mean`, `median`, `max`), and `n_switches`.
 #' @examples
 #' \dontrun{
+#' bars <- vq_synthetic_bars("AAA", 600, 1)
 #' vq_regime_persistence(vq_regimes(bars, "AAA")$table$regime)
 #' }
 #' @export
@@ -417,7 +430,7 @@ vq_regime_persistence <- function(labels) {
     list(
       transition = table_to_df(res$transition),
       durations = table_to_df(res$durations),
-      n_switches = reticulate::py_to_r(res$n_switches)
+      n_switches = py_r(res$n_switches)
     ),
     class = "vq_regime_persistence"
   )
@@ -445,6 +458,7 @@ print.vq_regime_persistence <- function(x, ...) {
 #'   `regime_performance`).
 #' @examples
 #' \dontrun{
+#' bars <- vq_synthetic_bars("AAA", 600, 1)
 #' r <- vq_regimes(bars, "AAA")
 #' vq_regime_performance(r$table$ret, c(NA, head(r$table$regime, -1)))
 #' }
@@ -474,7 +488,7 @@ vq_regime_performance <- function(returns, labels, periods_per_year = 252) {
 #'   feature spec, e.g. `list(er = "efficiency_ratio:20")`; the column is
 #'   called `<name>_entry`. `"percentile:<window>:<spec>"` gives a causal
 #'   rolling percentile rank.
-#' @return A data frame (`trade_id`, `symbol`, `entry_ts`, `exit_ts`, `side`,
+#' @return A data frame (`trade_id` (numbered from 0), `symbol`, `entry_ts`, `exit_ts`, `side`,
 #'   `return`, `pnl`, `holding_bars`, `r_multiple`, `mae`, `mfe`, `mae_r`,
 #'   `mfe_r`, ... plus the indicator columns).
 #' @examples
@@ -516,10 +530,14 @@ vq_trade_analysis <- function(bt, risk = "atr:14", indicators = list()) {
 #' @param x,y Column names: the binned variable and the outcome.
 #' @param bins Number of quantile bins; tied edges can give fewer.
 #' @param seed Integer seed of the bootstrap.
-#' @return A data frame with `bin`, `lo`, `hi`, `n`, `mean`, `ci_low`,
-#'   `ci_high`, `p_value`, `significant_bh`.
+#' @return A data frame with `bin` (numbered from 0, lowest `x` first), `lo`,
+#'   `hi`, `n`, `mean`, `ci_low`, `ci_high`, `p_value`, `significant_bh`.
 #' @examples
 #' \dontrun{
+#' bt <- vq_backtest(list(
+#'   data = list(synthetic = list(symbols = "AAA", periods = 400, seed = 2)),
+#'   strategy = list(name = "sma_crossover", params = list(fast = 5, slow = 20))
+#' ))
 #' tr <- vq_trade_analysis(bt, indicators = list(er = "efficiency_ratio:20"))
 #' vq_binned(tr, "er_entry", "r_multiple", bins = 3)
 #' }
@@ -546,7 +564,8 @@ vq_binned <- function(table, x, y, bins = 5, seed = 0) {
 #' that cannot beat random timing with the same exposure has no evidence of
 #' skill.
 #'
-#' @param returns Numeric vector of per-bar returns (`NA` skipped).
+#' @param returns Numeric vector of the **unfiltered** per-bar returns of what
+#'   the mask gates (`NA` skipped); each mask, real or random, is applied to them.
 #' @param mask Logical vector, the **position** held during each bar (already
 #'   lagged); `NA` counts as out of the market.
 #' @param n Number of random masks.
@@ -556,9 +575,10 @@ vq_binned <- function(table, x, y, bins = 5, seed = 0) {
 #' @param periods_per_year Annualisation factor.
 #' @return A list of class `vq_random_filter` with `real_sharpe`,
 #'   `percentile` (0-100), `p_value` (one-sided), `real_exposure` and `random`
-#'   (data frame `i`, `sharpe`, `exposure`).
+#'   (data frame `i` (numbered from 0), `sharpe`, `exposure`).
 #' @examples
 #' \dontrun{
+#' r <- vq_regimes(vq_synthetic_bars("AAA", 600, 1), "AAA")
 #' vq_random_filter_benchmark(r$table$ret, !is.na(r$table$regime), n = 200)
 #' }
 #' @export
@@ -574,12 +594,14 @@ vq_random_filter_benchmark <- function(returns, mask, n = 1000, preserve = "spel
     stop("`returns` and `mask` must have the same length", call. = FALSE)
   }
   check_number(n, "n", 1)
+  check_number(periods_per_year, "periods_per_year", 1)
   preserve <- match.arg(preserve, c("spells", "exposure"))
   mask[is.na(mask)] <- FALSE
   res <- vq_try(bridge$random_filter(
-    vec_json(returns), vec_json(mask), as.integer(n), preserve, as.integer(seed)
+    vec_json(returns), vec_json(mask), as.integer(n), preserve, as.integer(seed),
+    as.integer(periods_per_year)
   ))
-  s <- reticulate::py_to_r(res$summary)
+  s <- py_r(res$summary)
   structure(c(s, list(random = table_to_df(res$random), preserve = preserve)),
             class = "vq_random_filter")
 }
@@ -628,12 +650,12 @@ vq_regime_study <- function(config, base_dir = NULL) {
   study <- vq_try(bridge$regime_study(
     vq_to_json(config), if (is.null(base_dir)) NULL else normalizePath(base_dir)
   ))
-  tabs <- reticulate::py_to_r(bridge$study_tables(study))
+  tabs <- py_r(bridge$study_tables(study))
   structure(
     list(
-      summary = reticulate::py_to_r(study$summary),
+      summary = py_r(study$summary),
       tables = lapply(tabs, table_to_df),
-      payload = reticulate::py_to_r(study$payload)
+      payload = py_r(study$payload)
     ),
     class = "vq_regime_study", py = study
   )

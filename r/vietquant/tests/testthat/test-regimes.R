@@ -145,6 +145,31 @@ test_that("random filter benchmark is deterministic and checks input", {
   expect_error(vq_random_filter_benchmark(ret, mask, preserve = "x"))
 })
 
+test_that("random filter benchmark annualises with periods_per_year", {
+  skip_without("vietquant.research.validation", "random_filter_benchmark")
+  set.seed(1)
+  ret <- stats::rnorm(300, 0.001, 0.01)
+  mask <- rep_len(rep(c(TRUE, FALSE), each = 10), 300)
+  weekly <- vq_random_filter_benchmark(ret, mask, n = 20, periods_per_year = 52)
+  held <- ifelse(mask, ret, 0)  # out-of-market bars earn nothing
+  expect_equal(weekly$real_sharpe, mean(held) / stats::sd(held) * sqrt(52))
+})
+
+test_that("an ISO date string for train_end is read as UTC midnight", {
+  skip_without("vietquant.regimes", "hmm_regimes")
+  bars <- regime_bars(400)
+  as_string <- vq_hmm_regimes(bars, "AAA", train_end = "2019-08-01")
+  as_date <- vq_hmm_regimes(bars, "AAA", train_end = as.Date("2019-08-01"))
+  expect_equal(as_string$n_train, as_date$n_train)
+  expect_equal(as_string$table$p_state_0, as_date$table$p_state_0)
+  expect_equal(vq_hmm_regimes(bars, "AAA", train_end = "2019/08/01")$n_train, as_date$n_train)
+  # bars close at 03:00 UTC; 07:00 in Ho Chi Minh City is 00:00 UTC, before the 1 August bar
+  q <- vq_synthetic_bars("AAA", 400, 1, start = as.POSIXct("2019-01-01 03:00", tz = "UTC"))
+  utc <- vq_hmm_regimes(q, "AAA", train_end = as.POSIXct("2019-08-01", tz = "UTC"))$n_train
+  local <- as.POSIXlt("2019-08-01 07:00", tz = "Asia/Ho_Chi_Minh")
+  expect_equal(vq_hmm_regimes(q, "AAA", train_end = local)$n_train, utc)
+})
+
 test_that("vq_regime_study runs a config, exposes tables and a dashboard", {
   skip_without("vietquant.regimes.study", "run_regime_study")
   cfg <- list(

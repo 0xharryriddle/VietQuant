@@ -13,8 +13,9 @@ vq_market(id)
 A named list from the profile's \code{describe()}: \code{id}, \code{name},
 \code{currency}, \code{timezone}, \code{sessions}, the tick ladder \code{ticks} (pairs of
 lower bound and tick), \code{lot_size}, \code{band_pct}, \code{settlement_days}, \code{fees},
-\code{order_types}, \code{multiplier}, \code{margin} and \code{notes}. Decimal values are
-character strings, so they stay exact.
+\code{order_types}, \code{multiplier}, \code{margin}, \code{notes}, \code{suspended},
+\code{suspended_from} and \code{halt_reason}. Decimal values are character strings,
+so they stay exact.
 }
 \description{
 Describe one venue profile

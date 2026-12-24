@@ -37,8 +37,8 @@ vq_book <- function(config = NULL, seed = NULL, duration = NULL) {
   ))
   tabs <- py_item(res, "tables")
   payload <- py_item(res, "payload")
-  has_agent <- "agent" %in% names(reticulate::py_to_r(tabs))
-  metrics <- reticulate::py_to_r(py_item(payload, "metrics"))
+  has_agent <- "agent" %in% names(py_r(tabs))
+  metrics <- py_r(py_item(payload, "metrics"))
   vals <- lapply(metrics, function(m) m$value)
   names(vals) <- vapply(metrics, function(m) m$key, character(1))
   structure(
@@ -47,7 +47,7 @@ vq_book <- function(config = NULL, seed = NULL, duration = NULL) {
       trades = table_to_df(py_item(tabs, "trades")),
       agent = if (has_agent) table_to_df(py_item(tabs, "agent")) else NULL,
       metrics = vals,
-      payload = reticulate::py_to_r(payload)
+      payload = py_r(payload)
     ),
     class = "vq_book", py = payload
   )

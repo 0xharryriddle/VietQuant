@@ -14,7 +14,8 @@ columns and the label (the return from \code{ts} to the next period).}
 
 \item{label}{Label column.}
 
-\item{train_end}{\code{POSIXct}/\code{Date}/ISO string ending the training window.}
+\item{train_end}{\code{POSIXct}/\code{Date}/text time (as for \code{start} in
+\code{\link[=vq_synthetic_bars]{vq_synthetic_bars()}}, UTC when it has no offset) ending the training window.}
 
 \item{...}{Options of \code{vietquant.portfolio.learn_portfolio}, e.g. \code{cost},
 \code{risk_aversion}, \code{speeds}, \code{ridges}, \code{random_features}, \code{feature_scale},
@@ -32,7 +33,10 @@ partial adjustment towards the aim portfolio.
 }
 \examples{
 \dontrun{
-fit <- vq_learn_portfolio(panel, c("mom", "rev"), "fwd_ret_1", "2022-01-01", cost = 0.02)
+bars <- vq_synthetic_bars(LETTERS[1:8], 400, 3)
+panel <- vq_features(bars, c("momentum:20:1", "rsi:14"), horizons = 1)
+fit <- vq_learn_portfolio(panel, c("momentum_20_1", "rsi_14"), "fwd_ret_1", "2019-09-01",
+                          cost = 0.02)
 fit$summary$test
 }
 }

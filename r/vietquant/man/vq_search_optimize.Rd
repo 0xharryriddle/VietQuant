@@ -61,7 +61,7 @@ every trial; \code{NULL} records nothing.}
 }
 \value{
 An object of class \code{vq_search}: a list with \code{best_params},
-\code{best_score}, \code{best_metrics}, \code{trials} (data frame: \code{trial}, \code{budget},
+\code{best_score}, \code{best_metrics}, \code{trials} (data frame: \code{trial} (numbered from 0), \code{budget},
 \code{score}, \code{cached}, one column per parameter, \code{m_sharpe}, ...), \code{summary}
 (counts such as \code{n_trials}, \code{n_invalid}, \code{n_recorded}, \code{timed_out}) and,
 with a study, \code{study}.

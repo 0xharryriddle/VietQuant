@@ -55,9 +55,9 @@ vq_node_run <- function(config, base_dir = NULL) {
   ))
   structure(
     list(
-      summary = reticulate::py_to_r(res$summary),
-      fills = columns_to_df(reticulate::py_to_r(res$fills)),
-      equity = columns_to_df(reticulate::py_to_r(res$equity))
+      summary = py_r(res$summary),
+      fills = columns_to_df(py_r(res$fills)),
+      equity = columns_to_df(py_r(res$equity))
     ),
     class = "vq_node_run"
   )

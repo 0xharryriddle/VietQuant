@@ -41,7 +41,13 @@ result, an explicit \code{path} that does not exist is an error.
 }
 \examples{
 \dontrun{
-runs <- vq_experiments(kind = "backtest", metrics = "sharpe>0.5")
+# a registry with one run, written from Python (R only reads registries)
+path <- tempfile(fileext = ".db")
+reticulate::py_run_string(sprintf(paste(
+  "import vietquant.experiments as e",
+  "with e.track('backtest', {'fast': 10}, name='sma', store=e.ExperimentStore(\%s)) as t:",
+  "    t.log_metrics(sharpe=0.8)", sep = "\n"), jsonlite::toJSON(path, auto_unbox = TRUE)))
+runs <- vq_experiments(path, kind = "backtest", metrics = "sharpe>0.5")
 runs[, c("id", "name", "metric.sharpe")]
 }
 }

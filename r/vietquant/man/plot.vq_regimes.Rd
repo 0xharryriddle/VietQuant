@@ -35,6 +35,8 @@
 }
 \examples{
 \dontrun{
+bars <- vq_synthetic_bars("AAA", 600, 1)
 plot(vq_regimes(bars, "AAA"))
+plot(vq_hmm_regimes(bars, "AAA"))
 }
 }

@@ -30,7 +30,7 @@ vq_herc(
 statistic.}
 
 \item{clusters}{Optional fixed clusters: a character vector with one label
-per asset, or a named list of asset names.}
+per asset, in column order or named by asset.}
 
 \item{...}{Further options (\code{max_clusters}, \code{alpha}).}
 }

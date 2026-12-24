@@ -19,8 +19,9 @@ vq_install(
 is needed for Parquet and SQL; \code{"rl"} adds the reinforcement-learning
 environment. Use \code{NULL} for the core only.}
 
-\item{source}{The pip requirement for the base package, by default the
-matching GitHub release tag. A local checkout path also works.}
+\item{source}{Where pip gets the package: by default the matching GitHub
+release tag, or any pip URL. The path of a local checkout also works (it is
+passed to pip as a \verb{file://} URL).}
 
 \item{python}{Path to the Python (>= 3.11) used to create the virtualenv.}
 

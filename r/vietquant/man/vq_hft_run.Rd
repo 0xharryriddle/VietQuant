@@ -11,8 +11,12 @@ vq_hft_run(config)
 }
 \value{
 A list with \code{stats} (named list of run statistics), \code{equity} (data
-frame \code{ts}, \code{position}, \code{equity}) and \code{fills} (\code{ts}, \code{order_id}, \code{side},
-\code{price_ticks}, \code{qty_lots}, \code{maker}, \code{fee}).
+frame \code{ts}, \code{ts_ns}, \code{position}, \code{equity}) and \code{fills} (\code{ts}, \code{ts_ns},
+\code{order_id}, \code{side}, \code{price_ticks}, \code{qty_lots}, \code{maker}, \code{fee}). \code{ts} is
+\code{POSIXct} and can differ from the nanosecond stamp by up to 0.25
+microseconds; \code{ts_ns} is the exact stamp in nanoseconds since 1970 as text.
+The nanosecond values in \code{stats} (\code{start_ts}, \code{end_ts}) are doubles, exact to
+within 128 ns.
 }
 \description{
 Runs \code{vietquant.hft.config.run_config}, the same config as

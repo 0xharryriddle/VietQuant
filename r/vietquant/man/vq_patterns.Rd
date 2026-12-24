@@ -29,6 +29,6 @@ uses only that bar and earlier ones.
 \dontrun{
 bars <- vq_synthetic_bars("AAA", 300, 1)
 p <- vq_patterns(bars, names = c("doji", "engulfing"))
-colSums(p[, -1] != 0)
+colSums(p[, c("doji", "engulfing")] != 0)
 }
 }

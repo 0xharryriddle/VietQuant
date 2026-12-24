@@ -40,7 +40,7 @@ py_has <- function(module, attr = NULL) {
   if (!vq_available()) {
     return(FALSE)
   }
-  isTRUE(tryCatch(reticulate::py_to_r(bridge$has(module, attr)), error = function(e) FALSE))
+  isTRUE(tryCatch(py_r(bridge$has(module, attr)), error = function(e) FALSE))
 }
 
 #' Is the Python `vietquant` package available?
@@ -68,8 +68,9 @@ vq_available <- function() {
 #' @param extras Extras to install. `"data"` (pandas, polars, pyarrow, duckdb)
 #'   is needed for Parquet and SQL; `"rl"` adds the reinforcement-learning
 #'   environment. Use `NULL` for the core only.
-#' @param source The pip requirement for the base package, by default the
-#'   matching GitHub release tag. A local checkout path also works.
+#' @param source Where pip gets the package: by default the matching GitHub
+#'   release tag, or any pip URL. The path of a local checkout also works (it is
+#'   passed to pip as a `file://` URL).
 #' @param python Path to the Python (>= 3.11) used to create the virtualenv.
 #' @param ... Passed on to [reticulate::virtualenv_create()].
 #' @return The virtualenv name, invisibly.
@@ -84,14 +85,22 @@ vq_install <- function(envname = "r-vietquant", extras = "data",
   if (!reticulate::virtualenv_exists(envname)) {
     reticulate::virtualenv_create(envname, python = python, ...)
   }
-  req <- if (length(extras)) {
-    sprintf("vietquant[%s] @ %s", paste(extras, collapse = ","), source)
-  } else {
-    sprintf("vietquant @ %s", source)
-  }
-  reticulate::virtualenv_install(envname, req, ignore_installed = FALSE)
+  reticulate::virtualenv_install(envname, install_requirement(extras, source),
+                                 ignore_installed = FALSE)
   reticulate::use_virtualenv(envname, required = TRUE)
   invisible(envname)
+}
+
+# The pip requirement `vietquant[extras] @ source`. pip rejects a bare path after "@", so a
+# local directory becomes a file:// URL.
+install_requirement <- function(extras, source) {
+  local <- path.expand(source)
+  if (dir.exists(local)) {
+    local <- normalizePath(local, winslash = "/")
+    source <- paste0("file://", if (startsWith(local, "/")) "" else "/", utils::URLencode(local))
+  }
+  name <- if (length(extras)) sprintf("vietquant[%s]", paste(extras, collapse = ",")) else "vietquant"
+  paste(name, "@", source)
 }
 
 require_py <- function() {

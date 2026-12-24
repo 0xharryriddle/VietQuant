@@ -24,7 +24,8 @@ vq_hmm_regimes(
 \item{features}{Any of \code{"ret"}, \code{"abs_ret"}, \code{"vol"} (20-bar volatility); the
 first one orders the states.}
 
-\item{train_end}{\code{POSIXct}/\code{Date}/ISO string; fit on bars up to it. \code{NULL}
+\item{train_end}{\code{POSIXct}/\code{Date}/text time (as for \code{start} in
+\code{\link[=vq_synthetic_bars]{vq_synthetic_bars()}}, UTC when it has no offset); fit on bars up to it. \code{NULL}
 fits on all bars.}
 
 \item{probabilities}{\code{"filtered"} or \code{"smoothed"}.}
@@ -33,7 +34,7 @@ fits on all bars.}
 }
 \value{
 An object of class \code{vq_hmm_regimes}: a list with \code{table} (\code{ts},
-\code{state}, \code{p_state_0}, ...), \code{model} (\code{means}, \code{variances}, \code{transmat},
+\code{state} (numbered from 0), \code{p_state_0}, ...), \code{model} (\code{means}, \code{variances}, \code{transmat},
 \code{loglik}), \code{features}, \code{probabilities}, \code{train_end}, \code{n_train},
 \code{n_states} and \code{look_ahead}. Methods: \code{print}, \code{plot}, \code{autoplot}.
 }
@@ -46,7 +47,8 @@ that time and only filter afterwards (out-of-sample).
 }
 \examples{
 \dontrun{
-h <- vq_hmm_regimes(bars, "AAA", n_states = 2)
+bars <- vq_synthetic_bars("AAA", 600, 1)
+h <- vq_hmm_regimes(bars, "AAA", n_states = 2, train_end = "2020-06-30")
 h$model$transmat
 }
 }

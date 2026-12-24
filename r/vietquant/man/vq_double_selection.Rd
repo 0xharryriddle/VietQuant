@@ -32,6 +32,14 @@ asymptotic theory (Newey-West) or a moving-block bootstrap.
 }
 \examples{
 \dontrun{
-res <- vq_double_selection(assets, candidates["new"], controls, inference = "asymptotic")
+set.seed(3)
+n <- 240
+controls <- as.data.frame(matrix(rnorm(n * 6, 0, 0.02), n, 6,
+                                 dimnames = list(NULL, paste0("c", 1:6))))
+new <- 0.5 * controls$c1 + rnorm(n, 0, 0.02)
+assets <- as.data.frame(sapply(1:10, function(i) {
+  0.8 * controls$c1 + 0.3 * new * (i \%\% 2) + rnorm(n, 0, 0.02)
+}))
+vq_double_selection(assets, data.frame(new = new), controls, inference = "asymptotic")
 }
 }

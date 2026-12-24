@@ -10,6 +10,31 @@ as_df <- function(x) {
   if (requireNamespace("tibble", quietly = TRUE)) tibble::as_tibble(x) else x
 }
 
+# A Python value as an R value. Every result goes through here: the bridge first turns ints
+# outside R's 32-bit integer range into doubles, which reticulate would otherwise wrap (a
+# Python 2**40 arrives as 0).
+py_r <- function(x) {
+  reticulate::py_to_r(bridge$r_safe(x))
+}
+
+# POSIXct, POSIXlt or Date as ISO-8601 UTC text with microseconds, rounded to the nearest one
+# (format() truncates, so 0.3 s would print as .299999). NA stays NA. No `tz` in as.POSIXct():
+# it would read the clock of a POSIXlt in that zone instead of converting it.
+iso_utc <- function(x) {
+  us <- round(as.numeric(as.POSIXct(x)) * 1e6)
+  secs <- floor(us / 1e6)
+  out <- sprintf("%s.%06.0fZ", format(.POSIXct(secs, tz = "UTC"), "%Y-%m-%dT%H:%M:%S"),
+                 us - secs * 1e6)
+  out[is.na(us)] <- NA_character_
+  out
+}
+
+# The calendar day of each element: POSIXct in its own time zone (the session's when it has
+# none), Date and ISO text as given.
+local_date <- function(x) {
+  if (inherits(x, "POSIXt")) as.Date(format(x, "%Y-%m-%d")) else as.Date(x)
+}
+
 columns_to_df <- function(cols) {
   out <- lapply(cols, function(col) {
     kind <- col$kind
@@ -43,7 +68,7 @@ columns_to_df <- function(cols) {
 
 # A Python `Table` (or any mapping of equally long columns) as a data frame.
 table_to_df <- function(table) {
-  cols <- reticulate::py_to_r(bridge$table_columns(table))
+  cols <- py_r(bridge$table_columns(table))
   if (!length(cols)) {
     return(as_df(data.frame()))
   }
@@ -52,7 +77,7 @@ table_to_df <- function(table) {
 
 # A list of flat Python dicts (as returned by e.g. `describe_plugins()`) as a data frame.
 records_to_df <- function(rows) {
-  cols <- reticulate::py_to_r(bridge$records(rows))
+  cols <- py_r(bridge$records(rows))
   if (!length(cols)) {
     return(as_df(data.frame()))
   }
@@ -60,16 +85,14 @@ records_to_df <- function(rows) {
 }
 
 # data frame -> JSON object of columns. Factors become character, POSIXct and Date
-# become ISO-8601 UTC text, NA/NaN/Inf become null.
+# become ISO-8601 UTC text, NA/NaN/Inf become null, doubles keep 17 significant digits.
 df_to_json <- function(df) {
   if (!is.data.frame(df)) {
     stop("`df` must be a data.frame", call. = FALSE)
   }
   cols <- lapply(as.list(df), function(col) {
-    if (inherits(col, "POSIXt")) {
-      format(as.POSIXct(col), "%Y-%m-%dT%H:%M:%OS6Z", tz = "UTC")
-    } else if (inherits(col, "Date")) {
-      format(col, "%Y-%m-%dT00:00:00.000000Z")
+    if (inherits(col, c("POSIXt", "Date"))) {
+      iso_utc(col)
     } else if (is.factor(col)) {
       as.character(col)
     } else if (is.list(col)) {
@@ -78,13 +101,8 @@ df_to_json <- function(df) {
       col
     }
   })
-  for (nm in names(cols)) {
-    if (inherits(df[[nm]], c("POSIXt", "Date"))) {
-      cols[[nm]][is.na(df[[nm]])] <- NA_character_
-    }
-  }
   as.character(jsonlite::toJSON(cols, dataframe = "columns", auto_unbox = FALSE,
-                                na = "null", digits = NA))
+                                na = "null", digits = I(17)))
 }
 
 datetime_columns <- function(df) {

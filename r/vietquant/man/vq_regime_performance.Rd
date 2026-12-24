@@ -25,6 +25,7 @@ decision time (the label known at the previous close).
 }
 \examples{
 \dontrun{
+bars <- vq_synthetic_bars("AAA", 600, 1)
 r <- vq_regimes(bars, "AAA")
 vq_regime_performance(r$table$ret, c(NA, head(r$table$regime, -1)))
 }

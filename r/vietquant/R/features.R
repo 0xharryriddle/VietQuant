@@ -67,7 +67,7 @@ vq_factor_report <- function(features, factor, horizons = c(1, 5, 21), quantiles
       ic_summary = table_to_df(rep$ic_summary),
       quantile_returns = table_to_df(rep$quantile_returns),
       turnover = table_to_df(rep$turnover),
-      summary = reticulate::py_to_r(rep$summary)
+      summary = py_r(rep$summary)
     ),
     class = "vq_factor_report"
   )

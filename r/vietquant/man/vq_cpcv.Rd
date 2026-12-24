@@ -45,8 +45,8 @@ given).}
 }
 \value{
 A list with \code{metrics} (one score per path), \code{paths} (data frame
-\code{path}, \code{metric}, \code{n_rows}), \code{mean}, \code{std}, \code{n_splits}, \code{n_groups} and
-\code{n_test_groups}.
+\code{path} (numbered from 0), \code{metric}, \code{n_rows}), \code{mean}, \code{std}, \code{n_splits},
+\code{n_groups} and \code{n_test_groups}.
 }
 \description{
 Cuts the timeline into \code{n_groups} blocks and tests every choice of

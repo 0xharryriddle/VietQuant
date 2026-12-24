@@ -41,8 +41,9 @@ vq_roughness(log_vol, max_lag = 30)
 \item{max_lag}{Largest lag (in observations) of the moment scaling.}
 }
 \value{
-\code{vq_rough_bergomi()}: a data frame with \code{path}, \code{step}, \code{t},
-\code{price} and \code{variance}. \code{vq_roughness()}: a list with \code{hurst} and
+\code{vq_rough_bergomi()}: a data frame with \code{path} (numbered from 0),
+\code{step} (0 is the start, \code{s0}), \code{t} (\code{step * dt}), \code{price} and \code{variance}.
+\code{vq_roughness()}: a list with \code{hurst} and
 \code{moments} (per \code{q} the scaling slope and its R-squared).
 }
 \description{

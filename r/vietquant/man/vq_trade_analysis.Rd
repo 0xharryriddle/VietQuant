@@ -17,7 +17,7 @@ called \verb{<name>_entry}. \code{"percentile:<window>:<spec>"} gives a causal
 rolling percentile rank.}
 }
 \value{
-A data frame (\code{trade_id}, \code{symbol}, \code{entry_ts}, \code{exit_ts}, \code{side},
+A data frame (\code{trade_id} (numbered from 0), \code{symbol}, \code{entry_ts}, \code{exit_ts}, \code{side},
 \code{return}, \code{pnl}, \code{holding_bars}, \code{r_multiple}, \code{mae}, \code{mfe}, \code{mae_r},
 \code{mfe_r}, ... plus the indicator columns).
 }

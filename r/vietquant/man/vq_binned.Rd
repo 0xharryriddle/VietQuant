@@ -16,8 +16,8 @@ vq_binned(table, x, y, bins = 5, seed = 0)
 \item{seed}{Integer seed of the bootstrap.}
 }
 \value{
-A data frame with \code{bin}, \code{lo}, \code{hi}, \code{n}, \code{mean}, \code{ci_low},
-\code{ci_high}, \code{p_value}, \code{significant_bh}.
+A data frame with \code{bin} (numbered from 0, lowest \code{x} first), \code{lo},
+\code{hi}, \code{n}, \code{mean}, \code{ci_low}, \code{ci_high}, \code{p_value}, \code{significant_bh}.
 }
 \description{
 Splits \code{x} into quantile bins and reports the mean of \code{y} per bin with a
@@ -27,6 +27,10 @@ manufacture discoveries.
 }
 \examples{
 \dontrun{
+bt <- vq_backtest(list(
+  data = list(synthetic = list(symbols = "AAA", periods = 400, seed = 2)),
+  strategy = list(name = "sma_crossover", params = list(fast = 5, slow = 20))
+))
 tr <- vq_trade_analysis(bt, indicators = list(er = "efficiency_ratio:20"))
 vq_binned(tr, "er_entry", "r_multiple", bins = 3)
 }

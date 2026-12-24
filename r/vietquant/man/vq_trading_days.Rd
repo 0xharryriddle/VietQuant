@@ -9,8 +9,8 @@ vq_trading_days(id, start, end)
 \arguments{
 \item{id}{Profile id.}
 
-\item{start, end}{\code{Date} objects or ISO dates (\code{"2025-01-01"}); both bounds
-are included.}
+\item{start, end}{\code{Date} objects, ISO dates (\code{"2025-01-01"}) or \code{POSIXct} (the
+calendar day in the object's own time zone); both bounds are included.}
 }
 \value{
 A \code{Date} vector.
