@@ -1168,6 +1168,8 @@ class SimulatedVenue:
         # order), and an ACCEPTED must not reach the runtime after the REJECTED that followed it.
         assert o.in_flight
         event = o.in_flight.popleft()
+        if not o.in_flight:  # the venue keeps thousands of finished orders, and an empty deque
+            o.in_flight = None  # holds a block of 528 bytes
         self._reports_out -= 1
         now = self._now()
         if now > event.ts_init:
