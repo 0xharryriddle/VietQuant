@@ -82,7 +82,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Bot: `/set` values are saved and applied again after a restart of the bot (checked against today's bounds); the restart message says which values were reset, that paper accounts begin empty and which A/B test was cut. Session summaries are appended to `state_dir/runs.jsonl` at the end and every hour.
 - Bot: `/status` shows the age of the last fill and of each venue's data; the monitor warns once a day when the 5th percentile of a venue's receive delay is below −20 ms (the host clock is slow) and `/status` shows the estimate.
 - `bot check` warns when a tunable `max_position` bound exceeds the session's risk limit, and with `--online` when a `quote_size` bound exceeds `risk.max_order_notional`.
-- Docker bot image sets `MALLOC_ARENA_MAX=2`.
+- Docker bot image sets `MALLOC_ARENA_MAX=2` and `MALLOC_MMAP_THRESHOLD_=65536`, so its heap no longer grows with holes left by the buffers of gzip recordings.
 - `VIETQUANT_VERIFY_SKIP_LINT`, `VIETQUANT_VERIFY_SKIP_TESTS`, `VIETQUANT_VERIFY_STOP_AFTER_TESTS` and `VIETQUANT_VERIFY_SMOKE_JOBS` switches for `./verify.sh`; a plain `./verify.sh` now runs the tests on half the cores when pytest-xdist is installed and `PYTEST_ADDOPTS` is unset.
 - A `slow` pytest marker for tests that take more than about 5 s; `pytest -m "not slow"` is the inner-loop command (CONTRIBUTING.md).
 - `VIETQUANT_TEST_SHUFFLE=<seed>` shuffles the tests of each file, to find order dependence; CI runs it weekly.
