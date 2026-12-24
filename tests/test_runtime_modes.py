@@ -4,6 +4,7 @@ several brokers in one node, and the diagnostics the node reports.  Fake brokers
 from __future__ import annotations
 
 import asyncio
+import os
 from decimal import Decimal
 from pathlib import Path
 
@@ -390,7 +391,7 @@ def test_reduce_only_orders_on_such_a_venue_share_the_position_they_close():
 class SlowAckBroker(FakeBroker):
     """Answers every submit and cancel ``ack_s`` later; ``sent_at`` is when a submit arrived."""
 
-    ack_s = 0.05
+    ack_s = 0.05 * float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
     def __init__(self) -> None:
         super().__init__()  # ProviderInfo.reduce_only is False
