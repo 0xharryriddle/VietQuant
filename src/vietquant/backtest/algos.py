@@ -716,9 +716,10 @@ class AlgoStrategy(Strategy):
         self.rules = rules
         self.band = band
         self.parents: dict[int, ParentOrder] = {}
-        self._child_parent: dict[int, int] = {}
-        self._child_filled: dict[int, Decimal] = {}
-        self._child_qty: dict[int, Decimal] = {}
+        # by child order id: the bar engine's int ids, the runtime's client order ids
+        self._child_parent: dict[int | str, int] = {}
+        self._child_filled: dict[int | str, Decimal] = {}
+        self._child_qty: dict[int | str, Decimal] = {}
         self._next = 0
 
     # -- strategy hooks ---------------------------------------------------------------
@@ -830,9 +831,9 @@ class AlgoStrategy(Strategy):
         source = rules.get(bar.symbol) if isinstance(rules, Mapping) else rules
         if source is None:
             return None
-        from vietquant.markets.rulebook import rules_on
+        from vietquant.markets.rulebook import Rulebook, rules_on
 
-        tz = (source.latest.rules if hasattr(source, "latest") else source).calendar.tz
+        tz = (source.latest.rules if isinstance(source, Rulebook) else source).calendar.tz
         return rules_on(source, from_ns(bar.ts_ns).astimezone(tz).date()).limits(previous)
 
     def _locked(

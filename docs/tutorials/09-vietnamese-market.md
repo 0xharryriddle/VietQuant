@@ -450,7 +450,8 @@ Not modelled:
 - The auction mechanism itself: there is no matching price, imbalance or queue. An ATC order fills at the bar's close plus any slippage you configure.
 - Intraday trading phases on daily data, the unmatched-order expiry at 14:45, odd-lot boards (odd lots trade as ordinary orders here), block trades, and the wider band on a stock's first day.
 - Real bonus shares list weeks after the ex-date. The engine adds them on the ex-date and keeps them unsellable only if the action has a `listing_date`. A cash dividend without `payment_date` is credited as cash on the ex-date; with one it is a receivable, not cash, until that date.
-- Broker margin, the exact fee schedule of your broker, the announced move of HNX stocks to HOSE, and holidays announced after the official lists.
+- Broker margin, the exact fee schedule of your broker, and holidays announced after the official lists.
+- The move of HNX shares to HOSE is not part of this `vn.hose` run. The last HNX share session was 2026-12-23: `markets.get_rulebook("vn.hnx")` refuses every order from 2026-12-24, and `vietquant.markets.vn_history.hnx_to_hose()` follows one moved stock across the date ([Markets](../markets.md)).
 - The synthetic bars carry no information about any real stock. All figures here are simulations, not evidence about tradable performance.
 
 ## Next steps

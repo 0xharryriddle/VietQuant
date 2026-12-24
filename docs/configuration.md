@@ -115,7 +115,7 @@ Either form also takes an object, `"market": {"id": "vn.vn30f", "rules": "curren
 - **Settlement**: with `sell_unsettled = false` (Vietnamese stocks), shares bought on day D can be sold from trading day D + `settlement_days`. Sale proceeds are usable immediately unless `financing.cash_settlement` is on, which holds them back until the same date (see [Financing, margin and settlement](financing.md#tn-cash-settlement)).
 - **Sessions**: daily bars (≥ 20 h apart) are dated by their close in the venue timezone, so stamp them inside the trading date. Intraday market and limit orders fill only in bars of a continuous phase.
 - **Fees**: when `costs` is omitted, the venue fee schedule applies, including the sell tax.
-- **Auction orders**: strategies call `ctx.order(..., type="ATO")` (also `MOO`, `at_open`) to fill at the first opening-auction or continuous bar of the day, and `type="ATC"` (`MOC`, `at_close`) to fill at the bar that ends the closing session.
+- **Auction orders**: strategies call `ctx.order(..., type="ATO")` (also `MOO`, `at_open`) to fill at the first opening-auction or continuous bar of the trading day, and `type="ATC"` (`MOC`, `at_close`) to fill at the bar that ends the closing session. On CME and spot FX the trading day is the trade date, which opens with the 17:00 evening before and closes at 16:00 Chicago or 17:00 New York (see [markets](markets.md#crypto-fx-and-futures)).
 
 ### `corporate_actions`
 

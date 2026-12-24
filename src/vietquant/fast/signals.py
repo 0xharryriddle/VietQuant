@@ -196,6 +196,11 @@ def xs_momentum(
     return out
 
 
+def _zscore_batch(panel: Panel, **arrays: Any) -> dict[str, Any]:
+    """Factory batch hook: every parameter set in one call of :func:`zscore_reversion`."""
+    return {"weights": zscore_reversion.func(panel, **arrays)}
+
+
 @indicator(
     "zscore_reversion",
     inputs=("panel",),
@@ -209,7 +214,7 @@ def xs_momentum(
     },
     outputs=("weights",),
     static=("symbols", "long_only"),
-    batch=lambda panel, **arrays: {"weights": zscore_reversion.func(panel, **arrays)},
+    batch=_zscore_batch,
 )
 def zscore_reversion(
     panel: Panel,

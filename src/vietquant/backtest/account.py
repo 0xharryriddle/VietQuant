@@ -174,7 +174,7 @@ class BarAccount:
         return rules.settlement_days if days is None else days
 
     def _proceeds_due(self, rules: MarketRules, today: date) -> date:
-        """Date the proceeds of a sale on ``today`` settle: ``CashSettlement.days`` trading days
+        """Date the proceeds of a sale on ``today`` settle: ``CashSettlement.days`` trade dates
         on, else the cycle the venue applied to that trade date
         (:func:`~vietquant.markets.vn_history.share_release`, so the sales of 2022-08-25 and
         2022-08-26 on the Vietnamese stock venues settle T+2, not T+3)."""
@@ -182,7 +182,7 @@ class BarAccount:
         days = self.settlement.days
         if days is None:
             return share_release(rules, today).day
-        return rules.calendar.add_trading_days(today, days)
+        return rules.calendar.add_trade_dates(today, days)
 
     def settlement_issue(
         self, fill: Fill, rules: MarketRules | None, today: date, leverage: Decimal

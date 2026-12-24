@@ -1,4 +1,4 @@
-"""Vietnam venue profiles as of November 2026: HOSE, HNX, UPCoM and the VN30 futures (VN30F).
+"""Vietnam venue profiles as of December 2026: HOSE, HNX, UPCoM and the VN30 futures (VN30F).
 
 ``get_market("vn.hose")`` etc. return :class:`~vietquant.markets.base.MarketRules`.  All prices
 are in **VND** (index points for VN30F).  Public data feeds often quote stock prices in
@@ -17,9 +17,12 @@ in brackets index :data:`SOURCES`, whose URLs are repeated in each profile's ``n
   VN30F rules say the same [mbs_hnx_2025, mbs_vn30f].
 * **HNX** ``vn.hnx`` [ssi_hnx, sbs_hnx, acbs_hnx_hose_upcom]: band +-10%, first day +-30%; tick
   100 VND; lot 100 / odd 1-99; continuous 09:00-11:30 and 13:00-14:30, ATC 14:30-14:45, PLO
-  14:45-15:00; LO, MTL, MOK, MAK, ATC, PLO; T+2.
-* **UPCoM** ``vn.upcom`` [ssi_upcom, acbs_hnx_hose_upcom]: band +-15%, first day +-40%; tick 100
-  VND; lot 100 / odd 1-99; continuous 09:00-11:30 and 13:00-15:00; LO only; T+2.
+  14:45-15:00; LO, MTL, MOK, MAK, ATC, PLO; T+2.  The share market's last session was
+  2026-12-23: every listed share moved to HOSE (see below).
+* **UPCoM** ``vn.upcom`` [vnx_upcom_2026, ssi_upcom, acbs_hnx_hose_upcom]: band +-15%, first day
+  +-40%; tick 100 VND; lot 100 / odd 1-99; continuous 09:00-11:30 and 13:00-15:00; LO only; T+2.
+  The wide band after a pause needs *more than* 25 trading days without a trade
+  (``wide_band_after_days=26``); HOSE and HNX need 25 or more days of suspension.
 * **VN30F** ``vn.vn30f`` [mbs_vn30f, vpbanks_vn30f, vsdc_im_2026, yuanta_vn30f_margin_tax]:
   band +-7% of the reference (previous settlement price); tick 0.1 point; multiplier 100,000 VND
   per point; max 500 contracts per order; ATO 08:45-09:00, continuous 09:00-11:30 and
@@ -36,9 +39,12 @@ defaults*, not exchange rules.  The caps on single orders for HNX and UPCoM were
 the 2025-26 sources read, so ``max_order_quantity`` is ``None`` there.  Ex-rights-day bands and
 negotiated (block) trades are not modelled; restricted-stock periodic auctions live in
 :mod:`vietquant.markets.vn_status`, covered-warrant limits in :mod:`vietquant.markets.vn_cw`
-and ETFs in :func:`hose_etf`.  HNX stocks are scheduled to move to HOSE with the first HOSE
-session on 2026-12-28
-(last HNX stock session 2026-12-23); ``vn.hnx`` describes the exchange up to that date.
+and ETFs in :func:`hose_etf`.  All 299 HNX-listed shares move to HOSE: last HNX session
+2026-12-23, suspended 2026-12-24/25, first HOSE session 2026-12-28 (VNX Decision 122/QD-SGDCKVN
+of 2026-12-22).  ``vn.hnx`` describes the HNX share market up to its last session;
+``get_rulebook("vn.hnx")`` refuses every order from 2026-12-24 (a ``suspended`` version), and a
+mover across the date takes :func:`vietquant.markets.vn_history.hnx_to_hose`.  UPCoM and VN30F
+stay on HNX.
 
 These profiles are the *current* rules.  Dated changes read in sources (settlement, lot, odd-lot
 board, order types, the HNX -> HOSE transfer) live in :mod:`vietquant.markets.vn_history` and are
@@ -117,15 +123,31 @@ SOURCES: dict[str, str] = {
         "hanh-1222606.html"
     ),  # Vietnam Exchange Decision 22/QD-HDTV, 2025-04-18 (from 2025-05-05): annex III negotiated
     # minimums (HOSE 20,000, HNX 5,000), art. 24 negotiated limits, art. 32 odd lots, HNX hours.
-    # Replaced on 2026-03-16 by Decision 22/QD-HDTV of that date (next key), whose trading
-    # annexes were not compared: these figures are not re-confirmed after that date.
+    # Replaced on 2026-03-16 by Decision 22/QD-HDTV of that date (next keys); its annex III has
+    # the same figures (2026-12-23 review).
     "vn_exchange_decision_22_2026": (
         "https://stream.vnx.vn/VNX//Legal/2026031816145088VNX.Quy-che-niem-yet_QD22.pdf"
     ),  # Vietnam Exchange Decision 22/QD-HDTV, 2026-03-16, effective on signing (scanned; art. 2
     # replaces the 2025 decision; pages 1-2 read by the 2026-12-18 review)
+    "vn_exchange_decision_22_2026_text": (
+        "https://hethongphapluat.com/quyet-dinh-22-qd-hdtv-nam-2026-ve-quy-che-niem-yet-va-giao-"
+        "dich-chung-khoan-niem-yet-do-so-giao-dich-chung-khoan-viet-nam-ban-hanh.html"
+    ),  # text of the same decision, annex III re-confirmed on 2026-12-23: HOSE hours, lot 100
+    # (max 500,000), odd lot 1-99, ticks 10/50/100 (ETF/CW 10), +-7% / +-20%; HNX "Khớp lệnh
+    # liên tục I trong giờ (lô chẵn/lô lẻ) | 09h00 - 11h30", ATC 14h30-14h45, after-hours
+    # 14h45-15h00, negotiated from 5,000, +-10% / +-30%; the wide bands after a suspension "từ
+    # hai mươi lăm (25) ngày giao dịch liên tiếp trở lên"
+    "vnx_upcom_2026": (
+        "https://hethongphapluat.com/quyet-dinh-23-qd-hdtv-nam-2026-ve-quy-che-dang-ky-va-quan-"
+        "ly-giao-dich-chung-khoan-chua-niem-yet-do-so-giao-dich-chung-khoan-viet-nam-ban-"
+        "hanh.html"
+    ),  # Vietnam Exchange Decision 23/QD-HDTV, 2026-03-18, UPCoM rules, effective on signing:
+    # art. 12 continuous matching 09h00-11h30 and 13h00-15h00; art. 19(2)(b) +-40% on the first
+    # day back of a stock "không có giao dịch trên 25 ngày giao dịch liên tiếp" (more than 25)
 }
 
-#: Daily band after a first listing day or a 25+ trading-day suspension (and the VN30F first day).
+#: Daily band after a first listing day or a long pause (``wide_band_after_days``; and the VN30F
+#: first day).
 FIRST_DAY_BAND_PCT: dict[str, Decimal] = {
     "vn.hose": Decimal("0.20"),
     "vn.hnx": Decimal("0.30"),
@@ -137,8 +159,9 @@ FIRST_DAY_BAND_PCT: dict[str, Decimal] = {
 #: page, retrieved 2026-11, citing the exchange rules).  UPCoM sets no minimum there (the unit is
 #: one share), so 1.  Negotiated prices must lie inside the day's band and are quoted in 1 VND
 #: steps (``NEGOTIATED_TICK``); they are not allowed on a stock's first listing day or on its
-#: first day back after a 25+ trading-day suspension, and do not set the closing price or move
-#: the indices.  Override per run with ``NegotiatedBoard.min_quantity``.
+#: first day back after a long pause (``wide_band_after_days``: 25 days on HOSE and HNX, more
+#: than 25 on UPCoM), and do not set the closing price or move the indices.  Override per run
+#: with ``NegotiatedBoard.min_quantity``.
 NEGOTIATED_MIN_QUANTITY: dict[str, Decimal] = {
     "vn.hose": Decimal(20_000),
     "vn.hnx": Decimal(5_000),
@@ -225,8 +248,13 @@ class VNEquityRules(MarketRules):
         return MarketRules.check_order(self, side, quantity, price, reference, wide=wide)
 
 
-#: Missed trading days after which a stock's first day back trades on the wide band.
+#: Missed trading days after which a stock's first day back trades on the wide band: HOSE and HNX
+#: "từ hai mươi lăm (25) ngày giao dịch liên tiếp trở lên" (Decision 22/QD-HDTV of 2026, annex
+#: III), so 25 or more.
 WIDE_BAND_AFTER_DAYS = 25
+#: UPCoM: "không có giao dịch trên 25 ngày giao dịch liên tiếp" (Decision 23/QD-HDTV of 2026,
+#: art. 19(2)(b); the same words in every UPCoM rulebook since 2019), so more than 25.
+UPCOM_WIDE_BAND_AFTER_DAYS = 26
 
 
 def _wide(market_id: str) -> VNPriceBand:
@@ -289,7 +317,9 @@ VN30F_MARGIN = Decimal("0.17")
 #: Derivative income tax: 0.1% of price x multiplier x contracts x initial-margin rate / 2, per
 #: fill on both sides (MoF dispatch 11133/BTC-CST of 2017; Circular 87/2026/TT-BTC from 2026-07-01).
 VN30F_TAX_BPS = Decimal(10) * VN30F_MARGIN / 2
-#: Exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND per contract (VPS, <200 contracts/day).
+#: Exchange 2,700 + VSDC clearing 2,550 VND per contract (MoF Decision 1541/QD-BTC of 2025-04-29,
+#: kept by Circular 125/2026/TT-BTC: :data:`vietquant.markets.vn30f.SOURCES`) + broker 2,000
+#: (VPS, <200 contracts/day, a broker default).
 VN30F_FEES = FeeSchedule(commission_bps=VN30F_TAX_BPS, per_contract=Decimal(7_250))
 
 
@@ -366,7 +396,12 @@ def hose_etf() -> MarketRules:
 
 
 def hnx() -> MarketRules:
-    """HNX listed stocks, as of 2026-11 (stocks migrate to HOSE from 2026-12-28)."""
+    """HNX listed stocks up to their last HNX session, 2026-12-23.
+
+    Every listed share moved to HOSE (first HOSE session 2026-12-28); no share stays on HNX.
+    These are the rules of the last sessions; ``get_rulebook("vn.hnx")`` refuses every order
+    from 2026-12-24, and :func:`vietquant.markets.vn_history.hnx_to_hose` follows a mover across
+    the date."""
     return VNEquityRules(
         id="vn.hnx",
         name="HNX (Hanoi Stock Exchange) stocks",
@@ -394,8 +429,12 @@ def hnx() -> MarketRules:
             "fills against a counter-order at the closing price, cancelled at 15:00, refused "
             "when no closing price was set (" + SOURCES["ssi_equity_rules"] + "). " + _ODD_LOT_NOTE,
             "No single-order cap found in the 2025-26 sources read: max_order_quantity=None.",
-            "All 299 HNX stocks move to HOSE on 2026-12-28 (last HNX session 2026-12-23): "
-            + SOURCES["hnx_to_hose_2026"],
+            "The HNX share market has ended: all 299 HNX-listed shares moved to HOSE (last HNX "
+            "session 2026-12-23, suspended 2026-12-24/25, first HOSE session 2026-12-28; VNX "
+            "Decision 122/QD-SGDCKVN of 2026-12-22). get_rulebook('vn.hnx') refuses every order "
+            "from 2026-12-24: trade the stock on HOSE (vn.hose), or use "
+            "vietquant.markets.vn_history.hnx_to_hose() for a run across the date (market id "
+            "'vn.hnx->vn.hose' in a config). " + SOURCES["hnx_to_hose_2026"],
         ),
     )
 
@@ -418,16 +457,19 @@ def upcom() -> MarketRules:
         order_types=("LO",),
         max_order_quantity=None,
         wide_band=_wide("vn.upcom"),
-        wide_band_after_days=WIDE_BAND_AFTER_DAYS,
+        wide_band_after_days=UPCOM_WIDE_BAND_AFTER_DAYS,
         reference_price="average",
         notes=_equity_notes(
-            f"UPCoM rules (SSI): {SOURCES['ssi_upcom']}; {SOURCES['acbs_hnx_hose_upcom']}",
-            "Band +-15%; first day / return after 25+ days / some ex-rights days +-40%. "
+            f"UPCoM rules: Vietnam Exchange Decision 23/QD-HDTV of 2026-03-18 "
+            f"({SOURCES['vnx_upcom_2026']}); SSI: {SOURCES['ssi_upcom']}; "
+            f"{SOURCES['acbs_hnx_hose_upcom']}",
+            "Band +-15%; first day / return after more than 25 trading days without a trade "
+            "(art. 19(2)(b): wide_band_after_days=26) / some ex-rights days +-40%. "
             "Reference = volume-weighted average of the previous day's continuous trades "
             "(reference_price='average'); the engines centre the band on the previous close "
             "instead, and a run that trades UPCoM says so in its warnings. "
             "Tick 100 VND; continuous matching 09:00-11:30 and 13:00-15:00 with LO only "
-            "(an MBS Dec-2025 sheet says 09:15; SSI and ACBS 2026 say 09:00, used here).",
+            "(Decision 23/QD-HDTV of 2026, art. 12).",
             _ODD_LOT_NOTE,
             "No single-order cap found in the 2025-26 sources read: max_order_quantity=None.",
         ),
@@ -469,7 +511,8 @@ def vn30f() -> MarketRules:
             "(get_rulebook('vn.vn30f') dates it); override margin if "
             "yours differs. Position limit 5,000 contracts (individuals); the bar engine "
             "enforces it when a futures config sets investor_type.",
-            f"Fees: exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND per contract "
+            f"Fees: exchange 2,700 + VSDC clearing 2,550 VND per contract (MoF Decision "
+            f"1541/QD-BTC, kept by Circular 125/2026/TT-BTC) + broker 2,000 VND per contract "
             f"(VPS, <200 contracts/day): {SOURCES['vps_derivative_fees']}. The fee schedule's "
             f"commission_bps carries the personal income tax, 0.1% x margin / 2 = 0.85 bps of "
             f"notional on every fill: {SOURCES['pit_derivatives_2026']}.",
@@ -484,8 +527,9 @@ def price_limits(
     """``(floor, ceiling)`` for a Vietnamese profile; ``first_day`` selects the wide band.
 
     The wide band (``rules.wide_band``) applies on a stock's first listing day and on its first
-    day back after a suspension of ``rules.wide_band_after_days`` trading days; the bar engine
-    applies it the same way.  Without ``first_day`` this is :meth:`MarketRules.limits`.
+    day back after ``rules.wide_band_after_days`` or more missed trading days (25 on HOSE and
+    HNX, 26 on UPCoM); the bar engine applies it the same way.  Without ``first_day`` this is
+    :meth:`MarketRules.limits`.
     """
     if rules.id not in FIRST_DAY_BAND_PCT and rules.id != HOSE_ETF_ID:
         raise ValueError(f"{rules.id!r} is not a Vietnamese profile")
@@ -557,8 +601,9 @@ def vn30f_symbol(year: int, month: int, style: str = "legacy") -> str:
     (2020=A ... 2039=W) + month character (1-9, A=Oct, B=Nov, C=Dec) + ``000``.  The MBS
     contract sheet states the year range "2020 = A ... 2039 = W" but not every letter; the
     letters in between are A-W without I, O and U (20 letters for 20 years).  Published codes
-    confirm 2025 = F (MBS example 41I1F6000) and 2026 = G; the other letters follow from the
-    rule and are not checked against an exchange code list.
+    confirm 2025 = F (MBS example 41I1F6000), 2026 = G and 2027 = H (VSDC margin annex of
+    2026-12-16, ``vsdc_im_2026``: 41I1GC000, 41I1H1000, 41I1H2000, 41I1H3000); the other
+    letters follow from the rule and are not checked against an exchange code list.
     """
     if not 1 <= month <= 12:
         raise ValueError("month must be 1..12")

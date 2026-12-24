@@ -119,7 +119,7 @@ class ExitStrategy(Strategy):
 
     def __init__(self, inner: Strategy, rules: ExitRules) -> None:
         super().__init__(**inner.params, exits=rules.as_dict())
-        self.name = inner.name  # type: ignore[misc]
+        self.name = inner.name
         self._inner = inner
         self._rules = rules
         self._entries: list[_Entry] = []

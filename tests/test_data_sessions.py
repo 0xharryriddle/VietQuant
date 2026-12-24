@@ -128,6 +128,20 @@ def test_unlabelled_17z_bars_warn_about_the_fridays_the_engine_cannot_trade() ->
     assert not any("daily bar(s)" in w for w in clean.warnings)
 
 
+def test_cme_daily_bars_at_the_true_early_close_are_on_one_clock() -> None:
+    """The close of a CME weekday is 16:00, not the end of its evening (booked on the next trade
+    date): bars stamped at the real close, 12:15 on December 24, are one series."""
+    rules = get_market("futures.cme")
+    days = [date(2024, 12, d) for d in (19, 20, 23, 24, 26, 27)]
+    closes = {date(2024, 12, 24): time(12, 15)}
+    tz = rules.calendar.tz
+    bars = [
+        flat("ES", to_ns(datetime.combine(d, closes.get(d, time(16)), tzinfo=tz))) for d in days
+    ]
+    assert ss.venue_close(rules.calendar, date(2024, 12, 23)) == time(16)
+    assert len(normalize_daily(bars, "close", rules)) == len(days)
+
+
 def test_off_calendar_bars_of_symbols_alike_share_one_message() -> None:
     # 08:00 UTC is 15:00 in Vietnam: Saturday 10 and Sunday 11 January are not HOSE sessions
     def series(symbol: str, days: tuple[int, ...]) -> list[Bar]:
@@ -141,11 +155,15 @@ def test_off_calendar_bars_of_symbols_alike_share_one_message() -> None:
         ]
     )
     calendars = {s: HOSE.calendar for s in ("AAA", "BBB", "CCC")}
-    tail = "the engine never fills them. Check the stamps: vietquant.data.sessions.normalize_daily"
+    tail = (
+        'the engine never fills them. Check the stamps and declare their label (session="utc_date" '
+        "for bars stamped 00:00 UTC of their trade date; vietquant.data.sessions.normalize_daily)"
+    )
     first = "(first 2026-01-10T08:00:00Z = 2026-01-10 Sat local);"
     assert ss.off_calendar_daily(data, calendars) == [
-        f"AAA, BBB: 2 daily bar(s) each fall on days vn.hose does not trade {first} {tail}",
-        f"CCC: 1 daily bar(s) fall on days vn.hose does not trade {first} {tail}",
+        f"AAA, BBB: 2 daily bar(s) each fall on days that are not trade dates of vn.hose {first} "
+        f"{tail}",
+        f"CCC: 1 daily bar(s) fall on days that are not trade dates of vn.hose {first} {tail}",
     ]
 
 
@@ -177,7 +195,7 @@ def test_two_bars_of_one_session_are_refused() -> None:
 def test_a_session_off_the_calendar_raises_keeps_or_drops() -> None:
     saturday = flat("AAA", ns(2026, 1, 10, 8))
     friday = flat("AAA", ns(2026, 1, 9, 8))
-    with pytest.raises(SessionError, match=r"2026-01-10 \(Saturday\).*not a trading day"):
+    with pytest.raises(SessionError, match=r"2026-01-10 \(Saturday\).*not a trade date"):
         normalize_daily([friday, saturday], "close", HOSE)
     kept = normalize_daily([friday, saturday], "close", HOSE, off_calendar="keep")
     assert [b.ts_ns for b in kept] == [ns(2026, 1, 9, 8), ns(2026, 1, 10, 8)]

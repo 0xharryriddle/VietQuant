@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from vietquant.backtest.orders import (
     BarOrder,
@@ -19,7 +19,7 @@ from vietquant.core.domain import (
     OrderStatus,
     OrderUpdate,
 )
-from vietquant.markets.base import MarketRules
+from vietquant.markets.base import MarketRules, TradingCalendar
 
 if TYPE_CHECKING:
     from datetime import date, tzinfo
@@ -41,6 +41,15 @@ if TYPE_CHECKING:
 _ZERO = Decimal(0)
 
 
+class DailyBars(NamedTuple):
+    """A symbol with daily (or coarser) bars in a run with intraday bars."""
+
+    stamps: list[int]
+    began: list[int]  # when each bar began (UTC ns), in the order of ``stamps``
+    held: dict[int, date | None]  # the trade date each stamp holds (None: off the calendar)
+    calendar: TradingCalendar | None
+
+
 class RunState:
     """What one run holds: set by :class:`~vietquant.backtest.simulation.Simulation`, read by the
     classes it is made of (:class:`~vietquant.backtest.order_walk.OrderWalk` and
@@ -60,6 +69,7 @@ class RunState:
     _contingency: ContingencyManager[int]
     _ctx: Any  # the strategy's Context of the current bar
     _daily: bool
+    _daily_bars: dict[str, DailyBars]  # intraday runs: the symbols whose own bars are daily
     _data: MarketData
     _delist_at: dict[int, list[tuple[str, Listing]]]
     _delist_end: list[tuple[str, Listing]]
@@ -112,6 +122,7 @@ class Ticket:
     status: OrderStatus = OrderStatus.SUBMITTED
     reason: str = ""
     checked: bool = False
+    checked_rules: MarketRules | None = None  # the rules the order was last checked against
     prio: int = 0  # queue priority: lower runs first; a modify takes a fresh, later one
     ready_ts: int = 0  # first eligible at a bar strictly after this timestamp
     trail_since: int = 0  # trailing stops fold in bars at or after this timestamp

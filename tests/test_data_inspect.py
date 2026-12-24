@@ -5,6 +5,7 @@ import random
 import sys
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -355,6 +356,43 @@ def test_fx_bars_at_the_new_york_roll_are_on_one_clock_across_a_clock_change() -
     late = inspect_bars(Table(rows("EURUSD", [*spring[:3], utc(2026, 3, 10, 22)])),
                         market="fx.spot")  # fmt: skip
     assert "mixed_clock" in kinds(late)
+
+
+def _cme_closes(first: date, last: date, holidays: set[date]) -> list[datetime]:
+    """16:00 Chicago on each weekday of ``[first, last]`` but ``holidays``."""
+    chicago, out, day = ZoneInfo("America/Chicago"), [], first
+    while day <= last:
+        if day.weekday() < 5 and day not in holidays:
+            out.append(datetime.combine(day, time(16), tzinfo=chicago))
+        day += timedelta(days=1)
+    return out
+
+
+def test_daily_cme_bars_dated_by_trade_date_have_no_false_gap() -> None:
+    """CME books the Sunday evening and every holiday session on the next business day, so a
+    daily series has a bar per weekday but the holidays; the equity jobs-report Good Fridays of
+    2021 and 2023 and December 24 keep their own bar."""
+    stretches = {
+        "MLK": _cme_closes(date(2025, 1, 13), date(2025, 1, 24), {date(2025, 1, 20)}),
+        "GF21": _cme_closes(date(2021, 3, 29), date(2021, 4, 9), set()),
+        "GF23": _cme_closes(date(2023, 4, 3), date(2023, 4, 14), set()),
+        "XMAS": _cme_closes(
+            date(2024, 12, 19), date(2025, 1, 3), {date(2024, 12, 25), date(2025, 1, 1)}
+        ),
+    }
+    data = table(*(rows(symbol, stamps) for symbol, stamps in stretches.items()))
+    report = inspect_bars(data, market="futures.cme")
+    assert kinds(report) == [] and report.summary["missing_bars"] == 0
+    lost = [t for t in stretches["MLK"] if t.date() != date(2025, 1, 22)]
+    report = inspect_bars(Table(rows("MLK", lost)), market="futures.cme")
+    assert list(report.issues["detail"]) == [
+        "1 missing session(s) between 2025-01-21 and 2025-01-23"
+    ]
+    sunday = datetime(2025, 1, 19, 16, tzinfo=ZoneInfo("America/Chicago"))
+    report = inspect_bars(
+        Table(rows("MLK", sorted([*stretches["MLK"], sunday]))), market="futures.cme"
+    )
+    assert "off_calendar" in kinds(report)
 
 
 def test_outlier_returns_by_robust_z_and_large_moves() -> None:

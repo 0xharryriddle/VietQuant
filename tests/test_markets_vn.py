@@ -230,6 +230,33 @@ def test_tet_and_hung_kings_dates(year, tet, hung_kings):
     assert cal.hung_kings_day(year) == hung_kings
 
 
+@pytest.mark.parametrize(
+    ("year", "tet"),
+    [
+        (1985, date(1985, 1, 21)),
+        (1987, date(1987, 1, 29)),
+        (1990, date(1990, 1, 27)),
+        (1993, date(1993, 1, 23)),
+        (1998, date(1998, 1, 28)),
+        (2024, date(2024, 2, 10)),
+        (2034, date(2034, 2, 19)),
+    ],
+)
+def test_tet_before_2000_is_not_a_month_late(year, tet):
+    # the sun longitude is negative before J2000: a truncated sector put Tet a month late
+    assert cal.tet_date(year) == tet
+    assert cal.solar_to_lunar(tet) == cal.LunarDate(1, 1, year, False)
+
+
+def test_lunar_round_trip_has_no_day_zero_over_1901_2100():
+    day = date(1901, 1, 1)
+    while day < date(2100, 12, 1):
+        lunar = cal.solar_to_lunar(day)
+        assert cal.lunar_to_solar(lunar.day, lunar.month, lunar.year, lunar.leap) == day
+        day += timedelta(days=1)
+    assert cal.solar_to_lunar(date(2054, 5, 7)) == cal.LunarDate(30, 3, 2054, False)
+
+
 def test_lunar_round_trip_and_leap_month():
     day = date(2000, 1, 1)
     while day < date(2036, 1, 1):

@@ -32,7 +32,7 @@ from vietquant.backtest.orders import (
 )
 from vietquant.backtest.portfolio import Portfolio
 from vietquant.backtest.result import BacktestResult, PositionEvent
-from vietquant.backtest.simstate import Benchmark, InForce, Ticket
+from vietquant.backtest.simstate import Benchmark, DailyBars, InForce, Ticket
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.backtest.venue import SymbolClock, daily_timeline
 from vietquant.core.domain import (
@@ -48,10 +48,22 @@ from vietquant.data.corporate import (
     CorporateAction,
     action_order,
 )
-from vietquant.data.sessions import mixed_daily_clocks, off_calendar_daily
+from vietquant.data.sessions import (
+    daily_bar_starts,
+    daily_symbols,
+    mixed_daily_clocks,
+    off_calendar_daily,
+)
 from vietquant.data.universe import Listing, Universe
-from vietquant.markets.base import MarketRules
-from vietquant.markets.rulebook import Rulebook, latest_rules
+from vietquant.markets.base import MarketRules, TickLadder
+from vietquant.markets.rulebook import (
+    Rulebook,
+    RulebookCoverageError,
+    RulebookDateError,
+    halt_on,
+    latest_rules,
+    resumes_on,
+)
 
 _ZERO = Decimal(0)
 
@@ -72,10 +84,21 @@ class Simulation(OrderWalk, AccountEvents):
         self._config = config
         timeline = data.timeline
         self._daily = daily_timeline(timeline)
+        # in a run with intraday bars, the symbols whose own bars are daily (or coarser): when
+        # each bar began and the trade date it holds (vietquant.data.sessions.daily_bar_starts)
+        self._daily_bars: dict[str, DailyBars] = {}
         if not self._daily:  # daily series on two clocks would silently run as intraday bars
             mixed = mixed_daily_clocks(data)
             if mixed is not None:
                 raise ValueError(mixed)
+            calendars = {s: latest_rules(r).calendar for s, r in config.markets.items()}
+            for symbol in sorted(daily_symbols(data, calendars)):
+                stamps = [b.ts_ns for b in data.rows(symbol)]
+                calendar = calendars.get(symbol)
+                began, held = daily_bar_starts(stamps, calendar)
+                self._daily_bars[symbol] = DailyBars(
+                    stamps, began, dict(zip(stamps, held, strict=True)), calendar
+                )
         self._clocks = self._build_clocks()
         cost = config.cost
         if cost is None:
@@ -113,7 +136,7 @@ class Simulation(OrderWalk, AccountEvents):
         self._ts = 0
         self._next_id = 1
         self._tickets: dict[int, Ticket] = {}
-        self._ladders: dict[tuple[str, Any], Instrument] = {}
+        self._ladders: dict[tuple[str, TickLadder, Decimal], Instrument] = {}
         self._pending: dict[int, Ticket] = {}
         self._policy = BarPolicy(config.intrabar, config.trail_update, config.stop_latency_bars)
         self._contingency: ContingencyManager[int] = ContingencyManager()
@@ -190,24 +213,23 @@ class Simulation(OrderWalk, AccountEvents):
         if universe is not None:
             symbols |= set(self._data.symbols)
         clocks: dict[str, SymbolClock] = {}
+        book = config.statuses
         for symbol in sorted(symbols):
             source = config.markets.get(symbol)
             new_listing = None
             if universe is not None:
                 new_listing = lambda day, s=symbol: universe.is_new_listing(s, day)  # noqa: E731
             statuses = None
-            if (
-                config.statuses is not None
-                and source is not None
-                and config.statuses.spells(symbol)
-            ):
-                statuses = lambda day, s=symbol: config.statuses.status_on(s, day)  # noqa: E731
+            if book is not None and source is not None and book.spells(symbol):
+                statuses = lambda day, s=symbol: book.status_on(s, day)  # noqa: E731
+            daily = self._daily_bars.get(symbol)
             clocks[symbol] = SymbolClock(
                 None if source is None else latest_rules(source),
-                self._daily,
+                self._daily or daily is not None,
                 book=source if isinstance(source, Rulebook) else None,
                 new_listing=new_listing,
                 statuses=statuses,
+                held=None if daily is None else daily.held,
             )
         return clocks
 
@@ -465,7 +487,7 @@ class Simulation(OrderWalk, AccountEvents):
         warnings.extend(self._delist_warnings)
         warnings.extend(self._action_warnings)
         warnings.extend(self._futures_warnings)
-        if self._daily:
+        if self._daily or self._daily_bars:
             warnings.extend(
                 off_calendar_daily(
                     self._data,
@@ -474,6 +496,7 @@ class Simulation(OrderWalk, AccountEvents):
                         for s, c in self._clocks.items()
                         if c.rules is not None and c.windows
                     },
+                    None if self._daily else {s: d.held for s, d in self._daily_bars.items()},
                 )
             )
         warnings.extend(self._exchange.guard.notes())
@@ -493,13 +516,14 @@ class Simulation(OrderWalk, AccountEvents):
             end = self._local_date(self._ts, zone)
             rules = self._rules_of(symbol)
             if marked >= end or (
-                rules is not None and rules.calendar.next_trading_day(marked) > end
+                rules is not None and rules.calendar.next_trade_date(marked) > end
             ):
                 continue
             warnings.append(
                 f"{symbol}: final position uses a mark from {marked}, before {end}. "
                 "Check missing bars, suspensions and the delisting payoff."
             )
+        warnings.extend(self._ended_book_warnings())
         acct = self._acct
         if acct is not None:
             warnings.extend(acct.warnings)
@@ -522,3 +546,26 @@ class Simulation(OrderWalk, AccountEvents):
                 f"equity exhausted at ts_ns={self._ruined_at}; simulation halted at that bar"
             )
         return tuple(warnings)
+
+    def _ended_book_warnings(self) -> list[str]:
+        """One warning per final position whose rulebook never trades again at the end of the
+        run (``vn.hnx`` after 2026-12-23): equity still counts it at its last price, though the
+        run could not sell it."""
+        out = []
+        for position in self._portfolio.positions:
+            symbol = position.symbol
+            clock = self._clocks.get(symbol)
+            if clock is None or clock.book is None:
+                continue
+            end = self._local_date(self._ts, self._tz_of(symbol))
+            try:
+                if resumes_on(clock.book, end) is not None:
+                    continue
+            except (RulebookDateError, RulebookCoverageError):
+                continue  # the symbol never reached that day: not known to have ended
+            out.append(
+                f"{symbol}: final position of {position.quantity} is valued at "
+                f"{self._portfolio.mark_of(symbol)}, its last price, but cannot be traded: "
+                f"{halt_on(clock.book, end)}"
+            )
+        return out

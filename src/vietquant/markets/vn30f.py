@@ -72,8 +72,15 @@ What this module encodes, and where each rule was read (read 2026-11-27 unless s
   violation, and may still place orders with the ``close out`` parameter; ATO/ATC priority, the
   display of periodic auctions and MTL turning into a limit order apply as on the stock market;
   the VSDC overnight position fee (2,550 VND/contract/account/day) disappeared and a clearing fee
-  of 2,550 VND per matched contract applies (VNDirect, ``vndirect_krx``; the Circular
-  83/2024/TT-BTC price schedule was not read).  The order types of VN30F are LO, ATO, ATC, MTL,
+  of 2,550 VND per matched contract applies (VNDirect, ``vndirect_krx``).  The exchange (2,700)
+  and VSDC clearing (2,550) rates per contract are the Ministry of Finance's price schedule,
+  Decision 1541/QD-BTC of 2025-04-29 (``mof_fees_1541``; rates read by the 2026-12-23 review in
+  a legal-database copy, the signed PDF is a scan), still in force: Circular 125/2026/TT-BTC
+  (from 2026-10-06, ``mof_circular_125_2026``) art. 3(2) keeps "mức giá dịch vụ quy định tại
+  Quyết định số 1541/QĐ-BTC ... cho đến khi Bộ trưởng Bộ Tài chính ban hành văn bản mới".  The
+  same schedule's VSDC fee for managing margin assets (0.0024% a month, at least 100,000 and at
+  most 1,600,000 VND per account) is not modelled: ``FeeSchedule`` charges per fill only.  The
+  order types of VN30F are LO, ATO, ATC, MTL,
   MOK and MAK, the last three in continuous trading only (MBS spec in :mod:`vietquant.markets.vn`).
 """
 
@@ -144,6 +151,15 @@ SOURCES: dict[str, str] = {
     ),  # VPS schedule applied from 2023-04-03 (before KRX): exchange 2,700 VND per contract,
     # VSDC position management 2,550 VND per contract per account per day, collateral
     # management 0.0024% a month (100,000 - 1,600,000 VND)
+    "mof_fees_1541": (
+        "https://luatvietnam.vn/chung-khoan/quyet-dinh-1541qd-btc-2025-ban-hanh-muc-gia-dich-vu-"
+        "chung-khoan-tai-so-giao-dich-chung-khoan-viet-nam-399323-d1.html"
+    ),  # MoF Decision 1541/QD-BTC, 2025-04-29, effective on signing: exchange 2,700 and VSDC
+    # clearing 2,550 VND per VN30F contract; margin-asset management 0.0024% a month
+    # (100,000 - 1,600,000 VND)
+    "mof_circular_125_2026": "https://lsu.vn/van-ban/thong-tu-125-2026-tt-btc-bo-tai-chinh",
+    # MoF Circular 125/2026/TT-BTC, effective 2026-10-06, art. 3(2): the exchanges and VSDC keep
+    # the prices of Decision 1541/QD-BTC until the Minister issues a new text
 }
 
 _TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -331,7 +347,7 @@ def daily_settlement_price(
     total_value = Decimal(0)
     total_volume = 0
     for raw in trades:
-        trade = SettlementTrade(*raw)
+        trade = raw if isinstance(raw, SettlementTrade) else SettlementTrade(*raw)
         if isinstance(trade.volume, bool) or not isinstance(trade.volume, int) or trade.volume <= 0:
             raise ValueError("trade volume must be a positive integer")
         price = _dec(trade.price, "price")
@@ -652,6 +668,8 @@ def vn30f_rulebook(latest: MarketRules) -> Rulebook:
                 (
                     s["vsdc_im_2026"],
                     s["vps_derivative_fees"],
+                    s["mof_fees_1541"],
+                    s["mof_circular_125_2026"],
                     s["pit_derivatives_2026"],
                     s["mbs_vn30f"],
                     s["vpbanks_vn30f"],

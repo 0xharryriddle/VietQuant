@@ -26,7 +26,13 @@ which date that is) and on its first bar after at least ``wide_band_after_days``
 
 Dated rules: the clock may follow a :class:`~vietquant.markets.rulebook.Rulebook`.  The rules in
 force are resolved from the bar date each time the date rolls, so band, ticks, lots, settlement,
-sessions and fees all follow the version of that day.
+sessions and fees all follow the version of that day.  A ``suspended`` version closes every
+window, so orders wait through it like a stock-status suspension (a mover's 2026-12-24/25 on
+``hnx_to_hose()``).  When the book never trades again after it
+(:func:`~vietquant.markets.rulebook.resumes_on` is ``None``: ``vn.hnx`` from 2026-12-24, when its
+shares moved to HOSE) it also sets ``halt``, the refusal of
+:func:`~vietquant.markets.rulebook.halt_reason`: the bar engine and the simulated venue reject an
+order with it instead of keeping it waiting, also one that was already waiting.
 
 Settlement locks: shares bought on a T+n venue (``sell_unsettled`` False) are locked as a lot until
 :func:`~vietquant.markets.vn_history.share_release` of the *trade* date's rules: a release date
@@ -61,15 +67,21 @@ and on intraday bars limit orders match in the call-auction phases.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_CEILING, Decimal
 from typing import NamedTuple
 
 from vietquant.core.domain import NS_PER_SECOND, Bar, OrderType, Side, from_ns, to_ns
-from vietquant.markets.base import MarketRules, Phase
-from vietquant.markets.rulebook import Rulebook
+from vietquant.markets.base import MarketRules, Phase, TradingCalendar
+from vietquant.markets.rulebook import (
+    Rulebook,
+    RulebookCoverageError,
+    RulebookDateError,
+    halt_reason,
+    resumes_on,
+)
 from vietquant.markets.vn_history import share_release
 from vietquant.markets.vn_status import (
     PERIODIC_AUCTIONS_FROM,
@@ -136,10 +148,11 @@ def day_order_end(
     nanoseconds; ``None`` while that is not known yet.  The caller fixes the result once known.
 
     With venue sessions (rules whose calendar has regular sessions, fill windows on) the trading
-    day is the venue-local date of ``sent_ns``, or the next trading day when that date is closed
-    or its last session in which ``kind`` trades (opening auction, continuous, closing auction;
-    for ``PLO`` also post-close) has ended by ``sent_ns``.  The order ends with that session.  An
-    order sent on the close is therefore for the next trading day.
+    day is the trade date of the venue-local date of ``sent_ns``, or the next trade date when that
+    date is not one or its last own session (not marked ``next_day``) in which ``kind`` trades
+    (opening auction, continuous, closing auction; for ``PLO`` also post-close) has ended by
+    ``sent_ns``.  The order ends with that session.  An order sent on the close is therefore for
+    the next trading day, and one sent on a Globex Sunday evening ends on Monday at 16:00.
 
     Without sessions (no rules, an always-open calendar, fill windows off) the bars mark the day:
     it is the venue-local date (UTC without rules) of the first bar of the order's own symbol in
@@ -153,17 +166,40 @@ def day_order_end(
             tz = clock.tz
             day = from_ns(sent_ns).astimezone(tz).date()
             while True:
-                ends = [s.end for s in calendar.sessions(day) if s.phase in phases]
-                if ends:
-                    end = _local_ns(day, max(ends), tz)
+                own = [s for s in calendar.sessions(day) if s.phase in phases and not s.next_day]
+                if own:
+                    end = to_ns(max(own, key=lambda s: s.end).ends_at(day, tz))
                     if sent_ns < end:
                         return end
-                day = calendar.next_trading_day(day)
+                day = calendar.next_trade_date(day)
     if bar_ns is None or (clock is not None and not clock.accepts(kind)):
         return None
     tz = UTC if clock is None else clock.tz
     day = from_ns(bar_ns - 1).astimezone(tz).date()
     return _local_ns(day + timedelta(days=1), time.min, tz)
+
+
+def _close_and_reopening(calendar: TradingCalendar, day: date) -> tuple[int | None, int]:
+    """``(close, reopening)`` in UTC ns: the end of ``day``'s own continuous and closing-auction
+    sessions and the start of the next opening-auction or continuous session at or after it;
+    ``(None, 0)`` on a day without own sessions."""
+    tz = calendar.tz
+    own = [
+        s
+        for s in calendar.sessions(day)
+        if not s.next_day and s.phase in (Phase.CONTINUOUS, Phase.CLOSING_AUCTION)
+    ]
+    if not own:
+        return None, 0
+    close = max(own, key=lambda s: s.end).ends_at(day, tz)
+    d = day
+    for _ in range(15):
+        for s in calendar.sessions(d):
+            start = datetime.combine(d, s.start, tz)
+            if start >= close and s.phase in (Phase.OPENING_AUCTION, Phase.CONTINUOUS):
+                return to_ns(close), to_ns(start)
+        d += timedelta(days=1)
+    return to_ns(close), to_ns(close)
 
 
 @dataclass(slots=True)
@@ -194,13 +230,19 @@ class SymbolClock:
     statuses: Callable[[date], Status] | None = None
     status: Status | None = None
     suspended: bool = False
+    halt: str | None = None  # why no order is taken: the book is suspended and never resumes
     matching_only: bool = False
     listing_day: bool = False  # the date is the symbol's first listing day (needs ``new_listing``)
     plo_ok: bool = False  # the post-close session (PLO) trades in this bar
     day_close: Decimal | None = None  # the date's closing price: the last tradable close
     day_locked_up: bool = False  # ... and whether that close was locked at the ceiling
     day_locked_down: bool = False  # ... or at the floor
-    _open_seen: bool = False
+    # a daily symbol of a run with intraday bars: the trade date each stamp holds, or ``None``
+    # for a bar stamped before its trade date opened (``vietquant.data.sessions.daily_bar_starts``)
+    held: Mapping[int, date | None] | None = None
+    _open_day: date | None = None  # the trade date whose opening bar was seen
+    _last_ts: int | None = None  # the stamp of the symbol's previous bar
+    _close_window: tuple[date, int | None, int] | None = None  # (date, close, reopening) ns
     _base: MarketRules | None = None
     _status_cache: dict = field(default_factory=dict)
     lots: list[Lot] = field(default_factory=list)
@@ -223,16 +265,21 @@ class SymbolClock:
             local = from_ns(instant).astimezone(self.tz)
             today, now = local.date(), local.time()
             _set_local_day((self.tz, instant, today, now))
+        if self.held is not None:
+            today = self.held.get(bar.ts_ns) or today
         self.local_time = None if self.daily else now
         self.rolled = today != self.date
         if self.rolled:
             previous = self.date
             self.suspended = False
+            self.halt = None
             if self.book is not None:
                 version = self.book.at(today)
                 self.rules = self._base = version.rules
                 self.suspended = version.suspended
                 self.matching_only = version.matching_only
+                if self.suspended and resumes_on(self.book, today) is None:
+                    self.halt = halt_reason(self.book.id, version)
             if self.suspended:
                 self.status = Status.SUSPENDED
             elif self.statuses is not None and self._base is not None:
@@ -241,7 +288,6 @@ class SymbolClock:
                 self.status = None
             self.reference = self.last_close
             self.date = today
-            self._open_seen = False
             self.wide = self._wide_band_today(previous, today)
             self.listing_day = self.new_listing is not None and self.new_listing(today)
             self.day_close = None
@@ -273,9 +319,7 @@ class SymbolClock:
         after = rules.wide_band_after_days
         if after is None or previous is None or (today - previous).days - 1 < after:
             return False
-        missed = rules.calendar.trading_days(
-            previous + timedelta(days=1), today - timedelta(days=1)
-        )
+        missed = rules.calendar.trade_dates(previous + timedelta(days=1), today - timedelta(days=1))
         return len(missed) >= after
 
     def day_limits(self) -> tuple[Decimal, Decimal] | None:
@@ -305,8 +349,11 @@ class SymbolClock:
         assert self.date is not None
         if not self.windows:
             self.cont_ok = self.open_ok = self.close_ok = True
-        elif self.daily:
-            ok = calendar.is_trading_day(self.date)
+        elif self.daily:  # a daily bar is dated by its trade date
+            if self.held is None:
+                ok = calendar.is_trade_date(self.date)
+            else:
+                ok = self.held.get(bar.ts_ns) is not None
             self.cont_ok = self.open_ok = self.close_ok = ok
             self.plo_ok = ok
         else:
@@ -315,11 +362,20 @@ class SymbolClock:
                 self.status in RESTRICTED_STATUSES and phase in _CALL_PHASES
             )
             self.plo_ok = phase is Phase.POST_CLOSE
+            # a session booked on the next trade date (a Globex or FX evening) opens that date
+            # and is not part of this date's close
+            evening = calendar.rolls_over and self._in_evening(calendar)
+            day = calendar.next_trade_date(self.date) if evening else self.date
             opening = phase in (Phase.OPENING_AUCTION, Phase.CONTINUOUS)
-            self.open_ok = opening and not self._open_seen
-            self._open_seen = self._open_seen or opening
-            closing = phase in (Phase.CONTINUOUS, Phase.CLOSING_AUCTION)
-            self.close_ok = closing and self._at_day_end(bar)
+            self.open_ok = opening and day != self._open_day
+            if opening:
+                self._open_day = day
+            if calendar.rolls_over:
+                self.close_ok = self._holds_close(calendar, bar.ts_ns)
+            else:
+                closing = phase in (Phase.CONTINUOUS, Phase.CLOSING_AUCTION)
+                self.close_ok = closing and self._at_day_end(bar)
+        self._last_ts = bar.ts_ns
         tradable = self.cont_ok or self.open_ok or self.close_ok
         # the band matters only to a one-price bar, so it is not computed for the others
         if tradable and bar.high == bar.low and (limits := self.day_limits()) is not None:
@@ -329,7 +385,33 @@ class SymbolClock:
             self.last_close = self.day_close = bar.close  # the last one of a date is its close
             self.day_locked_up, self.day_locked_down = self.locked_up, self.locked_down
 
+    def _in_evening(self, calendar: TradingCalendar) -> bool:
+        """Whether the bar's last instant lies in a session booked on the next trade date."""
+        assert self.date is not None and self.local_time is not None
+        clock = self.local_time
+        for s in calendar.sessions(self.date):
+            if s.contains(clock):
+                return s.next_day
+        return False
+
+    def _holds_close(self, calendar: TradingCalendar, ts_ns: int) -> bool:
+        """On a calendar whose evenings open the next trade date: whether the bar ending at
+        ``ts_ns`` holds the close of the date's own sessions.  It is the first bar stamped from
+        that close up to the reopening (17:00 on Globex and spot FX, the Sunday evening after a
+        half day): one stamped at 13:00 holds a 12:15 close, one stamped in the evening does
+        not."""
+        assert self.date is not None
+        window = self._close_window
+        if window is None or window[0] != self.date:
+            window = self._close_window = (self.date, *_close_and_reopening(calendar, self.date))
+        _, close, reopening = window
+        if close is None:
+            return False
+        last = self._last_ts
+        return (last is None or last < close) and close <= ts_ns <= reopening
+
     def _at_day_end(self, bar: Bar) -> bool:
+        """Whether ``bar`` ends at or after the close of the date's own sessions."""
         assert self.rules is not None and self.date is not None
         ends = [
             s.end
@@ -389,9 +471,24 @@ class SymbolClock:
             when = str(lot.release)
             if lot.at is not None and not self.daily:
                 when += f" {lot.at:%H:%M}"
+            # the release may fall on a day the rulebook suspends: name the day trading resumes
+            opens = lot.release
+            if self.book is not None:
+                try:
+                    opens = resumes_on(self.book, lot.release)
+                except (RulebookDateError, RulebookCoverageError):
+                    pass  # a day the book cannot resolve only loses the wording, never the run
+            if opens is None:
+                after = (
+                    f"next shares settle on {when}, but {self.book.id} takes no orders from then"  # type: ignore[union-attr]
+                )
+            elif opens != lot.release:
+                after = f"next shares sellable from {opens}, the first trading day after {when}"
+            else:
+                after = f"next shares sellable from {when}"
             return (
                 f"selling {sold} but only {free} shares are settled "
-                f"({lot.cycle}, {self.date}; next shares sellable from {when})"
+                f"({lot.cycle}, {self.date}; {after})"
             )
         if self.listing_lots and not unsettled:
             until = max(d for d, _ in self.listing_lots)

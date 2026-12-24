@@ -15,7 +15,7 @@ from __future__ import annotations
 import functools
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from decimal import Context as DecimalContext
 from decimal import Decimal, Inexact, getcontext
@@ -27,6 +27,7 @@ from vietquant.backtest.timeframes import (
     DataView,
     Informative,
     TimeState,
+    WarmupSpec,
     canonical_timeframe,
     check_warmup,
     make_schedule,
@@ -942,7 +943,7 @@ class _Decl:
         self.frames: list[Informative] = []
         self.schedules: list[tuple[object, Callable[[Context], object]]] = []
         self.consolidators: list[tuple[str, Consolidator, Callable[[Context, Bar], object]]] = []
-        self.warmup = None
+        self.warmup: WarmupSpec | None = None
 
 
 class Strategy(ABC):
@@ -955,7 +956,7 @@ class Strategy(ABC):
     ``on_open_position`` / ``on_close_position`` / ``on_increased`` / ``on_reduced`` report
     position changes.  Declare in ``__init__`` or ``on_start``."""
 
-    name: ClassVar[str] = "strategy"
+    name: str = "strategy"
     warmup_bars: ClassVar[int] = 0
     timeframes: ClassVar[Sequence[str]] = ()
 
@@ -1006,7 +1007,7 @@ class Strategy(ABC):
     def _vq_decl(self) -> _Decl:
         decl = self.__dict__.get("_vq_decl_")
         if decl is None:
-            decl = self.__dict__["_vq_decl_"] = _Decl()
+            decl = vars(self)["_vq_decl_"] = _Decl()
         return decl
 
     def _vq_live(self) -> tuple[TimeState, object] | None:
@@ -1108,7 +1109,7 @@ class Strategy(ABC):
         if cached is not None and cached[0] is n:  # the class default is read once per value
             return cached[1]
         spec = check_warmup(n, None)
-        own["_vq_wspec"] = (n, spec)
+        vars(self)["_vq_wspec"] = (n, spec)
         return spec
 
     def _vq_inner(self) -> Strategy | None:
@@ -1126,8 +1127,9 @@ class Strategy(ABC):
 
     def _vq_collect(self, state: TimeState, wrap: Callable[[Context], Context]) -> None:
         owner = state.add_owner(self, wrap)
-        self.__dict__["_vq_run"] = (state, owner)
-        self.__dict__["_vq_warm"] = False
+        own = vars(self)
+        own["_vq_run"] = (state, owner)
+        own["_vq_warm"] = False
         decl = self._vq_decl()
         for tf in self.timeframes:
             state.add_frame(Informative(canonical_timeframe(tf)))
@@ -1159,7 +1161,7 @@ def _check_positive_int(value: int, name: str) -> None:
         raise ValueError(f"{name} must be a positive integer")
 
 
-def _resolve(ctx: Context, symbols: Sequence[str] | None) -> tuple[str, ...]:
+def _resolve(ctx: Context, symbols: Iterable[str] | None) -> tuple[str, ...]:
     chosen = tuple(symbols) if symbols is not None else ctx.symbols
     unknown = sorted(set(chosen) - set(ctx.symbols))
     if unknown:

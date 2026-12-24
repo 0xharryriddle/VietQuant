@@ -332,7 +332,7 @@ def adjust_bars(
 
     When a session lies between that bar and the ex-date (a missing bar), the factor rests on a
     stale close and a ``UserWarning`` names the first such ex-date, once per symbol.  Sessions are
-    the trading days of ``calendar`` (the venue's), else the dates on which any symbol of
+    the trade dates of ``calendar`` (the venue's), else the dates on which any symbol of
     ``data`` has a bar.
     """
     if method not in ("backward", "forward"):
@@ -348,7 +348,7 @@ def adjust_bars(
     def missed(after: date, before: date) -> list[date]:
         """Sessions strictly between two dates."""
         if calendar is not None:
-            return calendar.trading_days(after + timedelta(days=1), before - timedelta(days=1))
+            return calendar.trade_dates(after + timedelta(days=1), before - timedelta(days=1))
         return sessions[bisect_right(sessions, after) : bisect_left(sessions, before)]
 
     for symbol in data.symbols:

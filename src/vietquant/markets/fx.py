@@ -8,23 +8,25 @@ Model and sources (checked 2026-11-20):
   daylight-saving changes move the UTC instants but not the local close), Saturday closed.
   The 17:00 New York roll is the common dealer/ECN convention for the weekly open and close,
   not a regulation; venues differ (verify with yours; the hours were not checked against a
-  venue document).  Bank holidays are not modelled; liquidity thins around Christmas and
-  New Year's Day but the market stays open.
+  venue document).  Trading after 17:00 belongs to the next trade date (``next_day``), so the
+  trade dates are Monday to Friday.  Bank holidays are not modelled; liquidity thins around
+  Christmas and New Year's Day but the market stays open.
 * **Ticks**: the pip is 0.0001 (0.01 for JPY quotes) and most retail/ECN venues quote a
   fractional pip, so the default tick is 0.00001 and 0.001 for JPY-quoted pairs
   (:func:`pair`).  Some venues quote whole pips; pass ``tick``.
 * **Size**: lot 1 unit of base currency, any integer multiple (``odd_lot_allowed``); standard
   / mini / micro lots are 100,000 / 10,000 / 1,000 units.
 * **Settlement**: T+2 for most pairs and T+1 for USD/CAD (standard market convention; not
-  checked against a venue document).  Use :func:`value_date`;
-  ``TradingCalendar.add_trading_days`` would count the Sunday session as a day.  Currency
-  holidays are ignored in value dates.
+  checked against a venue document).  :func:`value_date` and
+  ``TradingCalendar.add_trade_dates`` give the same date (``add_trading_days`` would count the
+  Sunday session as a day).  Currency holidays are ignored in value dates.
 * **Fees**: none by default (spread-based market); costs belong in the spread or broker model.
   Leverage/margin is broker-specific and not set.
 """
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterable, Mapping
 from datetime import date, time, timedelta
 from decimal import Decimal
@@ -43,12 +45,30 @@ JPY_TICK = Decimal("0.001")
 T1_PAIRS = frozenset({("USD", "CAD")})
 
 
+def _week(name: str, by_weekday: Mapping[int, Iterable[Session]]) -> dict[int, tuple[Session, ...]]:
+    if not by_weekday:
+        raise ValueError(f"{name}: by_weekday must not be empty")
+    schedule: dict[int, tuple[Session, ...]] = {}
+    for weekday, sessions in by_weekday.items():
+        ordered = tuple(sorted(sessions, key=lambda s: s.start))
+        if not ordered:
+            raise ValueError(f"{name}: weekday {weekday} has no sessions; omit it instead")
+        for a, b in zip(ordered, ordered[1:], strict=False):
+            if b.start < a.end:
+                raise ValueError(f"{name}: sessions overlap on weekday {weekday}")
+        schedule[weekday] = ordered
+    return schedule
+
+
 class WeeklyCalendar(TradingCalendar):
     """A calendar whose intraday schedule differs by weekday (24/5 markets, Globex).
 
     ``by_weekday`` maps weekday (0 = Monday) to that day's sessions; its keys are the trading
-    weekdays.  Holidays and ``special`` days behave as in :class:`TradingCalendar`.  The
-    inherited ``regular`` attribute holds a mid-week day's sessions (for ``describe()``).
+    weekdays.  ``changes`` lists later weeks as ``(first day, by_weekday)`` pairs in date order:
+    each week is in force from its first day until the next one starts (an hours change).
+    Holidays and ``special`` days behave as in :class:`TradingCalendar`.  The ``by_weekday``
+    attribute, the inherited ``weekmask`` and ``regular`` (a mid-week day's sessions, for
+    ``describe()``) describe the week in force since the last change.
     """
 
     def __init__(
@@ -57,54 +77,57 @@ class WeeklyCalendar(TradingCalendar):
         tz: ZoneInfo,
         by_weekday: Mapping[int, Iterable[Session]],
         *,
+        changes: Iterable[tuple[date, Mapping[int, Iterable[Session]]]] = (),
         holidays: Iterable[date] = (),
         special: Mapping[date, Iterable[Session]] | None = None,
-        holiday_rule=None,
     ) -> None:
-        if not by_weekday:
-            raise ValueError(f"{name}: by_weekday must not be empty")
-        schedule: dict[int, tuple[Session, ...]] = {}
-        for weekday, sessions in by_weekday.items():
-            ordered = tuple(sorted(sessions, key=lambda s: s.start))
-            if not ordered:
-                raise ValueError(f"{name}: weekday {weekday} has no sessions; omit it instead")
-            for a, b in zip(ordered, ordered[1:], strict=False):
-                if b.start < a.end:
-                    raise ValueError(f"{name}: sessions overlap on weekday {weekday}")
-            schedule[weekday] = ordered
-        reference = schedule.get(2) or next(iter(schedule.values()))
+        weeks = [_week(name, by_weekday)]
+        starts: list[date] = []
+        for first, week in changes:
+            if starts and not first > starts[-1]:
+                raise ValueError(f"{name}: changes must be in increasing date order")
+            starts.append(first)
+            weeks.append(_week(name, week))
+        current = weeks[-1]
         super().__init__(
             name,
             tz,
-            reference,
-            weekmask=schedule.keys(),
+            current.get(2) or next(iter(current.values())),
+            weekmask=current.keys(),
             holidays=holidays,
             special=special,
-            holiday_rule=holiday_rule,
         )
-        self.by_weekday = schedule
+        self.by_weekday = current
+        self._starts = tuple(starts)
+        self._weeks = tuple(weeks)
+        self._last = starts[-1] if starts else date.min  # the week from here on is ``current``
+        self._rolls = self._rolls or any(
+            s.next_day for week in weeks for sessions in week.values() for s in sessions
+        )
+
+    def _week_at(self, day: date) -> dict[int, tuple[Session, ...]]:
+        return self._weeks[bisect_right(self._starts, day)]
+
+    def is_trading_day(self, day: date) -> bool:
+        if day < self._last:
+            return day.weekday() in self._week_at(day) and day not in self.holidays
+        return day.weekday() in self.weekmask and day not in self.holidays
 
     def sessions(self, day: date) -> tuple[Session, ...]:
-        if not self.is_trading_day(day):
+        regular = (self.by_weekday if day >= self._last else self._week_at(day)).get(day.weekday())
+        if regular is None or day in self.holidays:
             return ()
-        if day in self.special:
-            return self.special[day]
-        return self.by_weekday[day.weekday()]
+        return self.special.get(day, regular)
 
 
 def calendar() -> WeeklyCalendar:
-    full = (Session(Phase.CONTINUOUS, time(0, 0), END_OF_DAY),)
+    day = Session(Phase.CONTINUOUS, time(0, 0), time(17, 0))
+    evening = Session(Phase.CONTINUOUS, time(17, 0), END_OF_DAY, next_day=True)
+    full = (day, evening)
     return WeeklyCalendar(
         "FX",
         NEW_YORK,
-        {
-            SUNDAY: (Session(Phase.CONTINUOUS, time(17, 0), END_OF_DAY),),
-            MONDAY: full,
-            1: full,
-            2: full,
-            3: full,
-            FRIDAY: (Session(Phase.CONTINUOUS, time(0, 0), time(17, 0)),),
-        },
+        {SUNDAY: (evening,), MONDAY: full, 1: full, 2: full, 3: full, FRIDAY: (day,)},
     )
 
 
@@ -158,8 +181,9 @@ def _rules(id_: str, name: str, currency: str, tick: Decimal, settlement: int) -
             "Tick 0.00001 (fractional pip); 0.001 for JPY quotes via pair(). 1 pip = 0.0001 "
             "(0.01 JPY).",
             "Lot 1 base unit; standard/mini/micro lots are 100,000/10,000/1,000 units.",
-            "Settlement T+2 (T+1 for USD/CAD): use value_date(), not add_trading_days "
-            "(the Sunday session is a trading day).  Currency holidays are not modelled.",
+            "Settlement T+2 (T+1 for USD/CAD): value_date() or calendar.add_trade_dates(), not "
+            "add_trading_days (the Sunday session is a trading day).  Currency holidays are not "
+            "modelled.",
         ),
     )
 

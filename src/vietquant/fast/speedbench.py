@@ -149,7 +149,7 @@ def bench_event(quick: bool, repeats: int) -> list[dict[str, Any]]:
         )
         seconds, result = _best(
             lambda data=data, instruments=instruments, config=config: run_backtest(
-                data, instruments, SmaCrossover(**_SMA), config
+                data, instruments, SmaCrossover(_SMA["fast"], _SMA["slow"]), config
             ),
             repeats,
         )

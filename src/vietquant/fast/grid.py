@@ -271,7 +271,7 @@ def _run_chunk(ctx: Mapping[str, Any], batch: Sequence[Mapping[str, Any]]) -> di
         w = check_weights(fn(panel, **base, **arrays), panel.shape, batched=True)
         if w.shape[0] != len(batch):
             raise ValueError("batched signal must return one weight matrix per set")
-        kept: list[dict[str, Any]] = list(batch)
+        kept: list[dict[str, Any]] = [params for params, _ in pairs_in]
     elif ctx["grid_sma"]:
         pairs, kept = [], []
         for params, sig in pairs_in:

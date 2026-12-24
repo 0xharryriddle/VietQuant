@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import replace
 from decimal import ROUND_FLOOR, Decimal
@@ -32,6 +33,7 @@ from vietquant.core.domain import (
     Side,
     TimeInForce,
 )
+from vietquant.data.sessions import next_trade_date_span
 from vietquant.markets.base import MarketRules
 
 _ZERO = Decimal(0)
@@ -40,6 +42,39 @@ _NO_SPEC = OrderSpec()
 
 class OrderEntry(RunState):
     """The order channel of a run (the strategy context's ``OrderSink``) and ticket bookkeeping."""
+
+    def _ready_ts(self, symbol: str) -> int:
+        """The timestamp after which an order of ``symbol`` sent (or changed) now may fill: now,
+        except for a symbol with daily (or coarser) bars in a run with intraday bars.  Its bars
+        fill only orders sent before they began (``vietquant.data.sessions.daily_bar_starts``),
+        so the order waits for the first bar that began at or after it."""
+        ts = self._ts
+        daily = self._daily_bars.get(symbol)
+        if daily is None:
+            return ts
+        j = bisect_left(daily.began, ts)
+        if j == len(daily.began):  # no bar begins after the order: it never fills
+            return max(ts, daily.stamps[-1])
+        return max(ts, daily.stamps[j] - 1)
+
+    def _daily_day_end(self, symbol: str) -> int | None:
+        """When a DAY order of daily symbol ``symbol`` sent now ends.  It is for the first trade
+        date that opens at or after now and ends with that date's bar, or at that date's close
+        when the symbol has none (a halt), as on daily bars; without a calendar it ends with the
+        first bar that began at or after it."""
+        daily = self._daily_bars[symbol]
+        ts = self._ts
+        j = bisect_left(daily.began, ts)
+        bar = daily.stamps[j] if j < len(daily.stamps) else None
+        found = (
+            None
+            if daily.calendar is None
+            else next_trade_date_span(daily.calendar, ts, by="opening")
+        )
+        if found is None:
+            return bar
+        _, opening, close = found
+        return bar if bar is not None and daily.began[j] == opening else close
 
     # -- OrderSink -----------------------------------------------------------------
 
@@ -98,11 +133,13 @@ class OrderEntry(RunState):
             order,
             quantity,
             prio=self._prio,
-            ready_ts=self._ts,
-            trail_since=self._ts + 1,
+            ready_ts=(ready := self._ready_ts(symbol)),
+            trail_since=ready + 1,
             nominal=quantity,
             basket=spec.basket,
         )
+        if order.tif is TimeInForce.DAY and symbol in self._daily_bars:
+            ticket.day_end = self._daily_day_end(symbol)
         ticket.history.append((self._ts, OrderStatus.SUBMITTED, "", _ZERO))
         self._tickets[order.id] = ticket
         self._next_id += 1
@@ -361,7 +398,7 @@ class OrderEntry(RunState):
         self._set_order(ticket, amended)
         self._prio += 1
         ticket.prio = self._prio
-        ticket.ready_ts = max(ticket.ready_ts, self._ts)
+        ticket.ready_ts = max(ticket.ready_ts, self._ready_ts(ticket.order.symbol))
         ticket.checked = False
         self._log(
             ticket,
@@ -459,8 +496,11 @@ class OrderEntry(RunState):
             return
         if target != ticket.order.quantity:
             self._resize(ticket, target)
-        ticket.ready_ts = self._ts
-        ticket.trail_since = self._ts
+        symbol = ticket.order.symbol
+        ticket.ready_ts = ready = self._ready_ts(symbol)
+        ticket.trail_since = self._ts if ready == self._ts else ready + 1
+        if ticket.order.tif is TimeInForce.DAY and symbol in self._daily_bars:
+            ticket.day_end = self._daily_day_end(symbol)
         self._log(ticket, OrderStatus.RELEASED, f"{action.reason}: sized to {target}")
         bo = ticket.bo
         if bo is not None and bo.order.type in ord_.TRAILING_TYPES:

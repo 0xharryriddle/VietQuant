@@ -28,6 +28,11 @@ engine resolves it bar by bar (``BacktestConfig.markets`` accepts a rulebook whe
 * ``simulable=False`` marks a version recorded for its documented facts whose period the
   engines cannot simulate at all (for example a fee schedule :class:`FeeSchedule
   <vietquant.markets.base.FeeSchedule>` cannot express); ``unsupported`` says why.
+* ``suspended=True`` marks a period in which the venue (or the symbol of a symbol-level book)
+  takes no order at all, for example the HNX share market after its last session
+  (2026-12-23).  :func:`halt_reason` words the refusal from the version's ``summary``; the bar
+  engine, the simulated venue and the runtime risk engine reject every order with it, also one
+  that was already waiting when the suspension began.
 
 A version is *certified* when it has sources, carries no field, lists nothing unsupported and is
 not a what-if scenario.  :meth:`Rulebook.at` returns the version in force when it is simulable
@@ -74,7 +79,8 @@ class RuleVersion:
     ``published`` is when the source that fixes the version was published, ``carried`` the
     fields whose value is not documented for this period, ``unsupported`` the rules of the
     period that the engines cannot enforce and ``simulable=False`` a period they cannot simulate
-    (see the module docstring)."""
+    (see the module docstring).  ``summary_vi`` is the summary in Vietnamese, for Vietnamese
+    answers (empty when none was written)."""
 
     effective: date
     rules: MarketRules
@@ -87,6 +93,7 @@ class RuleVersion:
     simulable: bool = True
     suspended: bool = False
     matching_only: bool = False
+    summary_vi: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.effective, date):
@@ -325,6 +332,68 @@ class Rulebook:
         return f"Rulebook({self.id!r}, {len(self.versions)} version(s) from {self._days[0]}{mode})"
 
 
+def halt_reason(book_id: str, version: RuleVersion, lang: str = "en") -> str | None:
+    """Why no order is accepted under ``version`` of the rulebook ``book_id``, or ``None`` when
+    the version is not suspended.  The only wording of a rule-version suspension: every engine
+    that refuses an order for it uses this text.  ``lang="vi"`` words it in Vietnamese from
+    ``summary_vi``; a version without one keeps its English summary, marked as such."""
+    if lang not in ("en", "vi"):
+        raise ValueError(f"lang must be 'en' or 'vi', not {lang!r}")
+    if not version.suspended:
+        return None
+    if lang == "en":
+        return f"{book_id} takes no orders from {version.effective}: {version.summary}"
+    summary = version.summary_vi or f"(tiếng Anh) {version.summary}"
+    return f"{book_id} không nhận lệnh từ ngày {version.effective}: {summary}"
+
+
+def halt_on(rules: MarketRules | Rulebook, day: date) -> str | None:
+    """:func:`halt_reason` of the version in force on ``day`` (``None`` for plain rules, which
+    are never suspended).  Raises like :meth:`Rulebook.at` for a date it cannot resolve."""
+    if not isinstance(rules, Rulebook):
+        return None
+    return halt_reason(rules.id, rules.at(day))
+
+
+def resumes_on(rules: MarketRules | Rulebook, day: date) -> date | None:
+    """The first day on or after ``day`` whose version is not suspended: ``day`` itself when it
+    trades, the start of the next trading version inside a suspension that ends (2026-12-28 for
+    a mover's 2026-12-24/25 on ``hnx_to_hose()``), ``None`` when the book never trades again
+    (``vn.hnx`` from 2026-12-24).  An order waits through a suspension that ends, as through a
+    stock-status suspension, and only one that does not end refuses it (:func:`halt_on` gives
+    the reason).  Plain rules always trade.  Raises like :meth:`Rulebook.at`."""
+    if not isinstance(rules, Rulebook):
+        return day
+    version = rules.at(day)
+    if not version.suspended:
+        return day
+    at = next(i for i, v in enumerate(rules.versions) if v is version)
+    return next((v.effective for v in rules.versions[at + 1 :] if not v.suspended), None)
+
+
+def halt_status(
+    rules: MarketRules | Rulebook, day: date | None = None, lang: str = "en"
+) -> dict[str, Any]:
+    """JSON-ready trading status for a rule page: ``suspended``, ``suspended_from`` (ISO date of
+    the first version of the suspension the version belongs to) and ``halt_reason``
+    (:func:`halt_reason`, in ``lang``).  ``day`` picks the version in force on it; ``None`` the
+    latest one, the version ``get_market`` describes, so ``vn.hnx`` reads suspended from
+    2026-12-24.  Plain rules are never suspended."""
+    if not isinstance(rules, Rulebook):
+        return {"suspended": False, "suspended_from": None, "halt_reason": None}
+    version = rules.latest if day is None else rules.at(day)
+    if not version.suspended:
+        return {"suspended": False, "suspended_from": None, "halt_reason": None}
+    start = rules.versions.index(version)
+    while start > 0 and rules.versions[start - 1].suspended:
+        start -= 1
+    return {
+        "suspended": True,
+        "suspended_from": rules.versions[start].effective.isoformat(),
+        "halt_reason": halt_reason(rules.id, version, lang),
+    }
+
+
 def as_rulebook(rules: MarketRules | Rulebook) -> Rulebook:
     """``rules`` itself if it is a rulebook, else its single-version book."""
     if isinstance(rules, Rulebook):
@@ -417,7 +486,11 @@ __all__ = [
     "RulebookDateError",
     "all_rules",
     "as_rulebook",
+    "halt_on",
+    "halt_reason",
+    "halt_status",
     "latest_rules",
+    "resumes_on",
     "rule_fields",
     "rules_on",
     "venue_transfer",

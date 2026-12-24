@@ -44,21 +44,45 @@ class Phase(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Session:
-    """One phase of a trading day in the venue's local time; ``end`` is exclusive.
+    """One phase of a trading day in the venue's local time; ``end`` is exclusive, and an
+    ``end`` of ``time.max`` (23:59:59.999999) stands for 24:00: the session holds the last
+    instant of the day, where a bar that ends at midnight is read (one nanosecond before its
+    stamp, which ``datetime`` truncates to 23:59:59.999999).  Use :meth:`contains` and
+    :meth:`ends_at` rather than comparing with ``end``.
     ``book_matches`` marks a phase other than ``CONTINUOUS`` in which the order book still
     matches orders as they come, so its quotes are prices (the US closing phase, when orders
-    for the closing cross are collected while the book trades on)."""
+    for the closing cross are collected while the book trades on).  ``next_day`` marks a
+    session the venue books on its next trade date: the evening that opens the next day of a
+    market trading around the clock (Globex from 17:00 Chicago, spot FX from 17:00 New York), or
+    a holiday session cleared on the next business day."""
 
     phase: Phase
     start: time
     end: time
     book_matches: bool = False
+    next_day: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.phase, Phase):
             raise TypeError("phase must be a Phase")
         if not self.start < self.end:
             raise ValueError("session start must be before its end")
+
+    def contains(self, clock: time) -> bool:
+        """Whether the local time of day ``clock`` falls in the session (an ``end`` of
+        ``time.max`` is 24:00)."""
+        return self.start <= clock and (clock < self.end or self.end == time.max)
+
+    def ends_at(self, day: date, tz: tzinfo) -> datetime:
+        """The aware instant at which the session of ``day`` ends: the next midnight for an
+        ``end`` of ``time.max``."""
+        if self.end == time.max:
+            return datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz)
+        return datetime.combine(day, self.end, tzinfo=tz)
+
+
+#: The session of a day that trades around the clock (00:00-24:00).
+_ALL_DAY = Session(Phase.CONTINUOUS, time.min, time.max)
 
 
 class TradingCalendar:
@@ -67,6 +91,13 @@ class TradingCalendar:
     ``weekmask`` lists trading weekdays (0 = Monday).  ``holidays`` are full closures.
     ``sessions`` is the regular intraday schedule; ``special`` overrides it for given dates
     (half days, schedule changes).  An empty ``sessions`` tuple means trading all day (crypto).
+
+    Two kinds of day: a *trading day* (:meth:`is_trading_day`, :meth:`trading_days`) has a
+    session, so orders can trade on it; a *trade date* (:meth:`is_trade_date`,
+    :meth:`trade_dates`) is a day on which a trading day ends, the date of its daily bar and
+    settlement.  They differ only where a session is marked ``next_day``: the Globex Sunday
+    evening is a trading day but not a trade date, and so is a holiday session that CME books on
+    the next business day.
     """
 
     def __init__(
@@ -94,6 +125,9 @@ class TradingCalendar:
             d: tuple(sorted(s, key=lambda x: x.start)) for d, s in (special or {}).items()
         }
         self._holiday_rule = holiday_rule
+        self._rolls = any(s.next_day for s in self.regular) or any(
+            s.next_day for day in self.special.values() for s in day
+        )
 
     def is_trading_day(self, day: date) -> bool:
         if day.weekday() not in self.weekmask or day in self.holidays:
@@ -107,7 +141,7 @@ class TradingCalendar:
         if day in self.special:
             return self.special[day]
         if not self.regular:
-            return (Session(Phase.CONTINUOUS, time(0, 0), time(23, 59, 59, 999999)),)
+            return (_ALL_DAY,)
         return self.regular
 
     def phase_at(self, moment: datetime) -> Phase:
@@ -115,8 +149,10 @@ class TradingCalendar:
         if moment.tzinfo is None:
             raise ValueError("moment must be timezone-aware")
         local = moment.astimezone(self.tz)
+        clock = local.time()
         for session in self.sessions(local.date()):
-            if session.start <= local.time() < session.end:
+            # Session.contains, inlined: this runs once per bar and symbol
+            if session.start <= clock and (clock < session.end or session.end == time.max):
                 return session.phase
         return Phase.CLOSED
 
@@ -126,8 +162,9 @@ class TradingCalendar:
         if moment.tzinfo is None:
             raise ValueError("moment must be timezone-aware")
         local = moment.astimezone(self.tz)
+        clock = local.time()
         for session in self.sessions(local.date()):
-            if session.start <= local.time() < session.end:
+            if session.start <= clock and (clock < session.end or session.end == time.max):
                 return session.phase is Phase.CONTINUOUS or session.book_matches
         return False
 
@@ -158,6 +195,73 @@ class TradingCalendar:
             day += timedelta(days=1)
         return out
 
+    @property
+    def rolls_over(self) -> bool:
+        """Whether some session is booked on the next trade date, so that trade dates differ
+        from trading days."""
+        return self._rolls
+
+    def is_trade_date(self, day: date) -> bool:
+        """Whether a trading day ends on ``day``: it has a session the venue books on ``day``
+        (one not marked ``next_day``).  A daily bar is dated by its trade date, so this, not
+        :meth:`is_trading_day`, says whether ``day`` has one."""
+        if not self._rolls:
+            return self.is_trading_day(day)
+        return any(not s.next_day for s in self.sessions(day))
+
+    def next_trade_date(self, day: date) -> date:
+        """The first trade date after ``day``."""
+        nxt = day + timedelta(days=1)
+        for _ in range(3660):
+            if self.is_trade_date(nxt):
+                return nxt
+            nxt += timedelta(days=1)
+        raise ValueError(f"{self.name}: no trade date within ten years of {day}")
+
+    def add_trade_dates(self, day: date, n: int) -> date:
+        """The trade date ``n`` trade dates after ``day`` (settlement arithmetic: T+2 of a Friday
+        on spot FX is the Tuesday, not the Monday after the Sunday session)."""
+        if not self._rolls:
+            return self.add_trading_days(day, n)
+        if n < 0:
+            raise ValueError("n must be nonnegative")
+        for _ in range(n):
+            day = self.next_trade_date(day)
+        return day
+
+    def trade_date_sessions(self, day: date) -> list[tuple[date, Session]]:
+        """The sessions of the trading day that ends on ``day``, each with its calendar date, in
+        time order: those marked ``next_day`` since the previous trade date (the Globex Sunday
+        evening, a holiday's sessions), then the own sessions of ``day``.  Empty if ``day`` is not
+        a trade date."""
+        if not self._rolls:
+            return [(day, s) for s in self.sessions(day)]
+        own = [(day, s) for s in self.sessions(day) if not s.next_day]
+        if not own:
+            return []
+        earlier: list[list[tuple[date, Session]]] = []
+        back = day
+        for _ in range(3660):
+            back -= timedelta(days=1)
+            sessions = self.sessions(back)
+            rolled = [(back, s) for s in sessions if s.next_day]
+            earlier.append(rolled)
+            if len(rolled) < len(sessions):  # ``back`` is the previous trade date
+                break
+        return [pair for part in reversed(earlier) for pair in part] + own
+
+    def trade_dates(self, start: date, end: date) -> list[date]:
+        """Trade dates in ``[start, end]``: the dates of the venue's daily bars."""
+        if not self._rolls:
+            return self.trading_days(start, end)
+        out: list[date] = []
+        day = start
+        while day <= end:
+            if self.is_trade_date(day):
+                out.append(day)
+            day += timedelta(days=1)
+        return out
+
 
 _SNAP = {None: ROUND_HALF_EVEN, Side.BUY: ROUND_FLOOR, Side.SELL: ROUND_CEILING}
 _BELOW = Decimal("1e-12")  # just under a ladder bound, where the smaller tick still applies
@@ -183,7 +287,7 @@ class TickLadder:
             raise ValueError("ticks must be positive")
 
     @classmethod
-    def flat(cls, tick: Decimal | str) -> TickLadder:
+    def flat(cls, tick: Decimal | int | str) -> TickLadder:
         return cls(((Decimal(0), Decimal(tick)),))
 
     def tick(self, price: Decimal) -> Decimal:

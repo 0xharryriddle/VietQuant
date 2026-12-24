@@ -230,6 +230,9 @@ def equity() -> MarketRules:
             "Phases: pre-open 04:00-09:29, opening auction 09:29-09:30, continuous 09:30-15:50, "
             "closing auction 15:50-16:00 (imbalance period; real continuous trading continues "
             "to 16:00), after-hours 16:00-20:00 ET; early closes 13:00 with after-hours to 17:00.",
+            "Not modelled: the overnight session of NYSE Arca and Nasdaq, 21:00-04:00 ET from "
+            "Sunday 2026-12-06 (trades before midnight carry the next day's trade date; NYSE "
+            "Extended Hours FAQ, nasdaq.com/23-5-trading); NYSE itself keeps 04:00-20:00.",
             "Not enforced: Limit Up-Limit Down bands, market-wide circuit breakers "
             "(7%/13%/20% S&P 500 decline), short-sale locates, pattern-day-trader limits.",
             "Source: https://www.nyse.com/trade/hours-calendars",

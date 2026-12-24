@@ -50,7 +50,7 @@ before a rulebook's first version is an error).  Symbols without rules, and runs
 * Without an explicit ``cost`` model, fees come from ``rules.fees`` (including the sell tax).
 * ``allow_short`` is the conjunction of the config and the rules.  With T+n settlement and
   ``sell_unsettled=False``, shares bought on date D are sellable from
-  :func:`~vietquant.markets.vn_history.share_release` of D (``calendar.add_trading_days(D, n)``,
+  :func:`~vietquant.markets.vn_history.share_release` of D (``calendar.add_trade_dates(D, n)``,
   and for the Vietnamese stock venues the documented cycle of D with its local release time on
   intraday bars); a sell of more settled shares is rejected.  Sale proceeds are usable
   immediately unless ``cash_settlement`` holds them back until the same date.

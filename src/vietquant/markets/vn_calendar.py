@@ -89,8 +89,13 @@ def _new_moon(k: int) -> float:
     return jd1 + c1 - delta_t
 
 
+# Every ``INT`` of Ho Ngoc Duc's algorithm is a floor (JavaScript ``Math.floor``), not a
+# truncation: before J2000 the mean sun longitude below is negative, and truncating it put the
+# winter solstice in the wrong month (``tet_date(1985)`` came out 1985-02-20, not 1985-01-21).
+
+
 def _new_moon_day(k: int, tz: float) -> int:
-    return int(_new_moon(k) + 0.5 + tz / 24)
+    return math.floor(_new_moon(k) + 0.5 + tz / 24)
 
 
 def _sun_longitude(jdn: int, tz: float) -> int:
@@ -103,14 +108,14 @@ def _sun_longitude(jdn: int, tz: float) -> int:
     dl = (1.914600 - 0.004817 * t - 0.000014 * t2) * math.sin(dr * m)
     dl += (0.019993 - 0.000101 * t) * math.sin(dr * 2 * m) + 0.000290 * math.sin(dr * 3 * m)
     longitude = (l0 + dl) * dr
-    longitude -= _PI * 2 * int(longitude / (_PI * 2))
-    return int(longitude / _PI * 6)
+    longitude -= _PI * 2 * math.floor(longitude / (_PI * 2))
+    return math.floor(longitude / _PI * 6)
 
 
 def _lunar_month_11(year: int, tz: float) -> int:
     """Julian day number of the new moon starting lunar month 11 of ``year``."""
     off = _jdn(date(year, 12, 31)) - 2415021
-    k = int(off / _SYNODIC)
+    k = math.floor(off / _SYNODIC)
     nm = _new_moon_day(k, tz)
     if _sun_longitude(nm, tz) >= 9:
         nm = _new_moon_day(k - 1, tz)
@@ -118,7 +123,7 @@ def _lunar_month_11(year: int, tz: float) -> int:
 
 
 def _leap_month_offset(a11: int, tz: float) -> int:
-    k = int((a11 - _EPOCH) / _SYNODIC + 0.5)
+    k = math.floor((a11 - _EPOCH) / _SYNODIC + 0.5)
     i = 1
     arc = _sun_longitude(_new_moon_day(k + i, tz), tz)
     while True:
@@ -133,9 +138,10 @@ def _leap_month_offset(a11: int, tz: float) -> int:
 def solar_to_lunar(day: date, tz: float = UTC_PLUS_7) -> LunarDate:
     """Gregorian date to the Vietnamese lunar date (UTC+7 by default)."""
     number = _jdn(day)
-    k = int((number - _EPOCH) / _SYNODIC)
-    month_start = _new_moon_day(k + 1, tz)
-    if month_start > number:
+    k = math.floor((number - _EPOCH) / _SYNODIC) + 1
+    month_start = _new_moon_day(k, tz)
+    while month_start > number:  # the mean-moon index can be one ahead (2054-05-07, 2062-04-09)
+        k -= 1
         month_start = _new_moon_day(k, tz)
     a11 = _lunar_month_11(day.year, tz)
     b11 = a11
@@ -146,7 +152,7 @@ def solar_to_lunar(day: date, tz: float = UTC_PLUS_7) -> LunarDate:
         lunar_year = day.year + 1
         b11 = _lunar_month_11(day.year + 1, tz)
     lunar_day = number - month_start + 1
-    diff = int((month_start - a11) / 29)
+    diff = math.floor((month_start - a11) / 29)
     leap = False
     lunar_month = diff + 11
     if b11 - a11 > 365:
@@ -176,7 +182,7 @@ def lunar_to_solar(
     else:
         a11 = _lunar_month_11(year, tz)
         b11 = _lunar_month_11(year + 1, tz)
-    k = int(0.5 + (a11 - _EPOCH) / _SYNODIC)
+    k = math.floor(0.5 + (a11 - _EPOCH) / _SYNODIC)
     off = month - 11
     if off < 0:
         off += 12

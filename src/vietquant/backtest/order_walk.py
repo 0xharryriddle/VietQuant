@@ -103,17 +103,21 @@ class OrderWalk(OrderEntry):
     def _expire_day(self) -> None:
         """Intraday bars: fix the trading day of each DAY order when it is first eligible
         (:func:`~vietquant.backtest.venue.day_order_end`) and end the orders whose day closed
-        before the current bar (the history records the end of the day)."""
-        ts, bars, pending = self._ts, self._bars, self._pending
+        before the current bar (the history records the end of the day).  The day of an order of
+        a daily symbol is fixed when it is sent and can close before the order is eligible (the
+        symbol has no bar for it)."""
+        ts, bars, pending, daily = self._ts, self._bars, self._pending, self._daily_bars
         day = TimeInForce.DAY
         for ticket in [
-            t for t in pending.values() if t.order.tif is day and t.ready_ts < ts and not t.held
+            t
+            for t in pending.values()
+            if t.order.tif is day and (t.ready_ts < ts or t.order.symbol in daily) and not t.held
         ]:
             order = ticket.order
             if order.id not in pending:  # ended by a linked order earlier in this pass
                 continue
             end = ticket.day_end
-            if end is None:
+            if end is None and order.symbol not in daily:  # set when sent for those
                 end = ticket.day_end = day_order_end(
                     self._clocks.get(order.symbol),
                     order.type,
@@ -491,14 +495,30 @@ class OrderWalk(OrderEntry):
 
     def _venue_open(self, ticket: Ticket, clock: SymbolClock) -> bool:
         """Whether the venue is open for the order in the current bar; the first time it is, the
-        order (limit and trigger prices included) is checked and may be rejected."""
+        order (limit and trigger prices included) is checked and may be rejected.  On a date the
+        rulebook suspends for good (``clock.halt``) the order is rejected with that reason, also
+        one that was already waiting; through a suspension that ends it waits."""
         order = ticket.order
         rules = clock.rules
         assert rules is not None
         if not clock.accepts(order.type):
+            if clock.halt is not None:
+                self._finish(ticket, OrderStatus.REJECTED, clock.halt)
             return False
+        if ticket.checked and rules is not ticket.checked_rules:
+            # a waiting order meets new rules (a mover's first HOSE session takes board lots only)
+            ticket.checked_rules = rules
+            if not rules.odd_lot_allowed and ticket.remaining % rules.lot_size != 0:
+                self._finish(
+                    ticket,
+                    OrderStatus.REJECTED,
+                    f"quantity {ticket.remaining} is not a multiple of the lot size "
+                    f"{rules.lot_size} under the rules in force on {clock.date}",
+                )
+                return False
         if not ticket.checked:
             ticket.checked = True
+            ticket.checked_rules = rules
             self._exchange.guard.ordered(order.symbol, rules)
             if order.type is OrderType.NEGOTIATED:
                 assert order.limit_price is not None

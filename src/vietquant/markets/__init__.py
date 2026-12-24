@@ -53,6 +53,10 @@ _HISTORY: dict[str, str] = {
     "vn.vn30f": "vietquant.markets.vn30f:vn30f_rulebook",
     "us.equity": "vietquant.markets.us:equity_rulebook",
 }
+#: id -> "module:attribute" of a zero-argument factory of the rulebook of a stock that changes
+#: venue.  Such an id is not a market (``get_market`` does not know it), so configs that take
+#: market ids reach the book through :func:`get_rulebook`.
+_TRANSFERS: dict[str, str] = {"vn.hnx->vn.hose": "vietquant.markets.vn_history:hnx_to_hose"}
 _BOOKS: dict[str, Rulebook] = {}
 _STRICT: dict[str, Rulebook] = {}
 #: How :func:`get_rulebook` dates a profile: the recorded history (refusing dates before it and
@@ -126,9 +130,25 @@ def get_rulebook(market_id: str, *, policy: str = "dated") -> Rulebook:
       explicit choice to simulate today's rules, never certified.
 
     A profile without recorded history (and every custom registered market) is a single
-    unsourced version effective for all time under ``"dated"`` too; ``"strict"`` refuses it."""
+    unsourced version effective for all time under ``"dated"`` too; ``"strict"`` refuses it.
+
+    ``"vn.hnx->vn.hose"`` is the book of a stock that moved from HNX to HOSE
+    (:func:`~vietquant.markets.vn_history.hnx_to_hose`), so a lab, MCP or node config can name
+    it like a market id.  It ends at HOSE's rules, is not a market of its own, and has no
+    current profile: ``policy="current"`` is refused."""
     if policy not in RULE_POLICIES:
         raise ValueError(f"policy must be one of {list(RULE_POLICIES)}, not {policy!r}")
+    if market_id in _TRANSFERS:
+        if policy == "current":
+            raise ValueError(
+                f"{market_id!r} follows a stock across a change of venue and has no current "
+                "profile; use policy 'dated' or 'strict'"
+            )
+        if market_id not in _BOOKS:
+            module, _, attr = _TRANSFERS[market_id].partition(":")
+            _BOOKS[market_id] = getattr(importlib.import_module(module), attr)()
+        book = _BOOKS[market_id]
+        return book.strictly() if policy == "strict" else book
     if policy == "current" or market_id not in _HISTORY:
         book = Rulebook.single(get_market(market_id))
         return book.strictly() if policy == "strict" else book
@@ -148,8 +168,10 @@ def get_rulebook(market_id: str, *, policy: str = "dated") -> Rulebook:
 
 
 def list_rulebooks() -> list[str]:
-    """Ids with a rulebook: every market (those without history have one version)."""
-    return list_markets()
+    """Ids with a rulebook: every market (those without history have one version), then the
+    rulebook-only ids such as ``"vn.hnx->vn.hose"`` (:func:`resolve_market` gives their current
+    rules)."""
+    return [*list_markets(), *_TRANSFERS]
 
 
 def register_market(rules: MarketRules) -> None:
@@ -159,6 +181,16 @@ def register_market(rules: MarketRules) -> None:
     if rules.id in markets.known():
         raise ValueError(f"market {rules.id!r} is already registered")
     markets.register(rules.id, rules)
+
+
+def resolve_market(market_id: str) -> MarketRules:
+    """The rules now in force for an id a user gives: the profile of a market
+    (:func:`get_market`), or for a rulebook-only id such as ``"vn.hnx->vn.hose"`` the rules its
+    book ends at (HOSE's).  Every place that takes a market id from a config, a command or a
+    tool resolves it here (current rules) or with :func:`get_rulebook` (dated rules)."""
+    if market_id in _TRANSFERS:
+        return get_rulebook(market_id).latest.rules
+    return get_market(market_id)
 
 
 def unregister_market(market_id: str) -> None:
@@ -186,6 +218,7 @@ __all__ = [
     "list_markets",
     "list_rulebooks",
     "register_market",
+    "resolve_market",
     "unregister_market",
     "venue_transfer",
 ]

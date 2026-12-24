@@ -283,7 +283,7 @@ class AccountEvents(RunState):
         """Warn when a session without a bar lies between ``previous`` and ``action.ex_date``."""
         rules = clock.rules
         if rules is not None:
-            missed = rules.calendar.trading_days(
+            missed = rules.calendar.trade_dates(
                 previous + timedelta(days=1), action.ex_date - timedelta(days=1)
             )
         else:

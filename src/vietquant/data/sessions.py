@@ -29,7 +29,8 @@ dating agree), and the day's prices are final by then:
   (post-close PLO) and UPCoM at 15:00; it is also the data pack's stamp.
 * ``us`` and ``us.*``: 16:00 America/New_York, the official close.  Extended-hours prints can
   still change a vendor's day volume until 20:00, not its prices.
-* ``futures.cme`` and ``futures.cme.*``: 16:00 America/Chicago, the CME Globex daily close.
+* ``futures.cme`` and ``futures.cme.*``: 16:00 America/Chicago, the CME Globex daily close
+  (the grains' day session ends earlier on the same date, at 13:20).
 * ``fx`` and ``fx.*``: 17:00 America/New_York, where the FX trade date rolls.
 * ``crypto`` and ``crypto.*``: 23:59:59.999999 UTC, the last microsecond of a 24/7 day.
 
@@ -37,7 +38,9 @@ Another venue needs ``close=`` (a venue whose calendar trades all day uses the l
 its local day).  A data set whose venues close at different instants is on several clocks: the
 bar engine runs daily bars only on one clock (no two stamps closer than 20 hours), which
 :func:`mixed_daily_clocks` checks.  :func:`off_calendar_daily` lists daily bars the engine would
-date on a day the venue does not trade.
+date on a day that is not a trade date of the venue
+(:meth:`~vietquant.markets.base.TradingCalendar.is_trade_date`: no CME bar on a Sunday or a
+holiday, whose sessions CME books on the next business day).
 """
 
 from __future__ import annotations
@@ -63,13 +66,17 @@ __all__ = [
     "DailyLabel",
     "SessionError",
     "clock_break",
+    "daily_bar_starts",
     "daily_clock",
     "daily_close",
     "daily_close_ns",
+    "daily_symbols",
     "mixed_daily_clocks",
+    "next_trade_date_span",
     "normalize_daily",
     "off_calendar_daily",
     "session_date",
+    "trade_date_span",
     "venue_close",
 ]
 
@@ -198,8 +205,8 @@ def normalize_daily(
     series on two clocks (its stamps share neither one venue-local time of day nor one UTC time
     of day; the venue's own close of a half day counts as its regular close) or a
     ``"utc_date"`` series on two UTC times of day; and, with ``off_calendar="raise"``, a session
-    date on which the venue does not trade.  ``off_calendar="keep"`` restamps such bars too (the
-    engine never fills them); ``"drop"`` leaves them out."""
+    date that is not a trade date of the venue.  ``off_calendar="keep"`` restamps such bars too
+    (the engine never fills them); ``"drop"`` leaves them out."""
     kind = _label(label)
     if off_calendar not in ("raise", "keep", "drop"):
         raise ValueError("off_calendar must be 'raise', 'keep' or 'drop'")
@@ -229,11 +236,11 @@ def normalize_daily(
                 f"{_iso(series[broken].ts_ns)}); restamp one source at a time"
             )
         for day, bar in zip(days, series, strict=True):
-            if not calendar.is_trading_day(day):
+            if not calendar.is_trade_date(day):
                 if off_calendar == "raise":
                     raise SessionError(
                         f"{symbol}: the bar stamped {_iso(bar.ts_ns)} reads as {day} "
-                        f"({day:%A}) under {kind.value!r}, not a trading day of {rules.id}; "
+                        f"({day:%A}) under {kind.value!r}, not a trade date of {rules.id}; "
                         "check the label or pass off_calendar='keep'"
                     )
                 if off_calendar == "drop":
@@ -257,8 +264,7 @@ def mixed_daily_clocks(data: MarketData) -> str | None:
         rows = data.rows(symbol)
         if len(rows) < 2:
             continue
-        short = sum(b.ts_ns - a.ts_ns < DAILY_GAP_NS for a, b in zip(rows, rows[1:], strict=False))
-        if 3 * short >= len(rows) - 1:
+        if not _daily_rows(rows):
             return None  # an intraday symbol: the run is intraday by design
         daily = True
     if not daily:
@@ -277,26 +283,142 @@ def mixed_daily_clocks(data: MarketData) -> str | None:
     return None
 
 
-def off_calendar_daily(data: MarketData, calendars: Mapping[str, TradingCalendar]) -> list[str]:
-    """Messages on the daily bars the engine dates on a day their venue does not trade (the
-    venue-local date of the stamp); the engine never fills such a bar.  Symbols with the same
-    calendar, the same number of such bars and the same first one share one message (``"A, B:
-    3 daily bar(s) each fall on ..."``); a symbol alone keeps its own.  Symbols without a
-    calendar are skipped."""
+def daily_symbols(
+    data: MarketData, calendars: Mapping[str, TradingCalendar] | None = None
+) -> frozenset[str]:
+    """The symbols of a run with intraday bars whose own bars are daily (or coarser): at least
+    three bars, every gap at least :data:`DAILY_GAP_NS`, at least one bar with a range (``high >
+    low``) and all stamped on one clock: with a calendar in ``calendars`` one local or UTC time of
+    day or the venue's close (:func:`clock_break`), without one a UTC time of day that moves by
+    one hour at most (16:00 New York across a clock change).  A symbol whose bars are all one
+    price (a stock that only prints in the closing auction) has that price at its stamp and
+    stays intraday, as does one that prints only now and then."""
+    out = []
+    for symbol in data.symbols:
+        rows = data.rows(symbol)
+        if (
+            len(rows) < 3
+            or all(b.high == b.low for b in rows)
+            or any(b.ts_ns - a.ts_ns < DAILY_GAP_NS for a, b in zip(rows, rows[1:], strict=False))
+        ):
+            continue
+        stamps = [b.ts_ns for b in rows]
+        calendar = None if calendars is None else calendars.get(symbol)
+        if calendar is not None:
+            if clock_break(stamps, None, calendar, None) is None:
+                out.append(symbol)
+            continue
+        clocks = sorted({t % NS_PER_DAY for t in stamps})
+        apart = clocks[-1] - clocks[0]
+        if len(clocks) == 1 or (len(clocks) == 2 and _HOUR_NS in (apart, NS_PER_DAY - apart)):
+            out.append(symbol)
+    return frozenset(out)
+
+
+#: Session phases in which a trading day opens, and those that end it (not the post-close).
+_OPENING = ("opening_auction", "continuous")
+_CLOSING = ("opening_auction", "continuous", "closing_auction")
+
+
+def trade_date_span(calendar: TradingCalendar, day: date) -> tuple[int, int] | None:
+    """``(opening, close)`` of trade date ``day`` in UTC nanoseconds: the start of its first
+    opening-auction or continuous session (on Globex and spot FX the evening before) and the
+    end of its own sessions without the post-close (an end of ``time.max`` is 24:00); ``None``
+    if ``day`` is not a trade date."""
+    sessions = calendar.trade_date_sessions(day)
+    opening = next(((d, s) for d, s in sessions if s.phase.value in _OPENING), None)
+    own = [s for d, s in sessions if d == day and not s.next_day and s.phase.value in _CLOSING]
+    if opening is None or not own:
+        return None
+    tz = calendar.tz
+    start = to_ns(datetime.combine(opening[0], opening[1].start, tz))
+    return start, to_ns(max(own, key=lambda s: s.end).ends_at(day, tz))
+
+
+def next_trade_date_span(
+    calendar: TradingCalendar, after_ns: int, *, by: str
+) -> tuple[date, int, int] | None:
+    """The first trade date ``(day, opening, close)`` whose opening (``by="opening"``) comes at or
+    after ``after_ns``, or whose close (``by="close"``) comes more than 1 µs after it (a daily bar
+    stamped 23:59:59.999999 is at the close of a day that ends at 24:00); ``None`` within a
+    year."""
+    day = from_ns(after_ns).astimezone(calendar.tz).date()
+    for _ in range(400):
+        span = trade_date_span(calendar, day)
+        if span is not None and (
+            span[0] >= after_ns if by == "opening" else span[1] > after_ns + _NS_PER_US
+        ):
+            return day, span[0], span[1]
+        day += timedelta(days=1)
+    return None
+
+
+def daily_bar_starts(
+    stamps: Sequence[int], calendar: TradingCalendar | None
+) -> tuple[list[int], list[date | None]]:
+    """When each bar of a daily (or coarser) series began, and the trade date it holds.
+
+    ``step`` is the smallest gap between two stamps.  A bar stamped ``s`` holds the first trade
+    date not closed by ``s - step`` and began at that date's opening, so stamps at the close, at
+    the next local midnight, at 00:00 UTC, at 17:00 New York or at 23:59:59.999999 all read
+    alike, a bar after a halt begins on the day it is for and a weekly bar on its Monday.  A bar
+    stamped before that opening holds no trade date (``None``): the engine never fills it.
+    Without a calendar a bar began at ``s - step`` and holds no date."""
+    step = min(b - a for a, b in zip(stamps, stamps[1:], strict=False))
+    if calendar is None:
+        return [s - step for s in stamps], [None] * len(stamps)
+    began: list[int] = []
+    held: list[date | None] = []
+    for s in stamps:
+        found = next_trade_date_span(calendar, s - step, by="close")
+        if found is None:
+            began.append(s)
+            held.append(None)
+            continue
+        day, opening, _ = found
+        began.append(opening)
+        held.append(day if opening <= s else None)
+    return began, held
+
+
+def _daily_rows(rows: Sequence[Bar]) -> bool:
+    short = sum(b.ts_ns - a.ts_ns < DAILY_GAP_NS for a, b in zip(rows, rows[1:], strict=False))
+    return 3 * short < len(rows) - 1
+
+
+def off_calendar_daily(
+    data: MarketData,
+    calendars: Mapping[str, TradingCalendar],
+    held: Mapping[str, Mapping[int, date | None]] | None = None,
+) -> list[str]:
+    """Messages on the daily bars the engine dates on a day that is not a trade date of their
+    venue (the venue-local date of the stamp); the engine never fills such a bar.  Symbols with
+    the same calendar, the same number of such bars and the same first one share one message
+    (``"A, B: 3 daily bar(s) each fall on ..."``); a symbol alone keeps its own.  Symbols
+    without a calendar are skipped.  ``held`` gives, for the daily symbols of a run with
+    intraday bars, the trade date each stamp holds (:func:`daily_bar_starts`); their bars
+    without one are the off-calendar ones, and only those symbols are checked."""
     # symbols whose message would read the same: (calendar name, count, first stamp, local day)
     groups: dict[tuple[str, int, int, date], list[str]] = {}
     known = set(data.symbols)
     closed: dict[int, dict[int, date]] = {}  # per calendar: timeline stamps dated off-calendar
     for symbol in sorted(calendars):
-        if symbol not in known:
+        if symbol not in known or (held is not None and symbol not in held):
             continue
         calendar = calendars[symbol]
+        if held is not None:
+            days = held[symbol]
+            bad = [bar.ts_ns for bar in data.rows(symbol) if days.get(bar.ts_ns) is None]
+            if bad:
+                first = from_ns(bad[0]).astimezone(calendar.tz).date()
+                groups.setdefault((calendar.name, len(bad), bad[0], first), []).append(symbol)
+            continue
         off = closed.get(id(calendar))
         if off is None:
             off = closed[id(calendar)] = {}
             for ts in data.timeline:
                 day = from_ns(ts).astimezone(calendar.tz).date()
-                if not calendar.is_trading_day(day):
+                if not calendar.is_trade_date(day):
                     off[ts] = day
         if not off:
             continue
@@ -308,9 +430,10 @@ def off_calendar_daily(data: MarketData, calendars: Mapping[str, TradingCalendar
     for (name, count, first, day), symbols in groups.items():
         verb = "fall" if len(symbols) == 1 else "each fall"
         out.append(
-            f"{', '.join(symbols)}: {count} daily bar(s) {verb} on days {name} does not trade "
-            f"(first {_iso(first)} = {day} {day:%a} local); the engine never fills them. "
-            "Check the stamps: vietquant.data.sessions.normalize_daily"
+            f"{', '.join(symbols)}: {count} daily bar(s) {verb} on days that are not trade dates "
+            f"of {name} (first {_iso(first)} = {day} {day:%a} local); the engine never fills "
+            'them. Check the stamps and declare their label (session="utc_date" for bars '
+            "stamped 00:00 UTC of their trade date; vietquant.data.sessions.normalize_daily)"
         )
     return out
 
@@ -355,10 +478,13 @@ def _local_clock(
 
 def venue_close(calendar: TradingCalendar, day: date) -> time | None:
     """The local time at which the last session of ``day`` ends (13:00 on a US half day),
-    without the phases after the close; ``None`` on a day without sessions."""
+    without the phases after the close and the sessions booked on the next trade date (16:00
+    on a CME weekday, not the end of its evening); ``None`` on a day without such sessions."""
     from vietquant.markets.base import Phase
 
-    ends = [s.end for s in calendar.sessions(day) if s.phase is not Phase.POST_CLOSE]
+    ends = [
+        s.end for s in calendar.sessions(day) if s.phase is not Phase.POST_CLOSE and not s.next_day
+    ]
     return max(ends) if ends else None
 
 
@@ -370,10 +496,10 @@ def _entry(market_id: str) -> tuple[str, time] | None:
 
 
 def _resolve(market_id: str) -> MarketRules:
-    from vietquant.markets import get_market
+    from vietquant.markets import resolve_market
 
     try:
-        return get_market(market_id)
+        return resolve_market(market_id)
     except ValueError as exc:
         raise SessionError(str(exc)) from None
 

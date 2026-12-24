@@ -274,7 +274,8 @@ def test_get_rulebook_for_profiles_without_history_and_custom_markets():
 
 def test_every_rulebook_ends_at_the_current_market_rules():
     for market_id in list_rulebooks():
-        assert get_rulebook(market_id).latest.rules is get_market(market_id)
+        assert get_rulebook(market_id).latest.rules is markets.resolve_market(market_id)
+    assert markets.resolve_market("vn.hnx->vn.hose") is get_market("vn.hose")
 
 
 # --------------------------------------------------------------------------- Vietnamese history
@@ -319,8 +320,19 @@ def test_hose_history_changes_are_exactly_the_documented_fields():
 def test_hnx_and_upcom_start_at_the_settlement_change():
     for market_id in ("vn.hnx", "vn.upcom"):
         rb = get_rulebook(market_id)
-        assert [v.effective for v in rb.versions] == [date(2022, 8, 29)]
+        assert rb.versions[0].effective == date(2022, 8, 29)
         assert HISTORY_SOURCES["chinhphu_t2_2022"] in rb.versions[0].sources
+    # UPCoM has one version; HNX ends with its last share session (2026-12-23)
+    assert len(get_rulebook("vn.upcom").versions) == 1
+    hnx = get_rulebook("vn.hnx").versions
+    assert [(v.effective, v.suspended) for v in hnx] == [
+        (date(2022, 8, 29), False),
+        (date(2026, 12, 24), True),
+        (date(2026, 12, 28), True),
+    ]
+    assert all(v.rules is get_market("vn.hnx") for v in hnx)
+    assert HISTORY_SOURCES["hnx_notice_vnx122_2026"] in hnx[2].sources
+    assert HISTORY_SOURCES["mof_circular_139_2025"] in hnx[2].sources
 
 
 def test_hnx_to_hose_transfer_book():
@@ -342,8 +354,10 @@ def test_hnx_to_hose_transfer_book():
         rb.strictly().at(date(2026, 12, 28))
     # from Tuesday 2026-12-29 the HOSE rules apply in full (odd lots again)
     assert rb.at(date(2026, 12, 29)).rules is hose and hose.odd_lot_allowed is True
-    # vn.hnx itself is not switched: a stock that stays keeps the HNX rules
-    assert get_rulebook("vn.hnx").at(date(2026, 12, 28)).rules is get_market("vn.hnx")
+    # no share stays on HNX: vn.hnx itself is suspended from 2026-12-24, the mover is not
+    assert get_rulebook("vn.hnx").at(date(2026, 12, 28)).suspended
+    assert not rb.at(date(2026, 12, 28)).suspended and rb.at(date(2026, 12, 24)).suspended
+    assert "moving stock is suspended" in rb.at(date(2026, 12, 24)).summary
     other = hnx_to_hose(on=date(2027, 1, 4))
     assert other.at(date(2026, 12, 28)).rules.id == "vn.hnx"
 

@@ -377,7 +377,7 @@ result = run_backtest(
     BacktestConfig(
         initial_cash=D(10**9),
         base_currency="VND",
-        markets={"AAA": markets.get_market("vn.hnx")},
+        markets={"AAA": markets.get_market("vn.hnx")},  # HNX shares traded until 2026-12-23
         boards=boards,
     ),
 )
@@ -387,7 +387,7 @@ print([(f.quantity, f.price) for f in result.fills])
 
 ### HNX PLO (post-close limit order)
 
-`OrderType.PLO` (`ctx.order(symbol, qty, type="plo")`) is a priceless order for HNX board lots. It is first eligible at the next bar like any order and fills only in the post-close session (intraday bars) or on the day's bar (daily bars), at the day's closing price (the last tradable close of the day), with no slippage and the board's fee and tax. Only a venue whose profile lists `PLO` accepts it (HNX; HOSE and UPCoM reject it as an unsupported type); the board must be on (`Boards(plo=PloBoard(participation=None))`), board lots only. `participation` caps a bar's PLO fills at that fraction of the bar's volume. A day that closed locked at the ceiling gives buys no counter-order (floor: sells). On the venue a PLO order is a day order: give it `tif="day"` to reproduce the 15:00 cancellation. Sources: SSI trading rules (retrieved 2026-11) and Vietnam Exchange Decision 22/QD-HDTV (2025-04-18), annex III 2.1: after-hours matching 14:45-14:55 periodic then 14:55-15:00 continuous, "limit order without price", round lots only, not entered when there was no round-lot match. The real session allocates the closing price pro rata among entered orders; the simulation fills against `participation` of the bar's volume instead. The runtime risk engine (`check_sessions`) accepts PLO only in the post-close session. Lab: `execution.plo` (`true` or `{"participation": "0.5"}`).
+`OrderType.PLO` (`ctx.order(symbol, qty, type="plo")`) is a priceless order for HNX board lots. It is first eligible at the next bar like any order and fills only in the post-close session (intraday bars) or on the day's bar (daily bars), at the day's closing price (the last tradable close of the day), with no slippage and the board's fee and tax. Only a venue whose profile lists `PLO` accepts it (HNX, up to its last share session on 2026-12-23: `markets.get_rulebook("vn.hnx")` refuses every order from 2026-12-24; HOSE and UPCoM reject it as an unsupported type); the board must be on (`Boards(plo=PloBoard(participation=None))`), board lots only. `participation` caps a bar's PLO fills at that fraction of the bar's volume. A day that closed locked at the ceiling gives buys no counter-order (floor: sells). On the venue a PLO order is a day order: give it `tif="day"` to reproduce the 15:00 cancellation. Sources: SSI trading rules (retrieved 2026-11) and Vietnam Exchange Decision 22/QD-HDTV (2025-04-18), annex III 2.1: after-hours matching 14:45-14:55 periodic then 14:55-15:00 continuous, "limit order without price", round lots only, not entered when there was no round-lot match. The real session allocates the closing price pro rata among entered orders; the simulation fills against `participation` of the bar's volume instead. The runtime risk engine (`check_sessions`) accepts PLO only in the post-close session. Lab: `execution.plo` (`true` or `{"participation": "0.5"}`).
 
 ### Negotiated (put-through) orders
 

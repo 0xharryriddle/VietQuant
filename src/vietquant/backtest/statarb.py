@@ -169,6 +169,8 @@ class StatArbPCA(Strategy):
             symbols=None if symbols is None else list(symbols),
         )
         self._rules = SScoreRules(buy_open, sell_open, close_short, close_long)
+        self._factors: list[str] | None = factor_symbols
+        self._n_factors: int | None = n_factors
         self._wanted = None if symbols is None else tuple(symbols)
         self._sent: dict[str, float] = {}
         self._syms: tuple[str, ...] = ()
@@ -179,7 +181,7 @@ class StatArbPCA(Strategy):
     def on_start(self, ctx: Context) -> None:
         p = self._params
         self._syms = _symbols(ctx, self._wanted)
-        factors = p["factor_symbols"]
+        factors = self._factors
         columns = None
         if factors is not None:
             missing = [s for s in factors if s not in self._syms]
@@ -188,7 +190,7 @@ class StatArbPCA(Strategy):
             columns = [self._syms.index(s) for s in factors]
         self._model = StatArbModel(
             len(self._syms),
-            n_factors=p["n_factors"],
+            n_factors=self._n_factors,
             factor_columns=columns,
             window=p["window"],  # type: ignore[arg-type]
             refit_every=p["refit_every"],  # type: ignore[arg-type]

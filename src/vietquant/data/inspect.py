@@ -197,13 +197,15 @@ def inspect_bars(
     mapping ``symbol -> venue``; unmapped symbols keep the UTC reading) dates bars on the venue
     calendar instead: by the venue-local date of the stamp
     (the bar engine's reading) or, with ``session`` (``"close"``, ``"end"``, ``"start"``,
-    ``"utc_date"``), by the source's declared label.  A gap is then a missing trading day of
-    the venue.  Daily checks: ``multiple_bars_per_session`` (two bars of one session date),
+    ``"utc_date"``), by the source's declared label.  A gap is then a missing trade date of
+    the venue (:meth:`~vietquant.markets.base.TradingCalendar.trade_dates`: a CME Sunday
+    evening or holiday session belongs to the next business day and has no bar of its own).
+    Daily checks: ``multiple_bars_per_session`` (two bars of one session date),
     ``mixed_clock`` (two bars of one daily series less than 20 hours apart, daily symbols
     whose bars are less than 20 hours apart, and with ``market`` a series whose stamps share
     neither one venue-local nor one UTC time of day; the bar engine refuses such data), and
     with ``market`` ``ambiguous_session`` (a stamp the label cannot read) and ``off_calendar``
-    (a bar dated on a day the venue does not trade: the engine never fills it).
+    (a bar dated on a day that is not a trade date of the venue: the engine never fills it).
 
     ``score`` is ``100 - 100 * sum(weight[k] * n[k]) / rows``, clamped to [0, 100], where
     ``n[k]`` is the issue count (missing bars for ``gap``) and the weights are
@@ -460,19 +462,19 @@ def _daily(stamps: list[datetime], venue: _Venue | None) -> tuple[list[datetime]
             )
     how = "its local date" if venue.label is None else f"label {venue.label.value!r}"
     for ts, day in dated:
-        if not calendar.is_trading_day(day):
+        if not calendar.is_trade_date(day):
             issues.append(
                 (
                     ts,
                     "off_calendar",
-                    f"dated {day} ({day:%a}) by {how}: not a trading day of {venue.name}",
+                    f"dated {day} ({day:%a}) by {how}: not a trade date of {venue.name}",
                 )
             )
     missing: list[datetime] = []
     for (_, day_a), (b, day_b) in zip(dated, dated[1:], strict=False):
         if day_b <= day_a + _DAY:
             continue
-        lost = calendar.trading_days(day_a + _DAY, day_b - _DAY)
+        lost = calendar.trade_dates(day_a + _DAY, day_b - _DAY)
         if lost:
             missing.extend(datetime(d.year, d.month, d.day, tzinfo=UTC) for d in lost)
             issues.append((b, "gap", f"{len(lost)} missing session(s) between {day_a} and {day_b}"))
@@ -554,10 +556,7 @@ def _session_gaps(
             if session.phase is not Phase.CONTINUOUS:
                 continue
             lo = to_ns(datetime.combine(day, session.start, tzinfo=tz)) // 1000
-            end = datetime.combine(day, session.end, tzinfo=tz)
-            if session.end == time.max:
-                end = datetime.combine(day + _DAY, time.min, tzinfo=tz)
-            hi = to_ns(end) // 1000
+            hi = to_ns(session.ends_at(day, tz)) // 1000
             near = us[bisect_left(us, lo - step) : bisect_right(us, hi + step)]
             phase = _phase(near, step) if near else fallback
             first = max(lo - (lo - phase) % step, claimed)
@@ -579,12 +578,13 @@ def _session_gaps(
                 continue
             total += len(lost)
             missing.extend(from_ns((s + shift) * 1000) for s in lost)
+            end = "24:00" if session.end == time.max else f"{session.end:%H:%M}"
             issues.append(
                 (
                     from_ns(hi * 1000),
                     "gap",
-                    f"{len(lost)} missing bar(s) in the {day} {session.start:%H:%M}-"
-                    f"{session.end:%H:%M} session of {venue.name} ({len(counted)} expected)",
+                    f"{len(lost)} missing bar(s) in the {day} {session.start:%H:%M}-{end} "
+                    f"session of {venue.name} ({len(counted)} expected)",
                 )
             )
         readings.append((total, missing, issues))

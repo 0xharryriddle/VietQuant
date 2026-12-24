@@ -123,7 +123,7 @@ class CashSettlement:
     """T+n cash settlement of sale proceeds (opt-in).
 
     Proceeds of a sale of settled-delivery shares stay *unsettled* until
-    ``calendar.add_trading_days(trade_date, n)`` where ``n`` is ``days`` or, when ``None``, the
+    ``calendar.add_trade_dates(trade_date, n)`` where ``n`` is ``days`` or, when ``None``, the
     venue rules' ``settlement_days``.  A buy must be funded by settled cash.  With
     ``advance_fee_apr`` set the broker advances unsettled proceeds on demand: advancing ``d``
     that settles in ``k`` calendar days costs ``d * advance_fee_apr * k / day_count`` and the

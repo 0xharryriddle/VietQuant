@@ -156,7 +156,7 @@ def _historical_diagnostics(res):
         return res
     # one message for the four symbols: same calendar, same count, same first bar
     assert len(calendar) == 1 and calendar[0].startswith(
-        "S00, S01, S02, S03: 50 daily bar(s) each fall on days vn.hose does not trade"
+        "S00, S01, S02, S03: 50 daily bar(s) each fall on days that are not trade dates of vn.hose"
     )
     orders = tuple(
         replace(

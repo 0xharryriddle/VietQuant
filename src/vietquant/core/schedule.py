@@ -4,7 +4,10 @@ A :class:`DateRule` selects trading days from a trading calendar (a
 :class:`~vietquant.markets.base.TradingCalendar`, so Tet and the national holidays of
 ``vn.hose`` are real closures); a :class:`TimeRule` selects times within a trading day's
 sessions; a :class:`Schedule` joins them and tells a strategy whether the interval between two
-consecutive bars contains a scheduled event (:meth:`Schedule.fires`).
+consecutive bars contains a scheduled event (:meth:`Schedule.fires`).  The days are the
+calendar's *trade dates* (``trade_dates``), the dates of its daily bars: a CME Globex Sunday
+evening or holiday session belongs to the next business day, so ``month_end()`` of April 2023
+is Friday the 28th, not Sunday the 30th.
 
 Date rules (factories below): :func:`every_day`, :func:`weekdays`, :func:`week_start`,
 :func:`week_end`, :func:`month_start`, :func:`month_end`, :func:`quarter_start`,
@@ -33,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, Protocol
 
-from vietquant.core.domain import from_ns
+from vietquant.core.domain import from_ns, to_ns
 
 if TYPE_CHECKING:
     from vietquant.markets.base import Phase
@@ -67,13 +70,25 @@ _WEEKDAY_NAMES = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "s
 
 
 class CalendarLike(Protocol):
-    """What the rules need from a calendar."""
+    """What the rules need from a calendar.  A calendar that also has ``is_trade_date`` and
+    ``trade_dates`` (every :class:`~vietquant.markets.base.TradingCalendar`) is read by those;
+    one without them has its trading days as trade dates."""
 
     tz: tzinfo
 
     def is_trading_day(self, day: date) -> bool: ...
 
     def trading_days(self, start: date, end: date) -> list[date]: ...
+
+
+def _is_trade_date(calendar: CalendarLike, day: date) -> bool:
+    test = getattr(calendar, "is_trade_date", None)
+    return calendar.is_trading_day(day) if test is None else test(day)
+
+
+def _trade_dates(calendar: CalendarLike, start: date, end: date) -> list[date]:
+    dates = getattr(calendar, "trade_dates", None)
+    return calendar.trading_days(start, end) if dates is None else dates(start, end)
 
 
 def resolve_calendar(spec: object = None) -> Any:
@@ -101,14 +116,14 @@ def _check_carry(carry: str) -> str:
 
 
 def _carry(day: date, calendar: CalendarLike, carry: str) -> date | None:
-    if calendar.is_trading_day(day):
+    if _is_trade_date(calendar, day):
         return day
     if carry == "skip":
         return None
     step = timedelta(days=1 if carry == "next" else -1)
     for _ in range(400):
         day += step
-        if calendar.is_trading_day(day):
+        if _is_trade_date(calendar, day):
             return day
     raise ValueError("no trading day found within 400 days")
 
@@ -159,7 +174,7 @@ class DateRule(ABC):
 @dataclass(frozen=True)
 class _EveryDay(DateRule):
     def dates(self, start: date, end: date, calendar: CalendarLike) -> list[date]:
-        return calendar.trading_days(start, end)
+        return _trade_dates(calendar, start, end)
 
 
 @dataclass(frozen=True)
@@ -176,7 +191,7 @@ class _Period(DateRule):
         out: list[date] = []
         group: list[date] = []
         key = None
-        for day in [*calendar.trading_days(lo, hi), None]:
+        for day in [*_trade_dates(calendar, lo, hi), None]:
             k = None if day is None else _period_bounds(day, self.period)[0]
             if group and k != key:
                 if len(group) > self.n:
@@ -248,7 +263,7 @@ class _Combined(DateRule):
     def dates(self, start: date, end: date, calendar: CalendarLike) -> list[date]:
         a = set(self.left.dates(start, end, calendar))
         if self.op == "not":
-            return sorted(set(calendar.trading_days(start, end)) - a)
+            return sorted(set(_trade_dates(calendar, start, end)) - a)
         assert self.right is not None
         b = set(self.right.dates(start, end, calendar))
         return sorted(a | b if self.op == "or" else a & b)
@@ -352,7 +367,7 @@ def date_rule_from(spec: object) -> DateRule:
     if isinstance(spec, DateRule):
         return spec
     if isinstance(spec, str):
-        spec = {"every": spec}
+        return date_rule_from({"every": spec})
     if not isinstance(spec, Mapping):
         raise ValueError("a date rule is a name, a mapping or a DateRule")
     if "on" in spec:
@@ -396,19 +411,56 @@ def _parse_time(value: object) -> time:
     raise ValueError(f"cannot read a time of day from {value!r}")
 
 
+def _dated_sessions(day: date, calendar: Any) -> list[tuple[date, Any]]:
+    """The sessions of trade date ``day`` with their calendar dates: a Globex Monday starts with
+    Sunday's evening (``TradingCalendar.trade_date_sessions``); a calendar object without trade
+    dates has the sessions of the day itself."""
+    dated = getattr(calendar, "trade_date_sessions", None)
+    return [(day, s) for s in calendar.sessions(day)] if dated is None else dated(day)
+
+
+def _instant(day: date, clock: time, tz: tzinfo) -> datetime:
+    """The UTC instant at which the clock of ``tz`` first reads ``clock`` on ``day``: the first
+    of the two on the autumn change, and the change itself for a time the spring change skips
+    (02:30 on a day that jumps from 02:00 to 03:00 is the jump, 03:00 summer time)."""
+    local = datetime.combine(day, clock, tz)
+    instant = local.astimezone(UTC)
+    if local.utcoffset() == local.replace(fold=1).utcoffset():  # no clock change at this time
+        return instant
+    wall = local.replace(tzinfo=None)
+    if instant.astimezone(tz).replace(tzinfo=None) == wall:  # the first of a repeated time
+        return instant
+    # skipped: the clock reads earlier at the later offset's reading, later at the earlier one's
+    lo, hi = to_ns(local.replace(fold=1)), to_ns(instant)
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if from_ns(mid).astimezone(tz).replace(tzinfo=None) >= wall:
+            hi = mid
+        else:
+            lo = mid
+    return from_ns(hi).astimezone(UTC)
+
+
+def _spans(
+    dated: list[tuple[date, Any]], tz: tzinfo, phases: tuple[Phase, ...] | None
+) -> list[tuple[datetime, datetime]]:
+    """The sessions as UTC ``(start, end)`` instants (an end of ``time.max`` is 24:00)."""
+    return [
+        (
+            _instant(d, s.start, tz),
+            _instant(d + timedelta(days=1), time.min, tz)
+            if s.end == time.max
+            else _instant(d, s.end, tz),
+        )
+        for d, s in dated
+        if phases is None or s.phase in phases
+    ]
+
+
 def _session_spans(
     day: date, calendar: Any, phases: tuple[Phase, ...] | None
 ) -> list[tuple[datetime, datetime]]:
-    spans = []
-    for s in calendar.sessions(day):
-        if phases is None or s.phase in phases:
-            spans.append(
-                (
-                    datetime.combine(day, s.start, calendar.tz),
-                    datetime.combine(day, s.end, calendar.tz),
-                )
-            )
-    return spans
+    return _spans(_dated_sessions(day, calendar), calendar.tz, phases)
 
 
 def _continuous() -> tuple[Phase, ...]:
@@ -418,7 +470,9 @@ def _continuous() -> tuple[Phase, ...]:
 
 
 class TimeRule(ABC):
-    """Selects aware datetimes within one trading day."""
+    """Selects aware datetimes within one trading day: the sessions of a trade date, which on
+    Globex begin the evening before.  Offsets in minutes are elapsed time (the hour a clock
+    change adds or skips counts once), and the times come back in the calendar's zone."""
 
     @abstractmethod
     def times(self, day: date, calendar: CalendarLike) -> list[datetime]:
@@ -431,14 +485,22 @@ class _At(TimeRule):
     phases: tuple[Phase, ...] | None
 
     def times(self, day: date, calendar: Any) -> list[datetime]:
-        if not calendar.is_trading_day(day):
+        dated = _dated_sessions(day, calendar)
+        if not dated:
             return []
-        moment = datetime.combine(day, self.when, calendar.tz)
+        tz = calendar.tz
+        (first, _), (_, last) = _spans(dated[:1], tz, None)[0], _spans(dated[-1:], tz, None)[0]
+        # the clock time on each calendar date of the trading day that falls inside it (Sunday
+        # 18:00 for a Globex Monday), else on the trade date itself (a time outside the sessions)
+        moments = [
+            m
+            for d in sorted({d for d, _ in dated})
+            if first <= (m := _instant(d, self.when, tz)) < last
+        ] or [_instant(day, self.when, tz)]
         if self.phases is not None:
-            spans = _session_spans(day, calendar, self.phases)
-            if not any(a <= moment < b for a, b in spans):
-                return []
-        return [moment]
+            spans = _spans(dated, tz, self.phases)
+            moments = [m for m in moments if any(a <= m < b for a, b in spans)]
+        return [m.astimezone(tz) for m in moments]
 
 
 @dataclass(frozen=True)
@@ -451,7 +513,7 @@ class _FromOpen(TimeRule):
         if not spans:
             return []
         moment = spans[0][0] + timedelta(minutes=self.minutes)
-        return [moment] if any(a <= moment < b for a, b in spans) else []
+        return [moment.astimezone(calendar.tz)] if any(a <= moment < b for a, b in spans) else []
 
 
 @dataclass(frozen=True)
@@ -464,7 +526,7 @@ class _BeforeClose(TimeRule):
         if not spans:
             return []
         moment = spans[-1][1] - timedelta(minutes=self.minutes)
-        return [moment] if any(a <= moment <= b for a, b in spans) else []
+        return [moment.astimezone(calendar.tz)] if any(a <= moment <= b for a, b in spans) else []
 
 
 @dataclass(frozen=True)
@@ -477,10 +539,11 @@ class _Every(TimeRule):
         if not spans:
             return []
         out = []
+        tz = calendar.tz
         moment, close = spans[0][0], spans[-1][1]
         while moment < close:
             if any(a <= moment < b for a, b in spans):
-                out.append(moment)
+                out.append(moment.astimezone(tz))
             moment += timedelta(minutes=self.minutes)
         return out
 
@@ -525,7 +588,9 @@ class Schedule:
     after the previous bar up to and including this one.  Without a time rule an event is a whole
     trading day, due on the first bar whose local date reaches it (a rule date missing from the
     data fires on the next bar, and the first bar, with no previous one, fires only for its own
-    date).  With a time rule the event is a datetime, due on the first bar closing at or after it.
+    date).  With a time rule the event is a datetime, due on the first bar closing at or after it;
+    the times of a trade date lie in its sessions, so on Globex those of Monday start on Sunday
+    evening.
     ``tz`` converts bar timestamps (default: the calendar's zone).
     """
 
@@ -538,6 +603,16 @@ class Schedule:
         self.calendar = resolve_calendar(self.calendar)
         self._tz = self.tz or self.calendar.tz
         self._cache: dict[int, list[date]] = {}
+        self._times: dict[date, list[int]] = {}  # time-rule events per scheduled date, UTC ns
+        # events of the next trade date can come before it ends (Globex: Sunday evening)
+        self._ahead = bool(getattr(self.calendar, "rolls_over", False))
+
+    def _times_of(self, day: date) -> list[int]:
+        got = self._times.get(day)
+        if got is None:
+            assert self.time_rule is not None
+            got = self._times[day] = [to_ns(t) for t in self.time_rule.times(day, self.calendar)]
+        return got
 
     def _year(self, year: int) -> list[date]:
         got = self._cache.get(year)
@@ -569,10 +644,13 @@ class Schedule:
         if self.time_rule is None:
             lo = now.date() if prev is None else prev.date() + timedelta(days=1)
             return bool(lo <= now.date() and self.dates(lo, now.date()))
-        lo_dt = datetime.combine(now.date(), time(0), self._tz) if prev is None else prev
-        for d in self.dates(lo_dt.date(), now.date()):
-            for t in self.time_rule.times(d, self.calendar):
-                if lo_dt < t <= now:
+        # instants compare in UTC: 01:30 before and after an autumn clock change are two times
+        lo_ns = to_ns(_instant(now.date(), time.min, self._tz)) if prev_ns is None else prev_ns
+        first = now.date() if prev is None else prev.date()
+        hi = self.calendar.next_trade_date(now.date()) if self._ahead else now.date()
+        for d in self.dates(first, hi):
+            for t in self._times_of(d):
+                if lo_ns < t <= now_ns:
                     return True
         return False
 

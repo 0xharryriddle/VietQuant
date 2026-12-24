@@ -548,7 +548,37 @@ def test_vn_profiles_carry_the_wide_band_and_price_limits_agree():
         assert rules.describe()["wide_band_pct"] == str(pct)
         ref = D(20_000) if market_id != "vn.vn30f" else D(1_800)
         assert vn.price_limits(rules, ref, first_day=True) == rules.limits(ref, wide=True)
-        assert rules.wide_band_after_days == (None if market_id == "vn.vn30f" else 25)
+        expected = {"vn.vn30f": None, "vn.upcom": 26}.get(market_id, 25)
+        assert rules.wide_band_after_days == expected
+
+
+@pytest.mark.parametrize(
+    ("market_id", "needed"), [("vn.hose", 25), ("vn.hnx", 25), ("vn.upcom", 26)]
+)
+def test_the_wide_band_needs_25_missed_days_on_hose_and_hnx_and_more_than_25_on_upcom(
+    market_id: str, needed: int
+):
+    # HOSE/HNX: suspended "từ hai mươi lăm (25) ngày ... trở lên"; UPCoM (Decision 23/2026
+    # art. 19(2)(b)): no trade "trên 25 ngày giao dịch liên tiếp"
+    book = markets.get_rulebook(market_id)
+    rules = book.at(date(2026, 6, 1)).rules
+    reference = D(20_000)
+    ceiling = rules.limits(reference)[1]
+    above = ceiling + rules.ticks.tick(ceiling)  # outside the normal band, inside the wide one
+    assert above <= rules.limits(reference, wide=True)[1]
+    first = date(2026, 6, 1)
+    plan: dict[int, Step] = {0: buy(100, limit=above)}
+    for missed, wide in ((needed - 1, False), (needed, True)):
+        back = rules.calendar.add_trading_days(first, missed + 1)
+        rows = [(first, 20_000, 20_000, 20_000, 20_000), (back, *(int(above),) * 4)]
+        result = run(bars_on(rows), plan, markets_={SYMBOL: book})
+        (record,) = result.orders
+        if wide:
+            assert record.status is OrderStatus.FILLED, (missed, record.reason)
+        else:
+            assert (
+                record.status is OrderStatus.REJECTED and "outside the daily band" in record.reason
+            )
 
 
 # --------------------------------------------------------------------------- universe
@@ -647,9 +677,11 @@ def test_first_hose_session_after_the_move_takes_board_lots_only():
     assert [t.date() for t in local_fills(exact, "buy")] == [date(2026, 12, 29)]
     board = run(bars_on(rows), {1: buy(100)}, markets_={SYMBOL: book})
     assert [t.date() for t in local_fills(board, "buy")] == [date(2026, 12, 28)]
-    # a stock that stays on HNX keeps odd lots on 28/12
+    # no stock stays on HNX: vn.hnx rejects the same order on 28/12 and names HOSE
     stays = run(bars_on(rows), {1: buy(50)}, markets_={SYMBOL: markets.get_rulebook("vn.hnx")})
-    assert [t.date() for t in local_fills(stays, "buy")] == [date(2026, 12, 28)]
+    assert not stays.fills
+    assert "no share is listed on HNX any more" in status(stays, 1)[1]
+    assert "HOSE:SHS" in status(stays, 1)[1]
     halt = book.at(date(2026, 12, 24))
     assert halt.rules is markets.get_market("vn.hnx") and halt.suspended
 
@@ -662,8 +694,11 @@ def test_moving_symbol_halts_even_when_vendor_supplies_bars_and_no_negotiated_fi
     book = hnx_to_hose()
     result = run(bars, {0: buy(100), 1: buy(100)}, markets_={SYMBOL: book})
     assert not set(local.date() for local in local_fills(result, "buy")) & set(days[1:3])
+    # both orders first meet 24/12: the suspension ends, so they wait and fill on HOSE on 28/12
+    assert [local.date() for local in local_fills(result, "buy")] == [days[3]] * 2
+    assert all(status(result, i)[0] is OrderStatus.FILLED for i in (1, 2))
     stays = run(bars, {0: buy(100)}, markets_={SYMBOL: markets.get_rulebook("vn.hnx")})
-    assert [local.date() for local in local_fills(stays, "buy")] == [days[1]]
+    assert not stays.fills and "suspended on 2026-12-24" in status(stays, 1)[1]
     negotiated = buy(20_000, type="negotiated", limit=D(20_000))
     trading = run(
         [bars[0], *bars[3:]],
