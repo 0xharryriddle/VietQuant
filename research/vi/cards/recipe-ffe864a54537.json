@@ -1,0 +1,100 @@
+{
+  "artifacts": [],
+  "card_sha256": "47ce28b7dafc79d7fd5f0cf2a9ff70b4ca871d509b25ce30b51a309127686bc2",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố “đảo chiều ngắn hạn” có IC hạng trung bình −0,003 (IC/độ lệch −0,01); sau khi đếm 3 ứng viên, xác suất giảm phát là 37%, và IC không dương, nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.309,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.328
+  },
+  "evidence": {
+    "deflated_sharpe": 0.373111866462,
+    "eligibility": "limited",
+    "eligibility_reasons": [
+      "unsealed",
+      "high_pbo"
+    ],
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.689516129032,
+    "rejection_rule": "Bác bỏ nếu xác suất Sharpe giảm phát của yếu tố, sau khi đếm cả 3 ứng viên đã thử, dưới 0,95 hoặc IC trung bình không dương.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "Yếu tố “đảo chiều ngắn hạn” có hệ số tương quan hạng (rank IC) dương với lợi suất 5 phiên kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử. Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-ffe864a54537",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "IC đo trên toàn bộ mẫu nghiên cứu, không có lockbox riêng.",
+    "Biểu thức đã chuẩn hóa: Mul(-1,Sub(Div($close,Ref($close,5)),1))",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "đảo chiều ngắn hạn",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "IC hạng trung bình",
+      "unit": "number",
+      "value": -0.003412137460394834
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC / độ lệch chuẩn",
+      "unit": "number",
+      "value": -0.010041665880903126
+    },
+    {
+      "context": "3 ứng viên; ngưỡng 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Xác suất giảm phát",
+      "unit": "pct",
+      "value": 0.3731118664624496
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Số ứng viên",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run factor-reversal --lang vi --seed 7",
+    "config_hash": "b188c1d6911ff06f52f30fb601394a10d64842b7d49e2bf992cbfc1f22664cc9",
+    "data": {
+      "fingerprint": "56a1034066d3aec46535a11727e9e42db2fd6758305d1cb1299f191a657dd64d",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_56a1034066",
+    "seed": 7
+  },
+  "question": "Yếu tố đảo chiều 5 ngày có dự báo lợi suất tuần sau không?",
+  "result_sha256": "ffe864a54537540c412c9085870b67ec52c657d6d37547844e3dc9f301f6af03",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-reversal"
+  ],
+  "title": "[Dữ liệu mô phỏng] Yếu tố đảo chiều 5 ngày",
+  "verdict": "not_supported"
+}

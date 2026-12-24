@@ -1,0 +1,156 @@
+{
+  "artifacts": [],
+  "card_sha256": "847eac9602ca77d386a8c6a3c82bc4c190de16e6f379538b2e5f05adc2e2c59a",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the mean daily return of SMA crossover 20/50 was 0.051% on low-volatility days and 0.023% on high-volatility days (one-sided p = 0.682), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.392,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.41
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [
+      {
+        "fix": "The edge rests on a few outliers. Re-run without the best trades; if the result disappears, widen the sample or find what makes those trades special.",
+        "id": "concentration",
+        "severity": "high",
+        "title": "The top 3 trades make 179% of the total profit"
+      },
+      {
+        "fix": "Size positions to the account's max_leverage, or raise it only if the broker really lends that much.",
+        "id": "leverage_rejects",
+        "severity": "medium",
+        "title": "2 orders were rejected by the leverage limit"
+      },
+      {
+        "fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.",
+        "id": "crisis_periods",
+        "severity": "low",
+        "title": "The run covers 1 named stress window"
+      }
+    ],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "lookahead_candidates": 755,
+    "lookahead_checked": 7,
+    "lookahead_scope": "sampled",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Days are split by the trailing 20-day volatility against the sample median. Reject unless the one-sided Welch p-value is below 0.05; fewer than 10 observations in a group is inconclusive.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "The mean daily return of SMA crossover 20/50 is higher on high-volatility days than on low-volatility days. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-ca17565c7306",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Days are split at the sample median: descriptive, not a tradable rule.",
+    "p-values use the normal approximation.",
+    "Look-ahead checked at 7/755 candidate times. No conclusion about unchecked times.",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "n = 368",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_low",
+      "label": "Mean, low-vol days",
+      "unit": "pct",
+      "value": 0.0005059970405875061
+    },
+    {
+      "context": "n = 367",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_high",
+      "label": "Mean, high-vol days",
+      "unit": "pct",
+      "value": 0.0002269742647519985
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "One-sided p-value",
+      "unit": "number",
+      "value": 0.6820141520104485
+    },
+    {
+      "context": "high",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": -0.4733385039732388
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Observations",
+      "unit": "int",
+      "value": 755
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run trend-high-vol-regime --lang en --seed 7",
+    "config": {
+      "account": {
+        "initial_cash": "1000000"
+      },
+      "costs": {
+        "commission_bps": 10
+      },
+      "data": {
+        "synthetic": {
+          "periods": 756,
+          "seed": 7,
+          "start": "2019-01-01T00:00:00Z",
+          "symbols": [
+            "AAA",
+            "BBB",
+            "CCC",
+            "DDD"
+          ]
+        }
+      },
+      "strategy": {
+        "name": "sma_crossover",
+        "params": {
+          "fast": 20,
+          "slow": 50
+        }
+      }
+    },
+    "config_hash": "4290e053479bd971dc02b6be8ca7b3dcf309fd1b707014786998a4798c64beff",
+    "data": {
+      "fingerprint": "9d8addec05467893177332ad5061c16b22b7cf85df3109a054e008c2b0a61914",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_9d8addec05",
+    "seed": 7
+  },
+  "question": "Does the SMA trend earn more in high-volatility regimes?",
+  "result_sha256": "ca17565c730639ea5467e7b402de1b637b33a749b836718fa669c9e26caf0556",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "regime",
+    "recipe:trend-high-vol-regime"
+  ],
+  "title": "[Synthetic data] Trend in stressed regimes",
+  "verdict": "not_supported"
+}

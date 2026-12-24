@@ -1,0 +1,104 @@
+{
+  "artifacts": [],
+  "card_sha256": "f3a8fb38688fe5414a81ced51d25b215adb12d7ea27b6df5ccf4c98356c02d2a",
+  "claim": "According to the rulebook of HNX (Hanoi Stock Exchange) stocks (vn.hnx): lot size 100, settlement T+2, daily price band ±10%, no short selling. vn.hnx takes no orders from 2026-12-24; the rules used here are those of its last session before that day.",
+  "cost": {
+    "cpu_s": 0.12,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.146
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 0,
+    "pbo": null,
+    "rejection_rule": "No test: the answer is read from the venue's rulebook as it is.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "A question about the rules of vn.hnx; there is no hypothesis to test.",
+  "id": "recipe-18fec11dee4e",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The rulebook says: vn.hnx takes no orders from 2026-12-28: no share is listed on HNX any more: all 299 HNX-listed shares moved to HOSE after the last HNX session of 2026-12-23; trade the stock on HOSE (for example HOSE:SHS with vn.hose), or use vietquant.markets.vn_history.hnx_to_hose() for a run across the date (market id \"vn.hnx->vn.hose\" in a lab, MCP or node config).",
+    "The answer is read from the built-in, dated rulebook; check it with the venue before relying on it."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "lot_size",
+      "label": "Lot size",
+      "unit": "text",
+      "value": "100"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "settlement_days",
+      "label": "Settlement",
+      "unit": "text",
+      "value": "T+2"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "band",
+      "label": "Price band",
+      "unit": "pct",
+      "value": 0.1
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "allow_short",
+      "label": "Short selling",
+      "unit": "text",
+      "value": "no"
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run vn-hnx-lot-size --lang en --seed 7",
+    "config_hash": "1ea7cfd1aa77b8e331ef479d30d52ad53a21c8190b7013b0707953d2486fca04",
+    "seed": 7
+  },
+  "question": "What is the lot size on HNX?",
+  "result_sha256": "18fec11dee4ea85b6d3db3eeb6167a32d6f29c86edae05b7fd069ac57ddd58e2",
+  "schema": "vietquant.card/1",
+  "sources": [
+    {
+      "title": "HNX rules (SSI)",
+      "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-hnx"
+    },
+    {
+      "title": "www.ssi.com.vn",
+      "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich/quy-dinh-giao-dich-co-phieu"
+    },
+    {
+      "title": "get_rulebook('vn.hnx') refuses every order from 2026-12-24: trade the stock on HOSE (vn.hose), or use vietquant.markets.",
+      "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
+    },
+    {
+      "title": "Intraday (T+0) trading is only under study",
+      "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
+    }
+  ],
+  "tags": [
+    "market_rules",
+    "recipe:vn-hnx-lot-size"
+  ],
+  "title": "HNX lot size",
+  "verdict": "descriptive"
+}

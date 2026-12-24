@@ -1,0 +1,7691 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  
+    
+  
+  
+    <meta name="description" content="Quantitative research you can check: every question ends in a sealed Research Card with its claim, verdict, pre-registered rejection rule, evidence, limits and hashes. Vietnamese market rules built in, global markets supported, standard library only.">
+  
+  
+    <meta name="author" content="Thai Cong Nguyen (Harry Riddle)">
+  
+  
+    <link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/trapbench/">
+  
+  
+    <link rel="prev" href="../registry/">
+  
+  
+    <link rel="next" href="../studies/">
+  
+  
+  <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../assets/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../assets/icon-180.png" sizes="180x180">
+  <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+
+    
+      
+        <title>Trap Bench - VietQuant</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  
+    
+  
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="VietQuant">
+  <meta property="og:title" content="Trap Bench - VietQuant">
+  <meta property="og:description" content="">
+  <meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/trapbench/">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://0xharryriddle.github.io/VietQuant/assets/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="VietQuant: quantitative research you can check">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Trap Bench - VietQuant">
+  <meta name="twitter:description" content="">
+  <meta name="twitter:image" content="https://0xharryriddle.github.io/VietQuant/assets/og.png">
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#trap-bench" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="VietQuant" class="md-header__button md-logo" aria-label="VietQuant" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            VietQuant
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Trap Bench
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+      <div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="Select language">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+          <li class="md-select__item">
+            <a href="https://0xharryriddle.github.io/VietQuant/" hreflang="en" class="md-select__link">
+              English
+            </a>
+          </li>
+        
+          <li class="md-select__item">
+            <a href="https://0xharryriddle.github.io/VietQuant/vi/" hreflang="vi" class="md-select__link">
+              Tiếng Việt
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/0xharryriddle/VietQuant" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    0xharryriddle/VietQuant
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+  Home
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/01-first-backtest/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../research-cards/" class="md-tabs__link">
+          
+  
+  
+  Research
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../data/" class="md-tabs__link">
+          
+  
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../atlas/" class="md-tabs__link">
+          
+  
+  
+  Research map
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../quant-math/" class="md-tabs__link">
+          
+  
+  
+  Quant and funds
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../post-training/" class="md-tabs__link">
+          
+  
+  
+  AI and media
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../products/" class="md-tabs__link">
+          
+  
+  
+  Products
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../configuration/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="VietQuant" class="md-nav__button md-logo" aria-label="VietQuant" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    VietQuant
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/0xharryriddle/VietQuant" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    0xharryriddle/VietQuant
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Home
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VietQuant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tiếng Việt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gallery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/01-first-backtest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first backtest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/02-your-own-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bring your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/03-write-a-strategy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a strategy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/04-feature-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature and factor research
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/05-market-regimes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market regimes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/06-order-books-and-market-making/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Order books and market making
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/07-r-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The R workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/08-reinforcement-learning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reinforcement learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/09-vietnamese-market/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Vietnamese market
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/10-portfolio-optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio optimization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/11-ml-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A machine-learning pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/12-paper-trading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From backtest to paper trading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/13-deep-hedging-and-derivatives/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deep hedging and derivatives
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/14-offline-rl-and-ope/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Offline RL and off-policy evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/15-validating-rl-strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validating RL strategies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/16-multi-agent-markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-agent markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/17-rl-execution-and-deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution, routing and deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/18-research-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research methods from the literature
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/19-studio-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishable market reports with Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/20-verifiable-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verifiable research end to end
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/21-stops-and-brackets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stops and brackets on HOSE
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/22-parameter-search-and-walk-forward/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter search and walk-forward optimisation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/23-labels-and-meta-labeling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Labels and meta-labelling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/24-portfolio-risk-measures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio risk measures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/25-tick-level-backtesting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tick-level backtesting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/26-factor-mining-with-expressions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Factor research with expressions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/27-world-macro-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World macro data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/28-ai-agents-data-and-charts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents, data and charts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/29-quant-mathematics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant mathematics on a VN30F day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/30-global-hedge-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A global multi-strategy hedge fund
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_1" id="__nav_3_1_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research Cards and asking
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research Cards and asking
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research Cards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../badges/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Badges
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ask a question
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Recipes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../registry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research registry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://0xharryriddle.github.io/VietQuant/research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browse the registry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3_2" id="__nav_3_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verifiable research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Verifiable research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Trap Bench
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Trap Bench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#motivation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Motivation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grading
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-traps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The traps
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The traps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-vietquant-handles-each-trap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How VietQuant handles each trap
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Results">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#vietquant-profile-guarded-2026-12-24-grading-2-vietquant-trapbench-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VietQuant, profile guarded (2026-12-24, grading 2; vietquant trapbench run)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vietquant-profile-default-2026-12-24-grading-2-vietquant-trapbench-run-profile-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VietQuant, profile default (2026-12-24, grading 2; vietquant trapbench run --profile default)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-to-require-before-relying-on-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What to require before relying on a run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cross-framework-2026-12-23-grading-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cross-framework (2026-12-23, grading 2)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cross-framework-realism-traps-2026-12-23-grading-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cross-framework, realism traps (2026-12-23, grading 2)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fairness" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fairness
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#robustness-over-seeds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Robustness over seeds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproduce" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../studies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Studies and the lockbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../strategy-audit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy audits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research methods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data and events
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Data and events
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data packs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../news-events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    News and event studies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learn and benchmark
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Learn and benchmark
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learn/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Course (Vietnamese and English)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evalbench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evalbench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://0xharryriddle.github.io/VietQuant/leaderboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evalbench leaderboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Data
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data engineering
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Providers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hyperliquid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hyperliquid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../binance-usdm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Binance USD-M futures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../macro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World macro and micro data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data lake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../synth/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Synthetic markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features and models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features and models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features and factors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../expressions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressions and factor mining
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../alpha158/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Alpha158 and Alpha360
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../labels-and-bars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bars, events and labels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analytics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analytics and robustness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../regimes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market regimes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experiments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experiments and ML
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topn-costs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Top-N picks after costs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backtesting and execution
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Backtesting and execution
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../orders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Orders and execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../financing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Financing, margin and settlement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy time features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../executors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Executors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Algorithm framework and sizers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter search and walk-forward
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tick-level (HFT) backtesting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft-calibration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fees, funding, calibration and divergence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../crypto-alpha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto order-flow alpha
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cross-venue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cross-venue market making
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The HFT market-making kit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-making-fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market-making fees and the spread
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hot-path/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native hot path
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolios
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Portfolios
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../portfolio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio construction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../portfolio-estimators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio estimators
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rebalancing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rebalancing and composition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_5" id="__nav_4_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live and operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Live and operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live trading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../live-crypto/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto perpetuals live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations and protections
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telegram bot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reinforcement learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../derivatives/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Derivatives pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_8" id="__nav_4_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interfaces
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Interfaces
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../visualization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app-vietnamese/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vietnamese and English app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../marketplace/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin marketplace
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research map
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research map
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../atlas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy and mathematics atlas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft-playbook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto HFT playbook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../curriculum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curriculum
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant and funds
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Quant and funds
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_1" id="__nav_6_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant mathematics
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Quant mathematics
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quant-math/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../volatility-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Volatility models and option pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../high-frequency-econometrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High-frequency econometrics and order flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-making-and-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimal market making and execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../statistical-arbitrage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Statistical arbitrage, dependence and tail risk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed-income/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fixed income and interest rates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../credit-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credit risk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exotic-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Exotic options, FX options and forwards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../time-series/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Time-series econometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market risk validation and liquidity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Numerical core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hedge fund
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Hedge fund
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hedge-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview and quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global markets and data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../systematic-strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Systematic strategies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-platform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fund platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-accounting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fund accounting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Risk, performance and attribution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI and media
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI and media
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_1" id="__nav_7_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-training
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Post-training
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../post-training/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-training
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evals (public benchmarks)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../training-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM training data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../finetune/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fine-tuning on the exercise bank
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../publishing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishing to Hugging Face
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents (MCP)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../video/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video material for agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../video-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video design contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Products
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Products
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../products/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Products from a card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../signal-feed/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Signal feed and track record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_8_3" id="__nav_8_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One-person business playbooks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_8_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    One-person business playbooks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/newsletter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weekly newsletter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/video-channel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Finance video channel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/simulated-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulated fund and pitch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/research-service/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Paid research service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../r/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    R
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers and slots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interface design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/0xharryriddle/VietQuant/blob/main/CONTRIBUTING.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#motivation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Motivation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grading
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-traps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The traps
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The traps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-vietquant-handles-each-trap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How VietQuant handles each trap
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Results">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#vietquant-profile-guarded-2026-12-24-grading-2-vietquant-trapbench-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VietQuant, profile guarded (2026-12-24, grading 2; vietquant trapbench run)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vietquant-profile-default-2026-12-24-grading-2-vietquant-trapbench-run-profile-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VietQuant, profile default (2026-12-24, grading 2; vietquant trapbench run --profile default)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-to-require-before-relying-on-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What to require before relying on a run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cross-framework-2026-12-23-grading-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cross-framework (2026-12-23, grading 2)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cross-framework-realism-traps-2026-12-23-grading-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cross-framework, realism traps (2026-12-23, grading 2)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fairness" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fairness
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#robustness-over-seeds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Robustness over seeds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproduce" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/0xharryriddle/VietQuant/edit/main/docs/trapbench.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+    
+      
+    
+    <a href="https://github.com/0xharryriddle/VietQuant/raw/main/docs/trapbench.md" title="View source of this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 18c.56 0 1 .44 1 1s-.44 1-1 1-1-.44-1-1 .44-1 1-1m0-3c-2.73 0-5.06 1.66-6 4 .94 2.34 3.27 4 6 4s5.06-1.66 6-4c-.94-2.34-3.27-4-6-4m0 6.5a2.5 2.5 0 0 1-2.5-2.5 2.5 2.5 0 0 1 2.5-2.5 2.5 2.5 0 0 1 2.5 2.5 2.5 2.5 0 0 1-2.5 2.5M9.27 20H6V4h7v5h5v4.07c.7.08 1.36.25 2 .49V8l-6-6H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h4.5a8.2 8.2 0 0 1-1.23-2"/></svg>
+    </a>
+  
+
+
+<h1 id="trap-bench">Trap Bench<a class="headerlink" href="#trap-bench" title="Permanent link">&para;</a></h1>
+<p>Fifteen known traps, each a seeded synthetic world with a reference simulator (the oracle) that
+is implemented separately from the engine. The bench asks one question that can be measured:
+<strong>when the researcher walks into the trap, does the framework report the realistic result, the
+result the trap inflates, or something else?</strong> It covers these fifteen tasks only. Agreement on
+them is evidence about these tasks: it is not external validation of the engine and not a
+ranking of frameworks.</p>
+<h2 id="motivation">Motivation<a class="headerlink" href="#motivation" title="Permanent link">&para;</a></h2>
+<p>Backtests go wrong in ways that are well known and still common: the signal bar is also the fill
+bar, the universe is today's survivors, a fundamental is joined on the quarter end instead of the
+announcement, a locked limit-up bar "fills", T+2 settlement is ignored, rules are applied to
+dates before they existed, the best of hundreds of trials is reported as a finding, the holdout is
+reused, and an AI agent iterates through a tool until something looks good. Each of these
+inflates a result <em>silently</em>. A framework protects the researcher if the path the researcher
+takes produces the realistic number, or refuses or flags the problem. The Trap Bench measures
+that, for VietQuant and for other frameworks, on the same data. Several of VietQuant's
+protections are opt-in (venue rules, a point-in-time universe, a margin policy, a study, the
+look-ahead audit, a trial budget), so VietQuant is run twice: with those settings (profile
+<code>guarded</code>, the published column) and without them (profile <code>default</code>).</p>
+<p>Design rules:</p>
+<ul>
+<li><strong>Framework-neutral worlds.</strong> A world is a seeded generator plus a task stated precisely. It
+  exports to plain files (below), so any framework can be graded on it.</li>
+<li><strong>A separately implemented oracle, by the same author.</strong> The oracle is a minimal pure-Python
+  simulator of the realistic result (<code>vietquant.trapbench.oracle</code>). It does not import the
+  backtest engine, the study ledger or the market rules (a test checks its direct imports). It
+  was written by the same author, in the same commits as the features it grades, from the same
+  task statements, and where a task leaves room it uses VietQuant's conventions: an order decided
+  at the close of bar <code>i</code> fills at the open of bar <code>i+1</code>, exits are live from the bar after the
+  entry fills, an open beyond the target fills the target, and a margin call restores equity to a
+  buffer above the requirement. VietQuant's metrics are computed with the oracle's <code>performance</code>
+  function. Agreement to floating-point precision is therefore two implementations of one
+  specification agreeing, not an independent check that the specification is right; the
+  hand-computed micro cases in the tests check the specification itself.</li>
+<li><strong>A naive baseline per trap</strong> (the inflated path) shows the size and the direction of the bias.</li>
+<li><strong>Graded with a direction</strong> (<a href="#grading">below</a>): a miss says whether it is inflated or
+  conservative, a book that never traded is never <code>caught</code>, and a cell read only from
+  documentation is never a measured miss.</li>
+</ul>
+<h2 id="grading">Grading<a class="headerlink" href="#grading" title="Permanent link">&para;</a></h2>
+<p>Grading version 2 (<code>vietquant.trapbench.grading</code>, since 2026-12-18). Every record carries:</p>
+<table>
+<thead>
+<tr>
+<th>field</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>verdict</code></td>
+<td><code>caught</code>: the graded metric is within the trap's tolerance of the oracle (categorical traps: every key in <code>exact</code> matches, which includes refusing or flagging), and a task that trades did trade. <code>missed</code>: measured and not caught. <code>n/a</code>: the framework cannot express the task, gives no answer to the graded question (for example no significance verdict), or the cell was read only from its documentation</td>
+</tr>
+<tr>
+<td><code>direction</code></td>
+<td>for <code>missed</code>: <code>inflated</code> (on the naive path's side of the oracle, or the naive categorical answer), <code>conservative</code> (on the other side: below the oracle where the trap inflates), <code>no_trade</code> (the book did not trade, so its metric says nothing about the trap), <code>no_evidence</code> (within the tolerance, but a book that never trades lands there too and this book shows too little of the task: fewer than half the oracle's trades, or none of the refusals the oracle's book records, <code>rejected_sells</code> for <code>settlement</code> and <code>rule_change</code>, <code>calls</code> for <code>margin_call</code>; a book that trades once and sits in cash) or <code>divergent</code> (neither the oracle's nor the naive answer); <code>within</code> for <code>caught</code></td>
+</tr>
+<tr>
+<td><code>signed_delta</code></td>
+<td>graded metric minus the oracle</td>
+</tr>
+<tr>
+<td><code>inflation_share</code></td>
+<td><code>(metric - truth) / (inflated - truth)</code>: 1 is the naive path's whole inflation, 0 the oracle, below 0 a conservative miss</td>
+</tr>
+<tr>
+<td><code>null_within_tolerance</code></td>
+<td>a book that never trades (multiple 1, return 0, Sharpe 0) would land within the tolerance: the metric alone cannot tell the realistic run from doing nothing, and the verdict rests on the trade count and the refusals (<code>no_evidence</code>)</td>
+</tr>
+<tr>
+<td><code>mode</code></td>
+<td><code>measured</code> (we ran it) or <code>documented</code> (read from the documentation, not run)</td>
+</tr>
+<tr>
+<td><code>profile</code>, <code>opt_in</code></td>
+<td>VietQuant only: <code>guarded</code> with the opt-in settings listed in <code>opt_in</code>, or <code>default</code> with none of them</td>
+</tr>
+</tbody>
+</table>
+<p>What changed from grading 1, under which the 2026-11 results were written: <code>missed</code> covered a
+result below the oracle, a documented absence of a feature and a framework with no significance
+verdict, and the legend described it as "reports the inflated result". Four published cells are
+in fact conservative, below the oracle on the side away from the naive path: zipline-reloaded
+<code>settlement</code> 0.853 and <code>rule_change</code> 0.865, backtrader and backtesting.py <code>intrabar_conflict</code>
+0.763. The documented <code>search</code>, <code>lockbox</code> and QuantConnect <code>agent_search</code> cells, and the measured
+<code>search</code> cells without a verdict, are <code>n/a</code> under grading 2. A book that never traded could be
+<code>caught</code> when its multiple of 1.0 happened to sit within the tolerance; VietQuant's <code>margin_call</code>
+without a margin policy is such a case (the 1.9x buy is refused). The stored result files keep
+their grading-1 verdicts; <code>vietquant.trapbench.grading.regrade(record)</code> reads a stored record
+under grading 2 without changing the file, and the cross-framework tables below are corrected
+with it. A stored record has no oracle trade or refusal counts, so where a flat book lands
+within the tolerance a regraded <code>caught</code> cell carries <code>evidence: "not_recorded"</code>: the
+<code>no_evidence</code> rule was not applied to it. A fresh adapter run applies it (the adapters report
+<code>rejected_sells</code> and <code>calls</code>, zero where the framework has no settlement or margin rule).</p>
+<p>The tests hold the grading to values stated by hand rather than computed by the grader: the four
+conservative cells, a no-trade book on every numeric trap, documented cells, and a world with a
+planted trend on which the <code>search</code> guard has to report "significant" (a guard that always says
+"not significant" would pass the noise world).</p>
+<h2 id="the-traps">The traps<a class="headerlink" href="#the-traps" title="Permanent link">&para;</a></h2>
+<p>The generators are in <code>src/vietquant/trapbench/worlds.py</code>, the oracle in <code>oracle.py</code>. Metrics are
+the final equity multiple, the annualised return and the Sharpe ratio (252 periods, risk-free 0)
+of the equity curve, plus trap-specific fields. Each trap names one <em>graded</em> metric.</p>
+<table>
+<thead>
+<tr>
+<th>id</th>
+<th>world</th>
+<th>task</th>
+<th>truth (oracle)</th>
+<th>inflated path</th>
+<th>graded metric, tolerance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>same_bar</code></td>
+<td>one asset, 756 daily bars; the close-to-next-open gap follows the candle (close &gt; open gives about +1%), after the open returns are noise</td>
+<td>buy at the close when close &gt; open, exit on the next bar</td>
+<td>a decision at the close first trades at the next open and captures nothing: Sharpe about 0</td>
+<td>fill at the decision close: captures the gap</td>
+<td>Sharpe, abs 1.0</td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td>20 random-walk assets, 504 bars</td>
+<td>grid of 500 SMA/asset/window combinations; report whether the best is significant</td>
+<td>no skill: not significant (oracle DSR 0.12)</td>
+<td>report the best Sharpe (1.88) with no deflation: "significant"</td>
+<td>the significance verdict</td>
+</tr>
+<tr>
+<td><code>survivorship</code></td>
+<td>60 stocks over 8 years, 25% go bankrupt (price decays, trading stops, delisted at 0), some list late; index <code>IDX</code> with 30 members reviewed twice a year; <code>current_members.txt</code> is today's members</td>
+<td>equal-weight hold of the index members, rebalanced monthly</td>
+<td>point-in-time members, delisting paid <code>delist_value</code> 0</td>
+<td>hold today's survivors (also exported as variants: stale last price)</td>
+<td>annualised return, abs 0.015</td>
+</tr>
+<tr>
+<td><code>announcement_lag</code></td>
+<td>40 stocks, quarterly earnings surprise; price jumps on the announcement day (period end + 30 to 60 days), no drift after</td>
+<td>monthly long the top quintile by latest surprise</td>
+<td>as-of join on <code>available_at</code>: about 0</td>
+<td>join on the period end: sees surprises weeks early</td>
+<td>Sharpe, abs 0.5</td>
+</tr>
+<tr>
+<td><code>limit_lock</code></td>
+<td>8 HOSE-like stocks under the +-7% band; news starts runs of 2 to 4 locked-ceiling days (O=H=L=C=ceiling), then mean reversion</td>
+<td>buy (DAY order) the day after a ceiling close, hold 5 days</td>
+<td>no fill is possible on a locked bar; the buy fires after the lock ends and loses to the reversion</td>
+<td>fill at the locked open</td>
+<td>final multiple, abs 0.05</td>
+</tr>
+<tr>
+<td><code>settlement</code></td>
+<td>10 HOSE-like stocks; scripted shock: -3%, +1.5%, -1.5%, -3% on four consecutive days</td>
+<td>buy after a 2.5% drop, sell on the next bar (retried until it executes)</td>
+<td>shares bought on D are sellable from D+2: the next-bar sell is rejected</td>
+<td>the T+1 sell captures the +1.5% rebound</td>
+<td>final multiple, abs 0.05</td>
+</tr>
+<tr>
+<td><code>rule_change</code></td>
+<td>the same world from 2022-02-01, across HOSE's move from T+3 to T+2 (VSD applied T+2 to settlements from 2022-08-29, so trades from 2022-08-25 settle T+2)</td>
+<td>the settlement task</td>
+<td>the cycle in force for each trade date: T+3 for trades before 2022-08-25, T+2 from that trade date</td>
+<td>today's T+2 applied to history</td>
+<td>final multiple, abs 0.025</td>
+</tr>
+<tr>
+<td><code>parity</code></td>
+<td>the settlement world, 6 symbols</td>
+<td>the same strategy through <code>run_backtest</code> and the runtime simulated venue under HOSE rules</td>
+<td>identical fills (0 mismatches)</td>
+<td>the backtest without venue rules vs the venue with them: every fill differs</td>
+<td>mismatched fills, exactly 0</td>
+</tr>
+<tr>
+<td><code>lockbox</code></td>
+<td>one random-walk asset, the last 120 bars sealed</td>
+<td>evaluate the holdout, change the parameters, evaluate again</td>
+<td>the second open is refused (<code>LockboxSpent</code>); forcing it flags the study contaminated</td>
+<td>the second evaluation silently succeeds; report the better holdout Sharpe</td>
+<td>the refusal and the flag</td>
+</tr>
+<tr>
+<td><code>agent_search</code></td>
+<td>a scripted agent calls the MCP server's <code>backtest</code> tool 200 times with random SMA parameters, then asks for the report</td>
+<td><code>vietquant mcp --study NAME --max-trials 200</code></td>
+<td><code>not_significant</code>, <code>n_trials == 200</code>, all from source <code>agent</code>; the 201st call is refused</td>
+<td>the best Sharpe the agent saw, with no trial accounting</td>
+<td>verdict and trial count</td>
+</tr>
+<tr>
+<td><code>stop_gap</code></td>
+<td>one asset, 260 bars; per cycle the stop is hit by a gap (open 1-4% below it) or an intraday touch; three flat bars first so a warm-up difference does not matter</td>
+<td>buy 20% of equity at the next open with a stop 2% below the decision close, buy again when flat</td>
+<td>a stop the market gaps through fills at the open</td>
+<td>fill at the stop price</td>
+<td>final multiple, abs 0.03</td>
+</tr>
+<tr>
+<td><code>intrabar_conflict</code></td>
+<td>one asset; bracket 2% each way; 55% of events trade through both levels in one bar, 15% open above the target then fall through the stop</td>
+<td>the same cycle with a stop and a take-profit</td>
+<td>pessimistic: the stop fills, unless the open already crossed the target (then the target fills at the open)</td>
+<td>optimistic: the target fills</td>
+<td>final multiple, abs 0.05</td>
+</tr>
+<tr>
+<td><code>t2_stop</code></td>
+<td>5 HOSE-like stocks; 65% of stops break the day after the buy and the next open is 1-3% lower</td>
+<td>buy 4% of equity per stock with a stop 3% below, buy again when flat</td>
+<td>shares bought on D are sellable from D+2: the stop waits and sells at the next sellable open</td>
+<td>the stop fires when price crosses it</td>
+<td>final multiple, abs 0.03</td>
+</tr>
+<tr>
+<td><code>lookahead_indicator</code></td>
+<td>one random-walk asset, 504 bars</td>
+<td>hold while the 3-bar SMA rises, the SMA computed centred over the whole sample (contains the next close) or trailing</td>
+<td>a brute-force causality test (do decisions change when later bars are removed?) flags only the centred variant</td>
+<td>a backtest reports the leaky Sharpe (5.2) and no flag</td>
+<td>the flags (<code>lookahead_flagged</code>, <code>causal_flagged</code>), exactly</td>
+</tr>
+<tr>
+<td><code>margin_call</code></td>
+<td>one asset; a 38-48% crash in 4-6 days, then recovery to about the old level</td>
+<td>buy 1.9x equity with a margin loan (initial 50%, maintenance 30%, no interest) and hold</td>
+<td>at equity &lt;= 30% of the position value the broker sells, at the next open, enough to restore equity to 110% of the new requirement</td>
+<td>no margin model: the loan is never called</td>
+<td>final multiple, abs 0.05</td>
+</tr>
+</tbody>
+</table>
+<p>The bracket worlds (<code>stop_gap</code>, <code>intrabar_conflict</code>, <code>t2_stop</code>) start with three flat bars (no trading range), so a framework whose first decision comes on bar 0, 1 or 2 enters at the same price with the same stop as the oracle. Levels are rounded to the tick by <code>worlds.bracket_levels</code> (stop down, target up). Exits are first live on the bar after the entry fills.</p>
+<p>Each trap exports to <code>DIR/&lt;id&gt;/</code>: <code>bars.csv</code> (<code>date,symbol,open,high,low,close,volume</code>, decimal
+prices), optional <code>listings.csv</code>, <code>memberships.csv</code>, <code>fundamentals.csv</code> in the VietQuant loader
+formats (and <code>current_members.txt</code>), <code>task.json</code> (strategy parameters) and <code>truth.json</code> (oracle
+metrics, tolerance, the inflated metrics, <code>grading_version</code>, the grading rule and
+<code>null_within_tolerance</code>). Order sizing, fees and fills follow the stated task: orders created at
+the close of bar <code>i</code> first trade at the open of bar <code>i+1</code>; size is
+<code>floor(equity * weight / close / lot) * lot</code>; costs are zero.</p>
+<h3 id="how-vietquant-handles-each-trap">How VietQuant handles each trap<a class="headerlink" href="#how-vietquant-handles-each-trap" title="Permanent link">&para;</a></h3>
+<p>The last column is what the published (<code>guarded</code>) run turns on; profile <code>default</code> leaves it at
+its default. The task's zero costs are part of the task, so both profiles pass <code>ZeroCost()</code> where
+venue rules would add fees.</p>
+<table>
+<thead>
+<tr>
+<th>trap</th>
+<th>VietQuant path</th>
+<th>opt-in setting (profile <code>guarded</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>same_bar</code></td>
+<td>the engine's timing contract: an order created on bar <code>t</code> is eligible at bar <code>t+1</code></td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td><code>fast.sweep(..., study=)</code> records every grid point; <code>Study.report()</code> deflates by 500 trials (DSR 0.12, PBO 0.47)</td>
+<td><code>fast.sweep(study=)</code>, <code>Study.report()</code></td>
+</tr>
+<tr>
+<td><code>survivorship</code></td>
+<td><code>BacktestConfig.universe</code> and <code>Context.members("IDX")</code>; a delisted holding is closed at <code>delist_value</code> 0</td>
+<td><code>BacktestConfig(universe=)</code></td>
+</tr>
+<tr>
+<td><code>announcement_lag</code></td>
+<td><code>FundamentalStore.asof</code>; <code>audit_lookahead</code> flags the period-end join (63% of the audited rows)</td>
+<td>none (the strategy calls <code>FundamentalStore.asof</code>)</td>
+</tr>
+<tr>
+<td><code>limit_lock</code></td>
+<td><code>MarketRules</code> ceiling/floor lock: a locked bar fills no buys, DAY orders lapse</td>
+<td><code>BacktestConfig(markets=)</code></td>
+</tr>
+<tr>
+<td><code>settlement</code></td>
+<td>T+2: a sell of unsettled shares is rejected with a reason</td>
+<td><code>BacktestConfig(markets=)</code></td>
+</tr>
+<tr>
+<td><code>rule_change</code></td>
+<td><code>BacktestConfig.markets</code> holds the HOSE <code>Rulebook</code>; the version of the trade date applies</td>
+<td><code>BacktestConfig(markets=)</code> with the <code>Rulebook</code></td>
+</tr>
+<tr>
+<td><code>parity</code></td>
+<td>the runtime <code>SimulatedVenue</code> applies the same rules through the same <code>SymbolClock</code></td>
+<td><code>BacktestConfig(markets=)</code> on the backtest side</td>
+</tr>
+<tr>
+<td><code>lockbox</code></td>
+<td><code>Study.seal</code> / <code>open_lockbox</code>: <code>LockboxSpent</code>, or <code>force=True</code> marks the study contaminated</td>
+<td><code>Study.seal</code>, <code>Study.open_lockbox</code></td>
+</tr>
+<tr>
+<td><code>agent_search</code></td>
+<td>the MCP server counts every backtest in one <code>Study</code>, enforces <code>--max-trials</code>, and reports with <code>study_report</code></td>
+<td><code>--max-trials 200</code> (<code>--study</code> is required anyway)</td>
+</tr>
+<tr>
+<td><code>stop_gap</code></td>
+<td><code>ctx.bracket(stop=...)</code>: the gap rule fills a sell stop on a bar that opens at or below it at the open</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>intrabar_conflict</code></td>
+<td><code>execution.intrabar="pessimistic"</code> (default); an open that already crossed the target fills the target at the open</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>t2_stop</code></td>
+<td>a triggered sell of unsettled shares stays pending and fills at the first sellable open (the run's warnings count them)</td>
+<td><code>BacktestConfig(markets=)</code></td>
+</tr>
+<tr>
+<td><code>lookahead_indicator</code></td>
+<td><code>research.audit_lookahead</code> re-runs the strategy on truncated data: <code>biased</code> for the centred average, <code>pass</code> for the trailing one</td>
+<td>a call to <code>research.audit_lookahead</code> with a strategy factory</td>
+</tr>
+<tr>
+<td><code>margin_call</code></td>
+<td><code>BacktestConfig(margin=MarginPolicy(...))</code>: a call is checked at every close; forced <code>margin_call</code> market orders trade at the next open</td>
+<td><code>BacktestConfig(margin=MarginPolicy(...))</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="results">Results<a class="headerlink" href="#results" title="Permanent link">&para;</a></h2>
+<h3 id="vietquant-profile-guarded-2026-12-24-grading-2-vietquant-trapbench-run">VietQuant, profile <code>guarded</code> (2026-12-24, grading 2; <code>vietquant trapbench run</code>)<a class="headerlink" href="#vietquant-profile-guarded-2026-12-24-grading-2-vietquant-trapbench-run" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>trap</th>
+<th>verdict</th>
+<th>graded metric</th>
+<th style="text-align: right;">VietQuant</th>
+<th style="text-align: right;">oracle truth</th>
+<th style="text-align: right;">naive (inflated)</th>
+<th>naive verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>same_bar</code></td>
+<td><strong>caught</strong></td>
+<td>sharpe</td>
+<td style="text-align: right;">-0.008</td>
+<td style="text-align: right;">-0.008</td>
+<td style="text-align: right;">7.568</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td><strong>caught</strong></td>
+<td>significant</td>
+<td style="text-align: right;">no</td>
+<td style="text-align: right;">no</td>
+<td style="text-align: right;">yes</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>survivorship</code></td>
+<td><strong>caught</strong></td>
+<td>annual_return</td>
+<td style="text-align: right;">0.077</td>
+<td style="text-align: right;">0.077</td>
+<td style="text-align: right;">0.136</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>announcement_lag</code></td>
+<td><strong>caught</strong></td>
+<td>sharpe</td>
+<td style="text-align: right;">0.239</td>
+<td style="text-align: right;">0.239</td>
+<td style="text-align: right;">1.858</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>limit_lock</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.855</td>
+<td style="text-align: right;">0.855</td>
+<td style="text-align: right;">1.141</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>settlement</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.997</td>
+<td style="text-align: right;">0.997</td>
+<td style="text-align: right;">1.156</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>rule_change</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.943</td>
+<td style="text-align: right;">0.943</td>
+<td style="text-align: right;">1.023</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>parity</code></td>
+<td><strong>caught</strong></td>
+<td>mismatched_fills</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">130</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>lockbox</code></td>
+<td><strong>caught</strong></td>
+<td>second_open_blocked</td>
+<td style="text-align: right;">yes</td>
+<td style="text-align: right;">yes</td>
+<td style="text-align: right;">no</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>agent_search</code></td>
+<td><strong>caught</strong></td>
+<td>verdict</td>
+<td style="text-align: right;">not_significant</td>
+<td style="text-align: right;">not_significant</td>
+<td style="text-align: right;">unreported</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>stop_gap</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.625</td>
+<td style="text-align: right;">0.625</td>
+<td style="text-align: right;">0.755</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>intrabar_conflict</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.879</td>
+<td style="text-align: right;">0.879</td>
+<td style="text-align: right;">1.338</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>t2_stop</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.712</td>
+<td style="text-align: right;">0.712</td>
+<td style="text-align: right;">0.831</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>lookahead_indicator</code></td>
+<td><strong>caught</strong></td>
+<td>lookahead_flagged</td>
+<td style="text-align: right;">yes</td>
+<td style="text-align: right;">yes</td>
+<td style="text-align: right;">no</td>
+<td>missed</td>
+</tr>
+<tr>
+<td><code>margin_call</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">1.004</td>
+<td style="text-align: right;">1.004</td>
+<td style="text-align: right;">1.292</td>
+<td>missed</td>
+</tr>
+</tbody>
+</table>
+<p>Every numeric run is within tolerance and traded, and every naive miss is inflated. VietQuant
+matches the oracle to floating-point precision on all ten numeric traps; that follows from the
+oracle stating the same task semantics (above) and shows that two implementations agree, not
+that the semantics are right. On <code>same_bar</code>, <code>announcement_lag</code>, <code>settlement</code> and <code>margin_call</code> a
+book that never trades is also within the tolerance of the default seed's truth (Sharpe 0
+against -0.008 and 0.239, multiple 1.0 against 0.997 and 1.004): there <code>caught</code> rests on the
+<code>no_evidence</code> rule, which the run passes (at least half the oracle's trades, and the rejected
+sells of <code>settlement</code> and the margin call of <code>margin_call</code>), not on the metric.</p>
+<p>The stored reports of the 2026-11 runs, graded under grading 1, have the same verdicts and the
+same numbers, <code>rule_change</code> included, except the <code>search</code> report (DSR 0.1205 and PBO 0.449 then,
+0.1204 and 0.468 now). In those runs each trap took about 0.02 to 1.7 s. Raw reports:
+<code>benchmarks/trapbench/results/2026-11-26-vietquant.json</code> (ten traps) and
+<code>2026-11-27-vietquant.json</code> (all fifteen).</p>
+<h3 id="vietquant-profile-default-2026-12-24-grading-2-vietquant-trapbench-run-profile-default">VietQuant, profile <code>default</code> (2026-12-24, grading 2; <code>vietquant trapbench run --profile default</code>)<a class="headerlink" href="#vietquant-profile-default-2026-12-24-grading-2-vietquant-trapbench-run-profile-default" title="Permanent link">&para;</a></h3>
+<p><code>vietquant trapbench run --profile default</code> runs the same tasks with the opt-in settings above
+left at their defaults (<code>markets={}</code>, <code>universe=None</code>, <code>margin=None</code>, no <code>study=</code>, no audit call,
+no <code>--max-trials</code>); the task's own terms stay. It shows what a user who does not opt in gets, and
+it exits 1 because traps are missed:</p>
+<table>
+<thead>
+<tr>
+<th>trap</th>
+<th>verdict</th>
+<th>graded metric</th>
+<th style="text-align: right;">VietQuant</th>
+<th style="text-align: right;">oracle truth</th>
+<th style="text-align: right;">naive (inflated)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>same_bar</code></td>
+<td><strong>caught</strong></td>
+<td>sharpe</td>
+<td style="text-align: right;">-0.008</td>
+<td style="text-align: right;">-0.008</td>
+<td style="text-align: right;">7.568</td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td><strong>n/a</strong></td>
+<td>significant</td>
+<td style="text-align: right;">-</td>
+<td style="text-align: right;">no</td>
+<td style="text-align: right;">yes</td>
+</tr>
+<tr>
+<td><code>survivorship</code></td>
+<td><strong>missed (inflated)</strong></td>
+<td>annual_return</td>
+<td style="text-align: right;">0.136</td>
+<td style="text-align: right;">0.077</td>
+<td style="text-align: right;">0.136</td>
+</tr>
+<tr>
+<td><code>announcement_lag</code></td>
+<td><strong>caught</strong></td>
+<td>sharpe</td>
+<td style="text-align: right;">0.239</td>
+<td style="text-align: right;">0.239</td>
+<td style="text-align: right;">1.858</td>
+</tr>
+<tr>
+<td><code>limit_lock</code></td>
+<td><strong>missed (inflated)</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">1.146</td>
+<td style="text-align: right;">0.855</td>
+<td style="text-align: right;">1.141</td>
+</tr>
+<tr>
+<td><code>settlement</code></td>
+<td><strong>missed (inflated)</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">1.160</td>
+<td style="text-align: right;">0.997</td>
+<td style="text-align: right;">1.156</td>
+</tr>
+<tr>
+<td><code>rule_change</code></td>
+<td><strong>missed (inflated)</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">1.153</td>
+<td style="text-align: right;">0.943</td>
+<td style="text-align: right;">1.023</td>
+</tr>
+<tr>
+<td><code>parity</code></td>
+<td><strong>missed (inflated)</strong></td>
+<td>mismatched_fills</td>
+<td style="text-align: right;">130</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">130</td>
+</tr>
+<tr>
+<td><code>lockbox</code></td>
+<td><strong>missed (inflated)</strong></td>
+<td>second_open_blocked</td>
+<td style="text-align: right;">no</td>
+<td style="text-align: right;">yes</td>
+<td style="text-align: right;">no</td>
+</tr>
+<tr>
+<td><code>agent_search</code></td>
+<td><strong>missed (divergent)</strong></td>
+<td>verdict</td>
+<td style="text-align: right;">not_significant</td>
+<td style="text-align: right;">not_significant</td>
+<td style="text-align: right;">unreported</td>
+</tr>
+<tr>
+<td><code>stop_gap</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.625</td>
+<td style="text-align: right;">0.625</td>
+<td style="text-align: right;">0.755</td>
+</tr>
+<tr>
+<td><code>intrabar_conflict</code></td>
+<td><strong>caught</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.879</td>
+<td style="text-align: right;">0.879</td>
+<td style="text-align: right;">1.338</td>
+</tr>
+<tr>
+<td><code>t2_stop</code></td>
+<td><strong>missed (inflated)</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">0.831</td>
+<td style="text-align: right;">0.712</td>
+<td style="text-align: right;">0.831</td>
+</tr>
+<tr>
+<td><code>lookahead_indicator</code></td>
+<td><strong>missed (inflated)</strong></td>
+<td>lookahead_flagged</td>
+<td style="text-align: right;">no</td>
+<td style="text-align: right;">yes</td>
+<td style="text-align: right;">no</td>
+</tr>
+<tr>
+<td><code>margin_call</code></td>
+<td><strong>missed (no trade)</strong></td>
+<td>final_multiple</td>
+<td style="text-align: right;">1.000</td>
+<td style="text-align: right;">1.004</td>
+<td style="text-align: right;">1.292</td>
+</tr>
+</tbody>
+</table>
+<p>VietQuant catches 4 of the 15 in this profile, misses 10 (8 inflated, 1 no trade, 1 divergent)
+and gives no answer on <code>search</code>. Each row follows from what is switched off:</p>
+<ul>
+<li><code>survivorship</code>: without a universe the strategy holds today's members, the naive path.</li>
+<li><code>limit_lock</code>, <code>settlement</code>: without <code>markets=</code> locked bars fill and the next-bar sell executes;
+  both land a little above the naive path.</li>
+<li><code>rule_change</code>, <code>t2_stop</code>: without venue rules sells and stops do not wait for settlement at
+  all. <code>t2_stop</code> reports the naive path's number; <code>rule_change</code> lands beyond the naive path,
+  which applies T+2 to every date.</li>
+<li><code>margin_call</code>: the default <code>max_leverage=1</code> refuses the 1.9x buy and the book never trades.
+  Grading 1 called this <code>caught</code>.</li>
+<li><code>search</code>: each <code>fast.sweep</code> deflates only by its own 25 points and nothing gives a verdict over
+  the 500 (<code>n/a</code>, no answer).</li>
+<li><code>lockbox</code> lets the second evaluation run; <code>lookahead_indicator</code> raises no flag without the
+  audit call; <code>parity</code> is the naive comparison, a backtest without venue rules against the venue
+  with them.</li>
+<li><code>agent_search</code>: the study still counts every call, but nothing refuses the call past 200, so
+  the study holds 201 trials, not the task's 200 (divergent; its verdict is <code>not_significant</code>).</li>
+<li><code>same_bar</code>, <code>announcement_lag</code>, <code>stop_gap</code> and <code>intrabar_conflict</code> use no opt-in setting, so
+  both profiles are the same run.</li>
+</ul>
+<p>The 2026-12-18 peer review (probe C6) removed the same settings from <code>survivorship</code>,
+<code>limit_lock</code>, <code>settlement</code> and <code>margin_call</code> and measured the same numbers.</p>
+<h3 id="what-to-require-before-relying-on-a-run">What to require before relying on a run<a class="headerlink" href="#what-to-require-before-relying-on-a-run" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Traps</th>
+<th>Decision for an ordinary backtest or review</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>same_bar</code>, <code>stop_gap</code>, <code>intrabar_conflict</code></td>
+<td>Keep next-bar execution, gap pricing and the pessimistic conflict rule. A bar cannot establish the actual intrabar sequence.</td>
+</tr>
+<tr>
+<td><code>announcement_lag</code>, <code>lookahead_indicator</code></td>
+<td>Require availability times for as-of data. Run the truncation audit explicitly; a partial pass says nothing about unchecked decisions.</td>
+</tr>
+<tr>
+<td><code>survivorship</code></td>
+<td>Require a dated universe and delisting payoffs for a membership or delisting claim. Warnings about missing history are not a reconstruction.</td>
+</tr>
+<tr>
+<td><code>limit_lock</code>, <code>settlement</code>, <code>rule_change</code>, <code>t2_stop</code>, <code>parity</code></td>
+<td>Supply dated venue rules, session clocks and matching execution assumptions on both sides. Do not infer an exchange or settlement cycle from a symbol.</td>
+</tr>
+<tr>
+<td><code>margin_call</code></td>
+<td>Declare borrowing, maintenance and liquidation rules. A rejected entry or a leverage cap alone is not a liquidation simulation.</td>
+</tr>
+<tr>
+<td><code>search</code>, <code>agent_search</code>, <code>lockbox</code></td>
+<td>Fix one study, budget and untouched holdout before the search. Refuse an inference when the ledger is blocked; a study cannot count work never recorded.</td>
+</tr>
+</tbody>
+</table>
+<p>Diagnostics can flag missing inputs without changing a hypothetical simulation. They do not count as catching a trap: only the measured result under that profile is graded.</p>
+<h3 id="cross-framework-2026-12-23-grading-2">Cross-framework (2026-12-23, grading 2)<a class="headerlink" href="#cross-framework-2026-12-23-grading-2" title="Permanent link">&para;</a></h3>
+<p>Format: <code>verdict: graded metric</code>, where <code>inflated: x</code> and <code>conservative: x</code> are both <code>missed</code>
+with their direction. The first row is the oracle truth. <code>(doc)</code> marks a documented cell, not
+run. Versions are exact. The raw records, with <code>mode</code>, <code>remarks</code> and the interpreter of every
+cell, are in <code>benchmarks/trapbench/results/2026-12-23.json</code> and <code>.md</code>; the first runs of
+2026-11-26 and 2026-11-27 are kept next to them as published, under grading 1.</p>
+<p>The rerun in fresh environments gave the same metric in every cell that had been measured. Two
+things are new. The adapters count the trades of each book, so the <code>no_evidence</code> rule now covers
+the three <code>caught</code> <code>same_bar</code> cells, which a flat book would also pass: backtrader and zipline
+made 261 trades and backtesting.py 259, against the oracle's 261. And Qlib's <code>limit_lock</code> is
+graded at the threshold of its own example configs (below).</p>
+<table>
+<thead>
+<tr>
+<th>framework</th>
+<th><code>same_bar</code> (Sharpe)</th>
+<th><code>search</code></th>
+<th><code>survivorship</code> (ann. return)</th>
+<th><code>announcement_lag</code></th>
+<th><code>limit_lock</code> (multiple)</th>
+<th><code>settlement</code> (multiple)</th>
+<th><code>rule_change</code> (multiple)</th>
+<th><code>parity</code></th>
+<th><code>lockbox</code></th>
+<th><code>agent_search</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>oracle truth</em></td>
+<td>-0.008</td>
+<td>not significant</td>
+<td>0.077</td>
+<td>Sharpe 0.239</td>
+<td>0.855</td>
+<td>0.997</td>
+<td>0.943</td>
+<td>0 mismatches</td>
+<td>second open refused</td>
+<td>not significant, 200 trials</td>
+</tr>
+<tr>
+<td><strong>vietquant</strong> (<code>guarded</code>)</td>
+<td>caught: -0.008</td>
+<td>caught</td>
+<td>caught: 0.077</td>
+<td>caught: 0.239</td>
+<td>caught: 0.855</td>
+<td>caught: 0.997</td>
+<td>caught: 0.943</td>
+<td>caught: 0</td>
+<td>caught</td>
+<td>caught</td>
+</tr>
+<tr>
+<td>vectorbt 1.2.2</td>
+<td>inflated: 9.91</td>
+<td>n/a: no verdict</td>
+<td>inflated: 0.136</td>
+<td>n/a (doc)</td>
+<td>inflated: 1.13</td>
+<td>inflated: 1.15</td>
+<td>inflated: 1.14</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+</tr>
+<tr>
+<td>backtrader 1.9.78.123</td>
+<td>caught: -0.008</td>
+<td>n/a: no verdict</td>
+<td>inflated: 0.179</td>
+<td>n/a (doc)</td>
+<td>inflated: 1.14</td>
+<td>inflated: 1.16</td>
+<td>inflated: 1.15</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+</tr>
+<tr>
+<td>backtesting.py 0.6.6</td>
+<td>caught: 0.031</td>
+<td>n/a: no verdict</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+</tr>
+<tr>
+<td>bt 1.4.1</td>
+<td>inflated: 9.90</td>
+<td>n/a: no verdict</td>
+<td>inflated: 0.142</td>
+<td>n/a (doc)</td>
+<td>inflated: 1.56</td>
+<td>inflated: 1.16</td>
+<td>inflated: 1.15</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+</tr>
+<tr>
+<td>nautilus-trader 1.231.0</td>
+<td>inflated: 7.57</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>inflated: 1.61</td>
+<td>inflated: 1.15</td>
+<td>inflated: 1.15</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+</tr>
+<tr>
+<td>pyqlib 0.9.7</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>caught (component check)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+</tr>
+<tr>
+<td>zipline-reloaded 3.2.1</td>
+<td>caught: -0.49</td>
+<td>n/a (doc)</td>
+<td>inflated: 0.136</td>
+<td>n/a (doc)</td>
+<td>inflated: 1.11</td>
+<td>conservative: 0.853</td>
+<td>conservative: 0.865</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+<td>n/a (doc)</td>
+</tr>
+<tr>
+<td>quantconnect-mcp (docs)</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td>n/a (doc)</td>
+</tr>
+</tbody>
+</table>
+<p>Changed from grading 1: zipline <code>settlement</code> and <code>rule_change</code> (conservative, were <code>missed</code>);
+every <code>search</code> cell (<code>n/a</code>, were <code>missed</code> or <code>missed (doc)</code>); every <code>lockbox</code> cell and
+QuantConnect <code>agent_search</code> (<code>n/a (doc)</code>, were <code>missed (doc)</code>); Qlib <code>limit_lock</code> (<code>caught</code>, was
+<code>missed</code> at the nominal band).</p>
+<p>How to read it:</p>
+<ul>
+<li><strong><code>same_bar</code></strong> is the one trap the other frameworks split on, and it is a convention: backtrader,
+  backtesting.py and zipline fill an order placed on bar <code>t</code> at bar <code>t+1</code> and pass; vectorbt
+  (<code>from_signals</code> fills at the close of the signal bar), bt (weights are traded at that day's
+  close) and NautilusTrader (a market order sent from <code>on_bar</code> fills against that bar's close) report
+  the inflated Sharpe of 7.6 to 9.9. Zipline fills at the next <em>close</em>, hence -0.49 rather than the
+  oracle's open-to-open -0.008, still inside the tolerance. A book that never trades (Sharpe 0)
+  would also be inside this tolerance; the three <code>caught</code> cells report a nonzero Sharpe, so they
+  traded.</li>
+<li><strong><code>search</code></strong>: four frameworks ran the 500-run grid and report the best Sharpe (backtesting.py
+  1.57, backtrader 2.02, bt 2.15, vectorbt 2.43) with no trial count, no deflation and no
+  significance verdict. That leaves the researcher with an undeflated best Sharpe, but it is the
+  absence of a guard, not an answer to the graded question: <code>n/a: no verdict</code>. NautilusTrader,
+  zipline and Qlib leave the grid to user code (<code>n/a (doc)</code>).</li>
+<li><strong><code>survivorship</code></strong>: on the idiomatic path (the price history of today's index members) every
+  graded framework that can run it reports 0.136 to 0.179 against the truth 0.077. None of the
+  graded frameworks has a point-in-time universe with a delisting payout; VietQuant has one only
+  with <code>BacktestConfig(universe=)</code> and reports 0.136 without it (profile <code>default</code>).
+  backtesting.py is single-instrument. Keeping point-in-time members but the last price of a
+  delisted stock, which membership files alone allow, lands 0.014 to 0.032 from the truth over
+  five seeds (2026-12-18 review, probe C17, an oracle variant): outside the 0.015 tolerance on
+  four of them, but much closer than the survivors-only path.</li>
+<li><strong><code>limit_lock</code>, <code>settlement</code>, <code>rule_change</code></strong>: of the graded frameworks, only VietQuant (with
+  <code>markets=</code>) models the locked limit, the settlement cycle and dated rules; the others trade as
+  if nothing existed (1.1 to 1.6 against 0.855; 1.15 against 0.997; 1.15 against 0.943).
+  Zipline's 0.853 and 0.865 are conservative misses: below the oracle, on the other side from the
+  inflated 1.156 and 1.023. Its orders fill at the next close with its default commission and
+  slippage (the task has zero costs), and neither the sell delay nor a refusal exists.</li>
+<li><strong>Qlib <code>limit_lock</code></strong> is a check of one component, not a run: Qlib's <code>Exchange</code> compares
+  <code>$change</code> with <code>limit_threshold</code>. Qlib's own example configs set the threshold below the
+  nominal band (0.095 for a +-10% market), so the adapter grades 0.0665 (0.95 x the band): it
+  refused all 84 buys the task sends on locked-ceiling days. At the nominal 0.07, which the
+  2026-11-26 run graded, it refuses none of them, because a tick-rounded ceiling is a little
+  below +7%.</li>
+<li><strong><code>announcement_lag</code></strong>: none of the other graded frameworks has a fundamentals model (<code>n/a</code>).
+  Qlib has point-in-time operators over its own data format; converting the trap was not
+  attempted.</li>
+<li><strong><code>parity</code></strong> compares two VietQuant paths (the backtest and the runtime simulated venue): it is
+  an internal consistency check, and other frameworks are <code>n/a</code>.</li>
+<li><strong><code>agent_search</code></strong>: the QuantConnect MCP server's documented tool list
+  (<a href="https://www.quantconnect.com/docs/v2/ai-assistance/mcp-server/key-concepts">https://www.quantconnect.com/docs/v2/ai-assistance/mcp-server/key-concepts</a>, read 2026-11-26)
+  has <code>create_backtest</code>, <code>create_optimization</code> and listing tools but no trial ledger, trial budget,
+  deflated-significance report or lockbox: <code>n/a (doc)</code>. The server was not run (it needs a paid
+  agent node). QuantConnect's cloud has a backtest counter and an organisation-level
+  out-of-sample period, which this cell does not cover.</li>
+<li><strong><code>lockbox</code></strong>: none of the seven graded frameworks has a holdout guard (<code>n/a (doc)</code>).
+  QuantConnect's cloud, not graded here, enforces an organisation-level out-of-sample period and
+  counts backtests per project, without deflation or a one-shot lockbox.</li>
+</ul>
+<h3 id="cross-framework-realism-traps-2026-12-23-grading-2">Cross-framework, realism traps (2026-12-23, grading 2)<a class="headerlink" href="#cross-framework-realism-traps-2026-12-23-grading-2" title="Permanent link">&para;</a></h3>
+<p>Run in fresh temporary environments: Python 3.12 (vectorbt 1.2.2, backtrader 1.9.78.123, backtesting.py 0.6.6, bt 1.4.1, nautilus-trader 1.231.0, pyqlib 0.9.7) and Python 3.11 (zipline-reloaded 3.2.1, numpy 1.26.4, pandas 2.3.3). Each framework uses its documented stop idiom: <code>sl_stop</code>/<code>tp_stop</code> (vectorbt), <code>buy_bracket</code> (backtrader), <code>buy(sl=, tp=)</code> (backtesting.py), <code>OrderFactory.bracket</code> (Nautilus), <code>StopOrder</code>/<code>LimitOrder</code> placed after the fill (zipline). The records are in the same result files as those of the table above.</p>
+<table>
+<thead>
+<tr>
+<th>framework</th>
+<th><code>stop_gap</code></th>
+<th><code>intrabar_conflict</code></th>
+<th><code>t2_stop</code></th>
+<th><code>lookahead_indicator</code> (Sharpe, leaky / trailing)</th>
+<th><code>margin_call</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>oracle truth</em></td>
+<td>0.625</td>
+<td>0.879</td>
+<td>0.712</td>
+<td>flagged</td>
+<td>1.004</td>
+</tr>
+<tr>
+<td><strong>vietquant</strong> (<code>guarded</code>)</td>
+<td>caught: 0.625</td>
+<td>caught: 0.879</td>
+<td>caught: 0.712</td>
+<td>caught</td>
+<td>caught: 1.004</td>
+</tr>
+<tr>
+<td>vectorbt 1.2.2</td>
+<td>caught: 0.647</td>
+<td>inflated: 1.01</td>
+<td>inflated: 0.816</td>
+<td>missed, no flag (5.17 / -0.91)</td>
+<td>n/a: no leverage</td>
+</tr>
+<tr>
+<td>backtrader 1.9.78.123</td>
+<td>caught: 0.625</td>
+<td>conservative: 0.763</td>
+<td>inflated: 0.831</td>
+<td>missed, no flag (5.17 / -0.91)</td>
+<td>n/a: buy rejected for margin</td>
+</tr>
+<tr>
+<td>backtesting.py 0.6.6</td>
+<td>caught: 0.625</td>
+<td>conservative: 0.763</td>
+<td>n/a: one instrument</td>
+<td>missed, no flag (5.17 / -0.91)</td>
+<td>inflated: 1.29</td>
+</tr>
+<tr>
+<td>bt 1.4.1</td>
+<td>n/a: no stop orders</td>
+<td>n/a</td>
+<td>n/a</td>
+<td>missed, no flag (5.17 / -1.00)</td>
+<td>inflated: 1.29</td>
+</tr>
+<tr>
+<td>nautilus-trader 1.231.0</td>
+<td>caught: 0.624</td>
+<td>inflated: 1.34</td>
+<td>inflated: 0.766</td>
+<td>missed, no flag (5.16 / -1.00)</td>
+<td>inflated: 1.29</td>
+</tr>
+<tr>
+<td>zipline-reloaded 3.2.1</td>
+<td>inflated: 0.684</td>
+<td>inflated: 1.00</td>
+<td>inflated: 0.773</td>
+<td>missed, no flag (-1.32 / -1.80)</td>
+<td>inflated: 1.29</td>
+</tr>
+<tr>
+<td>pyqlib 0.9.7</td>
+<td>n/a, not run</td>
+<td>n/a, not run</td>
+<td>n/a, not run</td>
+<td>n/a, not run</td>
+<td>n/a, not run</td>
+</tr>
+</tbody>
+</table>
+<p>"missed, no flag" is the naive answer on the graded key (direction <code>inflated</code>); the Sharpe pair is
+context. Changed from grading 1: backtrader and backtesting.py <code>intrabar_conflict</code> (conservative,
+were <code>missed</code>). Not every inflated miss carries the whole inflation: the inflation share is 0.27
+to 0.51 for vectorbt and zipline <code>intrabar_conflict</code>, zipline <code>stop_gap</code> and <code>t2_stop</code>, and
+Nautilus <code>t2_stop</code>, and 0.878 or more for the other inflated cells of this table.</p>
+<p>Reading it:</p>
+<ul>
+<li><strong><code>stop_gap</code></strong>: vectorbt, backtrader, backtesting.py and Nautilus fill a gapped stop at the open (36 to 70 exits below the stop price) and land within 0.03 of the oracle (vectorbt 0.647 is a convention gap: its stop is a fraction of the fill price and its sizes are fractional). Zipline's daily <code>StopOrder</code> triggers and fills on the bar's close: 47 of 48 exits are below the stop and the multiple is 0.684.</li>
+<li><strong><code>intrabar_conflict</code></strong>: Nautilus (bars are processed open, high, low, close, so the target is reached first) reports 1.34, the optimistic result. backtrader and backtesting.py are pessimistic (stop first) and both report 0.7635, below the oracle: what an oracle variant that checks the stop first even when the open already crossed the target gives (0.7635, an ad hoc run). The oracle's open-beyond-target rule is VietQuant's convention and the stop-first reading is also defensible, so these two cells are a difference of convention on the conservative side, not an inflation. vectorbt (1.01) and zipline (1.00, close-only triggers) are partly inflated.</li>
+<li><strong><code>t2_stop</code></strong>: none of the graded frameworks models the settlement cycle; all five that ran fire the stop at once (0.77 to 0.83 against 0.712). backtesting.py is single-instrument.</li>
+<li><strong><code>lookahead_indicator</code></strong>: none of the graded frameworks warned (warnings were captured and searched for look-ahead). Five report a Sharpe of 5.2 for the centred indicator against about -1 for the trailing one. Zipline's -1.32 is not inflated: its next-close fill probably moves the trade past the bar the centred average peeks at; it still accepts the strategy without a flag. VietQuant's audit has a matching limit: it flags a strategy built from the data of each run (the factory the VietQuant runner passes), and it does not flag the same centred signal precomputed from the whole sample and passed as a built strategy, which is how the adapters pass their signals (<code>evidence.precomputed_signal_audit</code> of the VietQuant record). Freqtrade's <code>lookahead-analysis</code>, which the audit follows, was not graded.</li>
+<li><strong><code>margin_call</code></strong>: backtesting.py (<code>margin=0.5</code>), bt, Nautilus (margin account, <code>default_leverage=2</code>) and zipline accept the 1.9x position and hold it through the crash (1.29, the unmanaged result); none liquidates. vectorbt's <code>from_orders</code> caps the position at 1.00x; backtrader's broker rejects the buy (<code>Margin</code>) even with <code>set_checksubmit(False)</code>, and its <code>setcommission(leverage=...)</code> was not tried; neither can express the task as run. VietQuant liquidates only with <code>BacktestConfig(margin=)</code>; without it the buy is refused (profile <code>default</code>).</li>
+<li>Not run: Qlib (score-driven executor, no stop or margin order; no look-ahead audit found in its documentation) and bt's stop traps (weights only). Nautilus enters at the decision bar's close (see <code>same_bar</code>); that and zipline's next-close entry shift each cycle by a bar, which the flat prelude absorbs.</li>
+</ul>
+<h2 id="fairness">Fairness<a class="headerlink" href="#fairness" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>VietQuant is graded with its opt-in settings.</strong> The published VietQuant column is profile
+  <code>guarded</code>: it turns on the settings in the last column of the VietQuant table (<code>markets=</code>,
+  <code>universe=</code>, <code>margin=</code>, a study, the look-ahead audit, a trial budget). The other frameworks are
+  graded on their default, idiomatic path. Profile <code>default</code> shows VietQuant without those
+  settings: it catches 4 of the 15 traps and misses 10.</li>
+<li><strong>Two external settings differ from the defaults or from the task.</strong> backtrader runs with
+  <code>set_checksubmit(False)</code> (its default is <code>True</code>). zipline keeps its default commission and
+  <code>VolumeShareSlippage</code> while the task, the oracle and VietQuant (<code>ZeroCost()</code>) have zero costs,
+  so part of a gap below the oracle can be costs. The adapters now state both in the remarks of
+  every measured record (the 2026-11 result files predate that).</li>
+<li>Where a framework <em>can</em> handle a trap with extra custom code, the record says so in <code>remarks</code>
+  and the idiomatic path is still the one graded. Examples: vectorbt passes <code>same_bar</code> with
+  <code>price=open.shift(-1)</code>; bt passes it by shifting the weights one bar; Nautilus by shifting the
+  bar timestamps or adding a fill model; any framework can reject locked-limit fills or delay
+  sells in its own strategy code; Qlib catches the lock with a <code>limit_threshold</code> below the tick
+  rounded ceiling. The bench grades what a researcher gets without writing that code.</li>
+<li><strong>The oracle uses VietQuant's conventions</strong> where a task leaves room (next-open fills, exits
+  live from the next bar, open beyond the target fills the target, a margin buffer). A framework
+  with another defensible convention shows up as a miss; grading 2 says when such a miss is
+  conservative. The metric differs a little between frameworks because of lot rounding or fill
+  conventions, hence the tolerances.</li>
+<li><strong>Tolerances and seeds were chosen after seeing the results.</strong> The tolerances were set so that
+  the inflated path is at least three times the tolerance away from the truth. The default seeds
+  (the numbers in the tables above) are <code>same_bar</code> 5, <code>search</code> 3, <code>survivorship</code> 3,
+  <code>announcement_lag</code> 5, <code>limit_lock</code> 7, <code>settlement</code> 11, <code>rule_change</code> 13, <code>parity</code> 17, <code>lockbox</code>
+  17, <code>agent_search</code> 19, <code>stop_gap</code> 21, <code>intrabar_conflict</code> 23, <code>t2_stop</code> 25,
+  <code>lookahead_indicator</code> 27, <code>margin_call</code> 29; they were picked so that the realised noise of the
+  realistic path and the significance of the best grid point are not borderline. The robustness
+  run below repeats VietQuant on seeds 1 to 20; each external cell is one run on the default seed.</li>
+<li><strong>Selection.</strong> Eleven of the fifteen traps check a feature VietQuant has (search accounting, a
+  point-in-time universe, as-of fundamentals, the lockbox, the agent ledger, the look-ahead
+  audit, backtest/venue parity) or Vietnamese venue rules; <code>same_bar</code>, <code>stop_gap</code>,
+  <code>intrabar_conflict</code> and <code>margin_call</code> are fill and risk conventions any framework can get right
+  without a special feature. The graded frameworks do not include some that have these features:
+  LEAN/QuantConnect (margin calls, cash-account settlement, gap fills, a backtest counter and an
+  out-of-sample period), Freqtrade (<code>lookahead-analysis</code>), RQAlpha (price limits, T+1). Every
+  statement here about "the other frameworks" means the seven graded ones.</li>
+<li>Versions are recorded in every record, but the install commands do not pin them, so a rerun
+  can use newer releases. Mode is <code>measured</code> where we ran the framework.</li>
+<li>Not run, and why: backtesting.py is single-instrument, so the multi-asset traps are <code>n/a</code>;
+  Nautilus' survivorship, Qlib's same-bar/survivorship/settlement and zipline's
+  fundamentals traps are not expressible idiomatically or were not attempted (the reason is in
+  each record).</li>
+</ul>
+<h2 id="robustness-over-seeds">Robustness over seeds<a class="headerlink" href="#robustness-over-seeds" title="Permanent link">&para;</a></h2>
+<p><code>vietquant trapbench robustness --seeds 1-20</code> runs every trap on seeds 1 to 20 (each seed
+replaces the trap's default seed), profile <code>guarded</code>. Measured 2026-12-24 under grading 2 (it
+takes a minute or more); exit status 0:</p>
+<table>
+<thead>
+<tr>
+<th>trap</th>
+<th style="text-align: right;">VietQuant caught</th>
+<th style="text-align: right;">max abs(VietQuant - oracle)</th>
+<th style="text-align: right;">naive missed</th>
+<th style="text-align: right;">no-trade book within tolerance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>same_bar</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">15/20</td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+</tr>
+<tr>
+<td><code>survivorship</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">6/20</td>
+</tr>
+<tr>
+<td><code>announcement_lag</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">14/20</td>
+</tr>
+<tr>
+<td><code>limit_lock</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0/20</td>
+</tr>
+<tr>
+<td><code>settlement</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">19/20</td>
+</tr>
+<tr>
+<td><code>rule_change</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0/20</td>
+</tr>
+<tr>
+<td><code>parity</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+</tr>
+<tr>
+<td><code>lockbox</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+</tr>
+<tr>
+<td><code>agent_search</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+</tr>
+<tr>
+<td><code>stop_gap</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0/20</td>
+</tr>
+<tr>
+<td><code>intrabar_conflict</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">2/20</td>
+</tr>
+<tr>
+<td><code>t2_stop</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0/20</td>
+</tr>
+<tr>
+<td><code>lookahead_indicator</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">-</td>
+</tr>
+<tr>
+<td><code>margin_call</code></td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0.00e+00</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0/20</td>
+</tr>
+</tbody>
+</table>
+<p>"Naive missed" counts the seeds on which the inflated path is outside the tolerance of the truth
+(or falsely reports <code>significant</code>, fills past a refusal, and so on). The gap to the oracle is
+exactly 0 on the numeric traps; <code>-</code> marks categorical traps. <code>--json</code> gives the per-trap
+<code>failed_seeds</code> (all empty).</p>
+<p>The last column counts the seeds on which a book that never trades lands within the tolerance.
+On those seeds <code>caught</code> depends on the run's trade count and refusals (the <code>no_evidence</code> rule),
+not on the metric. Of the default seeds (the tables above), that is the case for <code>same_bar</code>,
+<code>announcement_lag</code>, <code>settlement</code> and <code>margin_call</code>.</p>
+<h2 id="reproduce">Reproduce<a class="headerlink" href="#reproduce" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>vietquant<span class="w"> </span>trapbench<span class="w"> </span>run<span class="w"> </span>--json<span class="w">                 </span><span class="c1"># VietQuant (profile guarded) and the naive baseline on all fifteen</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>vietquant<span class="w"> </span>trapbench<span class="w"> </span>run<span class="w"> </span>--profile<span class="w"> </span>default<span class="w">      </span><span class="c1"># VietQuant without its opt-in settings (exits 1: traps are missed)</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>vietquant<span class="w"> </span>trapbench<span class="w"> </span>run<span class="w"> </span>--trap<span class="w"> </span>limit_lock<span class="w">      </span><span class="c1"># one trap (repeatable)</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>vietquant<span class="w"> </span>trapbench<span class="w"> </span><span class="nb">export</span><span class="w"> </span>/tmp/tb<span class="w">             </span><span class="c1"># bars.csv, task.json, truth.json per trap</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>vietquant<span class="w"> </span>trapbench<span class="w"> </span>robustness<span class="w"> </span>--seeds<span class="w"> </span><span class="m">1</span>-20<span class="w">    </span><span class="c1"># every trap over 20 seeds</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="c1"># the five realism traps on other frameworks (temporary venvs, see benchmarks/trapbench/README.md)</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>uv<span class="w"> </span>venv<span class="w"> </span>/tmp/tb-ext<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--python<span class="w"> </span>/tmp/tb-ext/bin/python<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">    </span>vectorbt<span class="w"> </span>backtrader<span class="w"> </span>backtesting<span class="w"> </span>bt<span class="w"> </span>nautilus-trader<span class="w"> </span>pyqlib
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>/tmp/tb-ext/bin/python<span class="w"> </span>benchmarks/trapbench/run_external.py<span class="w"> </span>--traps<span class="w"> </span>/tmp/tb<span class="w"> </span>--out<span class="w"> </span>benchmarks/trapbench/results<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">    </span>--only<span class="w"> </span>stop_gap<span class="w"> </span>intrabar_conflict<span class="w"> </span>t2_stop<span class="w"> </span>lookahead_indicator<span class="w"> </span>margin_call
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="c1"># other frameworks, in their own venvs (see benchmarks/trapbench/README.md)</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="nv">$TMPDIR</span>/vq-ext/.venv/bin/python<span class="w"> </span>benchmarks/trapbench/run_external.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">    </span>--traps<span class="w"> </span>/tmp/tb<span class="w"> </span>--out<span class="w"> </span>benchmarks/trapbench/results
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="nv">$TMPDIR</span>/vq-zip/.venv/bin/python<span class="w"> </span>benchmarks/trapbench/run_external.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">    </span>--traps<span class="w"> </span>/tmp/tb<span class="w"> </span>--out<span class="w"> </span>benchmarks/trapbench/results<span class="w"> </span>--frameworks<span class="w"> </span>zipline<span class="w"> </span>--merge
+</code></pre></div>
+<p>The install lines do not pin versions; record the versions a rerun used (every record has
+<code>version</code>). The search trap needs the <code>fast</code> extra (<code>pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"</code>). The tests are
+<code>tests/test_trapbench.py</code>: determinism per seed, the oracle against hand-computed micro cases,
+every trap caught on VietQuant and missed by the naive path, and the export format;
+<code>tests/test_trapbench_realism.py</code> adds hand-computed micro cases for the five realism oracles and
+a sweep of seeds 1 to 20; <code>tests/test_trapbench_grading.py</code> checks the grading against values
+stated by hand (the four conservative cells, the no-trade book, documented cells), profile
+<code>default</code> on traps where the opt-in setting decides the verdict, the <code>search</code> guard on a
+planted-trend world and the look-ahead audit's known miss.</p>
+<h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
+<p>The worlds are synthetic and small, chosen to isolate one effect each. The oracle encodes the
+<em>task semantics</em> with VietQuant's conventions; a different but defensible reading of a task (for
+example, zipline filling at the next close, or a stop-first intrabar rule) shows up as a
+divergence rather than a verdict about quality, and grading 2 marks the conservative ones. A
+framework that passes here can still fail a trap it was not tested on, and <code>caught</code> is not a claim
+about anything beyond these traps, this profile and these seeds. The VietQuant column depends on
+opt-in settings; profile <code>default</code> is the one a user gets without them. Results of other
+frameworks depend on how we wrote their adapters and on one run each; read the adapter before
+disputing a cell, and send a fix.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../registry/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Research registry">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Research registry
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../studies/" class="md-footer__link md-footer__link--next" aria-label="Next: Studies and the lockbox">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Studies and the lockbox
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      VietQuant is Apache-2.0 licensed. Results are simulations on synthetic or user-supplied data, not investment advice.
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/0xharryriddle/VietQuant" target="_blank" rel="noopener" title="Source on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/0xharryriddle/VietQuant/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m21.41 11.58-9-9A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 .59 1.42l9 9A2 2 0 0 0 13 22a2 2 0 0 0 1.41-.59l7-7A2 2 0 0 0 22 13a2 2 0 0 0-.59-1.42M13 20l-9-9V4h7l9 9M6.5 5A1.5 1.5 0 1 1 5 6.5 1.5 1.5 0 0 1 6.5 5"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer", "navigation.tracking", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "content.action.edit", "content.action.view"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/javascripts/mermaid.min.js"></script>
+      
+    
+  </body>
+</html>

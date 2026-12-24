@@ -1,0 +1,114 @@
+{
+  "artifacts": [],
+  "card_sha256": "84ae763a5d740d4becbfd7e3a906c647ba9af3152893aac156e73bf456f956f8",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm “thứ Sáu” là 0,252% so với 0,022% ở các phiên còn lại (p = 0,150 sau hiệu chỉnh cho 5 nhóm), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.301,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 5,
+    "wall_s": 0.349
+  },
+  "evidence": {
+    "deflated_sharpe": 0.81997210925,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": 0.223790322581,
+    "rejection_rule": "Bác bỏ trừ khi p-value hai phía của nhóm mạnh nhất, nhân với số nhóm (hiệu chỉnh Bonferroni), nhỏ hơn 0,05. Dưới 10 quan sát trong một nhóm là chưa đủ bằng chứng.",
+    "statistical_tests": 5,
+    "trials": {
+      "budget": 5,
+      "n": 5
+    }
+  },
+  "hypothesis": "Có ít nhất một nhóm (một ngày nào đó trong tuần) có lợi suất trung bình khác biệt có ý nghĩa so với phần còn lại. Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-7b6a96bf9f26",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "p-value dùng xấp xỉ chuẩn cho kiểm định Welch.",
+    "Lợi suất là trung bình các mã cùng trọng số; dữ liệu mô phỏng có một thanh mỗi ngày dương lịch nên thứ trong tuần chỉ là nhãn, không phải phiên giao dịch.",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "thứ Sáu",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Lợi suất TB trong nhóm",
+      "unit": "pct",
+      "value": 0.0025246478749027593
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Lợi suất TB phần còn lại",
+      "unit": "pct",
+      "value": 0.00021823428547338482
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "p-value đã hiệu chỉnh",
+      "unit": "number",
+      "value": 0.14950870891408452
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": 2.171389502165829
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Quan sát trong nhóm",
+      "unit": "int",
+      "value": 180
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Tổng quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run day-of-week --lang vi --seed 7",
+    "config_hash": "298ad5602be2576dc89e0912a9e3f5d9973467f2d9aef9ea8b8ebf0a3d7014ec",
+    "data": {
+      "fingerprint": "b412b8c8bc5c5374665f6f935769afea37bf661b38b02265fac5bf4e396d0d60",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_b412b8c8bc",
+    "seed": 7
+  },
+  "question": "Ngày trong tuần có ảnh hưởng đến lợi suất không?",
+  "result_sha256": "7b6a96bf9f2626881f096a3ad326c7d5d8728fc4946206cd7def8166350dd0cb",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:day-of-week"
+  ],
+  "title": "[Dữ liệu mô phỏng] Hiệu ứng ngày trong tuần",
+  "verdict": "not_supported"
+}

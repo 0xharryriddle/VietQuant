@@ -1,0 +1,114 @@
+{
+  "artifacts": [],
+  "card_sha256": "c1a545968d0956efe48847da062bdf9192776a009c44d3e83a7a46f586783345",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm “thứ Sáu” là 0,252% so với 0,022% ở các phiên còn lại (p = 0,015 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.151,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.173
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ trừ khi p-value một phía của kiểm định Welch (lợi suất trong nhóm so với phần còn lại) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ bằng chứng.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Lợi suất trung bình mỗi phiên trong thứ Sáu cao hơn các phiên còn lại. Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-66e2c9470b3b",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "p-value dùng xấp xỉ chuẩn cho kiểm định Welch.",
+    "Lợi suất là trung bình các mã cùng trọng số; dữ liệu mô phỏng có một thanh mỗi ngày dương lịch nên thứ trong tuần chỉ là nhãn, không phải phiên giao dịch.",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "thứ Sáu",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Lợi suất TB trong nhóm",
+      "unit": "pct",
+      "value": 0.0025246478749027593
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Lợi suất TB phần còn lại",
+      "unit": "pct",
+      "value": 0.00021823428547338482
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "p-value đã hiệu chỉnh",
+      "unit": "number",
+      "value": 0.014950870891408452
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": 2.171389502165829
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Quan sát trong nhóm",
+      "unit": "int",
+      "value": 180
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Tổng quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run friday-effect --lang vi --seed 7",
+    "config_hash": "cd86bc89bf90b0d2719a9258c05aa11b39e522b971116ab23c80e8def3402e57",
+    "data": {
+      "fingerprint": "b412b8c8bc5c5374665f6f935769afea37bf661b38b02265fac5bf4e396d0d60",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_b412b8c8bc",
+    "seed": 7
+  },
+  "question": "Lợi suất thứ Sáu có cao hơn các ngày còn lại không?",
+  "result_sha256": "66e2c9470b3bd02df4733f441cf0e987f408cdd2e1fa19a6034a7f09e3d2d09f",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:friday-effect"
+  ],
+  "title": "[Dữ liệu mô phỏng] Hiệu ứng thứ Sáu",
+  "verdict": "supported"
+}

@@ -1,0 +1,98 @@
+{
+  "artifacts": [],
+  "card_sha256": "bf3d46ebc588a4d696e65379fad47fbe3d2e9063652dcccc943d0f47d9ead75d",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of cross-sectional momentum (long-short) 126 truncated the data at 12/755 candidate times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
+  "cost": {
+    "cpu_s": 0.861,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.89
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "lookahead_candidates": 755,
+    "lookahead_checked": 12,
+    "lookahead_scope": "sampled",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Reject if any checked decision changes. Draw no conclusion about unchecked times.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "The checked decisions of cross-sectional momentum (long-short) 126 are unchanged when later data is removed. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-115e89d853a9",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Truncation tests only the data passed to the strategy, not external information.",
+    "Look-ahead checked at 12/755 candidate times. No conclusion about unchecked times.",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "audit",
+      "label": "Audit result",
+      "unit": "text",
+      "value": "pass"
+    },
+    {
+      "context": "12/755",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_sampled",
+      "label": "Checked times",
+      "unit": "int",
+      "value": 12
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_entry",
+      "label": "Biased entry signals",
+      "unit": "int",
+      "value": 0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_exit",
+      "label": "Biased exit signals",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run lookahead-momentum --lang en --seed 7",
+    "config_hash": "5186775c29464542e89f994ef4d1ed1caf4dd1a8552ebbf59283349cc3cc49db",
+    "data": {
+      "fingerprint": "6a0ef59bf10c273bcf6b4ef857b299b21de477a4a9605a2a28c9a8091b39fa02",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_6a0ef59bf1",
+    "seed": 7
+  },
+  "question": "Does cross-sectional momentum look ahead?",
+  "result_sha256": "115e89d853a99b3ed5fc812f9fd6582163ec5f09369f39b52cf9244bab0faafc",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "lookahead",
+    "recipe:lookahead-momentum"
+  ],
+  "title": "[Synthetic data] Look-ahead audit: momentum",
+  "verdict": "supported"
+}

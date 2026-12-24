@@ -1,0 +1,100 @@
+{
+  "artifacts": [],
+  "card_sha256": "070d924a8467db5a7da1716a5520723af39bab0b22b0a7611b53f0c0411c9d9a",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the factor “short-term reversal” had a mean rank IC of −0.003 (IC information ratio −0.01); after counting 3 candidates, its deflated probability is 37%, and the IC is not positive, so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.315,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.335
+  },
+  "evidence": {
+    "deflated_sharpe": 0.373111866462,
+    "eligibility": "limited",
+    "eligibility_reasons": [
+      "unsealed",
+      "high_pbo"
+    ],
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.689516129032,
+    "rejection_rule": "Reject if the deflated Sharpe probability of the factor, after counting all 3 candidates tried, is below 0.95 or its mean IC is not positive.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "The factor “short-term reversal” has a positive rank IC with the next 5-day return that stays significant after counting every candidate tried. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-ce4a8b65e191",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "IC is measured on the whole research sample; no separate lockbox.",
+    "Canonical expression: Mul(-1,Sub(Div($close,Ref($close,5)),1))",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "short-term reversal",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "Mean rank IC",
+      "unit": "number",
+      "value": -0.003412137460394834
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC information ratio",
+      "unit": "number",
+      "value": -0.010041665880903126
+    },
+    {
+      "context": "3 candidates; bar 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Deflated probability",
+      "unit": "pct",
+      "value": 0.3731118664624496
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Candidates",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run factor-reversal --lang en --seed 7",
+    "config_hash": "88b57a82ace7db8cb441a8ad89ba27e3bc5707780924dc31d92f153e01f81171",
+    "data": {
+      "fingerprint": "56a1034066d3aec46535a11727e9e42db2fd6758305d1cb1299f191a657dd64d",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_56a1034066",
+    "seed": 7
+  },
+  "question": "Does the 5-day reversal factor predict next-week returns?",
+  "result_sha256": "ce4a8b65e19128d878d44502fadfe18fb04793413d13b262521be76a7a26dba7",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-reversal"
+  ],
+  "title": "[Synthetic data] 5-day reversal factor",
+  "verdict": "not_supported"
+}

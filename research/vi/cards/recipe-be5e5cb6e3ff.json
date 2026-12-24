@@ -1,0 +1,156 @@
+{
+  "artifacts": [],
+  "card_sha256": "8576336987b27931ce7a98faa0035b2a3eaf4654cfc323bafe4d31b2086cad01",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), lợi suất trung bình mỗi phiên của giao cắt SMA 20/50 là 0,051% ở ngày ít biến động và 0,023% ở ngày nhiều biến động (p một phía = 0,682), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.383,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.399
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [
+      {
+        "fix": "The edge rests on a few outliers. Re-run without the best trades; if the result disappears, widen the sample or find what makes those trades special.",
+        "id": "concentration",
+        "severity": "high",
+        "title": "The top 3 trades make 179% of the total profit"
+      },
+      {
+        "fix": "Size positions to the account's max_leverage, or raise it only if the broker really lends that much.",
+        "id": "leverage_rejects",
+        "severity": "medium",
+        "title": "2 orders were rejected by the leverage limit"
+      },
+      {
+        "fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.",
+        "id": "crisis_periods",
+        "severity": "low",
+        "title": "The run covers 1 named stress window"
+      }
+    ],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "lookahead_candidates": 755,
+    "lookahead_checked": 7,
+    "lookahead_scope": "sampled",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Phiên được chia theo biến động 20 phiên trước đó so với trung vị mẫu. Bác bỏ trừ khi p-value một phía của kiểm định Welch nhỏ hơn 0,05; dưới 10 quan sát mỗi nhóm là chưa đủ bằng chứng.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Lợi suất trung bình mỗi phiên của giao cắt SMA 20/50 trong các ngày nhiều biến động cao hơn các ngày ít biến động. Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-be5e5cb6e3ff",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Ngày được chia theo trung vị của cả mẫu: mô tả, không phải quy tắc giao dịch được.",
+    "p-value dùng xấp xỉ chuẩn.",
+    "Đã kiểm nhìn trước tại 7/755 thời điểm có thể kiểm. Không kết luận về những thời điểm còn lại.",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "n = 368",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_low",
+      "label": "TB ngày ít biến động",
+      "unit": "pct",
+      "value": 0.0005059970405875061
+    },
+    {
+      "context": "n = 367",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_high",
+      "label": "TB ngày nhiều biến động",
+      "unit": "pct",
+      "value": 0.0002269742647519985
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value một phía",
+      "unit": "number",
+      "value": 0.6820141520104485
+    },
+    {
+      "context": "high",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": -0.4733385039732388
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Số quan sát",
+      "unit": "int",
+      "value": 755
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run trend-high-vol-regime --lang vi --seed 7",
+    "config": {
+      "account": {
+        "initial_cash": "1000000"
+      },
+      "costs": {
+        "commission_bps": 10
+      },
+      "data": {
+        "synthetic": {
+          "periods": 756,
+          "seed": 7,
+          "start": "2019-01-01T00:00:00Z",
+          "symbols": [
+            "AAA",
+            "BBB",
+            "CCC",
+            "DDD"
+          ]
+        }
+      },
+      "strategy": {
+        "name": "sma_crossover",
+        "params": {
+          "fast": 20,
+          "slow": 50
+        }
+      }
+    },
+    "config_hash": "20d1f8bbb8209adea2336b34976afe0c0a4de3c65281c2e85a386bfa2cdb04ec",
+    "data": {
+      "fingerprint": "9d8addec05467893177332ad5061c16b22b7cf85df3109a054e008c2b0a61914",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_9d8addec05",
+    "seed": 7
+  },
+  "question": "Chiến lược theo xu hướng SMA có sinh lời hơn khi biến động cao không?",
+  "result_sha256": "be5e5cb6e3ff0a10a628c13fc0f6bc93fbd91d5caa9a0a13e65736c79529f8a1",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "regime",
+    "recipe:trend-high-vol-regime"
+  ],
+  "title": "[Dữ liệu mô phỏng] Xu hướng trong chế độ nhiều biến động",
+  "verdict": "not_supported"
+}

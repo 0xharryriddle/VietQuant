@@ -1,0 +1,104 @@
+{
+  "artifacts": [],
+  "card_sha256": "e34e3ca8283119b0b298b98316147bcb9d3d4727384f595bffdc6e82a0d3e1f2",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the estimated Kelly fraction of an equal-weight portfolio was 1.90; annual log growth was 15.0% at half Kelly, 20.0% at full Kelly and −0.4% at double Kelly.",
+  "cost": {
+    "cpu_s": 0.191,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.216
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "periods_per_year": 252,
+    "rejection_rule": "No test: an in-sample Kelly fraction is very sensitive to estimation error.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "A description of the Kelly fraction of an equal-weight portfolio; there is no hypothesis to test. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-dc0b2a99c4cf",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "An in-sample Kelly fraction is very sensitive to the error in the mean return; this statistic is not a sizing recommendation.",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "f_star",
+      "label": "Kelly fraction",
+      "unit": "number",
+      "value": 1.9021877344766778
+    },
+    {
+      "context": "252 periods/year",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_half",
+      "label": "Log growth, half Kelly",
+      "unit": "pct",
+      "value": 0.15024697232920592
+    },
+    {
+      "context": "252 periods/year",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_full",
+      "label": "Log growth, full Kelly",
+      "unit": "pct",
+      "value": 0.2002683489732159
+    },
+    {
+      "context": "252 periods/year",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_double",
+      "label": "Log growth, double Kelly",
+      "unit": "pct",
+      "value": -0.0043602098258018005
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run kelly-volatile --lang en --seed 7",
+    "config_hash": "e22a316e3df192307e750152ef6adb8b1008b60a2dd9168041b904fe3536c30a",
+    "data": {
+      "fingerprint": "7be7fa9a0fdef2bc27028f52a79b1f097023c4beb237500f59eb59d9e6c1205c",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_7be7fa9a0f",
+    "seed": 7
+  },
+  "question": "How does Kelly position sizing behave when volatility is high?",
+  "result_sha256": "dc0b2a99c4cf40c84176a87f434c1ab3884a17270dbf3c4f3d46bfb8d2afe805",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "sizing",
+    "recipe:kelly-volatile"
+  ],
+  "title": "[Synthetic data] Kelly sizing in a volatile market",
+  "verdict": "descriptive"
+}

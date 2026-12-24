@@ -1,0 +1,98 @@
+# VietQuant
+
+> Quant research, backtesting and fund simulation for global markets (US equities and ETFs, CME futures, G10 FX, crypto perpetuals) and Vietnam (HOSE, HNX, UPCoM, VN30F). VietQuant applies dated venue rules and point-in-time data, and counts every trial. Its standard-library Python core comes with a CLI, a local app, a REST API, an R package, and an MCP server through which AI agents can run counted backtests, read the data behind them and see charts as PNG images.
+
+For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or add `--http 127.0.0.1:8765` (Streamable HTTP at `/mcp`), then read the resource `vietquant://guide`. Every backtest is a trial counted under a budget, a sealed lockbox is never served, and reading data or drawing charts is free.
+
+## Agents
+
+- [MCP server for AI agents](https://0xharryriddle.github.io/VietQuant/mcp/): 47 tools including the `ask` toolset (`ask_plan`, `ask_run`, `recipes_list`, `recipe_run`, `card_verify`) and the read-only `evals` toolset (`evals_list`, `evals_info`, `evals_items`, `evals_score`, `training_reward`, `evals_compare`), resources (`vietquant://...`), prompts, PNG charts, the MCP Apps dashboard, Streamable HTTP, and client configs for Claude Code, Claude Desktop, Codex, Cursor and VS Code
+- [Tutorial 28: AI agents, data and charts](https://0xharryriddle.github.io/VietQuant/tutorials/28-ai-agents-data-and-charts/): a scripted MCP session with outputs
+- [Studies and the lockbox](https://0xharryriddle.github.io/VietQuant/studies/): why every trial is counted and how the deflated Sharpe and PBO judge a search
+- [CLI](https://0xharryriddle.github.io/VietQuant/cli/): `vietquant chart` (PNG/SVG from CSV, macro series, runs, JSON) and `vietquant tool` (`chart_render`, `lab_backtest`)
+
+## Core guides
+
+- [Getting started](https://0xharryriddle.github.io/VietQuant/getting-started/): install, first backtest, your own data
+- [Configuration](https://0xharryriddle.github.io/VietQuant/configuration/): every field of a lab backtest config
+- [Markets](https://0xharryriddle.github.io/VietQuant/markets/): venue rules as dated data
+- [World macro and micro data](https://0xharryriddle.github.io/VietQuant/macro/): providers, the point-in-time store, concepts and regions
+- [Visualization](https://0xharryriddle.github.io/VietQuant/visualization/): dashboards, SVG charts and PNG output
+- [Deployment](https://0xharryriddle.github.io/VietQuant/deployment/): the REST API server, including the macro and chart routes
+- [Python API](https://0xharryriddle.github.io/VietQuant/python-api/)
+
+## Tick-level backtesting and crypto perpetuals
+
+- [Tick-level (HFT) backtesting](https://0xharryriddle.github.io/VietQuant/hft/): tick, L2 and L3 replay with exchange and local clocks, queue and latency models
+- [Fees, funding, calibration and divergence](https://0xharryriddle.github.io/VietQuant/hft-calibration/): venue fee tiers, funding, latency and queue calibration from recordings
+- [Crypto order-flow alpha](https://0xharryriddle.github.io/VietQuant/crypto-alpha/): `vietquant hft study`, causal order-book signals, out-of-sample tests and markouts
+- [Cross-venue market making](https://0xharryriddle.github.io/VietQuant/cross-venue/): reference feeds of other venues, `CrossVenueMaker`, `ref_lead`, Hyperliquid quoted from Binance, a four-hour paper session checked by `vietquant.runtime.audit` and a replay
+- [Native hot path](https://0xharryriddle.github.io/VietQuant/hot-path/): book, signals and quotes in Rust with a Python reference
+- [Hyperliquid](https://0xharryriddle.github.io/VietQuant/hyperliquid/) and [Binance USD-M](https://0xharryriddle.github.io/VietQuant/binance-usdm/): perpetual data over websockets, testnet brokers
+- [Crypto perpetuals live](https://0xharryriddle.github.io/VietQuant/live-crypto/): reconciliation, the kill switch and the mainnet gate
+- [Telegram bot](https://0xharryriddle.github.io/VietQuant/bot/): `vietquant bot telegram` runs, watches (P&L, markouts, feed and order latency, lead-lag), pauses, tunes and A/B-tests paper and testnet sessions and starts research jobs from a chat; roles, confirmations, stale-command refusal, an audit log, and three gates for live sessions
+
+## Quant mathematics
+
+- [Overview](https://0xharryriddle.github.io/VietQuant/quant-math/): modules, validation evidence and limits
+- [Volatility models and option pricing](https://0xharryriddle.github.io/VietQuant/volatility-models/): COS/Carr–Madan/Lewis, Heston, SVI/SSVI, SABR, local vol, PDE, Monte Carlo, rough Heston
+- [High-frequency econometrics and order flow](https://0xharryriddle.github.io/VietQuant/high-frequency-econometrics/): realized measures, jump tests, Hawkes, fBm
+- [Optimal market making and execution](https://0xharryriddle.github.io/VietQuant/market-making-and-execution/): GLFT, micro-price, queues, Almgren–Chriss, Obizhaeva–Wang, Cartea–Jaimungal
+- [Statistical arbitrage, dependence and tail risk](https://0xharryriddle.github.io/VietQuant/statistical-arbitrage/): cointegration, Kalman, OU bands, copulas, EVT, signatures
+- [Fixed income and rates](https://0xharryriddle.github.io/VietQuant/fixed-income/): bonds, zero curves, Nelson–Siegel, swaps, caps and swaptions, Vasicek, CIR, Hull–White
+- [Credit risk](https://0xharryriddle.github.io/VietQuant/credit-risk/): Merton, hazard curves and CDS, Vasicek portfolio model, Basel IRB formula, CVA
+- [Market risk validation and liquidity](https://0xharryriddle.github.io/VietQuant/market-risk/): VaR and ES backtests, scoring rules, liquidity-adjusted VaR
+- [Exotic options, FX and forwards](https://0xharryriddle.github.io/VietQuant/exotic-options/): barrier, digital, lookback, Asian, spread options, Garman–Kohlhagen, quantos, forwards
+- [Time-series models](https://0xharryriddle.github.io/VietQuant/time-series/): ARIMA, VAR, KPSS, Phillips–Perron, Zivot–Andrews
+- [Numerical core](https://0xharryriddle.github.io/VietQuant/numerics/)
+
+## Research Cards and asking
+
+- [Research Cards](https://0xharryriddle.github.io/VietQuant/research-cards/): the unit of output: claim, verdict, pre-registered rejection rule, evidence, limits, cost and two hashes; `vietquant card show|verify|render|reproduce`
+- [Ask a question](https://0xharryriddle.github.io/VietQuant/ask/): `vietquant ask`, `quickstart` and `research-auto`: a Vietnamese or English question becomes a plan, runs on seeded synthetic data or your CSV, and writes a card; no network or key
+- [Recipes](https://0xharryriddle.github.io/VietQuant/recipes/): `vietquant recipes list|show|run`: 76 research questions as data, each producing a sealed card
+- [Badges](https://0xharryriddle.github.io/VietQuant/badges/): the `verified`, `reproduced` and `lockbox` rules, generated from code
+- [Products from a card](https://0xharryriddle.github.io/VietQuant/products/): thread, article, video brief, paper-trading config and pitch from one card
+- [Signal feed](https://0xharryriddle.github.io/VietQuant/signal-feed/): pre-registered exposures in a hash-chained log, SSH signatures and a track record card
+- [Research registry](https://0xharryriddle.github.io/VietQuant/registry/): a git-hostable directory of sealed cards, recorded reproductions and a static site
+- [News and events](https://0xharryriddle.github.io/VietQuant/news-events/): a point-in-time news store, event studies that write a card, and a video brief
+- [Data catalog](https://0xharryriddle.github.io/VietQuant/data-catalog/): every data source with its licence, redistribution terms and point-in-time dating
+- [Data packs](https://0xharryriddle.github.io/VietQuant/data-packs/): content-hashed dataset descriptions with a licence per file
+- [Playbooks: newsletter](https://0xharryriddle.github.io/VietQuant/playbooks/newsletter/): a weekly research newsletter built on cards
+- [Playbooks: video channel](https://0xharryriddle.github.io/VietQuant/playbooks/video-channel/): a finance explainer channel from card to bundle
+- [Playbooks: simulated fund](https://0xharryriddle.github.io/VietQuant/playbooks/simulated-fund/): a simulated fund and its pitch, with the Vietnam compliance boundary
+- [Playbooks: research service](https://0xharryriddle.github.io/VietQuant/playbooks/research-service/): a paid backtest and research service that returns cards
+
+## Learn, benchmark and extend
+
+- [Course](https://0xharryriddle.github.io/VietQuant/learn/): `vietquant learn`: eighteen lessons in Vietnamese and English with seeded, graded exercises
+- [Evalbench](https://0xharryriddle.github.io/VietQuant/evalbench/): `vietquant evalbench`: a benchmark of computed answers on quant methods, traps and Vietnamese rules
+- [Agent skills](https://0xharryriddle.github.io/VietQuant/agent-skills/): `vietquant agent skills|show|install|mcp-config` for Claude Code, Codex and Cursor
+- [Plugin marketplace](https://0xharryriddle.github.io/VietQuant/marketplace/): a JSON index of plugins with hash and SSH-signature checks; no sandbox
+- [Diagnostics](https://0xharryriddle.github.io/VietQuant/diagnostics/): per-component timings and errors by layer, layers doctor/deps/extract
+- [Layers and slots](https://0xharryriddle.github.io/VietQuant/layers/): the seven layers, 31 slots, plugging components in, switching components and upper layers off
+- [Publishing](https://0xharryriddle.github.io/VietQuant/publishing/): `vietquant publish` to the Hugging Face Hub, a dry run by default
+- [Fine-tuning](https://0xharryriddle.github.io/VietQuant/finetune/): an optional MLX LoRA fine-tune on the exercise bank, in a separate environment
+- [Vietnamese and English app](https://0xharryriddle.github.io/VietQuant/app-vietnamese/): the local app in two languages, with an Ask page
+
+## Hedge fund simulation
+
+- [Hedge fund simulation](https://0xharryriddle.github.io/VietQuant/hedge-fund/): `vietquant.fund`, a fund run from one JSON spec through `run_fund`, `vietquant fund run|demo` or the MCP `fund_run` tool; spec reference; global first (US equities and ETFs, CME futures, G10 FX, crypto perpetuals), Vietnam as one market
+- [Tutorial 30: A global multi-strategy hedge fund](https://0xharryriddle.github.io/VietQuant/tutorials/30-global-hedge-fund/): pods, platform, fees and equalisation, risk, Sharpe and alpha, HTML report
+- [Global markets and data](https://0xharryriddle.github.io/VietQuant/global-markets/): CME specifications and their verification status, FX translation, continuous futures, the synthetic universe, data licensing
+- [Systematic strategies](https://0xharryriddle.github.io/VietQuant/systematic-strategies/): trend, momentum, carry, value, risk parity, factors, variance swaps, merger arbitrage, crypto basis
+- [Fund platform](https://0xharryriddle.github.io/VietQuant/fund-platform/): pods, allocation, drawdown ladders, volatility targets, netting
+- [Fund accounting](https://0xharryriddle.github.io/VietQuant/fund-accounting/): terms, fees, equalisation, the administrator and its invariants
+- [Fund risk, performance and attribution](https://0xharryriddle.github.io/VietQuant/fund-risk/): smoothing-adjusted Sharpe, HAC alpha, VaR, stress, liquidity, limits, Kelly
+
+## Training data and video material
+
+- [LLM training data](https://0xharryriddle.github.io/VietQuant/training-data/): `vietquant training`, an exercise bank with computed answer keys, a grader and TRL reward functions, preference pairs with named defects, tool-use conversations over the MCP tools, and a pre-training corpus pipeline
+- [Video material for agents](https://0xharryriddle.github.io/VietQuant/video/): `vietquant video` and the MCP `video` toolset: brief, analysis, storyboard, narration, captions, frames, animation components
+- [Video design contract](https://0xharryriddle.github.io/VietQuant/video-design/): tokens, type scale, grid, safe zones, chart and motion rules for video frames
+
+## Optional
+
+- [Architecture](https://0xharryriddle.github.io/VietQuant/architecture/)
+- [Methodology](https://0xharryriddle.github.io/VietQuant/methodology/)
+- [Source code](https://github.com/0xharryriddle/VietQuant)

@@ -1,0 +1,123 @@
+{
+  "artifacts": [],
+  "card_sha256": "f683ffd4778d9a0a4df0efebcce520efc17ea522bc09cf2d5e20e0f0b50ad9be",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày) với biên độ ±7%, có 261 lần kịch sàn trong 190 ngày, 190 ngày trong số đó có mã khác không kịch sàn để so sánh; lợi suất 1 phiên sau đó của các mã kịch sàn trung bình 0,04% so với 0,21% của các mã khác cùng ngày (p một phía = 0,282), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.162,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.181
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 190,
+    "pbo": null,
+    "rejection_rule": "Kịch biên độ là mức thay đổi giá đóng cửa ít nhất 98% biên độ của sàn. Mỗi ngày sự kiện là một quan sát: lợi suất sau đó của các mã kịch biên độ trừ của các mã khác cùng ngày. Bác bỏ trừ khi p-value một phía của trung bình đó (sai số Bartlett theo số phiên nắm giữ) nhỏ hơn 0,05; dưới 10 ngày sự kiện là chưa đủ bằng chứng.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Sau khi một mã kịch sàn (vn.hose), lợi suất 1 phiên kế tiếp thấp hơn của các mã khác cùng ngày (xu hướng tiếp diễn). Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-26267eb7f02d",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Dữ liệu mô phỏng không bị chặn bởi biên độ: kịch biên độ là mức thay đổi đóng cửa đạt ≥98% biên độ.",
+    "Mỗi ngày sự kiện là một quan sát (mã kịch biên độ trừ mã khác cùng ngày); sai số Bartlett tính đến các cửa sổ 1 phiên chồng nhau. Ngày mọi mã cùng kịch biên độ không có so sánh và bị bỏ qua.",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "sàn",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_events",
+      "label": "Số lần kịch biên độ",
+      "unit": "int",
+      "value": 261
+    },
+    {
+      "context": "sàn",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_hit_days",
+      "label": "Số ngày có mã kịch biên độ",
+      "unit": "int",
+      "value": 190
+    },
+    {
+      "context": "ngưỡng 10",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_event_days",
+      "label": "Số ngày sự kiện",
+      "unit": "int",
+      "value": 190
+    },
+    {
+      "context": "1d",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_after",
+      "label": "TB sau sự kiện",
+      "unit": "pct",
+      "value": 0.0003615945344009484
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_other",
+      "label": "TB mã khác cùng ngày",
+      "unit": "pct",
+      "value": 0.0020753250434262295
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value một phía",
+      "unit": "number",
+      "value": 0.28201606625861997
+    },
+    {
+      "context": "vn.hose",
+      "decimals": 0,
+      "headline": false,
+      "key": "band",
+      "label": "Biên độ giá",
+      "unit": "pct",
+      "value": 0.07
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run vn-limit-down-continuation --lang vi --seed 7",
+    "config_hash": "d8fda70c92403ceb41d97dec4b6cf25abecca7da1dd3e49611606066e948081c",
+    "data": {
+      "fingerprint": "5f196d5482957024c466977c6cc0657349574950e038c5c7615cb99753c3bc70",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5f196d5482",
+    "seed": 7
+  },
+  "question": "Mã kịch sàn HOSE có tiếp tục giảm ở phiên sau không?",
+  "result_sha256": "26267eb7f02d49257375c7c0a67395a8db31a406e3a0fc45646531035dcdc731",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "price_band",
+    "recipe:vn-limit-down-continuation"
+  ],
+  "title": "[Dữ liệu mô phỏng] Kịch sàn HOSE có tiếp diễn",
+  "verdict": "not_supported"
+}

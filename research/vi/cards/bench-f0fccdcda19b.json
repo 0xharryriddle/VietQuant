@@ -1,0 +1,154 @@
+{
+  "artifacts": [],
+  "card_sha256": "98737f66aa954c95ccfb33e8a58607efaa6d3289688b16c6707851248339c1cc",
+  "claim": "Qwen2.5-0.5B-Instruct scored 0.9% (95% CI 0.0% to 2.2%) on 316 items; strongest category backtest traps at 5.0%, weakest research methods at 0.0%.",
+  "cost": {
+    "cpu_s": 0.169,
+    "llm_calls": 316,
+    "llm_tokens": 106916,
+    "trials": 0,
+    "wall_s": 909.738
+  },
+  "evidence": {
+    "answered": 316,
+    "bootstrap_resamples": 2000,
+    "findings": [],
+    "missing": 0,
+    "n_obs": 316,
+    "runner": "openai",
+    "subset_sha256": "f1c7d24eb1862a3f7911883dafa0e601cc6cc43ae908f1be1331977db5c307cd",
+    "task_set": "v1",
+    "task_set_sha256": "baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00"
+  },
+  "hypothesis": "",
+  "id": "bench-f0fccdcda19b",
+  "kind": "bench",
+  "lang": "en",
+  "limits": [
+    "The items are synthetic and templated; the score measures command of these conventions, not trading skill or profitability.",
+    "Intervals resample whole problems (both languages of a problem together).",
+    "Model output from a live endpoint varies between runs; the configuration hash identifies the settings, not the output.",
+    "Keys follow the installed VietQuant rules; compare scores only for the same task-set hash."
+  ],
+  "metrics": [
+    {
+      "context": "95% CI 0.0% to 2.2%",
+      "decimals": 1,
+      "headline": true,
+      "key": "overall",
+      "label": "Overall score",
+      "unit": "pct",
+      "value": 0.009494
+    },
+    {
+      "context": "n = 60",
+      "decimals": 1,
+      "headline": true,
+      "key": "strongest",
+      "label": "Strongest category: backtest traps",
+      "unit": "pct",
+      "value": 0.05
+    },
+    {
+      "context": "n = 54",
+      "decimals": 1,
+      "headline": true,
+      "key": "weakest",
+      "label": "Weakest category: research methods",
+      "unit": "pct",
+      "value": 0.0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "items",
+      "label": "Items scored",
+      "unit": "int",
+      "value": 316
+    },
+    {
+      "context": "n = 136",
+      "decimals": 1,
+      "headline": false,
+      "key": "cat_quant",
+      "label": "Score, quantitative exercises",
+      "unit": "pct",
+      "value": 0.0
+    },
+    {
+      "context": "n = 54",
+      "decimals": 1,
+      "headline": false,
+      "key": "cat_methods",
+      "label": "Score, research methods",
+      "unit": "pct",
+      "value": 0.0
+    },
+    {
+      "context": "n = 60",
+      "decimals": 1,
+      "headline": false,
+      "key": "cat_traps",
+      "label": "Score, backtest traps",
+      "unit": "pct",
+      "value": 0.05
+    },
+    {
+      "context": "n = 66",
+      "decimals": 1,
+      "headline": false,
+      "key": "cat_vn_rules",
+      "label": "Score, Vietnamese market rules",
+      "unit": "pct",
+      "value": 0.0
+    },
+    {
+      "context": "n = 158",
+      "decimals": 1,
+      "headline": false,
+      "key": "lang_vi",
+      "label": "Score, vi",
+      "unit": "pct",
+      "value": 0.012658
+    },
+    {
+      "context": "n = 158",
+      "decimals": 1,
+      "headline": false,
+      "key": "lang_en",
+      "label": "Score, en",
+      "unit": "pct",
+      "value": 0.006329
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "missing",
+      "label": "Items without a response",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0",
+    "command": "vietquant evalbench run openai --model default_model --label Qwen2.5-0.5B-Instruct --temperature 0.0 --max-tokens 512",
+    "config_hash": "867591efd0fea1cd905eb08a44abe3e12a3027275dc71ef77a61806462f5bd4b",
+    "data": {
+      "fingerprint": "baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00",
+      "source": "vietquant evalbench v1"
+    },
+    "seed": 20260607
+  },
+  "question": "How accurately does Qwen2.5-0.5B-Instruct answer the 316 items of VietQuant evalbench v1?",
+  "result_sha256": "f0fccdcda19b29aa518d5069a4ec2ab4c72a826e739217e488639a452c1aee9f",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "evalbench",
+    "openai"
+  ],
+  "title": "Evalbench v1: Qwen2.5-0.5B-Instruct",
+  "verdict": "descriptive"
+}
