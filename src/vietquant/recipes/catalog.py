@@ -756,7 +756,7 @@ CATALOG: tuple[Recipe, ...] = (
         "Biên độ giá trong ngày của sàn HOSE là bao nhiêu?",
         "What is the daily price band on HOSE?",
         "market_rules",
-        {"market": "vn.hose", "topic": "rules"},
+        {"market": "vn.hose"},
     ),
     R(
         "vn-settlement-rule",
@@ -766,7 +766,7 @@ CATALOG: tuple[Recipe, ...] = (
         "Chu kỳ thanh toán trên HOSE là gì?",
         "What is the settlement cycle on HOSE?",
         "market_rules",
-        {"market": "vn.hose", "topic": "rules"},
+        {"market": "vn.hose"},
     ),
     R(
         "vn-hnx-lot-size",
@@ -776,7 +776,7 @@ CATALOG: tuple[Recipe, ...] = (
         "Lô giao dịch trên HNX là bao nhiêu?",
         "What is the lot size on HNX?",
         "market_rules",
-        {"market": "vn.hnx", "topic": "rules"},
+        {"market": "vn.hnx"},
     ),
     R(
         "vn30f-rules",
@@ -786,7 +786,7 @@ CATALOG: tuple[Recipe, ...] = (
         "Lô giao dịch của phái sinh VN30F là bao nhiêu?",
         "What is the lot size of VN30F futures?",
         "market_rules",
-        {"market": "vn.vn30f", "topic": "rules"},
+        {"market": "vn.vn30f"},
     ),
     R(
         "us-settlement-rule",
@@ -796,7 +796,7 @@ CATALOG: tuple[Recipe, ...] = (
         "Chu kỳ thanh toán của cổ phiếu Mỹ là gì?",
         "What is the settlement cycle for US equities?",
         "market_rules",
-        {"market": "us.equity", "topic": "rules"},
+        {"market": "us.equity"},
     ),
     R(
         "vn-fee-rules",
@@ -806,7 +806,7 @@ CATALOG: tuple[Recipe, ...] = (
         "Phí giao dịch và thuế trên HOSE là bao nhiêu?",
         "What are the trading fees and taxes on HOSE?",
         "market_rules",
-        {"market": "vn.hose", "topic": "rules"},
+        {"market": "vn.hose", "topics": ["fees"]},
     ),
     R(
         "vn-sell-tax",

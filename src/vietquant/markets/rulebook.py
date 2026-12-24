@@ -257,6 +257,30 @@ class Rulebook:
         """The version in force on ``day``; ``RulebookDateError`` before the first one and
         ``RulebookCoverageError`` when that version is not simulable (or, for a strict rulebook,
         not certified)."""
+        at = self._index(day)
+        version = self.versions[at]
+        if not self._ok[at]:
+            since = "always" if version.effective == date.min else f"since {version.effective}"
+            if version.simulable:
+                raise RulebookCoverageError(
+                    f"strict rulebook {self.id!r} has no certified rules on {day} (version in "
+                    f"force {since}): {'; '.join(version.gaps())}"
+                )
+            note = f" {self.before}" if self.before else ""
+            raise RulebookCoverageError(
+                f"rulebook {self.id!r} cannot simulate {day}: the version in force {since} "
+                f"records rules the engines cannot express: {'; '.join(version.unsupported)}"
+                f".{note}"
+            )
+        return version
+
+    def in_force(self, day: date) -> RuleVersion:
+        """The version in force on ``day``, also one that is not simulable or not certified: for
+        stating the rules of a date, never for trading under them.  ``RulebookDateError`` before
+        the first version."""
+        return self.versions[self._index(day)]
+
+    def _index(self, day: date) -> int:
         if not isinstance(day, date):
             raise TypeError("day must be a date")
         lo, hi = 0, len(self._days)
@@ -272,21 +296,7 @@ class Rulebook:
                 f"rulebook {self.id!r} has no rules in force on {day}: "
                 f"its first version is effective {self._days[0]}.{note}"
             )
-        version = self.versions[lo - 1]
-        if not self._ok[lo - 1]:
-            since = "always" if version.effective == date.min else f"since {version.effective}"
-            if version.simulable:
-                raise RulebookCoverageError(
-                    f"strict rulebook {self.id!r} has no certified rules on {day} (version in "
-                    f"force {since}): {'; '.join(version.gaps())}"
-                )
-            note = f" {self.before}" if self.before else ""
-            raise RulebookCoverageError(
-                f"rulebook {self.id!r} cannot simulate {day}: the version in force {since} "
-                f"records rules the engines cannot express: {'; '.join(version.unsupported)}"
-                f".{note}"
-            )
-        return version
+        return lo - 1
 
     def changes_between(self, start: date, end: date) -> tuple[RuleVersion, ...]:
         """Versions that take effect after ``start`` up to and including ``end``."""
@@ -381,7 +391,7 @@ def halt_status(
     2026-12-24.  Plain rules are never suspended."""
     if not isinstance(rules, Rulebook):
         return {"suspended": False, "suspended_from": None, "halt_reason": None}
-    version = rules.latest if day is None else rules.at(day)
+    version = rules.latest if day is None else rules.in_force(day)
     if not version.suspended:
         return {"suspended": False, "suspended_from": None, "halt_reason": None}
     start = rules.versions.index(version)

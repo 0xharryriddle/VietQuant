@@ -32,6 +32,7 @@ from vietquant.core.domain import Instrument
 from vietquant.data.bars import MarketData
 from vietquant.data.spec import load_data
 from vietquant.experiments.registry import canonical_json, code_version, fingerprint
+from vietquant.markets.base import MarketRules
 from vietquant.markets.rulebook import halt_status
 from vietquant.mcp.registry import (
     Registry,
@@ -542,8 +543,7 @@ class ResearchSession:
             to_dict = getattr(book, "to_dict", None)
             return sanitize(to_dict() if callable(to_dict) else book)
 
-        def summary(market_id: str) -> dict[str, Any]:
-            rules = market_registry.resolve_market(market_id)  # also "vn.hnx->vn.hose"
+        def summary(market_id: str, rules: MarketRules, on: date | None = None) -> dict[str, Any]:
             return {
                 "id": market_id,
                 "name": rules.name,
@@ -555,20 +555,42 @@ class ResearchSession:
                 "has_price_band": rules.band is not None,
                 "order_types": list(rules.order_types),
                 # a market that ended (vn.hnx after 2026-12-23) says so: suspended, from, why
-                **halt_status(market_registry.get_rulebook(market_id)),
+                **halt_status(market_registry.get_rulebook(market_id), on),
             }
 
-        wanted = args.get("market")
+        wanted, on = args.get("market"), args.get("on")
         if wanted is None:
+            if on is not None:
+                raise ToolError("on needs a market: rules are dated per venue")
             return {
-                "markets": [summary(m) for m in market_registry.list_markets()],
+                "markets": [
+                    summary(m, market_registry.resolve_market(m))
+                    for m in market_registry.list_markets()
+                ],
                 "rulebooks_available": get_rulebook is not None,
             }
+        version = None
         try:
-            rules = market_registry.resolve_market(wanted)
-        except ValueError as exc:
+            rules = market_registry.resolve_market(wanted)  # also "vn.hnx->vn.hose"
+            day = None if on is None else date.fromisoformat(on)
+            if day is not None:
+                version = market_registry.get_rulebook(wanted).in_force(day)
+                rules = version.rules
+        except ValueError as exc:  # an unknown market or date, or one no version covers
             raise ToolError(str(exc)) from None
-        detail = summary(wanted)
+        detail = summary(wanted, rules, day)
+        if version is not None:
+            detail["on"] = on
+            detail["version"] = {
+                "effective": None
+                if version.effective == date.min
+                else version.effective.isoformat(),
+                "summary": version.summary,
+                "sources": list(version.sources),
+                "carried": list(version.carried),  # not documented for that period
+                "unsupported": list(version.unsupported),  # what these fields cannot express
+                "simulable": version.simulable,
+            }
         detail["fees"] = sanitize(rules.fees)
         detail["max_order_quantity"] = sanitize(rules.max_order_quantity)
         detail["multiplier"] = str(rules.multiplier)
@@ -860,8 +882,14 @@ class ResearchSession:
                 "markets",
                 "Venue profiles",
                 "List venue profiles (lot size, settlement, price bands, order types) or "
-                "describe one, with its dated rulebook when available.",
-                _obj({"market": {"type": "string", "description": "venue id, e.g. vn.hose"}}),
+                "describe one, with its dated rulebook when available. With on, the rules in "
+                "force on that date.",
+                _obj(
+                    {
+                        "market": {"type": "string", "description": "venue id, e.g. vn.hose"},
+                        "on": {"type": "string", "description": "YYYY-MM-DD, with a market"},
+                    }
+                ),
                 _out({"markets": {"type": "array", "items": _OBJ}}, ["markets"]),
                 self._markets,
             ),

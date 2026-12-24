@@ -18,13 +18,14 @@ import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from vietquant import analytics
 from vietquant import markets as market_registry
-from vietquant.ask import analyses
+from vietquant.ask import analyses, venue
 from vietquant.ask.intents import _stressed_costs
 from vietquant.ask.plan import AskError, ResearchPlan, plan_command, plan_question, unused_note
 from vietquant.card import Meter, Metric, ResearchCard, format_metric
@@ -632,14 +633,19 @@ def _missing(run: _Run) -> _Outcome:
         f"Không thể trả lời: một bước cần thiết không chạy được ({why}).",
         f"The question could not be answered: a required step did not run ({why}).",
     )
-    findings = [
-        {"id": "step_failed", "severity": "high", "title": why,
-         "fix": _t(lang, "Tăng ngân sách thử hoặc sửa dữ liệu rồi chạy lại.",
-                   "Raise the trial budget or fix the data, then rerun.")},
-    ]  # fmt: skip
-    return _Outcome(
-        "inconclusive", claim, [], {"findings": findings}, [_data_limit(plan)], findings
-    )
+    fix, limit = (
+        _t(lang, "Tăng ngân sách thử hoặc sửa dữ liệu rồi chạy lại.",
+           "Raise the trial budget or fix the data, then rerun."),
+        _data_limit(plan),
+    )  # fmt: skip
+    if plan.meta["test"] == "rules":
+        fix, limit = (
+            _t(lang, "Hỏi về một ngày có quy định được ghi lại; `vietquant markets ID --history` liệt kê các phiên bản.",
+               "Ask about a date whose rules are recorded; `vietquant markets ID --history` lists the versions."),
+            _rules_limit(lang),
+        )  # fmt: skip
+    findings = [{"id": "step_failed", "severity": "high", "title": why, "fix": fix}]
+    return _Outcome("inconclusive", claim, [], {"findings": findings}, [limit], findings)
 
 
 def _strategy_inference(
@@ -1408,12 +1414,12 @@ def _lookahead(run: _Run) -> _Outcome:
     return _Outcome(verdict, claim, metrics, evidence, limits)
 
 
-def _halt_note(lang: str, market_id: str) -> tuple[str, list[str]]:
-    """``(sentence, limits)`` an answer adds when the rulebook version it reads (the latest, as
-    on a rule page) is suspended: the claim says from when, the first limit gives the rulebook's
-    own reason in the answer's language (which names where the market went); nothing
-    otherwise."""
-    status = halt_status(market_registry.get_rulebook(market_id), lang=lang)
+def _halt_note(lang: str, market_id: str, on: date | None = None) -> tuple[str, list[str]]:
+    """``(sentence, limits)`` an answer adds when the rulebook version it reads (in force ``on`` a
+    date, else the latest, as on a rule page) is suspended: the claim says from when, the first
+    limit gives the rulebook's own reason in the answer's language (which names where the market
+    went); nothing otherwise."""
+    status = halt_status(market_registry.get_rulebook(market_id), on, lang)
     if not status["suspended"]:
         return "", []
     since = status["suspended_from"]
@@ -1430,15 +1436,85 @@ def _halt_note(lang: str, market_id: str) -> tuple[str, list[str]]:
     return sentence, [reason]
 
 
+def _rules_limit(lang: str) -> str:
+    return _t(
+        lang,
+        "Câu trả lời lấy từ hồ sơ quy định tích hợp sẵn và có ngày hiệu lực; kiểm tra lại với sàn trước khi dựa vào.",
+        "The answer is read from the built-in, dated rulebook; check it with the venue before relying on it.",
+    )
+
+
+# the rules an answer states, and their fields in a rulebook version
+_STATED_RULES = {
+    "lot_size": ("lô giao dịch", "lot size"),
+    "settlement_days": ("thanh toán", "settlement"),
+    "band": ("biên độ giá", "price band"),
+    "allow_short": ("bán khống", "short selling"),
+}
+
+
+def _dated_rules_limits(lang: str, version: Mapping[str, Any], asked: Sequence[str]) -> list[str]:
+    """What the version in force on the date asked does not document, of the rules stated."""
+    if version["effective"] is None:
+        return [
+            _t(
+                lang,
+                "Sàn này chỉ có một bộ quy định được ghi lại là bộ hiện hành; bộ đó chưa được kiểm chứng cho ngày được hỏi.",
+                "Only today's rules are recorded for this venue; they were not checked for the date asked.",
+            )
+        ]
+    fields = {venue.TOPICS[t][1]: venue.label(t, lang).lower() for t in asked}
+    fields |= {key: _t(lang, *names) for key, names in _STATED_RULES.items()}
+    copied = [name for key, name in fields.items() if key in version["carried"]]
+    limits = []
+    if copied:
+        limits.append(
+            _t(
+                lang,
+                f"Nguồn của giai đoạn này không nêu: {', '.join(copied)}. Giá trị đưa ra lấy từ giai đoạn khác.",
+                f"The sources of that period do not state: {', '.join(copied)}. The values given come from another period.",
+            )
+        )
+    if version["unsupported"]:
+        listed = "; ".join(version["unsupported"])
+        limits.append(
+            _t(
+                lang,
+                f"Hồ sơ còn ghi, bằng tiếng Anh, điều mà các giá trị trên chưa thể hiện: {listed}.",
+                f"The rulebook also records what the values above do not show: {listed}.",
+            )
+        )
+    return limits
+
+
+def _unrecorded(run: _Run) -> _Outcome | None:
+    """The answer for a date before the first recorded version of a rulebook."""
+    plan, lang, on = run.plan, run.plan.lang, run.plan.meta.get("on")
+    if not on:
+        return None
+    market = plan.meta["market"]
+    first = market_registry.get_rulebook(market).versions[0].effective
+    if date.fromisoformat(on) >= first:
+        return None
+    claim = _t(
+        lang,
+        f"Chưa trả lời được: hồ sơ quy định của {market} bắt đầu từ ngày {first}, chưa có quy định nào được ghi lại cho ngày {on}.",
+        f"This cannot be answered: the recorded rules of {market} start on {first}, and none are recorded for {on}.",
+    )
+    return replace(_missing(run), claim=claim)
+
+
 def _rules(run: _Run) -> _Outcome:
-    plan, lang, meta = run.plan, run.plan.lang, run.plan.meta
+    plan, lang = run.plan, run.plan.lang
     if not _need(run, 0):
-        return _missing(run)
+        return _unrecorded(run) or _missing(run)
     m = run.results[0]["markets"][0]
-    band = None
+    on, version = m.get("on"), m.get("version")
+    day = date.fromisoformat(on) if on else None
     rules = market_registry.resolve_market(m["id"])
-    if rules.band is not None:
-        band = float(rules.band.pct)
+    if day:
+        rules = market_registry.get_rulebook(m["id"]).in_force(day).rules
+    band = None if rules.band is None else float(rules.band.pct)
     band_text = (
         _t(
             lang,
@@ -1448,45 +1524,59 @@ def _rules(run: _Run) -> _Outcome:
         if band
         else _t(lang, "không có biên độ giá", "no daily price band")
     )
-    halt_text, halt_limits = _halt_note(lang, m["id"])
+    halt_text, halt_limits = _halt_note(lang, m["id"], day)
+    when = _t(lang, f" vào ngày {on}", f" on {on}") if on else ""
+    asked = list(plan.meta.get("topics", ()))
+    first = "".join(f"{venue.phrase(t, rules, lang)}; " for t in asked)
+    lot, settles = venue.lot(rules, lang), f"T+{rules.settlement_days}"
     short_ok = (
         _t(lang, "cho phép bán khống", "short selling allowed")
-        if m["allow_short"]
+        if rules.allow_short
         else _t(lang, "không cho phép bán khống", "no short selling")
     )
     claim = (
         _t(
             lang,
-            f"Theo hồ sơ quy định của {m['name']} ({m['id']}): lô giao dịch {m['lot_size']} cổ phiếu, thanh toán T+{m['settlement_days']}, "
+            f"Theo hồ sơ quy định của {m['name']} ({m['id']}){when}: {first}lô giao dịch {lot}, thanh toán {settles}, "
             f"{band_text}, {short_ok}.",
-            f"According to the rulebook of {m['name']} ({m['id']}): lot size {m['lot_size']}, settlement T+{m['settlement_days']}, "
+            f"According to the rulebook of {m['name']} ({m['id']}){when}: {first}lot size {lot}, settlement {settles}, "
             f"{band_text}, {short_ok}.",
         )
         + halt_text
     )
     metrics = [
-        Metric("lot_size", _t(lang, "Lô giao dịch", "Lot size"), int(float(m["lot_size"])), "int", 0, "", True),
-        Metric("settlement_days", _t(lang, "Thanh toán", "Settlement"), m["settlement_days"], "text", 0, "", True),
+        *(Metric(t, venue.label(t, lang), venue.state(t, rules, lang), "text", 0, "", True) for t in asked),
+        Metric("lot_size", _t(lang, "Lô giao dịch", "Lot size"), lot, "text", 0, "", True),
+        Metric("settlement_days", _t(lang, "Thanh toán", "Settlement"), settles, "text", 0, "", True),
         Metric("band", _t(lang, "Biên độ giá", "Price band"), band, "pct", 0, "", True),
-        Metric("allow_short", _t(lang, "Bán khống", "Short selling"), "yes" if m["allow_short"] else "no", "text", 0, "", True),
+        Metric("allow_short", _t(lang, "Bán khống", "Short selling"),
+               _t(lang, "có", "yes") if rules.allow_short else _t(lang, "không", "no"), "text", 0, "", True),
     ]  # fmt: skip
-    metrics[1] = replace(metrics[1], value=f"T+{m['settlement_days']}")
-    sources = []
-    for note in rules.notes:
-        url = _SOURCE_URL.search(note)
-        if url:
-            sources.append({"title": _source_title(note[: url.start()]), "url": url.group(0)})
-    limits = [
-        *halt_limits,
-        _t(
-            lang,
-            "Câu trả lời lấy từ hồ sơ quy định tích hợp sẵn và có ngày hiệu lực; kiểm tra lại với sàn trước khi dựa vào.",
-            "The answer is read from the built-in, dated rulebook; check it with the venue before relying on it.",
-        ),
-    ]
+    if version and version["sources"]:
+        sources = [
+            {"title": f"{urlsplit(url).netloc}: {version['summary']}"[:120], "url": url}
+            for url in version["sources"]
+        ]
+    else:
+        sources = []
+        for note in rules.notes:
+            url = _SOURCE_URL.search(note)
+            if url:
+                title = _source_title(note[: url.start()]) or urlsplit(url[0]).netloc
+                sources.append({"title": title, "url": url[0]})
+    gaps = _dated_rules_limits(lang, version, asked) if version else []
+    if plan.meta.get("assumed"):
+        gaps.insert(
+            0,
+            _t(
+                lang,
+                f"Không nhận ra sàn nào trong câu hỏi, nên đây là quy định của {m['id']}.",
+                f"The question names no venue VietQuant knows, so these are the rules of {m['id']}.",
+            ),
+        )
+    limits = [*halt_limits, *gaps, _rules_limit(lang)]
     evidence = {"trials": {"n": 0, "budget": plan.budget}, "deflated_sharpe": None, "pbo": None,
                 "lookahead_audit": "not_run", "lockbox": "not_used", "n_obs": 0}  # fmt: skip
-    del meta
     return _Outcome("descriptive", claim, metrics, evidence, limits, sources=sources)
 
 

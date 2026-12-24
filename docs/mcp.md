@@ -104,7 +104,7 @@ VS Code uses `"servers"` instead of `"mcpServers"` and takes `"type": "stdio"`, 
 
 | Tool | Purpose |
 | --- | --- |
-| `markets` | list venue profiles or describe one (rulebook versions when available) |
+| `markets` | list venue profiles or describe one (rulebook versions when available); with `on` (YYYY-MM-DD), the rules in force on that date and what their sources do not state |
 | `strategies` | built-in strategy names, descriptions and default parameters |
 | `dataset_synthetic` | seeded synthetic universe (`seed`, `symbols`, `days`, ...) to a dataset handle |
 | `dataset_load_csv` | Bars CSV under an allowed `--root`. For daily bars declare `session` and `market` together, optionally `tz`, `close` and `off_calendar` ([daily labels](data.md)). |

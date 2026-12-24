@@ -21,6 +21,7 @@ import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
+from datetime import date
 from typing import Any
 
 from vietquant.ask.intents import (
@@ -33,6 +34,7 @@ from vietquant.ask.intents import (
     parse_question,
 )
 from vietquant.ask.plan import AskError, ResearchPlan, _check_market, finish_plan
+from vietquant.ask.venue import TOPICS
 from vietquant.card import Meter
 from vietquant.core.jsonio import _refusal_reason
 
@@ -99,7 +101,7 @@ PARAMS: dict[str, dict[str, tuple[str, Any]]] = {
         "window": _OWN["window"],
         "horizon": ("int", (1, MAX_FACTOR_HORIZON)),
     },
-    "market_rules": {"market": ("market", None), "topic": ("choice", ("rules",))},
+    "market_rules": {"market": ("market", None), "topics": ("topics", None), "on": ("date", None)},
     "price_band": {"side": ("choice", ("up", "down")), "horizon": ("int", (1, MAX_BAND_HORIZON))},
     "sizing": {},
     "portfolio_risk": {},
@@ -152,6 +154,7 @@ def _prompt(question: str, lang: str) -> list[dict[str, str]]:
         f"{json.dumps(catalogue)}. Strategy aliases and the parameters each one takes, windows in "
         f"daily bars: {json.dumps(own)}. treat_params and base_params are objects of the "
         "parameters of the treat and base strategy; state every number the question gives. "
+        f"Rule topics: {json.dumps(list(TOPICS))}; on is the date (YYYY-MM-DD) of a rule question. "
         f'Seasonality effects: {json.dumps(_EFFECTS)}. Use intent "advice" for any request to buy, '
         "sell, hold or predict prices. Never invent other keys."
     )
@@ -188,6 +191,15 @@ def _check(intent: str, name: str, value: Any, kind: str, bound: Any) -> Any:
         if not isinstance(value, bool):
             raise AskError(f"{where}: true or false")
         return value
+    if kind == "topics":
+        if not isinstance(value, list) or any(item not in TOPICS for item in value):
+            raise AskError(f"{where}: a list of {', '.join(TOPICS)}")
+        return list(dict.fromkeys(value))
+    if kind == "date":
+        try:
+            return date.fromisoformat(value).isoformat()
+        except (TypeError, ValueError):
+            raise AskError(f"{where}: a date YYYY-MM-DD") from None
     if kind == "own":
         if not isinstance(value, Mapping):
             raise AskError(f"{where}: an object of strategy parameters")
@@ -284,7 +296,6 @@ def validate_proposal(raw: Any) -> tuple[str, dict[str, Any], dict[str, Any]]:
         params["presets"] = ["momentum"]
     if intent == "market_rules":
         params.setdefault("market", data.pop("market", "vn.hose"))
-        params.setdefault("topic", "rules")
     if intent == "price_band":
         params.setdefault("side", "up")
         params.setdefault("horizon", 1)

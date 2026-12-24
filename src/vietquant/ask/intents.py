@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from vietquant.ask.numbers import MIN_SAMPLE, Numbers
+from vietquant.ask.venue import market_named, topics
 
 __all__ = [
     "ALIASES",
@@ -441,12 +442,12 @@ _RULES: tuple[tuple[str, str, int], ...] = (
     ),
     (
         "market_rules",
-        r"\b(tick size|lot size|settlement|trading hours?|price (limit|band)s?|price band|fees?|tax|margin|odd lots?|circuit breaker|ceiling|floor price|multiplier|contract size|buoc gia|lo giao dich|thanh toan|gio giao dich|bien do|phi giao dich|thue|ky quy|t\+? ?[0-9])\b",
+        r"\b(tick size|lot size|settlement|trading hours?|price (limit|band)s?|price band|fees?|tax|margin|odd lots?|circuit breaker|ceiling|floor price|multiplier|contract size|order types?|(max(imum)?|largest) order( size)?|buoc gia|lo giao dich|thanh toan|gio giao dich|bien do|phi giao dich|thue|ky quy|loai lenh|he so nhan|khoi luong toi da|mo cua|dong cua|phien (ato|atc)|t\+? ?[0-9])\b",
         2,
     ),
     (
         "market_rules",
-        r"\bwhat (is|are)\b|\bhow (big|many|much|wide|long)\b|\bbao nhieu\b|\bla gi\b|\bquy dinh\b|\brules?\b|\bluat\b|\bap dung\b|\bkhi nao\b|\bwhen\b",
+        r"\bwhat (is|are|was|were)\b|\bwhat\b.{0,30}\b(does|do|did)\b|\bhow (big|many|much|wide|long)\b|\bbao nhieu\b|\bmay gio\b|\bnhung loai\b|\bloai lenh nao\b|\bla gi\b|\bquy dinh\b|\brules?\b|\bluat\b|\bap dung\b|\bkhi nao\b|\bwhen\b",
         3,
     ),
     (
@@ -503,7 +504,7 @@ class Parsed:
     data: dict[str, Any]
     lang: str
     score: int = 0
-    unused: tuple[str, ...] = ()  # lengths and rates of the question that no part of it took
+    unused: tuple[str, ...] = ()  # numbers of the question that no part of the plan took
     sample: str = ""  # its wording for the length of the data
 
 
@@ -830,8 +831,14 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
             params["window"] = window
         data.setdefault("symbols_n", 10)
     elif intent == "market_rules":
-        params["market"] = data.pop("market", None) or "vn.hose"
-        params["topic"] = "rules"
+        data.pop("market", None)
+        named = market_named(folded)
+        params["market"], params["assumed"] = named or "vn.hose", named is None
+        params["topics"] = topics(folded)
+        on = numbers.date(day_first=lang == "vi")
+        if on:
+            params["on"] = on.isoformat()
+        numbers.lengths, numbers.rates = [], []  # "T+2", "a 7% band": what is asked about
     elif intent == "price_band":
         params["side"] = (
             "down"
@@ -844,7 +851,7 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
         data.setdefault("market", "vn.hose")
     unused: tuple[str, ...] = ()
     sample = ""
-    if intent not in ("advice", "market_rules"):
+    if intent != "advice":
         raw = unicodedata.normalize("NFC", " ".join(question.split()))
         words = raw if len(raw) == len(folded) else folded
         length = numbers.sample()
@@ -1362,9 +1369,11 @@ def _rules_draft(lang: str, p: dict[str, Any]) -> Draft:
                     f"A question about the rules of {market}; there is no hypothesis to test.")  # fmt: skip
     rule = _t(lang, "Không kiểm định: câu trả lời lấy nguyên từ hồ sơ quy định của thị trường.",
               "No test: the answer is read from the venue's rulebook as it is.")  # fmt: skip
-    return Draft(
-        hypothesis, rule, [("markets", {"market": market})], {"test": "rules", "market": market}, {}
-    )
+    args = {"market": market, **({"on": p["on"]} if p.get("on") else {})}
+    meta = {"test": "rules", **args, "topics": list(p.get("topics", ()))}
+    if p.get("assumed"):
+        meta["assumed"] = True  # the question named no venue
+    return Draft(hypothesis, rule, [("markets", args)], meta, {})
 
 
 def _risk_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:

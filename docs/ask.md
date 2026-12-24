@@ -142,7 +142,7 @@ The strategy named in the question has to clear its own test. Neighbours contrib
 | `price_band` | "Does a HOSE limit-up close continue the next day?" | forward return after a close within 2% of the venue's band; each event day is one observation, the names that hit minus the other names that day, with a Bartlett error over the horizon | reject unless the one-sided p-value is below 0.05; fewer than 10 event days is inconclusive |
 | `factor` | "Does the 5-day reversal factor predict returns?", ``Does `Mean($close,5)/Mean($close,20)-1` predict returns?`` | rank IC of the factor and of its window variants | reject if the deflated probability of the best candidate is below 0.95 or its mean IC is not positive |
 | `lookahead` | "Does the 20/50 SMA crossover look ahead?" | the look-ahead audit | reject if the audit finds any checked decision changed after truncation |
-| `market_rules` | "What is the daily price band on HOSE?" | reads the dated rulebook of `vietquant.markets` | none (verdict `descriptive`) |
+| `market_rules` | "What is the daily price band on HOSE?", "What was the settlement cycle on HOSE in 2018?" | reads the dated rulebook of `vietquant.markets`: lot size, settlement, band and short selling, and the tick size, hours, fees, margin, order types, multiplier or order cap when asked | none (verdict `descriptive`, or `inconclusive` for a date before the recorded rules) |
 | `portfolio_risk`, `sizing` | "What is the risk of an equal-weight portfolio?", "What is the Kelly fraction…?" | VaR, CVaR and drawdown; Kelly fraction, with growth annualised by the periods per year of the bars (252 for daily bars on weekdays and for the seeded synthetic data, 365 for a CSV or pack with a bar every calendar day); symbols on different calendars (other bar sizes, bars at other times of day, a 7-day market beside a 5-day one) give an `inconclusive` card that names two of them. Only symbols with at least 20 bars are compared, so a thin symbol or a new listing does not count as another calendar | none (verdict `descriptive`) |
 | `advice` | "Nên mua mã nào?", "Should I buy VNM?" | nothing | refused |
 
@@ -165,11 +165,15 @@ A number is read by the words around it. `vietquant ask "…" --plan` shows what
 | "after 15 bps of costs", "sau phí 0,15%", "thuế bán 0,1%" | commission and sell tax. A strategy with a stated fee is tested at that fee and at 50% more |
 | "15% volatility target", "mục tiêu biến động 15%" | the target of the portfolio |
 | "over the next 3 sessions", "20 ngày tới", "at lag 5" | the holding period of a price-band or factor question; the lag of an autocorrelation |
+| "in 2018", "ngày 20/12/2026" | the date of a market-rule question. A month or a year means its last day, and the claim names the date. `3/4/2019` is read in Vietnamese; in English it is ambiguous |
 
-A length or a rate the test has no use for is not dropped in silence. The plan lists it in
-`meta.unused` and the card says so among its limits: This part of the question was not used in the
-test: “5%”. The same goes for a sample length when the data comes from `--csv` or `--pack`, which
-are used whole.
+A number the test has no use for is not dropped in silence. The plan lists it in `meta.unused` and
+the card says so among its limits: This part of the question was not used in the test: “5%”. That
+goes for every date outside a market-rule question, because simulated data has no real dates, and
+for a sample length when the data comes from `--csv` or `--pack`, which are used whole.
+
+A rule question that names no known venue is answered for HOSE, and the card says that too. The
+rules of a date can include values the sources of that period do not state; the card lists them.
 
 ## A real run
 

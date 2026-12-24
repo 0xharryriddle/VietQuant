@@ -1,4 +1,4 @@
-"""The numbers a question states: lengths of time and rates, and what each is for.
+"""The numbers a question states: lengths of time, rates and dates, and what each is for.
 
 "Does a 20-day breakout work over 3 years after 0.15% fees?" names a window, a sample and a fee.
 :class:`Numbers` tells them apart by their wording, so a window is never taken for the length of
@@ -9,10 +9,12 @@ every number it hands out; what nobody asked for is :meth:`Numbers.unused`.
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
-__all__ = ["Length", "Numbers", "Rate"]
+__all__ = ["Day", "Length", "Numbers", "Rate"]
 
 _BARS = {
     "d": 1, "day": 1, "session": 1, "bar": 1, "ngay": 1, "phien": 1,
@@ -64,6 +66,11 @@ _FEE_AFTER = re.compile(
 _TAX_BEFORE = re.compile(r"\b(?:tax|thue)(?: ban| on sales| of| la| at)*[ :=(]*$")
 _TAX_AFTER = re.compile(r"^ ?(?:of |in )?(?:\w+ )?(?:tax|thue)\b")
 _SEED = re.compile(r"\bseed[ =:]*\d{1,9}\b")
+_YEAR = r"(?:19|20)\d{2}"
+_DAY = re.compile(
+    rf"(?<![\w.,/-])(?:({_YEAR})-(\d{{2}})-(\d{{2}})|(?:(\d{{1,2}})/)?(\d{{1,2}})/({_YEAR})|"
+    rf"({_YEAR})(?: ?- ?({_YEAR}))?)(?![\w%]|[.,/-]\d)"
+)
 _UNIT = r"(?:[ -]?(?:days?|bars?|sessions?|ngay|phien))?"
 # "20/50", "50-day and 200-day", "ma50 cat ma200", "12, 26"
 _PAIR = re.compile(
@@ -99,6 +106,44 @@ class Rate:
     used: bool = False
 
 
+@dataclass
+class Day:
+    """A date of the question, kept as its parts: ``None`` for a part it does not state."""
+
+    year: int
+    month: int | None
+    day: int | None
+    start: int
+    end: int
+    period: bool = False  # "2015-2020"
+    used: bool = False
+
+    def last(self) -> date | None:
+        """The date, or the last day of the month or year it names; ``None`` when there is no
+        such date, or a period names two."""
+        month = 12 if self.month is None else self.month
+        if self.period or not 1 <= month <= 12:
+            return None
+        end = monthrange(self.year, month)[1]
+        day = end if self.day is None else self.day
+        return date(self.year, month, day) if 1 <= day <= end else None
+
+
+def _days(text: str, taken: list[tuple[int, int]]) -> list[Day]:
+    out = []
+    for m in _DAY.finditer(text):
+        if any(m.start() < end and m.end() > start for start, end in taken):
+            continue  # "2000 days", "seed 2020"
+        if m[1]:
+            parts = (int(m[1]), int(m[2]), int(m[3]))
+        elif m[6]:
+            parts = (int(m[6]), int(m[5]), int(m[4]) if m[4] else None)
+        else:
+            parts = (int(m[7]), None, None)
+        out.append(Day(*parts, m.start(), m.end(), period=bool(m[8])))
+    return out
+
+
 def _lengths(text: str) -> list[Length]:
     out = []
     for m in _LENGTH.finditer(text):
@@ -117,7 +162,7 @@ def _lengths(text: str) -> list[Length]:
 
 
 class Numbers:
-    """The lengths and rates of a folded question; every method marks what it returns."""
+    """The lengths, rates and dates of a folded question; every method marks what it returns."""
 
     def __init__(self, folded: str) -> None:
         self.folded = folded
@@ -132,8 +177,11 @@ class Numbers:
             for m in _RATE.finditer(folded)
         ]
         taken = [(x.start, x.end) for x in (*self.lengths, *self.rates)]
-        #: The question with its lengths, rates and seed blanked out, position for position.
-        self.text = _blank(folded, taken + [m.span() for m in _SEED.finditer(folded)])
+        taken += [m.span() for m in _SEED.finditer(folded)]
+        self.days = _days(folded, taken)
+        taken += [(x.start, x.end) for x in self.days]
+        #: The question with its lengths, rates, dates and seed blanked out, position for position.
+        self.text = _blank(folded, taken)
 
     def window(self, lo: int = 0, hi: int | None = None) -> int | None:
         """The window stated between two positions: a length with no other use, else the move a
@@ -164,7 +212,7 @@ class Numbers:
         """Two windows of a crossover, the shorter first."""
         end = _end(hi, self.folded)
         hidden = [(x.start, x.end) for x in self.lengths if x.use in ("sample", "next")]
-        hidden += [(r.start, r.end) for r in self.rates]
+        hidden += [(x.start, x.end) for x in (*self.rates, *self.days)]
         hidden += [m.span() for m in _SEED.finditer(self.folded)]
         for m in _PAIR.finditer(_blank(self.folded, hidden)[:end], lo):
             a, b = sorted((int(m[1]), int(m[2])))
@@ -222,10 +270,26 @@ class Numbers:
                 return rate.bps / 1e4
         return None
 
+    def date(self, *, day_first: bool) -> date | None:
+        """The first date, a month or year as its last day.  ``3/4/2020`` is read only when the
+        order of day and month is known (``day_first``) or cannot be mistaken."""
+        for item in self.days:
+            slashed = "/" in self.folded[item.start : item.end]
+            if item.day and item.month and slashed and not day_first:
+                if max(item.day, item.month) <= 12 and item.day != item.month:
+                    continue
+                if item.month > 12:
+                    item.day, item.month = item.month, item.day
+            found = item.last()
+            if found is not None:
+                item.used = True
+                return found
+        return None
+
     def unused(self) -> list[tuple[int, int]]:
-        """Positions of the lengths and rates no part of the plan took."""
+        """Positions of the lengths, rates and dates no part of the plan took."""
         left = [(x.start, x.end) for x in self.lengths if x.use not in ("sample", "window")]
-        return sorted(left + [(r.start, r.end) for r in self.rates if not r.used])
+        return sorted(left + [(x.start, x.end) for x in (*self.rates, *self.days) if not x.used])
 
 
 def _end(hi: int | None, text: str) -> int:

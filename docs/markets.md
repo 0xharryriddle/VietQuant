@@ -60,7 +60,7 @@ Not modelled in the profiles: ex-rights-day bands and block trades. Covered warr
 
 ## Rule history
 
-Rules change. `get_rulebook("vn.hose")` returns a `Rulebook`: an ordered list of `RuleVersion(effective, rules, sources, summary)`. `rulebook.at(day)` gives the version in force on a date (`.rules` is its `MarketRules`; a date before the first version raises `RulebookDateError`, a `ValueError`), `rulebook.latest` the current rules, `rulebook.describe()` every version with a `changed` diff, and `Rulebook.single(rules)` wraps one profile as a single unsourced version for every date. `get_market(id)` still returns the current `MarketRules`; `list_rulebooks()` lists ids.
+Rules change. `get_rulebook("vn.hose")` returns a `Rulebook`: an ordered list of `RuleVersion(effective, rules, sources, summary)`. `rulebook.at(day)` gives the version in force on a date (`.rules` is its `MarketRules`; a date before the first version raises `RulebookDateError`, a `ValueError`), `rulebook.in_force(day)` also a version that the engines cannot simulate, for reading its facts, `rulebook.latest` the current rules, `rulebook.describe()` every version with a `changed` diff, and `Rulebook.single(rules)` wraps one profile as a single unsourced version for every date. `get_market(id)` still returns the current `MarketRules`; `list_rulebooks()` lists ids.
 
 Each version also records what its sources establish:
 
