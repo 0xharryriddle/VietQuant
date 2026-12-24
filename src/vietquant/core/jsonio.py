@@ -39,24 +39,31 @@ def _json_spans(text: str, opening: str = "{[") -> Iterator[tuple[Any, int, int]
     off break off there too, and are not read again.  A value nested too deep to read is left out.
     """
     broken: set[int] = set()
+    cut = 0  # characters dropped from the start: an error of ``json`` counts the lines before it
     at = _OPENING.search(text)
     while at is not None:
+        if at.start() > 10_000:
+            cut += at.start()
+            text = text[at.start() :]
+            at = _OPENING.match(text)
+            continue
         start = at.start()
         end = start + 1
-        if text[start] in opening and start not in broken:
+        if text[start] in opening and cut + start not in broken:
+            unclosed: list[int] = []
             try:
                 value, end = _DECODER.raw_decode(text, start)
             except json.JSONDecodeError as exc:
-                broken.update(_still_open(text, start, exc.pos)[0])
+                unclosed, _ = _still_open(text, start, exc.pos)
             except RecursionError:
                 unclosed, stop = _still_open(text, start, len(text))
-                broken.update(unclosed)
                 if not unclosed:
                     end = stop
             except ValueError:  # a number of thousands of digits
                 pass
             else:
-                yield value, start, end
+                yield value, cut + start, cut + end
+            broken.update(cut + bracket for bracket in unclosed)
         at = _OPENING.search(text, end)
 
 

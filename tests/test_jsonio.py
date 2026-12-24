@@ -30,8 +30,8 @@ def _tried_at_every_bracket(text: str, opening: str) -> list[tuple[Any, int, int
 def test_every_json_value_in_a_text_is_found(opening: str) -> None:
     rng = random.Random(5)
     values = 0
-    for _ in range(20_000):
-        text = "".join(rng.choice(PIECES) for _ in range(rng.randint(1, 14)))
+    for pieces in [*(rng.randint(1, 14) for _ in range(20_000)), 20_000, 20_000]:
+        text = "".join(rng.choice(PIECES) for _ in range(pieces))
         expected = _tried_at_every_bracket(text, opening)
         assert list(_json_spans(text, opening)) == expected, text
         values += len(expected)
