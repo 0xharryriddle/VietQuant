@@ -1227,7 +1227,8 @@ def test_a_submit_in_flight_at_the_kill_is_cancelled_and_a_queued_one_is_refused
         await until(lambda: rt.oms.get(queued).state is S.REJECTED)
         assert "kill switch" in rt.oms.get(queued).reason
         await until(lambda: rt.oms.get(landing).state is S.CANCELED)
-        assert hl.calls.count("cancel_all") == 2  # the second one found the order that landed
+        # the second pass runs once the submit has settled, maybe after the order's own cancel
+        await until(lambda: hl.calls.count("cancel_all") == 2)
         assert not hl.resting
         assert [r.client_order_id for r in hl.submitted] == [landing]  # the queued one never left
 

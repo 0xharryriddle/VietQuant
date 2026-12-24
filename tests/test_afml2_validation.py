@@ -428,13 +428,17 @@ def test_mdi_resolves_lightgbm_inside_ensembles_subclasses_and_rejects_a_raw_boo
     assert list(double.feature_importances_) == pytest.approx(list(res["importance"]))
     bag, _ = _fitted(
         lambda: BaggingRegressor(
-            lightgbm.LGBMRegressor(n_estimators=20, verbose=-1), n_estimators=5, random_state=0
+            lightgbm.LGBMRegressor(n_estimators=20, n_jobs=1, verbose=-1),
+            n_estimators=5,
+            random_state=0,
         )
     )
     res = mdi(bag, feats)
     assert res["importance"] == pytest.approx([0.8, 0.2, 0.0], abs=0.03)
     assert all(s is not None for s in res["std_err"])  # bagged members are independent
-    sub, _ = _fitted(lambda: Sub(verbose=-1))
+    # one thread, as in the model factory: on macOS a second OpenMP runtime (torch's) in the
+    # process crashes LightGBM's parallel loops
+    sub, _ = _fitted(lambda: Sub(n_jobs=1, verbose=-1))
     assert mdi(sub, feats)["importance"] == pytest.approx([0.8, 0.2, 0.0], abs=0.03)
     with pytest.raises(ValueError, match="not a tree ensemble"):
         mdi(sub.booster_, feats)  # a raw lightgbm.Booster
