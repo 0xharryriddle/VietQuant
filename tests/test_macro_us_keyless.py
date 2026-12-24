@@ -156,6 +156,9 @@ def test_nyfed_next_business_day() -> None:
     assert nbd(date(2026, 6, 18)) == date(2026, 6, 22)  # Juneteenth
     assert nbd(date(2027, 12, 30)) == date(2028, 1, 3)  # 1 January 2028 is a Saturday
     assert nbd(date(2026, 5, 22)) == date(2026, 5, 26)  # Memorial Day
+    # Easter in March (dateutil.easter: 2024-03-31, 2027-03-28): Good Friday 29 and 26 March
+    assert nbd(date(2024, 3, 28)) == date(2024, 4, 1)
+    assert nbd(date(2027, 3, 25)) == date(2027, 3, 29)
 
 
 # -- Federal Reserve DDP -------------------------------------------------------------------

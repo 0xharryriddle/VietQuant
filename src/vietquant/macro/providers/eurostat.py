@@ -52,7 +52,9 @@ class EurostatProvider(SdmxProvider):
         per_second=1.0,
         structure_max_bytes=64 * 1024 * 1024,
     )
-    # [unverified] conservative bounds from the release calendar
-    # https://ec.europa.eu/eurostat/news/release-calendar (HICP about 2 weeks after month end,
-    # unemployment about 1 month, quarterly GDP flash 30 days and full results about 65 days).
-    publication_lag = {"D": 3, "M": 45, "Q": 100, "A": 400}
+    # Release pages of https://ec.europa.eu/eurostat/news/release-calendar (read 2026-12-23):
+    # industrial production (sts_inpr_m) comes on day 45-46 after month end (February 2025 on
+    # 2025-04-15, August 2025 on 2025-10-15); quarterly government debt (gov_10q_ggdebt) after
+    # 113-114 days (2025-Q2 on 2025-10-21, 2025-Q3 on 2026-01-22).  HICP, unemployment and GDP
+    # come earlier.  D is [unverified].
+    publication_lag = {"D": 3, "M": 50, "Q": 125, "A": 400}

@@ -281,7 +281,9 @@ class BocProvider:
         )
         if not points:
             warnings.append("no observations in the requested range")
-        metadata = detail.get("metadata") if isinstance(detail.get("metadata"), dict) else {}
+        metadata = detail.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
         unit, scale = common.split_unit(str(metadata.get("unit") or ""))
         meta = SeriesMeta(
             provider="boc",

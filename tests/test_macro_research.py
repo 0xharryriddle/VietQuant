@@ -258,6 +258,15 @@ def test_macro_filter_rejects_bad_when_off() -> None:
         )
 
 
+@pytest.mark.parametrize("params", [5, "fast"])
+def test_macro_filter_rejects_inner_params_that_are_not_a_mapping(params: object) -> None:
+    # a config error raises ValueError like every other bad spec (dict(5) raised TypeError)
+    with pytest.raises(ValueError, match="params"):
+        MacroFilterStrategy(
+            {"name": "sma_crossover", "params": params}, {"name": "x", "op": "<", "value": 1}
+        )
+
+
 def test_macro_filter_is_a_registered_strategy() -> None:
     from vietquant import plugins
 

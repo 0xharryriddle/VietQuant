@@ -57,6 +57,12 @@ Queries: `asof(series, at, start=, end=, strict=)` returns the latest revision o
 
 `vietquant.macro.lags.default_lag(frequency)`: D 1, W 7, M 45, Q 100, S 120, A 365 days. They are deliberately conservative; each has its source (IMF SDDS, Eurostat and BLS/BEA release calendars) or a mark in the module saying the lag is a conservative bound, not verified against the source. A provider class may set `publication_lag = {"M": 30, ...}`, which `lag_for()` and the CLI prefer.
 
+What an `estimated` date promises: the value is not visible before the compiling agency's regular first release of that period, as far as the release calendars cited next to each lag show (`test_estimated_dates_are_not_before_the_first_release` checks a table of releases of the Fed, Eurostat, BIS, BLS and BEA). It promises no more than that:
+
+* The stored value is the latest revision the provider served when it was fetched, not the first print, so a test that reads it at the estimated date sees later revisions. Use a provider with vintages or `strict=True` to avoid that.
+* The lag is measured from the national agency's release. An aggregator copy (IMF, World Bank, DBnomics, FRED without vintages) can appear there later than the estimated date.
+* A delayed release breaks it. The 2025 US appropriations lapse moved releases past their lags: BLS employment for September 2025 came after 51 days (lag 45), BEA GDP for 2025-Q3 after 84 days (lag 35). For those periods use dated values (FRED with `all_vintages=True`, the Philadelphia Fed real-time data set) or `strict=True`.
+
 ## Providers
 
 40 providers are registered and 33 of them need no key. The keyed ones are FRED, BEA, Banxico, BOK ECOS, e-Stat and EDINET, plus SEC, which needs only a contact User-Agent. Most concepts have keyless substitutes for them, and the concept chains try keyless sources first.
@@ -164,9 +170,12 @@ dates their points from the first fetch or from `publication_lag`.
 
 #### Publication lags (used by `macro.store` when no instant is stated)
 
-Each provider class carries `publication_lag` (days after the period end). Only the ECB daily lag
-(reference rates published about 16:00 CET each working day) is sourced; all others are marked
-as conservative bounds, not verified against the source.
+Each provider class carries `publication_lag` (days after the period end). Sourced: the ECB daily
+lag (reference rates published about 16:00 CET each working day), Eurostat M 50 and Q 125
+(industrial production on day 45-46 after the month, quarterly government debt after 113-114
+days, release calendar read 2026-12-23) and BIS M 65 and Q 175 (property prices up to 61 days,
+credit statistics 156-171 days after the quarter, BIS release calendar 2023-2027). All others
+are marked as conservative bounds, not verified against the source.
 
 #### Notes
 
@@ -267,9 +276,13 @@ Provider rows (module `vietquant.macro.providers.<name>`):
 None of these providers publishes vintages: `fetch(..., vintage=...)` raises `AdapterError`, and
 no point carries `available_at`.  Each provider defines `publication_lag` (days after period
 end), so `macro.store` dates points as `pit="estimated"` unless our own fetch first saw them
-(`captured`).  Every lag is marked in the source as a conservative bound, not verified against the source, with the page that
-describes the release rhythm.  Release calendars were not usable: the BLS schedule pages and
-`bls.ics` answer automated clients with HTTP 403, the BEA schedule is a web page only.
+(`captured`).  The BLS (M 45, Q 45) and BEA (M 35, Q 35) lags were compared with the 2026
+schedule of principal federal economic indicators, BEA's full schedule and the BLS page of
+release dates moved by the 2025 and 2026 appropriations lapses (read 2026-12-23): they cover
+the regular releases but not those moved by the 2025 lapse (see [Publication lags](#publication-lags)).
+The other lags are marked in the source as conservative bounds, not verified against the source,
+with the page that describes the release rhythm.  The BLS schedule pages and `bls.ics` answer
+automated clients with HTTP 403, so no per-point release dates are used.
 
 #### Usage
 
@@ -310,9 +323,12 @@ query string (BEA offers no header) and is kept out of errors, citations and rep
 
 **treasury.**  Filters become `filter=<field>:eq:<value>`; they must leave one row per date,
 otherwise the fetch fails and names the duplicate date.  `record_date` is the date the figure
-describes; for `rates_of_exchange` it equals `effective_date` (quarter end), use `@effective_date`
-to read that column.  Frequency follows the dates (month ends: monthly, quarter ends:
-quarterly).  Values `null` are dropped.  The DTS reports millions of dollars.
+describes; for `rates_of_exchange` it is the quarter end and usually equals `effective_date`.
+An amendment (a currency that moved 10% or more during the quarter) adds a row with the same
+`record_date` and a later `effective_date` (Argentina-Peso: 2023-03-31 and 2023-05-15), so that
+currency fails with the default date field; read it with `@effective_date`.  Frequency follows
+the dates (month ends: monthly, quarter ends: quarterly, other days: daily).  Values `null` are
+dropped.  The DTS reports millions of dollars.
 
 **boe.**  Dates are `02 Jan 2025`; monthly series are dated at month end; blank cells are
 dropped.  An unknown code redirects to an HTML error page, reported as an error.  The IADB rejects
@@ -363,6 +379,8 @@ Code `<REL>/<NAME>` or `<REL>/<DATASET>/<NAME>` (the DDP unique identifier), `RE
 How it works: the `series` parameter is the MD5 digest of the unique identifier (it reproduces the hash of the "Treasury Constant Maturities" package). The DDP replies with an empty 200 body to requests it does not like, so one retry is made after 10 s; a single series must not carry `type=package`; the whole series is downloaded and the window applied locally. The Board retired its "Build Your Package" page on 2026-07-16; the `Output.aspx` links still worked on 2026-11-27 but may change.
 
 Terms (https://www.federalreserve.gov/disclaimer.htm): public domain unless otherwise indicated; cite the Board as the source. Latest values only (no vintages): the G.17 annual revision of 2026-11-24 superseded earlier values.
+
+Publication lags: D 11 days (H.10 publishes a week of noon rates at once; the longest wait in its release list since 2007 is 11 days), W 12 (H.8 after Christmas comes on a Monday, 12 days after the week), M 20, Q 85, A 100.
 
 #### `philfed`
 
@@ -557,9 +575,11 @@ hnx.fetch("yield_spot_10y", start="2026-11-01", end="2026-11-27")
   the 6th) and `802/QĐ-CTK` (calendar 2027); see https://www.nso.gov.vn/lich-pho-bien-thong-tin/.
   Covered periods: 2025-12 to 2027-11 (monthly) and 2025-Q4 to 2027-Q3 (quarterly: GDP,
   unemployment).  `release_instant` returns the end of the release day in Indochina Time,
-  moved to Monday when the date is a weekend; public holidays are not modelled.  The real release
-  can precede the calendar (the December 2025 CPI appeared on 05/01/2026 for a scheduled
-  06/01/2026), which makes the end-of-day bound conservative.
+  moved to the next working day when the date is a weekend or an exchange holiday of
+  `vietquant.markets.vn_calendar` (the statutory holidays and bridging days; the 2027 calendar
+  schedules 3 May and 3 September, both closed).  The real release can precede the calendar
+  (the December 2025 CPI appeared on 05/01/2026 for a scheduled 06/01/2026), which makes the
+  end-of-day bound conservative.
 * **SBV central rate and reference rates**: `available_at` is the end of the notice's issue date
   (`Ngày ban hành`), `pit="vintage"`.  Policy rates: `period` is the effective date, `available_at`
   the end of the decision's date, so a rate that took effect before it was decided is not visible
@@ -826,10 +846,22 @@ euro, is left empty).
 `candidates(concept, "VNM")` returns `"provider:code"` ids, best first. A candidate may end in
 `|transform`: `yoy` (percent change on the same period a year earlier), `pop`, `diff`, `inv`
 (reciprocal: USD per GBP becomes GBP per USD) or `sub100` (value minus 100, for "previous year = 100"
-statistics such as the NBS). `world_panel` computes transforms point in time: only revisions visible at
-`as_of` count, comparison period included; `available_at` is the later of the two instants. `sync`
-fetches `yoy` candidates from a year before `start`. Stored values are multiplied by `10**scale`
-before use, so USD levels are always whole dollars.
+statistics such as the NBS). `world_panel` computes transforms point in time with the same code as
+`panel.align`: only revisions visible at `as_of` count, comparison period included; `available_at` is
+the later of the two instants. `sync` fetches `yoy` candidates from a year before `start` (29 February
+becomes 28 February). Stored values are multiplied by `10**scale` before use, so USD levels are always
+whole dollars.
+
+Euro-area series (ECB policy rate, Euribor, EUR per USD, M3) serve an area only while it is in the
+euro area: `candidates(concept, area, on)` tests membership on `on` (default today), `world_panel` on the
+day of `as_of` (today for the latest view) and `sync` on its `on`. Bulgaria (euro from 2026-01-01) gets
+its lev series for mid-2025, not the euro rate.
+
+US 12-month changes (`cpi_yoy`, `core_cpi_yoy`, `ppi_yoy`) come from the not seasonally adjusted
+indexes, as BLS publishes them: `bls:CUUR0000SA0`, `CUUR0000SA0L1E`, `WPUFD4` (FRED `CPIAUCNS`,
+`CPILFENS`, `PPIFID` with a key). The seasonally adjusted indexes differ by up to 0.08 point (August
+2024: 2.61 against the published 2.5) and are revised every February. The `*_index` concepts keep the
+seasonally adjusted series.
 
 Chain order: national sources (keyless first: SBV/GSO/HNX for Vietnam; BLS for the US; BoE, SNB, BCB,
 BoJ, HKMA, BNM, NBS via DBnomics), euro-area series (ECB) and Eurostat for EU members, national
@@ -898,7 +930,7 @@ INEGI is not wired: the DBnomics provider raises on its series. With no keys in 
 
 ## Panels and alignment
 
-`panel(store, series_ids, as_of=None, ...)` builds a long table (`series_id, area, concept, period, period_end, value, available_at, pit`); `as_of=None` is the look-ahead latest view. `align(store, series_id, instants, transform=)` returns, for each decision instant, the value of the latest visible period; transforms `level`, `yoy`, `pop`, `diff` use only rows visible at that instant, so later revisions never leak backwards. For filings with fiscal day periods under an `A`/`S`/`Q`/`M` meta, the comparison period is the stored period ending nearest 12 (`yoy`) or one frequency step of months earlier, within 15 days. `aligned_table(store, specs, instants)` adds a `coverage` summary with the share of values that relied on `estimated` rows.
+`panel(store, series_ids, as_of=None, ...)` builds a long table (`series_id, area, concept, period, period_end, value, available_at, pit`); `as_of=None` is the look-ahead latest view. `align(store, series_id, instants, transform=)` returns, for each decision instant, the value of the latest visible period; transforms `level`, `yoy`, `pop`, `diff` use only rows visible at that instant, so later revisions never leak backwards. For a daily series `yoy` compares with the same day a year earlier or, when that day has no value (a weekend or a holiday), with the last value up to seven days before it; weekly series compare with 52 weeks (364 days) earlier, monthly, quarterly and half-yearly ones with the same period a year earlier. For filings with fiscal day periods under an `A`/`S`/`Q`/`M` meta, the comparison period is the stored period ending nearest 12 (`yoy`) or one frequency step of months earlier, within 15 days. `aligned_table(store, specs, instants)` adds a `coverage` summary with the share of values that relied on `estimated` rows.
 
 ## The `macro` command
 

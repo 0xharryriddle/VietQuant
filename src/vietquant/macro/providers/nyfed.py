@@ -53,6 +53,14 @@ from vietquant.adapters.base import AdapterError
 from vietquant.macro.model import FetchResult, MacroPoint, SeriesMeta
 from vietquant.macro.provider import MacroProviderInfo
 from vietquant.macro.providers import _common as common
+from vietquant.markets.holidays import (
+    MONDAY,
+    THURSDAY,
+    easter,
+    last_weekday,
+    nth_weekday,
+    observed,
+)
 
 __all__ = ["NyFedProvider", "next_business_day"]
 
@@ -181,55 +189,21 @@ _BY_CODE = {m.code: m for m in _CURATED}
 # -- business days --------------------------------------------------------------------------
 
 
-def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
-    first = date(year, month, 1)
-    return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
-
-
-def _last_monday(year: int, month: int) -> date:
-    last = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
-    return last - timedelta(days=last.weekday())
-
-
-def _easter(year: int) -> date:
-    """Gregorian Easter Sunday (anonymous Gregorian algorithm)."""
-    a, b, c = year % 19, year // 100, year % 100
-    d, e = b // 4, b % 4
-    g = (8 * b + 13) // 25
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = c // 4, c % 4
-    m = (a + 11 * h) // 319
-    r = (2 * e + 2 * i - k - h + m + 32) % 7
-    month, day = divmod(h - m + r + 90, 25)
-    return date(year, month, day + 1)
-
-
 def _closed_days(year: int) -> set[date]:
     """Days of ``year`` on which the rates are not published: United States federal holidays
     (a Saturday holiday also closes the Friday, a Sunday holiday the Monday) and Good Friday.
     Federal holidays: 5 U.S.C. 6103 (https://www.law.cornell.edu/uscode/text/5/6103)."""
     fixed = [date(year, 1, 1), date(year, 6, 19), date(year, 7, 4), date(year, 11, 11)]
-    fixed.append(date(year, 12, 25))
-    days = {d for day in fixed for d in (day, *_observed(day))}
-    days.update(_observed(date(year + 1, 1, 1)))  # a Saturday 1 January closes 31 December
-    days |= {
-        _nth_weekday(year, 1, 0, 3),  # Martin Luther King Jr. Day
-        _nth_weekday(year, 2, 0, 3),  # Washington's Birthday
-        _last_monday(year, 5),  # Memorial Day
-        _nth_weekday(year, 9, 0, 1),  # Labor Day
-        _nth_weekday(year, 10, 0, 2),  # Columbus Day
-        _nth_weekday(year, 11, 3, 4),  # Thanksgiving
-        _easter(year) - timedelta(days=2),  # Good Friday
+    fixed += [date(year, 12, 25), date(year + 1, 1, 1)]  # a Saturday 1 January closes 31 December
+    return {observed(day, "nearest_workday") for day in fixed} | {
+        nth_weekday(year, 1, MONDAY, 3),  # Martin Luther King Jr. Day
+        nth_weekday(year, 2, MONDAY, 3),  # Washington's Birthday
+        last_weekday(year, 5, MONDAY),  # Memorial Day
+        nth_weekday(year, 9, MONDAY, 1),  # Labor Day
+        nth_weekday(year, 10, MONDAY, 2),  # Columbus Day
+        nth_weekday(year, 11, THURSDAY, 4),  # Thanksgiving
+        easter(year) - timedelta(days=2),  # Good Friday
     }
-    return days
-
-
-def _observed(day: date) -> tuple[date, ...]:
-    if day.weekday() == 5:
-        return (day - timedelta(days=1),)
-    if day.weekday() == 6:
-        return (day + timedelta(days=1),)
-    return ()
 
 
 def next_business_day(day: date) -> date:

@@ -24,6 +24,7 @@ import json
 import os
 import sqlite3
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -219,7 +220,7 @@ def _cell(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def _grid(columns: list[str], rows: list[list[object]], limit: int = 500) -> str:
+def _grid(columns: list[str], rows: Sequence[Sequence[object]], limit: int = 500) -> str:
     cells = [[_cell(v) for v in row] for row in rows[:limit]]
     widths = [max([len(c)] + [len(r[i]) for r in cells]) for i, c in enumerate(columns)]
     lines = ["  ".join(c.ljust(w) for c, w in zip(columns, widths, strict=True))]

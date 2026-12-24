@@ -21,7 +21,7 @@ from typing import Any
 from vietquant.backtest.strategy import Context, Strategy, build_strategy
 from vietquant.core.domain import from_ns
 from vietquant.macro.model import MacroError
-from vietquant.macro.panel import TRANSFORMS, aligned_table
+from vietquant.macro.panel import TRANSFORMS, _replay
 from vietquant.macro.store import MacroStore
 from vietquant.regimes.gating import RegimeGatedStrategy
 
@@ -48,11 +48,10 @@ def aligned_floats(
     nothing was.  ``pit`` is ``"estimated"`` when an estimated row was used."""
     if not instants:
         return []
-    table = aligned_table(
-        store, [{"name": "v", "series": series, "transform": transform}], instants, strict=strict
-    )
-    values, pits = table["v"], table["v_pit"]
-    return [(None if v is None else float(v), p) for v, p in zip(values, pits, strict=True)]
+    return [
+        (None, None) if a.value is None else (float(a.value), a.pit)
+        for a in _replay(store, series, instants, transform, strict)
+    ]
 
 
 class MacroFeed:
@@ -217,7 +216,10 @@ class MacroFilterStrategy(RegimeGatedStrategy):
         if isinstance(inner, Mapping):
             if "name" not in inner:
                 raise ValueError("inner spec needs a 'name'")
-            inner = build_strategy(str(inner["name"]), dict(inner.get("params", {})))  # type: ignore[call-overload]
+            params = inner.get("params", {})
+            if not isinstance(params, Mapping):
+                raise ValueError("inner 'params' must be a mapping of parameter names to values")
+            inner = build_strategy(str(inner["name"]), params)
         if not isinstance(inner, Strategy):
             raise ValueError("inner must be a Strategy or a {'name', 'params'} mapping")
         if when_off not in ("flat", "hold"):
@@ -229,7 +231,7 @@ class MacroFilterStrategy(RegimeGatedStrategy):
             condition=cond,
             when_off=when_off,
         )
-        self.name = f"{inner.name}+macro"  # type: ignore[misc]
+        self.name = f"{inner.name}+macro"
         self.inner = inner
         self.mode = "filter"
         self.when_off = when_off
@@ -249,9 +251,8 @@ class MacroFilterStrategy(RegimeGatedStrategy):
         self._reset_macro()
 
     def _reset_macro(self) -> None:
-        self._history: deque[float | None] = deque(
-            maxlen=self.condition.get("lookback_periods", 0) + 1
-        )
+        self._window: int = self.condition.get("lookback_periods", 0) + 1
+        self._history: deque[float | None] = deque(maxlen=self._window)
         self._last_ts: int | None = None
         self._state: str = "off"
         self._by_ts: dict[int, str] = {}
@@ -281,7 +282,7 @@ class MacroFilterStrategy(RegimeGatedStrategy):
         op = cond["op"]
         if op in ("rising", "falling"):
             self._history.append(now)
-            if len(self._history) < self._history.maxlen:  # type: ignore[operator]
+            if len(self._history) < self._window:
                 return False
             then = self._history[0]
             if now is None or then is None:

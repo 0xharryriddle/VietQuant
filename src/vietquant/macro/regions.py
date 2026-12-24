@@ -384,7 +384,9 @@ _COUNTRY: dict[str, Country] = {}
 for _line in _COUNTRIES.splitlines():
     _code, _name, _region, _income = _line.split("|")
     _COUNTRY[_code] = Country(_code, _name, _region, _income)
-_AGGREGATE_NAMES: dict[str, str] = dict(line.split("|") for line in _AGGREGATES.splitlines())
+_AGGREGATE_NAMES = {
+    code: name for code, name in (line.split("|") for line in _AGGREGATES.splitlines())
+}
 _AGGREGATE_NAMES.update(_LOCAL_AGGREGATES)
 
 # --------------------------------------------------------------------------------------------
@@ -645,7 +647,9 @@ VNM 1998-11-14
 # progressive-agreement-for-tpp (read 2026-11-27).  That table prints Japan's date as
 # 30/12/2019; Japan ratified on 2018-07-06 and the agreement entered into force for the first
 # six ratifiers on 2018-12-30, so 2018-12-30 is used (the printed year looks like a typo).
-# United Kingdom: entry into force of its accession protocol 2025-02-22 (same page).  Parties
+# United Kingdom: "The Protocol entered into force on 15 December 2024" (MFAT page on the United
+# Kingdom's accession).  The treaty table prints 22/02/2025 for the United Kingdom and has other
+# typos (Australia's 2024 date is printed 24/12/2025), so the accession page is used.  Parties
 # that have not yet completed accession (Costa Rica etc.) are excluded.
 _CPTPP = """\
 AUS 2018-12-30
@@ -659,7 +663,7 @@ PER 2021-09-19
 MYS 2022-11-29
 CHL 2023-02-21
 BRN 2023-07-12
-GBR 2025-02-22
+GBR 2024-12-15
 """
 
 # RCEP: entry into force per party, RCEP Secretariat "List of RCEP Parties Implementing the

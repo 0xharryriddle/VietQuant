@@ -63,45 +63,37 @@ _CURRENCY_UNITS = {
 
 
 def _meta(code: str) -> SeriesMeta:
-    base = {
-        "provider": "bnm",
-        "code": code,
-        "frequency": "D",
-        "area": "MYS",
-        "source_url": "https://apikijangportal.bnm.gov.my/openapi",
-        "license": f"BNM OpenAPI disclaimer ({_DISCLAIMER}); credit Bank Negara Malaysia",
-    }
-    if code == "opr":
-        return SeriesMeta(
-            title="Overnight Policy Rate, level set at each Monetary Policy Committee decision",
-            unit="percent",
-            concept="policy_rate",
-            notes=("step series: one point per decision date, none in between",),
-            **base,
-        )
-    if code == "kl-usd-reference-rate":
-        return SeriesMeta(
-            title="Kuala Lumpur USD/MYR reference rate",
-            unit="MYR per USD",
-            concept="fx_usd",
-            **base,
-        )
     parts = code.split("/")
-    if parts[0] == "exchange-rate" and len(parts) == 3:
+    concept = ""
+    notes: tuple[str, ...] = ()
+    if code == "opr":
+        title = "Overnight Policy Rate, level set at each Monetary Policy Committee decision"
+        unit, concept = "percent", "policy_rate"
+        notes = ("step series: one point per decision date, none in between",)
+    elif code == "kl-usd-reference-rate":
+        title, unit, concept = "Kuala Lumpur USD/MYR reference rate", "MYR per USD", "fx_usd"
+    elif parts[0] == "exchange-rate" and len(parts) == 3:
         units = _CURRENCY_UNITS[parts[1]]
-        return SeriesMeta(
-            title=f"BNM exchange rate, {parts[2]} rate, MYR per {units} {parts[1]}",
-            unit=f"MYR per {units} {parts[1]}",
-            notes=("default quotation session of the API",),
-            **base,
-        )
-    if parts[0] == "interest-rate" and len(parts) == 3:
-        return SeriesMeta(
-            title=f"Money-market rate, {parts[1].replace('_', ' ')}, {parts[2].replace('_', ' ')}",
-            unit="percent per annum",
-            **base,
-        )
-    raise AdapterError(f"bnm: unknown series code {code!r}")
+        title = f"BNM exchange rate, {parts[2]} rate, MYR per {units} {parts[1]}"
+        unit = f"MYR per {units} {parts[1]}"
+        notes = ("default quotation session of the API",)
+    elif parts[0] == "interest-rate" and len(parts) == 3:
+        title = f"Money-market rate, {parts[1].replace('_', ' ')}, {parts[2].replace('_', ' ')}"
+        unit = "percent per annum"
+    else:
+        raise AdapterError(f"bnm: unknown series code {code!r}")
+    return SeriesMeta(
+        provider="bnm",
+        code=code,
+        title=title,
+        frequency="D",
+        unit=unit,
+        area="MYS",
+        concept=concept,
+        source_url="https://apikijangportal.bnm.gov.my/openapi",
+        license=f"BNM OpenAPI disclaimer ({_DISCLAIMER}); credit Bank Negara Malaysia",
+        notes=notes,
+    )
 
 
 def _validate(code: str) -> None:

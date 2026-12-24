@@ -345,7 +345,7 @@ class MacroStore:
 
             planned: list[tuple[str, str, Decimal, str, str]] = []
             new_periods = revisions = unchanged = 0
-            by_pit = dict.fromkeys(PIT_KINDS, 0)
+            by_pit: dict[str, int] = dict.fromkeys(PIT_KINDS, 0)
 
             def plan(period: str, available: str, value: Decimal, pit: str, revision: str) -> None:
                 nonlocal new_periods, revisions

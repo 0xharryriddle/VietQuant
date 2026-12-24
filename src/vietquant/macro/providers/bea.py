@@ -176,9 +176,14 @@ class BeaProvider:
         ),
     )
 
-    #: [unverified] conservative.  BEA releases the advance GDP estimate about 4 weeks after the
-    #: quarter and personal income and outlays about 4 weeks after the month
-    #: (https://www.bea.gov/news/schedule); the annual update comes in late September.
+    #: Days after period end.  The 2026 schedule of principal federal economic indicators
+    #: (OMB, September 2025) puts the advance GDP estimate and personal income and outlays on
+    #: the 23rd-30th of the next month; BEA's full schedule (https://www.bea.gov/news/schedule/full,
+    #: read 2026-12-23) has them 23-30 days after the period from April 2026 on.  The releases
+    #: moved by the 2025 appropriations lapse are later: GDP for 2025-Q3 on 2025-12-23 (84 days),
+    #: GDP for 2025-Q4 and personal income for December 2025 on 2026-02-20 (51 days), personal
+    #: income for January and February 2026 on 2026-03-13 and 2026-04-09 (41 and 40 days).  The
+    #: annual update comes in late September.
     publication_lag: ClassVar[Mapping[str, int]] = {"A": 270, "Q": 35, "M": 35}
 
     def _call(self, params: dict[str, str]) -> tuple[Any, bytes]:

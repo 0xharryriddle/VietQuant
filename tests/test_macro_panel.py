@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -117,6 +117,46 @@ def test_zero_base_and_validation(store: MacroStore) -> None:
         align(store, "fake:Z", [utc(2024, 4, 1)], transform="log")
     with pytest.raises(MacroError, match="timezone-aware"):
         align(store, "fake:Z", [datetime(2024, 4, 1)])
+
+
+def test_daily_yoy_compares_with_the_last_business_day_before_the_anniversary(
+    store: MacroStore,
+) -> None:
+    # Weekdays of 2024 and 2025, value 25000 + index, each released at 09:00 UTC that day.
+    days = [date(2024, 1, 1) + timedelta(days=n) for n in range(731)]
+    days = [d for d in days if d.weekday() < 5]
+    values = {d: 25000 + i for i, d in enumerate(days)}
+    points = [
+        vint(d.isoformat(), str(v), datetime(d.year, d.month, d.day, 9, tzinfo=UTC), "release")
+        for d, v in values.items()
+    ]
+    ingest(store, "FX", "D", points)
+    bars = [d for d in days if d.year == 2025]
+    got = align(store, "fake:FX", [utc(d.year, d.month, d.day, 12) for d in bars], transform="yoy")
+    # brute force: the latest weekday on or before the same date of 2024
+    for day, value in zip(bars, got, strict=True):
+        base = max(d for d in days if d <= day.replace(year=2024))
+        assert value is not None, day
+        assert float(value) == pytest.approx((values[day] / values[base] - 1) * 100), day
+    # Monday 2025-03-03: 2024-03-03 was a Sunday, so the base is Friday 2024-03-01
+    monday = got[bars.index(date(2025, 3, 3))]
+    expected = (values[date(2025, 3, 3)] / values[date(2024, 3, 1)] - 1) * 100
+    assert monday is not None and float(monday) == pytest.approx(expected)
+
+
+def test_daily_yoy_looks_back_at_most_seven_days(store: MacroStore) -> None:
+    ingest(
+        store,
+        "GAP",
+        "D",
+        [
+            vint("2024-01-01", "100", utc(2024, 1, 1, 9)),
+            vint("2025-01-08", "110", utc(2025, 1, 8, 9)),
+            vint("2025-01-09", "120", utc(2025, 1, 9, 9)),
+        ],
+    )
+    got = align(store, "fake:GAP", [utc(2025, 1, 8, 12), utc(2025, 1, 9, 12)], transform="yoy")
+    assert got == [Decimal(10), None]  # 2024-01-01 is 7 days before 2024-01-08, 8 before 01-09
 
 
 def test_fiscal_day_periods_with_quarterly_meta(store: MacroStore) -> None:

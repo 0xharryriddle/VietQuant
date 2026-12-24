@@ -141,7 +141,7 @@ def test_undocumented_capabilities_raise_not_available() -> None:
     api, _ = make()
     with pytest.raises(ref.NotAvailable, match="ICB"):
         api.industries()
-    with pytest.raises(ref.NotAvailable, match="per account"):
+    with pytest.raises(ref.NotAvailable, match="Market Corporate Actions' on 2026-10-15"):
         api.corporate_events(date(2026, 1, 1), date(2026, 1, 5))
     with pytest.raises(ref.NotAvailable, match="proprietary"):
         api.proprietary_flow("VN30", date(2026, 1, 1), date(2026, 1, 5))
@@ -225,18 +225,20 @@ def test_foreign_flow_rejects_a_row_of_another_day() -> None:
         api.foreign_flow("ACB", date(2026, 8, 3), date(2026, 8, 3))
 
 
-def test_foreign_room_keeps_the_documented_sample_where_remaining_exceeds_total() -> None:
+def test_foreign_room_total_is_buy_possible_and_remaining_is_order_limit() -> None:
+    # guide: foreignerOrderLimitQuantity "Room còn lại có thể mua", foreignerBuyPossibleQuantity
+    # "Tổng room sở hữu tối đa của NĐT nước ngoài"; with it the sample's remaining is below total
     api, _ = make()
     table = api.foreign_room("ACB", date(2026, 8, 3), date(2026, 8, 3))
-    assert (table["room_total"], table["room_remaining"]) == ((62397864.0,), (265119351.0,))
-    assert flows.check_foreign_room(table) == []  # not refused: meaning is [unverified]
-    assert "remaining 265119351.0 > total 62397864.0" in flows.check_room_vs_total(table)[0]
+    assert (table["room_total"], table["room_remaining"]) == ((265119351.0,), (62397864.0,))
+    assert flows.check_foreign_room(table) == []
+    assert flows.check_room_vs_total(table) == []
 
 
 def test_foreign_room_refuses_negative_room() -> None:
     fx = copy.deepcopy(FX)
     for r in fx["foreign_trading_ACB_20260803"]["foreigners"]:
-        r["foreignerBuyPossibleQuantity"] = -1
+        r["foreignerOrderLimitQuantity"] = -1  # the remaining room
     api, _ = make(fx)
     with pytest.raises(AdapterError, match="negative"):
         api.foreign_room("ACB", date(2026, 8, 3), date(2026, 8, 3))

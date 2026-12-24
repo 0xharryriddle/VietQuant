@@ -99,19 +99,23 @@ _MAX_SEARCH_ROWS = 400
 _ATTEMPTS = 2
 _RETRY_WAIT_S = 10.0
 
-# Publication lags, days after period end, per frequency.  Sources (read 2026-11-27):
-# * D: H.10 daily rates are released on Mondays at 4:15 p.m. for the previous business week, so a
-#   Monday's rate is public 7 days later (https://www.federalreserve.gov/releases/h10/); H.15 is
-#   posted every weekday at 4:15 p.m. (https://www.federalreserve.gov/releases/h15/).
-# * W: H.8 on Fridays at 4:15 p.m. for the week ending the Wednesday before, H.15 weekly averages
-#   on Mondays (https://www.federalreserve.gov/releases/h8/): at most 5 days.
+# Publication lags, days after period end, per frequency.  Sources (read 2026-11-27, D and W
+# re-read 2026-12-23):
+# * D: H.10 daily rates are released weekly at 4:15 p.m. for the previous business week
+#   (https://www.federalreserve.gov/releases/h10/); H.15 is posted every weekday.  In the H.10
+#   release list (releaseDates.json, 2007-2026) the longest wait from a covered Monday to its
+#   release is 11 days (2010-02-01, released 2010-02-12); since 2011 it is 9 (2024-08-07 and
+#   2026-08-12 for the Mondays before), so 11.
+# * W: H.8 for the week ending a Wednesday comes 9 days later on Fridays, 8 on Thursdays and 12
+#   on the five Monday releases since 2010 (2014-12-29, 2020-12-21, 2020-12-28, 2021-06-21,
+#   2025-12-29; https://www.federalreserve.gov/releases/h8/releaseDates.json), so 12.
 # * M: G.17 monthly releases on the 15th-18th of the next month at 9:15 a.m., e.g. 2026-11-17
 #   for October (https://www.federalreserve.gov/releases/g17/); H.15/H.10 monthly averages follow
 #   their daily releases.  H.8 monthly levels are [unverified] within the same month, so 20.
 # * Q: Z.1 for 2026:Q2 was released 2026-09-11, 73 days after quarter end
 #   (https://www.federalreserve.gov/releases/z1/); other quarters are [unverified] similar, 85.
 # * A: [unverified] annual Z.1 series follow the fourth-quarter release in March, 100.
-_PUBLICATION_LAG = {"D": 7, "W": 5, "M": 20, "Q": 85, "A": 100}
+_PUBLICATION_LAG = {"D": 11, "W": 12, "M": 20, "Q": 85, "A": 100}
 
 
 #: Series name -> dataset of the curated series (filled by ``_series``).

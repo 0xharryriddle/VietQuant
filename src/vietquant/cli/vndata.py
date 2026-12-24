@@ -102,7 +102,11 @@ def add_vndata_parser(commands: argparse._SubParsersAction) -> None:
     for kind, methods in _METHODS.items():
         p = actions.add_parser(kind, help=f"fetch a {kind} table: " + ", ".join(methods))
         _fetch_args(p, methods)
-        p.add_argument("--out", type=Path, help="write CSV (or .parquet) here, plus F.cite.json")
+        p.add_argument(
+            "--out",
+            type=Path,
+            help="write the table here in --format (or as Parquet for .parquet), plus F.cite.json",
+        )
         p.add_argument("--format", choices=("csv", "json"), default="csv")
 
     snap = actions.add_parser(
@@ -169,24 +173,29 @@ def _citation_dict(table: Any) -> dict[str, Any] | None:
     return citation.to_dict() if citation is not None else None
 
 
-def _show(table: Any, fmt: str) -> None:
-    if fmt == "json":
-        rows = [
-            {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items()}
-            for row in table.rows()
-        ]
-        print(json.dumps(rows, allow_nan=False))
-    else:
-        sys.stdout.write(table.to_csv() or "")
+def _json_rows(table: Any) -> str:
+    rows = [
+        {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items()}
+        for row in table.rows()
+    ]
+    return json.dumps(rows, allow_nan=False)
 
 
 def _fetch_cmd(args: argparse.Namespace) -> int:
+    parquet = args.out is not None and args.out.suffix == ".parquet"
+    if parquet and args.format == "json":
+        raise ValueError("--format json cannot write a .parquet file; choose another --out name")
     table = _fetch(args, _METHODS[args.vndata_command])
     if args.out is None:
-        _show(table, args.format)
+        if args.format == "json":
+            print(_json_rows(table))
+        else:
+            sys.stdout.write(table.to_csv() or "")
         return 0
-    if args.out.suffix == ".parquet":
+    if parquet:
         table.to_parquet(args.out)
+    elif args.format == "json":
+        args.out.write_text(_json_rows(table) + "\n", encoding="utf-8")
     else:
         table.to_csv(args.out)
     meta = _citation_dict(table)
@@ -224,7 +233,7 @@ def _cite(args: argparse.Namespace) -> int:
         else None
     )
     if parquet is None:
-        print("hash: not verifiable (CSV does not keep column types)", file=sys.stderr)
+        print("hash: not verifiable (CSV and JSON do not keep column types)", file=sys.stderr)
         return 0
     from vietquant.data.provenance import content_hash
     from vietquant.tables import Table, require

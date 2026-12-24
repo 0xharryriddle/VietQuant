@@ -15,7 +15,11 @@ Series code: ``<endpoint>[?<field>=<value>[&<field>=<value>...]]#<value field>[@
 * ``date field``: the column that dates it, ``record_date`` by default.  ``record_date`` is the
   day the figure describes (month end for monthly tables, quarter end for the reporting rates
   of exchange, the business day for the debt and DTS tables); ``effective_date`` (reporting
-  rates of exchange) is the day the rate takes effect and equals ``record_date`` there.
+  rates of exchange) is the day the rate takes effect.  It equals ``record_date`` for the
+  quarterly rates, but an amendment (a currency that moved 10% or more during the quarter) adds
+  a row with the same ``record_date`` and a later ``effective_date`` (Argentina-Peso:
+  2023-03-31 and 2023-05-15).  Such a currency fails with ``record_date``; read it with
+  ``@effective_date``.
 
 Examples: ``v2/accounting/od/debt_to_penny#tot_pub_debt_out_amt`` and
 ``v1/accounting/od/rates_of_exchange?country_currency_desc=Vietnam-Dong#exchange_rate``.
@@ -267,7 +271,8 @@ class TreasuryProvider:
         notes=(
             "Code: '<endpoint>[?field=value&...]#<value field>[@<date field>]'.",
             "The filters must leave one row per date; duplicate dates raise an error.",
-            "The reporting rates of exchange are quarterly (record_date = effective_date).",
+            "The reporting rates of exchange are quarterly; an amendment adds a row with the same "
+            "record_date and a later effective_date, so read such a currency @effective_date.",
             "Daily par yield curve: code 'yield_curve/<tenor>' ('1 Mo' ... '30 Yr'), one CSV per "
             "year from 1990, percent; no start reads every year since 1990.",
         ),

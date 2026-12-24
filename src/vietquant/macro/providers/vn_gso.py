@@ -56,12 +56,12 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Context, Decimal
 from typing import Any
 
 from vietquant.adapters._http import RateLimiter, request
 from vietquant.adapters.base import AdapterError
-from vietquant.macro.model import FetchResult, MacroPoint, SeriesMeta, period_end
+from vietquant.macro.model import FetchResult, MacroPoint, SeriesMeta, period_end, period_start
 from vietquant.macro.provider import MacroProviderInfo
 from vietquant.macro.providers import _common as common
 from vietquant.macro.vn_calendar import release_instant
@@ -75,6 +75,7 @@ _MAX_JSON = 8 * 1024 * 1024
 _DEFAULT_RELEASES = 12
 _MAX_RELEASES = 36
 _PLAUSIBLE_DAYS = 60
+_SIGNIFICANT = Context(prec=12)
 
 # GSO publishes monthly data on the 3rd-6th of the following month and quarterly data with the
 # package of the quarter's last month (calendar decisions 1367/QĐ-CTK, 03/QĐ-CTK, 802/QĐ-CTK:
@@ -241,11 +242,13 @@ def _norm(text: str) -> str:
 
 
 def _num(cells: dict[str, str], ref: str, label: str) -> Decimal:
+    """The number in cell ``ref`` to 12 significant digits: the workbooks store binary floats
+    (``100.20399999999999`` for 100.204), whose last digits are noise."""
     text = cells.get(ref)
     value = common.finite_decimal(text) if text is not None else None
     if value is None:
         raise AdapterError(f"{_NAME}: {label}: cell {ref} holds {text!r}, expected a number")
-    return value
+    return _SIGNIFICANT.create_decimal(value)
 
 
 def _check(condition: bool, label: str, what: str) -> None:
@@ -582,7 +585,11 @@ class VnGso:
             "_fields": "id,date_gmt,link,title",
         }
         if start:
-            params["after"] = f"{period_end(start).isoformat()}T00:00:00"
+            # Until July 2024 a month's release was posted on the 28th/29th of that month, since
+            # then on the 6th-8th of the next one (posts listed 2026-12-23).  The 20th of the
+            # window's first month keeps the first month's release in both regimes and drops
+            # the previous month's.
+            params["after"] = f"{period_start(start).replace(day=20).isoformat()}T00:00:00"
         if end:
             params["before"] = (
                 f"{(period_end(end) + timedelta(days=_PLAUSIBLE_DAYS)).isoformat()}T00:00:00"
@@ -678,7 +685,7 @@ class VnGso:
             parsed += 1
             at, pit = _instant(indicator, rel_period, release.published)
             for period, value in sorted(rows.items()):
-                if (start and period < start) or (end and period > end):
+                if not common.in_range(period, start, end):
                     continue
                 if kind == "iip" and last.get(period) == value:
                     continue
