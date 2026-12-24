@@ -4,6 +4,7 @@ text."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +24,58 @@ def _json_at(text: str, start: int = 0) -> tuple[Any, int] | None:
         return _DECODER.raw_decode(text, start)
     except (ValueError, RecursionError):
         return None
+
+
+# a bracket that can start a JSON value: braces of LaTeX and of prose mostly cannot
+_OPENING = re.compile(r'\{(?=[ \t\n\r]*["}])|\[(?=[ \t\n\r]*[]["{\dtfnNI-])')
+_STRUCTURE = re.compile(r'"(?:[^"\\]|\\.)*"|["{}\[\]]', re.DOTALL)
+
+
+def _json_spans(text: str, opening: str = "{[") -> Iterator[tuple[Any, int, int]]:
+    """Every JSON object or array in ``text`` that is not part of another one, left to right, with
+    the indices where it starts and ends; ``opening="{"`` looks for objects only.
+
+    The time is proportional to the length of the text: the values that are open where one breaks
+    off break off there too, and are not read again.  A value nested too deep to read is left out.
+    """
+    broken: set[int] = set()
+    at = _OPENING.search(text)
+    while at is not None:
+        start = at.start()
+        end = start + 1
+        if text[start] in opening and start not in broken:
+            try:
+                value, end = _DECODER.raw_decode(text, start)
+            except json.JSONDecodeError as exc:
+                broken.update(_still_open(text, start, exc.pos)[0])
+            except RecursionError:
+                unclosed, stop = _still_open(text, start, len(text))
+                broken.update(unclosed)
+                if not unclosed:
+                    end = stop
+            except ValueError:  # a number of thousands of digits
+                pass
+            else:
+                yield value, start, end
+        at = _OPENING.search(text, end)
+
+
+def _still_open(text: str, start: int, end: int) -> tuple[list[int], int]:
+    """The brackets of the value that starts at ``start`` that are open at ``end``, and ``end``.
+    The scan stops before where the value ends, a string does not or the brackets do not match."""
+    unclosed: list[int] = []
+    for mark in _STRUCTURE.finditer(text, start, end):
+        if mark[0] in "{[":
+            unclosed.append(mark.start())
+        elif mark[0] in "}]":
+            if (text[unclosed[-1]] == "{") != (mark[0] == "}"):
+                return unclosed, mark.start()
+            unclosed.pop()
+            if not unclosed:
+                return unclosed, mark.end()
+        elif mark[0] == '"':
+            return unclosed, mark.start()
+    return unclosed, end
 
 
 def _json_lines(text: str) -> Iterator[tuple[int, str]]:

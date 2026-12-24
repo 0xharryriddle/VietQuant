@@ -35,10 +35,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
 from typing import Any
 
-from vietquant.core.jsonio import _json_at
+from vietquant.core.jsonio import _json_spans
 from vietquant.evals.core import EvalError, Score, Target, register_scorer, strip_reasoning
 from vietquant.evals.rouge import final_block
 
@@ -46,7 +45,6 @@ __all__ = ["KINDS", "oracle_response"]
 
 KINDS = ("ids_partial", "ids_exact", "order", "dialog_map", "number", "letters", "interval")
 
-_OPENING = re.compile(r"[{\[]")
 _NUMBER = re.compile(r"-?\d+\.?\d*|\.\d+")
 _NUM = r"[-+]?\d+(?:\.\d+)?"
 _BRACE_OPEN, _BRACE_CLOSE = r"\{\{?", r"\}\}?"
@@ -61,16 +59,6 @@ _BRACKET_PAIR = re.compile(rf"\[\s*({_NUM})\s*,\s*({_NUM})\s*\]")
 _BOXED = re.compile(r"boxed\{([^{}]*)\}")
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _INTEGER = re.compile(r"(?<!\d)-?\d{1,18}(?!\d)")
-
-
-def _json_values(text: str) -> Iterator[Any]:
-    """Every top-level JSON object or array found in ``text``, left to right."""
-    opened = _OPENING.search(text)
-    while opened is not None:
-        read = _json_at(text, opened.start())
-        if read is not None:
-            yield read[0]
-        opened = _OPENING.search(text, opened.end() if read is None else read[1])
 
 
 def _ints(items: Any) -> list[int] | None:
@@ -90,7 +78,7 @@ def _ints(items: Any) -> list[int] | None:
 
 def _answer_ints(text: str, keys: tuple[str, ...] = ()) -> list[int] | None:
     """The int list the reply gives: the last JSON object's ``answer`` (or first list value)."""
-    for value in reversed(list(_json_values(text))):
+    for value, _, _ in reversed(list(_json_spans(text))):
         if isinstance(value, dict):
             for key in (*keys, "answer"):
                 if key in value:
@@ -115,7 +103,7 @@ def _number_of(value: Any) -> float | None:
 
 def _answer_value(text: str) -> Any:
     """The ``answer`` of the reply's JSON object, else the text after ``Final answer:``."""
-    for value in reversed(list(_json_values(text))):
+    for value, _, _ in reversed(list(_json_spans(text))):
         if isinstance(value, dict) and "answer" in value:
             return value["answer"]
     regex = re.search(r'"answer"\s*:\s*([^,}\s]+)', text)
@@ -156,7 +144,7 @@ def _order(target: Target, body: str) -> Score:
 def _dialog_map(target: Target, body: str) -> Score:
     gold = {int(item["id"]): sorted(_gold_ints(item["answer"])) for item in target.value}
     predicted: dict[int, list[int]] = {}
-    for value in reversed(list(_json_values(body))):
+    for value, _, _ in reversed(list(_json_spans(body))):
         if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
             for item in value:
                 key = _INTEGER.search(str(item.get("description_id", item.get("描述编号"))))

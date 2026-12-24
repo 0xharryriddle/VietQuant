@@ -113,6 +113,7 @@ _REASONING = "think|thinking|reasoning|thought"
 _OPEN = re.compile(rf"<({_REASONING})>", re.IGNORECASE)
 _CLOSE = re.compile(rf"</({_REASONING})>", re.IGNORECASE)
 _BRACE = re.compile(r"\\boxed\{|[{}]")
+_JSON_MARK = re.compile(r'\\[\\"]|["{}]')  # an escaped quote or backslash, a quote or a brace
 _LEADING_LETTER = re.compile(r"^\(?([A-Z])(?:\)|[.:])(?:\s|$)")
 _DATE_PATTERNS = (
     re.compile(r"\d{4}-\d{2}-\d{2}"),
@@ -175,14 +176,20 @@ def _check_policy(policy: str) -> None:
 
 
 def _trailing_json(text: str) -> str | None:
+    """The JSON object that ends ``text``: it starts at the brace that the last one closes."""
     stripped = text.rstrip()
-    if stripped.endswith("}"):
-        start = stripped.rfind("{")
-        while start != -1:
-            found = _json_at(stripped, start)
-            if found is not None and found[1] == len(stripped):
-                return stripped[start:]
-            start = stripped.rfind("{", 0, start)
+    if not stripped.endswith("}"):
+        return None
+    depth, quoted = 0, False
+    for mark in reversed(list(_JSON_MARK.finditer(stripped))):
+        if mark[0] == '"':
+            quoted = not quoted
+        elif not quoted and mark[0] in "{}":
+            depth += 1 if mark[0] == "}" else -1
+            if depth == 0:
+                found = _json_at(stripped, mark.start())
+                whole = found is not None and found[1] == len(stripped)
+                return stripped[mark.start() :] if whole else None
     return None
 
 

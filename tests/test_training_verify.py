@@ -144,8 +144,9 @@ def test_json_that_python_refuses_to_read_scores_0(value: str, policy: str) -> N
         "<think>" * 14_000,
         "\\boxed{" * 14_000,
         "<answer>" * 12_000,
+        '{"a":' * 20_000 + "}",
     ],
-    ids=["blank lines", "blanks", "blanks after a digit", "think", "boxed", "answer"],
+    ids=["blank lines", "blanks", "blanks after a digit", "think", "boxed", "answer", "json"],
 )
 def test_a_reply_that_loops_is_read_in_time_linear_in_its_length(text: str, policy: str) -> None:
     start = time.perf_counter()

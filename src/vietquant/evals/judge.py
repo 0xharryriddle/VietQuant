@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vietquant.core.jsonio import _json_at
+from vietquant.core.jsonio import _json_at, _json_spans
 from vietquant.evalbench.runners import (
     OpenAIConfig,
     Refusals,
@@ -292,18 +292,6 @@ _NAME = re.compile(r'\s*"(\w+)"\s*:\s*')
 _ENDED = re.compile(r"\s*[,}]")
 
 
-def _objects(text: str) -> list[Any]:
-    """Every JSON object embedded in ``text``, in order (balanced-brace scan)."""
-    found: list[Any] = []
-    index = text.find("{")
-    while index != -1:
-        read = _json_at(text, index)
-        if read is not None:
-            found.append(read[0])
-        index = text.find("{", index + 1 if read is None else read[1])
-    return found
-
-
 def _as_vote(value: Any) -> float | None | bool:
     """1.0/0.0 for a verdict value, ``None`` for null/"null", ``False`` when unrecognised."""
     if value is None:
@@ -365,7 +353,9 @@ def parse_verdict(text: str, operators: Sequence[str] | None = None) -> tuple[fl
     unreadable, so a quoted object can never flip the grade."""
     body = strip_reasoning(text)
     votes = [
-        (vote, obj) for obj in _objects(body) if (vote := _object_vote(obj, operators)) is not False
+        (vote, obj)
+        for obj, _, _ in _json_spans(body, "{")
+        if (vote := _object_vote(obj, operators)) is not False
     ]
     if votes:
         if len({vote for vote, _ in votes}) > 1:
