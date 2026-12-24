@@ -144,8 +144,14 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
         ).run()  # margin=0.5 is the documented 2x leveraged account
         eq = stats["_equity_curve"]["Equity"].to_numpy()
         size = int(stats._strategy.position.size)
+        trades = len(stats["_trades"]) + len(stats._strategy.trades)  # closed and still open
         return done(
-            {**c.performance(eq), "position_size_at_end": size, **c.unmodelled_refusals(trap)},
+            {
+                **c.performance(eq),
+                "trades": trades,
+                "position_size_at_end": size,
+                **c.unmodelled_refusals(trap),
+            },
             [
                 "Backtest(margin=0.5) (the documented 2x leveraged account): the 1.9x buy is "
                 f"accepted and {size} shares are still held at the end; the run reports no margin "

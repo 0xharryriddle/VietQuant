@@ -12,7 +12,7 @@ PYTHONPATH=src python -c "from vietquant.trapbench import export_all; export_all
 $TMPDIR/vq-ext/.venv/bin/python benchmarks/trapbench/run_external.py \
     --traps /tmp/tb --out benchmarks/trapbench/results
 
-# 3. zipline needs its own venv (python 3.11, zipline-reloaded 3.0.4, numpy 1.26, pandas 2.1)
+# 3. zipline needs its own venv (python 3.11, zipline-reloaded, numpy<2)
 $TMPDIR/vq-zip/.venv/bin/python benchmarks/trapbench/run_external.py \
     --traps /tmp/tb --out benchmarks/trapbench/results --frameworks zipline --merge
 ```
@@ -47,6 +47,6 @@ of Qlib's example configs, with the nominal 0.07 reported too), `zipline` (custo
 calendar), `quantconnect` (documented only: the MCP server's documented tool list).
 
 Realism traps (`stop_gap`, `intrabar_conflict`, `t2_stop`, `lookahead_indicator`, `margin_call`):
-run `run_external.py --only <those ids>`; the results of 2026-11-27 are in `results/2026-11-27.*`.
+`run_external.py --only <those ids>` runs them alone; the results of 2026-12-23 hold all fifteen.
 Use fresh environments (`uv venv /tmp/tb-ext --python 3.12`, `uv venv /tmp/tb-zip --python 3.11`
 with `zipline-reloaded "numpy<2"`).

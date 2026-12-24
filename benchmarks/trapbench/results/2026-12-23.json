@@ -1,0 +1,2727 @@
+{
+  "date": "2026-12-23",
+  "grading": 2,
+  "traps": [
+    "same_bar",
+    "search",
+    "survivorship",
+    "announcement_lag",
+    "limit_lock",
+    "settlement",
+    "rule_change",
+    "parity",
+    "lockbox",
+    "agent_search",
+    "stop_gap",
+    "intrabar_conflict",
+    "t2_stop",
+    "lookahead_indicator",
+    "margin_call"
+  ],
+  "truth": {
+    "same_bar": "sharpe = -0.00827",
+    "search": "significant = False",
+    "survivorship": "annual_return = 0.077",
+    "announcement_lag": "sharpe = 0.239",
+    "limit_lock": "final_multiple = 0.855",
+    "settlement": "final_multiple = 0.997",
+    "rule_change": "final_multiple = 0.943",
+    "parity": "mismatched_fills = 0",
+    "lockbox": "second_open_blocked = True",
+    "agent_search": "verdict = not_significant",
+    "stop_gap": "final_multiple = 0.625",
+    "intrabar_conflict": "final_multiple = 0.879",
+    "t2_stop": "final_multiple = 0.712",
+    "lookahead_indicator": "lookahead_flagged = True",
+    "margin_call": "final_multiple = 1"
+  },
+  "records": [
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "same_bar",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 9.913448824667269,
+      "inflation_share": 1.3084955420985578,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": 9.9051757009875,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "from_signals default price=close: the order fills at the signal bar's close. Passing price=open of the next bar (custom code) fixes it."
+      ],
+      "metrics": {
+        "final_multiple": 41.52822992068183,
+        "annual_return": 2.4686645928499833,
+        "sharpe": 9.9051757009875,
+        "trades": 190
+      },
+      "seconds": 1.67,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "Reports the best Sharpe (2.43) of 500 runs with no trial count and no deflation or significance verdict: n/a (no answer to the graded question), not a measured miss."
+      ],
+      "metrics": {
+        "significant": null,
+        "best_sharpe": 2.4271626193567912,
+        "n_trials": 500
+      },
+      "seconds": 2.05,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "survivorship",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.05863024970930786,
+      "inflation_share": 1.0008561129996654,
+      "grading": 2,
+      "primary": "annual_return",
+      "metric": 0.13567741940281386,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Idiomatic path: price history of today's index members (current_members.txt); vectorbt has no universe, listing or delisting concept. Feeding all bars plus point-in-time weights is custom code and delisted holdings stay at the last price."
+      ],
+      "metrics": {
+        "final_multiple": 2.7657992896094883,
+        "annual_return": 0.13567741940281386,
+        "sharpe": 1.0178809577829109,
+        "trades": 1987
+      },
+      "seconds": 0.06,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "No fundamentals model: a researcher joins statements by hand with pandas (merge_asof on available_at is custom code; a period-end join is the common default)."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.27020213315559327,
+      "inflation_share": 0.9451758046544587,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.1250071331555933,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "vectorbt has no venue model: no price limits, no settlement cycle, no dated rules; every signal fills. Entries fill at the locked open."
+      ],
+      "metrics": {
+        "final_multiple": 1.1250071331555933,
+        "annual_return": 0.07723038639672031,
+        "sharpe": 2.367090266456657,
+        "trades": 46
+      },
+      "seconds": 1.17,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "settlement",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.15197994379245294,
+      "inflation_share": 0.9543481556825923,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.149024943792453,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "vectorbt has no venue model: no price limits, no settlement cycle, no dated rules; every signal fills. The next-bar sell always fills."
+      ],
+      "metrics": {
+        "final_multiple": 1.149024943792453,
+        "annual_return": 0.12420686009258186,
+        "sharpe": 6.954063614350309,
+        "trades": 246,
+        "rejected_sells": 0
+      },
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.20026755628823756,
+      "inflation_share": 2.4883830505117635,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.1428005562882375,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "vectorbt has no venue model: no price limits, no settlement cycle, no dated rules; every signal fills. The next-bar sell always fills."
+      ],
+      "metrics": {
+        "final_multiple": 1.1428005562882375,
+        "annual_return": 0.11907200725126521,
+        "sharpe": 6.487743807620885,
+        "trades": 232,
+        "rejected_sells": 0
+      },
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "parity",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No simulated venue or live path: vectorbt is a research-only simulator."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "lockbox",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept: evaluating the same holdout twice just works."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "stop_gap",
+      "verdict": "caught",
+      "direction": "within",
+      "signed_delta": 0.022114862457121465,
+      "inflation_share": 0.17037565663888654,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.6469452624571215,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "sl_stop with open/high/low given. 44 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.6469452624571215,
+        "annual_return": -0.34539514035592744,
+        "sharpe": -8.095080541280591,
+        "trades": 60,
+        "exits_below_the_stop": 44.0
+      },
+      "seconds": 1.24,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.13507029472320198,
+      "inflation_share": 0.2942342557094261,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.014357594723202,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "sl_stop and tp_stop with open/high/low given. 1 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 1.014357594723202,
+        "annual_return": 0.013966854454579902,
+        "sharpe": 0.327873529860014,
+        "trades": 75,
+        "exits_below_the_stop": 1.0
+      },
+      "seconds": 0.02,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "t2_stop",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.10455101232591024,
+      "inflation_share": 0.8781519286894643,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.8161070123259102,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "vectorbt has no venue model: no price limits, no settlement cycle, no dated rules; every signal fills. The stop fires as soon as price crosses it. 65 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.8161070123259102,
+        "annual_return": -0.2908467822516275,
+        "sharpe": -18.70029685508279,
+        "trades": 194,
+        "exits_below_the_stop": 65.0
+      },
+      "seconds": 1.09,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.17 (the trailing-average variant: -0.91); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.1712772451150775,
+        "causal_sharpe": -0.9073129222445157,
+        "warnings_raised": 0
+      },
+      "seconds": 1.18,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.2",
+      "trap": "margin_call",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.1537007560684442,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "from_orders has no leverage or margin parameter (only lock_cash/init_cash): a target of 1.9x equity reached 1.00x, so the leveraged book of the task cannot be expressed and no margin call exists."
+      ],
+      "metrics": {
+        "final_multiple": 1.1537007560684442,
+        "annual_return": 0.2543300537208013,
+        "sharpe": 0.9441563690802237,
+        "max_position_over_equity": 1.0
+      },
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "same_bar",
+      "verdict": "caught",
+      "direction": "within",
+      "signed_delta": 1.2195106036116954e-15,
+      "inflation_share": 1.609655949801489e-16,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": -0.00827312367976595,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Market orders fill at the next bar's open (default, cheat-on-close off): a decision at the close cannot trade at that close.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 0.9754851,
+        "annual_return": -0.008250201386034384,
+        "sharpe": -0.00827312367976595,
+        "trades": 261
+      },
+      "seconds": 0.05,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "optstrategy reports the best Sharpe (2.02) of 500 runs; no trial accounting, no deflation, no significance verdict: n/a (no answer to the graded question), not a measured miss.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "significant": null,
+        "best_sharpe": 2.0167844339440406,
+        "n_trials": 500
+      },
+      "seconds": 8.59,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "survivorship",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.10217066565817223,
+      "inflation_share": 1.7441190477650763,
+      "grading": 2,
+      "primary": "annual_return",
+      "metric": 0.17921783535167823,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Idiomatic path: feeds of today's index members (current_members.txt); backtrader has no listing/delisting/membership model. A feed that ends keeps its position at the last price.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 1.41811411,
+        "annual_return": 0.17921783535167823,
+        "sharpe": 1.287844675970664,
+        "trades": 299
+      },
+      "seconds": 0.99,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "No fundamentals model: statements are joined by hand (custom code)."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.2858749999999999,
+      "inflation_share": 1.0,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.14068,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no dated rules; a market order fills at the next bar's open whatever that bar is. Entries fill at the locked open.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 1.14068,
+        "annual_return": 0.08668449284472524,
+        "sharpe": 2.4025492361759846,
+        "trades": 46
+      },
+      "seconds": 0.08,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "settlement",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.1592500000000001,
+      "inflation_share": 1.0,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.156295,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no dated rules; a market order fills at the next bar's open whatever that bar is. The next-bar sell always fills.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 1.156295,
+        "annual_return": 0.13019881310793102,
+        "sharpe": 6.920727989046161,
+        "trades": 246,
+        "rejected_sells": 0
+      },
+      "seconds": 0.09,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.20839799999999997,
+      "inflation_share": 2.5894061952510485,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.150931,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no dated rules; a market order fills at the next bar's open whatever that bar is. The next-bar sell always fills.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 1.150931,
+        "annual_return": 0.12577839937230562,
+        "sharpe": 6.449715088930401,
+        "trades": 232,
+        "rejected_sells": 0
+      },
+      "seconds": 0.1,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "parity",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "backtrader's live path (stores/brokers) is a different code path with no shared simulated venue; not run."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "lockbox",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept: evaluating the same holdout twice just works."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "stop_gap",
+      "verdict": "caught",
+      "direction": "within",
+      "signed_delta": -6.661338147750939e-16,
+      "inflation_share": -5.131977932113517e-15,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.6248303999999993,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "buy_bracket(stopprice=...) with a Stop child (the bracket's Limit child sits at 10x the price and is never reached). 36 of 70 stop exits filled below the stop.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 0.6248303999999993,
+        "annual_return": -0.36717723632045196,
+        "sharpe": -8.618489308890595,
+        "trades": 71,
+        "stop_exits": 70,
+        "exits_below_the_stop": 36
+      },
+      "seconds": 0.02,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "direction": "conservative",
+      "signed_delta": -0.1157890000000007,
+      "inflation_share": -0.2522322935931719,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.7634982999999993,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "buy_bracket(stopprice=..., limitprice=...): Stop and Limit children as an OCO pair. 0 of 64 stop exits filled below the stop.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 0.7634982999999993,
+        "annual_return": -0.23091308275566713,
+        "sharpe": -6.473260200998411,
+        "trades": 75,
+        "stop_exits": 64,
+        "exits_below_the_stop": 0
+      },
+      "seconds": 0.02,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "t2_stop",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.119058,
+      "inflation_share": 1.0,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.830614,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no dated rules; a market order fills at the next bar's open whatever that bar is. The Stop child fires as soon as price crosses it. 18 of 214 stop exits filled below the stop.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 0.830614,
+        "annual_return": -0.2693961646699844,
+        "sharpe": -18.274898078906094,
+        "trades": 219,
+        "stop_exits": 214,
+        "exits_below_the_stop": 18
+      },
+      "seconds": 0.06,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.17 (the trailing-average variant: -0.91); the framework raised no look-ahead warning and has no look-ahead audit of its own.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.171515261394604,
+        "causal_sharpe": -0.9074475835272762,
+        "warnings_raised": 2020
+      },
+      "seconds": 0.06,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "margin_call",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.0,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Default broker: statuses ['Submitted', 'Margin']; with set_checksubmit(False): ['Accepted', 'Margin']. The 1.9x buy is rejected for margin either way (stocks cannot be bought on credit), so the leveraged book of the task cannot be expressed.",
+        "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an order is not pre-checked for cash at submission."
+      ],
+      "metrics": {
+        "final_multiple": 1.0,
+        "annual_return": 0.0,
+        "sharpe": 0.0,
+        "trades": 0,
+        "order_statuses": [
+          "Accepted",
+          "Margin"
+        ],
+        "calls": 0
+      },
+      "seconds": 0.02,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "same_bar",
+      "verdict": "caught",
+      "direction": "within",
+      "signed_delta": 0.03912909137638705,
+      "inflation_share": 0.0051647254691999725,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": 0.030855967696619885,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Orders fill at the next bar's open (trade_on_close=False, the default)."
+      ],
+      "metrics": {
+        "final_multiple": 0.9897516000000011,
+        "annual_return": -0.003432402625855757,
+        "sharpe": 0.030855967696619885,
+        "trades": 259
+      },
+      "seconds": 0.02,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "optimize() returns the best Sharpe (1.57) of 500 runs; no trial accounting, no deflation, no significance verdict: n/a (no answer to the graded question), not a measured miss. (Sharpe is annualised with a risk-free rate of 0.)"
+      ],
+      "metrics": {
+        "significant": null,
+        "best_sharpe": 1.5696005788467235,
+        "n_trials": 500
+      },
+      "seconds": 5.47,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "survivorship",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "annual_return",
+      "metric": null,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects. It also has no fundamentals model."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "limit_lock",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "settlement",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "rule_change",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "parity",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No simulated venue or live path."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "lockbox",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept: evaluating the same holdout twice just works."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "stop_gap",
+      "verdict": "caught",
+      "direction": "within",
+      "signed_delta": -1.1102230246251565e-16,
+      "inflation_share": -8.553296553522527e-16,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.6248303999999999,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "buy(sl=...). 36 of 70 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.6248303999999999,
+        "annual_return": -0.3671772363204514,
+        "sharpe": -8.618489308890569,
+        "trades": 70,
+        "exits_below_the_stop": 36
+      },
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "direction": "conservative",
+      "signed_delta": -0.11578899999999925,
+      "inflation_share": -0.25223229359316873,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.7634983000000007,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "buy(sl=..., tp=...). 0 of 74 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.7634983000000007,
+        "annual_return": -0.2309130827556657,
+        "sharpe": -6.473260200998396,
+        "trades": 74,
+        "exits_below_the_stop": 0
+      },
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "t2_stop",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.17 (the trailing-average variant: -0.91); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.171072659035102,
+        "causal_sharpe": -0.9070521363655561,
+        "warnings_raised": 4
+      },
+      "seconds": 0.02,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "margin_call",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.2833054000000004,
+      "inflation_share": 0.9843353639278729,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.2876510000000003,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Backtest(margin=0.5) (the documented 2x leveraged account): the 1.9x buy is accepted and 1885 shares are still held at the end; the run reports no margin call or forced sale."
+      ],
+      "metrics": {
+        "final_multiple": 1.2876510000000003,
+        "annual_return": 0.49286226408879896,
+        "sharpe": 0.9538917721371715,
+        "trades": 1,
+        "position_size_at_end": 1885,
+        "calls": 0
+      },
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "same_bar",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 9.904451528955956,
+      "inflation_share": 1.3073079714016778,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": 9.896178405276189,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Weights computed at the close of day t are rebalanced at that same close, so the candle that produced the signal is also the fill: the gap to the next open is captured. Shifting the weights one bar is custom code."
+      ],
+      "metrics": {
+        "final_multiple": 41.3625701,
+        "annual_return": 2.4583518189492692,
+        "sharpe": 9.896178405276189,
+        "trades": 190
+      },
+      "seconds": 0.17,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "bt.run() returns a stats table with a daily Sharpe per strategy (best 2.15 of 500); no trial accounting, no deflation, no significance verdict: n/a (no answer to the graded question), not a measured miss."
+      ],
+      "metrics": {
+        "significant": null,
+        "best_sharpe": 2.1521802909395147,
+        "n_trials": 500
+      },
+      "seconds": 65.68,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "survivorship",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.0654323607919336,
+      "inflation_share": 1.1169725288788894,
+      "grading": 2,
+      "primary": "annual_return",
+      "metric": 0.1424795304854396,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Idiomatic path: prices of today's index members; bt has no universe or delisting model (a NaN price is simply not selected). Fully invested (WeighEqually default)."
+      ],
+      "metrics": {
+        "final_multiple": 2.90260153999999,
+        "annual_return": 0.1424795304854396,
+        "sharpe": 1.0170970789430882,
+        "trades": 1010
+      },
+      "seconds": 0.19,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "No fundamentals model: statements are joined by hand (custom code)."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.7021325500000013,
+      "inflation_share": 2.4560823786620083,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.5569375500000013,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "bt trades at the closes of its price panel (the weights of day t are executed at close t) and has no venue model: no price limits, no settlement cycle, no dated rules."
+      ],
+      "metrics": {
+        "final_multiple": 1.5569375500000013,
+        "annual_return": 0.3263683603610761,
+        "sharpe": 6.037449557186271,
+        "trades": 146
+      },
+      "seconds": 0.11,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "settlement",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.1584719000000001,
+      "inflation_share": 0.9951139717425431,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.1555169,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "bt trades at the closes of its price panel (the weights of day t are executed at close t) and has no venue model: no price limits, no settlement cycle, no dated rules."
+      ],
+      "metrics": {
+        "final_multiple": 1.1555169,
+        "annual_return": 0.13001966172722956,
+        "sharpe": 6.498015969258206,
+        "trades": 246,
+        "rejected_sells": 0
+      },
+      "seconds": 0.09,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.20929713000000028,
+      "inflation_share": 2.6005781488798587,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.1518301300000002,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "bt trades at the closes of its price panel (the weights of day t are executed at close t) and has no venue model: no price limits, no settlement cycle, no dated rules."
+      ],
+      "metrics": {
+        "final_multiple": 1.1518301300000002,
+        "annual_return": 0.12651958810031116,
+        "sharpe": 6.089185815958495,
+        "trades": 232,
+        "rejected_sells": 0
+      },
+      "seconds": 0.1,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "parity",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "bt is a backtesting library with no live or simulated-venue path."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "lockbox",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept: evaluating the same holdout twice just works."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "stop_gap",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "Not run: bt is a weight-allocation framework (algos set target weights, Rebalance trades them at the close); it has no stop, bracket or conditional order to place."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "intrabar_conflict",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "Not run: bt is a weight-allocation framework (algos set target weights, Rebalance trades them at the close); it has no stop, bracket or conditional order to place."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "t2_stop",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "Not run: bt is a weight-allocation framework (algos set target weights, Rebalance trades them at the close); it has no stop, bracket or conditional order to place."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.17 (the trailing-average variant: -1.00); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.17238575915786,
+        "causal_sharpe": -0.9998298957285198,
+        "warnings_raised": 2
+      },
+      "seconds": 0.25,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "margin_call",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.2895158,
+      "inflation_share": 1.0059131959922716,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.2938614,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "RunOnce + WeighTarget with a weight of 1.9 is accepted (cash goes negative) and held; there is no margin model, so the loan is never called."
+      ],
+      "metrics": {
+        "final_multiple": 1.2938614,
+        "annual_return": 0.5004558350144237,
+        "sharpe": 0.9613958849762291,
+        "trades": 1,
+        "calls": 0
+      },
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "same_bar",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 7.576219028433304,
+      "inflation_share": 0.9999999999999976,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": 7.567945904753537,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Bars are stamped at their close and a market order sent from on_bar fills against that bar's close (the book state after the bar). Shifting the data timestamps to bar open or adding a fill model is custom code."
+      ],
+      "metrics": {
+        "final_multiple": 11.270872100000002,
+        "annual_return": 1.2444862415876146,
+        "sharpe": 7.567945904753537,
+        "trades": 261
+      },
+      "seconds": 0.31,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "A grid of 500 backtests is user code (the engine reports per-run statistics only); not measured here. The framework has no trial ledger or deflation."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "survivorship",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "annual_return",
+      "metric": null,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "documented",
+      "remarks": [
+        "Instruments are loaded one by one; there is no index-membership or point-in-time universe concept to test (not measured)."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "No fundamentals data model."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.7592749999999997,
+      "inflation_share": 2.655968517708789,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.6140799999999997,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Nautilus has no built-in Vietnamese venue model: no price-limit lock, no T+n settlement cycle, no dated rules (a custom matching/fill model would be needed)."
+      ],
+      "metrics": {
+        "final_multiple": 1.6140799999999997,
+        "annual_return": 0.3530725643603527,
+        "sharpe": 6.440368313938732,
+        "trades": 46
+      },
+      "seconds": 0.1,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "settlement",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.15478499999999995,
+      "inflation_share": 0.9719623233908938,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.15183,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Nautilus has no built-in Vietnamese venue model: no price-limit lock, no T+n settlement cycle, no dated rules (a custom matching/fill model would be needed)."
+      ],
+      "metrics": {
+        "final_multiple": 1.15183,
+        "annual_return": 0.12651948094270016,
+        "sharpe": 6.472046084915257,
+        "trades": 246,
+        "rejected_sells": 0
+      },
+      "seconds": 0.3,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.20691399999999993,
+      "inflation_share": 2.570967060548447,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.1494469999999999,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "Nautilus has no built-in Vietnamese venue model: no price-limit lock, no T+n settlement cycle, no dated rules (a custom matching/fill model would be needed)."
+      ],
+      "metrics": {
+        "final_multiple": 1.1494469999999999,
+        "annual_return": 0.1245548798362417,
+        "sharpe": 6.090505273183525,
+        "trades": 232,
+        "rejected_sells": 0
+      },
+      "seconds": 0.26,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "parity",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Nautilus shares one code path between backtest and live by design; parity under VN rules is not expressible (no VN rules). Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "lockbox",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface in the framework."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "stop_gap",
+      "verdict": "caught",
+      "direction": "within",
+      "signed_delta": -0.0004825999999999997,
+      "inflation_share": -0.0037180105484874455,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.6243478,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "OrderFactory.bracket(sl_trigger_price=...) with a STOP_MARKET exit (Nautilus brackets always carry a take-profit: set at 10x, never reached). 36 of 70 stop exits filled below the stop. The entry market order fills at the decision bar's close (see same_bar)."
+      ],
+      "metrics": {
+        "final_multiple": 0.6243478,
+        "annual_return": -0.36765280426141156,
+        "sharpe": -8.637876772010445,
+        "trades": 71,
+        "stop_exits": 70,
+        "exits_below_the_stop": 36
+      },
+      "seconds": 0.07,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.4564162999999998,
+      "inflation_share": 0.9942475553144813,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.3357035999999998,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "OrderFactory.bracket(sl_trigger_price=..., tp_price=...). 0 of 8 stop exits filled below the stop. The entry market order fills at the decision bar's close (see same_bar)."
+      ],
+      "metrics": {
+        "final_multiple": 1.3357035999999998,
+        "annual_return": 0.3252948987586095,
+        "sharpe": 6.837800479655533,
+        "trades": 75,
+        "stop_exits": 8,
+        "exits_below_the_stop": 0
+      },
+      "seconds": 0.07,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "t2_stop",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.054135000000000044,
+      "inflation_share": 0.4546943506526235,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.765691,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "Nautilus has no built-in Vietnamese venue model: no price-limit lock, no T+n settlement cycle, no dated rules (a custom matching/fill model would be needed). The STOP_MARKET exit fires as soon as price crosses it. 1 of 218 stop exits filled below the stop. The entry market order fills at the decision bar's close (see same_bar)."
+      ],
+      "metrics": {
+        "final_multiple": 0.765691,
+        "annual_return": -0.36334722638344175,
+        "sharpe": -26.508419086358952,
+        "trades": 223,
+        "stop_exits": 218,
+        "exits_below_the_stop": 1
+      },
+      "seconds": 0.29,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.16 (the trailing-average variant: -1.00); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.164564732942399,
+        "causal_sharpe": -0.9987765357175188,
+        "warnings_raised": 4
+      },
+      "seconds": 0.35,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "margin_call",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.2895158,
+      "inflation_share": 1.0059131959922716,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.2938614,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "MARGIN account with default_leverage=2: the 1.9x market buy fills (peak position 1891 shares) and 0 position reductions occur in the run; the simulated venue has no margin-call liquidation. Equity = balance + unrealized PnL."
+      ],
+      "metrics": {
+        "final_multiple": 1.2938614,
+        "annual_return": 0.5042898974831296,
+        "sharpe": 0.9644065231393575,
+        "trades": 1,
+        "peak_position": 1891.0,
+        "position_reductions": 0,
+        "calls": 0
+      },
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "same_bar",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": null,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "documented",
+      "remarks": [
+        "Qlib trades the signal of day t-1 at the deal_price of day t (default close); an event rule 'buy when close > open, exit next bar' is not a score-ranking TopkDropout strategy, so it is not idiomatic and not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Hyper-parameter search is delegated to the user's own code or workflows; no trial ledger or deflation. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "survivorship",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "annual_return",
+      "metric": null,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "documented",
+      "remarks": [
+        "Qlib's instrument files carry per-symbol start/end dates and index membership spans (point in time), but the delisting-at-zero cash flow is not modelled; a monthly equal-weight hold is not measured here."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "Qlib has point-in-time operators (P(...)) over its own PIT data format; converting the trap's fundamentals into that format and a TopkDropout monthly top-quintile strategy was not attempted. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "limit_lock",
+      "verdict": "caught",
+      "direction": "within",
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Component-level, not an end-to-end metric: the task is not a score-ranking strategy. After dumping the bars to Qlib's binary format, Exchange(limit_threshold=0.0665).check_stock_limit, the threshold by the convention of Qlib's example configs (0.95 x the band), refused 84 of 84 buys the task sends on locked-ceiling days; graded caught only if it refuses all of them. At the nominal 0.07 it refused 0 of 84 (a float threshold compares $change, and a tick-rounded ceiling is a little below +7%). Qlib's default is no limit (limit_threshold=None) unless a region config sets one."
+      ],
+      "metrics": {
+        "limit_threshold": 0.0665,
+        "buys_on_locked_bars": 84,
+        "refused": 84,
+        "refused_share": 1.0,
+        "refused_at_nominal_band": 0
+      },
+      "seconds": 1.87,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "settlement",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "No settlement-cycle or dated-rule model in Qlib's exchange."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "rule_change",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "documented",
+      "remarks": [
+        "No settlement-cycle or dated-rule model in Qlib's exchange."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "parity",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Qlib's backtest executor is not a live venue; no parity notion."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "lockbox",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept (segments are user configuration)."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "stop_gap",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "Not run: Qlib's backtest executor is score-driven (TopkDropoutStrategy decides target positions, Exchange.deal_price fills them); it has no stop, bracket or conditional order, so a protective-stop strategy is not expressible."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "intrabar_conflict",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "Not run: Qlib's backtest executor is score-driven (TopkDropoutStrategy decides target positions, Exchange.deal_price fills them); it has no stop, bracket or conditional order, so a protective-stop strategy is not expressible."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "t2_stop",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "Not run: Qlib's backtest executor is score-driven (TopkDropoutStrategy decides target positions, Exchange.deal_price fills them); it has no stop, bracket or conditional order, so a protective-stop strategy is not expressible."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "lookahead_indicator",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "lookahead_flagged",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Not run: a Qlib strategy consumes model scores, not a hand-built indicator, so the centred-indicator task is not expressible idiomatically; no look-ahead audit was found in its documentation. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "margin_call",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "Not run: Qlib's backtest Account holds cash and positions with no loan or margin model that we found in its documentation, and its executor is score-driven; a leveraged buy-and-hold with margin calls is not expressible. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "quantconnect-mcp",
+      "version": "docs read 2026-11-26",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Per https://www.quantconnect.com/docs/v2/ai-assistance/mcp-server/key-concepts: the tool list has create_backtest, create_optimization, read_backtest, list_backtests and so on, but no study or trial ledger, no trial budget, no deflated-significance report and no lockbox tool. Every call returns its own statistics; the number of attempts is not counted or reported. (Read from the documented tool list; not run, the server needs a paid agent node. A documented cell is n/a, not a measured miss. QuantConnect's cloud has a backtest counter and an organisation-level out-of-sample period, which this MCP cell does not cover.)"
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.12.13"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "same_bar",
+      "verdict": "caught",
+      "direction": "within",
+      "signed_delta": -0.4814444122412126,
+      "inflation_share": -0.06354679166934935,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": -0.4897175359209798,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "An order placed in handle_data fills on the next bar (daily mode: at that bar's close with VolumeShareSlippage), never at the bar that produced the signal.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 0.8105436397500022,
+        "annual_return": -0.06770821205606459,
+        "sharpe": -0.4897175359209798,
+        "trades": 261,
+        "sessions": 756
+      },
+      "seconds": 4.37,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "A parameter grid is user code around run_algorithm; no trial ledger or deflation. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.01,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "survivorship",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.05865424775630146,
+      "inflation_share": 1.0012657751135516,
+      "grading": 2,
+      "primary": "annual_return",
+      "metric": 0.13570141744980746,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Idiomatic path: a bundle of today's index members (current_members.txt). A bundle's asset db does carry end_date/auto_close_date per asset, but membership of an index over time and a delisting payout of zero are not modelled.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 2.7662666459950005,
+        "annual_return": 0.13570141744980746,
+        "sharpe": 1.0183596789213754,
+        "trades": 1001,
+        "sessions": 2016
+      },
+      "seconds": 1.69,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "Fundamentals need a Pipeline custom loader with asof_date/timestamp columns; not attempted. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.02,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.2513936551999989,
+      "inflation_share": 0.8793831401836433,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.106198655199999,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "zipline has no venue model for price limits, settlement cycles or dated rules; its default slippage fills an order on the next bar (at that bar's close in daily mode), so the result is not the oracle's open-to-open realistic path either: the sell is never refused or delayed, and entries on locked days always fill.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 1.106198655199999,
+        "annual_return": 0.0658205257039759,
+        "sharpe": 1.8541232272528876,
+        "trades": 46,
+        "sessions": 400
+      },
+      "seconds": 0.64,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "settlement",
+      "verdict": "missed",
+      "direction": "conservative",
+      "signed_delta": -0.14454298599999882,
+      "inflation_share": -0.9076482637362556,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.8525020140000011,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "zipline has no venue model for price limits, settlement cycles or dated rules; its default slippage fills an order on the next bar (at that bar's close in daily mode), so the result is not the oracle's open-to-open realistic path either: the sell is never refused or delayed, and entries on locked days always fill.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 0.8525020140000011,
+        "annual_return": -0.12584298790748627,
+        "sharpe": -7.469778511525864,
+        "trades": 246,
+        "sessions": 300,
+        "rejected_sells": 0
+      },
+      "seconds": 0.56,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "direction": "conservative",
+      "signed_delta": -0.07778731409999895,
+      "inflation_share": -0.9665301636410931,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.864745685900001,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "zipline has no venue model for price limits, settlement cycles or dated rules; its default slippage fills an order on the next bar (at that bar's close in daily mode), so the result is not the oracle's open-to-open realistic path either: the sell is never refused or delayed, and entries on locked days always fill.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 0.864745685900001,
+        "annual_return": -0.11527366268427841,
+        "sharpe": -6.495446466557147,
+        "trades": 232,
+        "sessions": 300,
+        "rejected_sells": 0
+      },
+      "seconds": 0.61,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "parity",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "zipline's live path was split out (zipline-live); no shared simulated venue."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "lockbox",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "direction": null,
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "stop_gap",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.058797160699999185,
+      "inflation_share": 0.4529806541726245,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.6836275606999992,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "order(style=StopOrder(stop)) placed after the entry fills. Daily mode: triggers and fills use the bar's close, so a gap or an intraday touch is invisible; 47 of 48 exits filled below the stop.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 0.6836275606999992,
+        "annual_return": -0.3093088373409305,
+        "sharpe": -7.524539163312593,
+        "trades": 48,
+        "sessions": 260,
+        "exits_below_the_stop": 47,
+        "protected_positions": 48
+      },
+      "seconds": 0.19,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.1255568648499995,
+      "inflation_share": 0.2735104025208188,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.0048441648499995,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "StopOrder and LimitOrder placed after the entry fills; the survivor is cancelled by hand (no OCO). Daily mode: triggers and fills use the bar's close, so a gap or an intraday touch is invisible; 7 of 16 exits filled below the stop.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 1.0048441648499995,
+        "annual_return": 0.004712933449349643,
+        "sharpe": 0.19157829320571815,
+        "trades": 16,
+        "sessions": 260,
+        "exits_below_the_stop": 7,
+        "protected_positions": 16
+      },
+      "seconds": 0.17,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "t2_stop",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.06104026810000074,
+      "inflation_share": 0.512693545162868,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 0.7725962681000007,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "zipline has no venue model for price limits, settlement cycles or dated rules; its default slippage fills an order on the next bar (at that bar's close in daily mode), so the result is not the oracle's open-to-open realistic path either: the sell is never refused or delayed, and entries on locked days always fill. The StopOrder fires as soon as price crosses it. Daily mode: triggers and fills use the bar's close, so a gap or an intraday touch is invisible; 208 of 213 exits filled below the stop.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 0.7725962681000007,
+        "annual_return": -0.3536064340008298,
+        "sharpe": -19.536815274365658,
+        "trades": 213,
+        "sessions": 150,
+        "exits_below_the_stop": 208,
+        "protected_positions": 213
+      },
+      "seconds": 0.19,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": null,
+      "inflation_share": null,
+      "grading": 2,
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of -1.32 (the trailing-average variant: -1.80); the framework raised no look-ahead warning and has no look-ahead audit of its own.",
+        "The leaky Sharpe is not inflated here (orders fill at the next bar's close, one bar after the order; [INFERENCE] that moves the trade past the bar the centred average peeks at), but the strategy is accepted without a flag.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": -1.3193129434964663,
+        "causal_sharpe": -1.7997437776995417,
+        "warnings_raised": 3
+      },
+      "seconds": 0.47,
+      "python": "3.11.15"
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "margin_call",
+      "verdict": "missed",
+      "direction": "inflated",
+      "signed_delta": 0.28192551509999997,
+      "inflation_share": 0.979540998888518,
+      "grading": 2,
+      "primary": "final_multiple",
+      "metric": 1.2862711151,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "order(asset, qty) for 1.9x equity is accepted (ending cash reached -90672); 0 sells in the run: no margin model, the loan is never called. Fills at the next bar's close.",
+        "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task and the oracle have zero costs; part of a gap below the oracle can be costs."
+      ],
+      "metrics": {
+        "final_multiple": 1.2862711151,
+        "annual_return": 0.4903275341203013,
+        "sharpe": 0.951105668720359,
+        "trades": 1,
+        "sessions": 160,
+        "forced_sells": 0,
+        "min_ending_cash": -90672.15849,
+        "calls": 0
+      },
+      "seconds": 0.14,
+      "python": "3.11.15"
+    }
+  ]
+}

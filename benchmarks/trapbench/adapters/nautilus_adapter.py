@@ -236,11 +236,14 @@ class LeveredBot(Strategy):
     def __init__(self, bar_types, weight):
         super().__init__(StrategyConfig())
         self.bar_types, self.weight = bar_types, weight
-        self.curve, self.sizes, self.done = {}, [], False
+        self.curve, self.sizes, self.done, self.trades = {}, [], False, 0
 
     def on_start(self) -> None:
         for bt in self.bar_types:
             self.subscribe_bars(bt)
+
+    def on_order_filled(self, event) -> None:
+        self.trades += event.order_side == OrderSide.BUY
 
     def equity(self, iid) -> float:
         pnl = self.portfolio.unrealized_pnl(iid)
@@ -268,7 +271,12 @@ def _margin(trap: c.TrapDir) -> dict:
     curve = np.array([bot.curve[k] for k in sorted(bot.curve)])
     peak = max(bot.sizes)
     forced = int(sum(1 for a, b in zip(bot.sizes, bot.sizes[1:], strict=False) if b < a - 1e-9))
-    return {**c.performance(curve), "peak_position": peak, "position_reductions": forced}
+    return {
+        **c.performance(curve),
+        "trades": bot.trades,
+        "peak_position": peak,
+        "position_reductions": forced,
+    }
 
 
 def _bracket(trap: c.TrapDir) -> dict:

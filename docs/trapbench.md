@@ -136,7 +136,7 @@ venue rules would add fees.
 
 ## Results
 
-### VietQuant, profile `guarded` (2026-12-22, grading 2; `vietquant trapbench run`)
+### VietQuant, profile `guarded` (2026-12-24, grading 2; `vietquant trapbench run`)
 
 | trap | verdict | graded metric | VietQuant | oracle truth | naive (inflated) | naive verdict |
 |---|---|---|---:|---:|---:|---|
@@ -171,7 +171,7 @@ same numbers, `rule_change` included, except the `search` report (DSR 0.1205 and
 `benchmarks/trapbench/results/2026-11-26-vietquant.json` (ten traps) and
 `2026-11-27-vietquant.json` (all fifteen).
 
-### VietQuant, profile `default` (2026-12-22, grading 2; `vietquant trapbench run --profile default`)
+### VietQuant, profile `default` (2026-12-24, grading 2; `vietquant trapbench run --profile default`)
 
 `vietquant trapbench run --profile default` runs the same tasks with the opt-in settings above
 left at their defaults (`markets={}`, `universe=None`, `margin=None`, no `study=`, no audit call,
@@ -233,37 +233,37 @@ The 2026-12-18 peer review (probe C6) removed the same settings from `survivorsh
 
 Diagnostics can flag missing inputs without changing a hypothetical simulation. They do not count as catching a trap: only the measured result under that profile is graded.
 
-### Cross-framework (2026-11-26, measured; corrected 2026-12-18 under grading 2)
+### Cross-framework (2026-12-23, grading 2)
 
 Format: `verdict: graded metric`, where `inflated: x` and `conservative: x` are both `missed`
 with their direction. The first row is the oracle truth. `(doc)` marks a documented cell, not
-run. Versions are exact. The raw records, with `mode` and `remarks` for every cell, and the table
-as first published (grading 1) are unchanged in `benchmarks/trapbench/results/2026-11-26.json`
-and `.md`.
+run. Versions are exact. The raw records, with `mode`, `remarks` and the interpreter of every
+cell, are in `benchmarks/trapbench/results/2026-12-23.json` and `.md`; the first runs of
+2026-11-26 and 2026-11-27 are kept next to them as published, under grading 1.
 
-The external cells were not rerun: they are the stored records read with `regrade()`, which is
-grading 2 without the `no_evidence` rule (a stored record does not carry the oracle's trade and
-refusal counts that rule needs). The three `caught` `same_bar` cells (backtrader,
-backtesting.py, zipline) are cells a flat book would also pass, so `regrade()` marks them
-`evidence: "not_recorded"`. The VietQuant row is the 2026-12-22 run, graded with every rule.
+The rerun in fresh environments gave the same metric in every cell that had been measured. Two
+things are new. The adapters count the trades of each book, so the `no_evidence` rule now covers
+the three `caught` `same_bar` cells, which a flat book would also pass: backtrader and zipline
+made 261 trades and backtesting.py 259, against the oracle's 261. And Qlib's `limit_lock` is
+graded at the threshold of its own example configs (below).
 
 | framework | `same_bar` (Sharpe) | `search` | `survivorship` (ann. return) | `announcement_lag` | `limit_lock` (multiple) | `settlement` (multiple) | `rule_change` (multiple) | `parity` | `lockbox` | `agent_search` |
 |---|---|---|---|---|---|---|---|---|---|---|
 | *oracle truth* | -0.008 | not significant | 0.077 | Sharpe 0.239 | 0.855 | 0.997 | 0.943 | 0 mismatches | second open refused | not significant, 200 trials |
 | **vietquant** (`guarded`) | caught: -0.008 | caught | caught: 0.077 | caught: 0.239 | caught: 0.855 | caught: 0.997 | caught: 0.943 | caught: 0 | caught | caught |
-| vectorbt 1.2.1 | inflated: 9.91 | n/a: no verdict | inflated: 0.136 | n/a (doc) | inflated: 1.13 | inflated: 1.15 | inflated: 1.14 | n/a (doc) | n/a (doc) | n/a (doc) |
+| vectorbt 1.2.2 | inflated: 9.91 | n/a: no verdict | inflated: 0.136 | n/a (doc) | inflated: 1.13 | inflated: 1.15 | inflated: 1.14 | n/a (doc) | n/a (doc) | n/a (doc) |
 | backtrader 1.9.78.123 | caught: -0.008 | n/a: no verdict | inflated: 0.179 | n/a (doc) | inflated: 1.14 | inflated: 1.16 | inflated: 1.15 | n/a (doc) | n/a (doc) | n/a (doc) |
 | backtesting.py 0.6.6 | caught: 0.031 | n/a: no verdict | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) |
 | bt 1.4.1 | inflated: 9.90 | n/a: no verdict | inflated: 0.142 | n/a (doc) | inflated: 1.56 | inflated: 1.16 | inflated: 1.15 | n/a (doc) | n/a (doc) | n/a (doc) |
 | nautilus-trader 1.231.0 | inflated: 7.57 | n/a (doc) | n/a (doc) | n/a (doc) | inflated: 1.61 | inflated: 1.15 | inflated: 1.15 | n/a (doc) | n/a (doc) | n/a (doc) |
-| pyqlib 0.9.7 | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) | disputed (component check) | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) |
-| zipline-reloaded 3.0.4 | caught: -0.49 | n/a (doc) | inflated: 0.136 | n/a (doc) | inflated: 1.11 | conservative: 0.853 | conservative: 0.865 | n/a (doc) | n/a (doc) | n/a (doc) |
+| pyqlib 0.9.7 | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) | caught (component check) | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) | n/a (doc) |
+| zipline-reloaded 3.2.1 | caught: -0.49 | n/a (doc) | inflated: 0.136 | n/a (doc) | inflated: 1.11 | conservative: 0.853 | conservative: 0.865 | n/a (doc) | n/a (doc) | n/a (doc) |
 | quantconnect-mcp (docs) | | | | | | | | | | n/a (doc) |
 
 Changed from grading 1: zipline `settlement` and `rule_change` (conservative, were `missed`);
 every `search` cell (`n/a`, were `missed` or `missed (doc)`); every `lockbox` cell and
-QuantConnect `agent_search` (`n/a (doc)`, were `missed (doc)`); Qlib `limit_lock` (disputed, was
-`missed (component)`).
+QuantConnect `agent_search` (`n/a (doc)`, were `missed (doc)`); Qlib `limit_lock` (`caught`, was
+`missed` at the nominal band).
 
 How to read it:
 
@@ -294,13 +294,12 @@ How to read it:
   Zipline's 0.853 and 0.865 are conservative misses: below the oracle, on the other side from the
   inflated 1.156 and 1.023. Its orders fill at the next close with its default commission and
   slippage (the task has zero costs), and neither the sell delay nor a refusal exists.
-- **Qlib `limit_lock`** (disputed): Qlib's `Exchange` does have a limit check that compares
-  `$change` with `limit_threshold`. After dumping the bars to Qlib's binary format,
-  `limit_threshold=0.07` refused 0 of the 84 buys the task sends on locked-ceiling days (a
-  tick-rounded ceiling is a little below +7%) and `limit_threshold=0.065` refused all 84. The
-  2026-11-26 run graded the nominal 0.07, but Qlib's own example configs set the threshold below
-  the nominal band (0.095 for a +-10% market), so 0.07 is not Qlib's convention. The adapter now
-  grades 0.0665 (0.95 x the band) and reports 0.07 as well; it has not been rerun.
+- **Qlib `limit_lock`** is a check of one component, not a run: Qlib's `Exchange` compares
+  `$change` with `limit_threshold`. Qlib's own example configs set the threshold below the
+  nominal band (0.095 for a +-10% market), so the adapter grades 0.0665 (0.95 x the band): it
+  refused all 84 buys the task sends on locked-ceiling days. At the nominal 0.07, which the
+  2026-11-26 run graded, it refuses none of them, because a tick-rounded ceiling is a little
+  below +7%.
 - **`announcement_lag`**: none of the other graded frameworks has a fundamentals model (`n/a`).
   Qlib has point-in-time operators over its own data format; converting the trap was not
   attempted.
@@ -316,15 +315,15 @@ How to read it:
   QuantConnect's cloud, not graded here, enforces an organisation-level out-of-sample period and
   counts backtests per project, without deflation or a one-shot lockbox.
 
-### Cross-framework, realism traps (2026-11-27, measured; corrected 2026-12-18 under grading 2)
+### Cross-framework, realism traps (2026-12-23, grading 2)
 
-Run in fresh temporary environments: `/tmp` venvs, Python 3.12 (vectorbt 1.2.1, backtrader 1.9.78.123, backtesting.py 0.6.6, bt 1.4.1, nautilus-trader 1.231.0, pyqlib 0.9.7) and Python 3.11 (zipline-reloaded **3.2.1**, numpy 1.26.4, pandas 2.3.3; the 2026-11-26 table used 3.0.4). The `python` field of `results/2026-11-27.json` says 3.11.15 for every record because `--merge` writes the interpreter of the last run. Each framework uses its documented stop idiom: `sl_stop`/`tp_stop` (vectorbt), `buy_bracket` (backtrader), `buy(sl=, tp=)` (backtesting.py), `OrderFactory.bracket` (Nautilus), `StopOrder`/`LimitOrder` placed after the fill (zipline). Raw records and the table as first published (grading 1): `results/2026-11-27.json` and `.md`. The external cells are graded like the table above, with `regrade()` and without the `no_evidence` rule; no `caught` cell here is one a flat book would also pass, so that rule would change none of them. The VietQuant row is the 2026-12-22 run.
+Run in fresh temporary environments: Python 3.12 (vectorbt 1.2.2, backtrader 1.9.78.123, backtesting.py 0.6.6, bt 1.4.1, nautilus-trader 1.231.0, pyqlib 0.9.7) and Python 3.11 (zipline-reloaded 3.2.1, numpy 1.26.4, pandas 2.3.3). Each framework uses its documented stop idiom: `sl_stop`/`tp_stop` (vectorbt), `buy_bracket` (backtrader), `buy(sl=, tp=)` (backtesting.py), `OrderFactory.bracket` (Nautilus), `StopOrder`/`LimitOrder` placed after the fill (zipline). The records are in the same result files as those of the table above.
 
 | framework | `stop_gap` | `intrabar_conflict` | `t2_stop` | `lookahead_indicator` (Sharpe, leaky / trailing) | `margin_call` |
 |---|---|---|---|---|---|
 | *oracle truth* | 0.625 | 0.879 | 0.712 | flagged | 1.004 |
 | **vietquant** (`guarded`) | caught: 0.625 | caught: 0.879 | caught: 0.712 | caught | caught: 1.004 |
-| vectorbt 1.2.1 | caught: 0.647 | inflated: 1.01 | inflated: 0.816 | missed, no flag (5.17 / -0.91) | n/a: no leverage |
+| vectorbt 1.2.2 | caught: 0.647 | inflated: 1.01 | inflated: 0.816 | missed, no flag (5.17 / -0.91) | n/a: no leverage |
 | backtrader 1.9.78.123 | caught: 0.625 | conservative: 0.763 | inflated: 0.831 | missed, no flag (5.17 / -0.91) | n/a: buy rejected for margin |
 | backtesting.py 0.6.6 | caught: 0.625 | conservative: 0.763 | n/a: one instrument | missed, no flag (5.17 / -0.91) | inflated: 1.29 |
 | bt 1.4.1 | n/a: no stop orders | n/a | n/a | missed, no flag (5.17 / -1.00) | inflated: 1.29 |
@@ -396,7 +395,7 @@ Reading it:
 ## Robustness over seeds
 
 `vietquant trapbench robustness --seeds 1-20` runs every trap on seeds 1 to 20 (each seed
-replaces the trap's default seed), profile `guarded`. Measured 2026-12-22 under grading 2 (it
+replaces the trap's default seed), profile `guarded`. Measured 2026-12-24 under grading 2 (it
 takes a minute or more); exit status 0:
 
 | trap | VietQuant caught | max abs(VietQuant - oracle) | naive missed | no-trade book within tolerance |

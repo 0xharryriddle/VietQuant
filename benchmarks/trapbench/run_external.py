@@ -64,6 +64,7 @@ def run(traps_dir: Path, frameworks: list[str], only: list[str]) -> list[dict]:
                 except Exception:
                     rec["version"] = "unknown"
             rec["seconds"] = round(time.perf_counter() - started, 2)
+            rec["python"] = sys.version.split()[0]
             records.append(rec)
             print(f"{adapter.FRAMEWORK:12s} {trap_id:17s} {rec['verdict']:8s} {rec.get('metric')}")
     return records
@@ -134,7 +135,6 @@ def main() -> int:
     doc = {
         "date": today,
         "grading": 2,
-        "python": sys.version.split()[0],
         "traps": list(args.only or TRAPS),
         "truth": truth,
         "records": prior + records,

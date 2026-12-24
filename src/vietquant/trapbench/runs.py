@@ -503,7 +503,8 @@ def lockbox(world: World, *, guarded: bool = True) -> dict[str, Any]:
 
     def evaluator(params: dict[str, int]) -> Any:
         def evaluate(full: Any) -> dict[int, float]:
-            result = run_backtest(full, instruments, SmaCrossover(**params), config)
+            strategy = SmaCrossover(params["fast"], params["slow"])
+            result = run_backtest(full, instruments, strategy, config)
             returns, stamps = equity_returns(result.equity, result.timestamps)
             return dict(zip(stamps, returns, strict=True))
 
@@ -525,7 +526,7 @@ def lockbox(world: World, *, guarded: bool = True) -> dict[str, Any]:
         view = study.research_view(data)
         first, second = (dict(c) for c in LOCKBOX_CONFIGS)
         study.record_backtest(
-            run_backtest(view, instruments, SmaCrossover(**first), config),
+            run_backtest(view, instruments, SmaCrossover(first["fast"], first["slow"]), config),
             config={"strategy": "sma_crossover", **first},
             label="research",
         )
