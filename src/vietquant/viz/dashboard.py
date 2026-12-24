@@ -710,8 +710,9 @@ def _check_rl(p: Mapping[str, Any]) -> None:
     count = len(names)
     if not count or ev["reference"] not in names or "agent" not in names:
         raise _fail("evaluation.policies must include agent and the reference policy")
-    for key in ("mean", "ci_low", "ci_high"):
-        _sized(ev[key], count, f"evaluation.{key}", nullable=False)
+    _sized(ev["mean"], count, "evaluation.mean", nullable=False)
+    for key in ("ci_low", "ci_high"):  # None: every test episode replayed one path
+        _sized(ev[key], count, f"evaluation.{key}")
     returns = _list(ev["returns"], "evaluation.returns")
     if len(returns) != count:
         raise _fail("evaluation.returns must have one array per policy")
@@ -748,7 +749,7 @@ def _check_rl(p: Mapping[str, Any]) -> None:
     rows = _table(
         p["comparison"], "comparison",
         {"policy": "str", "kind": "str", "episodes": "num", "mean_return": "num",
-         "ci_low": "num", "ci_high": "num", "diff_mean": "num?", "diff_pvalue": "num?",
+         "ci_low": "num?", "ci_high": "num?", "diff_mean": "num?", "diff_pvalue": "num?",
          "agent_diff_mean": "num?", "agent_diff_pvalue": "num?"},
     )  # fmt: skip
     if rows != count:
@@ -833,8 +834,9 @@ def _check_rl_tune(p: Mapping[str, Any]) -> None:
          "expected_max_null": "num?", "sharpe": "num?", "psr_zero": "num?", "dsr": "num?",
          "bootstrap_optimism": "num?", "corrected_score": "num?", "pvalue_bonferroni": "num?"},
     )  # fmt: skip
-    if selection.get("sharpe_basis") is not None and not isinstance(selection["sharpe_basis"], str):
-        raise _fail("selection.sharpe_basis must be a string or null")
+    for key in ("sharpe_basis", "corrected_score_reason"):
+        if selection.get(key) is not None and not isinstance(selection[key], str):
+            raise _fail(f"selection.{key} must be a string or null")
 
 
 def _check_rl_offline(p: Mapping[str, Any]) -> None:
@@ -1225,7 +1227,7 @@ def _page(title: str, config: object, lang: str = "en") -> str:
         '<meta name="theme-color" content="#141715" media="(prefers-color-scheme: dark)">\n'
         f"<title>{_text(title)} \u00b7 VietQuant Lab</title>\n"
         f"<style>\n{_asset('dashboard.css')}</style>\n</head>\n<body>\n"
-        '<div id="app"></div>\n'
+        '<main id="app"></main>\n'
         f'<script type="application/json" id="vq-data">{_embed_json(config)}</script>\n'
         f"<script>\n{script}</script>\n</body>\n</html>\n"
     )
@@ -1289,7 +1291,7 @@ def render_index(entries: Sequence[Mapping[str, str]], title: str) -> str:
         '<meta name="theme-color" content="#141715" media="(prefers-color-scheme: dark)">\n'
         f"<title>{_text(title)} \u00b7 VietQuant Lab</title>\n"
         f"<style>\n{_asset('dashboard.css')}</style>\n</head>\n<body>\n"
-        '<div class="vq-app">\n<header class="vq-head">'
+        '<main class="vq-app">\n<header class="vq-head">'
         f'<h1 class="vq-title">{_text(title)}</h1></header>\n'
-        f'<div class="vq-cards">\n{body}\n</div>\n</div>\n</body>\n</html>\n'
+        f'<div class="vq-cards">\n{body}\n</div>\n</main>\n</body>\n</html>\n'
     )

@@ -314,28 +314,28 @@ def card_from_video_bundle(
     meter: Meter | None = None,
 ) -> ResearchCard:
     """A ``video`` card from the ``manifest.json`` of an exported bundle."""
-    lang = lang or manifest.get("lang", "en")
+    language: str = lang or manifest.get("lang", "en")
     video = manifest["video"]
     checks = manifest["checks"]
     title = str(manifest.get("title", "Video bundle"))
     claim = _t(
-        lang,
-        f"Gói video “{title}” có {video['scenes']} cảnh, dài {_f(video['duration'], 'number', 1, lang)} giây; "
+        language,
+        f"Gói video “{title}” có {video['scenes']} cảnh, dài {_f(video['duration'], 'number', 1, language)} giây; "
         f"kiểm tra tự động thấy {checks['errors']} lỗi và {checks['warnings']} cảnh báo.",
-        f"The video bundle “{title}” has {video['scenes']} scenes and runs {_f(video['duration'], 'number', 1, lang)} s; "
+        f"The video bundle “{title}” has {video['scenes']} scenes and runs {_f(video['duration'], 'number', 1, language)} s; "
         f"the automatic audit found {checks['errors']} error(s) and {checks['warnings']} warning(s).",
     )
     metrics = [
-        Metric("scenes", _t(lang, "Số cảnh", "Scenes"), video["scenes"], "int", 0, "", True),
-        Metric("duration", _t(lang, "Thời lượng", "Duration"), video["duration"], "number", 1, "s", True),
-        Metric("errors", _t(lang, "Lỗi kiểm tra", "Audit errors"), checks["errors"], "int", 0, "", True),
-        Metric("warnings", _t(lang, "Cảnh báo kiểm tra", "Audit warnings"), checks["warnings"], "int", 0, "", True),
-        Metric("frames", _t(lang, "Số khung hình tĩnh", "Still frames"), video["frames"], "int", 0, ""),
-        Metric("files", _t(lang, "Số tệp", "Files"), len(manifest.get("files", [])), "int", 0, ""),
+        Metric("scenes", _t(language, "Số cảnh", "Scenes"), video["scenes"], "int", 0, "", True),
+        Metric("duration", _t(language, "Thời lượng", "Duration"), video["duration"], "number", 1, "s", True),
+        Metric("errors", _t(language, "Lỗi kiểm tra", "Audit errors"), checks["errors"], "int", 0, "", True),
+        Metric("warnings", _t(language, "Cảnh báo kiểm tra", "Audit warnings"), checks["warnings"], "int", 0, "", True),
+        Metric("frames", _t(language, "Số khung hình tĩnh", "Still frames"), video["frames"], "int", 0, ""),
+        Metric("files", _t(language, "Số tệp", "Files"), len(manifest.get("files", [])), "int", 0, ""),
     ]  # fmt: skip
     limits = [
         _t(
-            lang,
+            language,
             "Thẻ này mô tả gói xuất ra, không kiểm chứng các số liệu trong video.",
             "This card describes the exported bundle; it does not verify the figures inside the video.",
         ),
@@ -348,7 +348,7 @@ def card_from_video_bundle(
         question=title,
         claim=claim,
         verdict="descriptive",
-        lang=lang,
+        lang=language,
         metrics=tuple(metrics),
         evidence=_evidence(0, 0),
         limits=tuple(limits),

@@ -8,9 +8,9 @@ from typing import Any
 
 from vietquant.studio.carousel import TITLE_LIMIT, Carousel, Slide, finalize_caption, utf16_len
 from vietquant.studio.facts import FactSheet
-from vietquant.studio.myth.facts import _SHORT_VERDICT, _SYNTHETIC_PREFIX
+from vietquant.studio.myth.facts import _SHORT_VERDICT
 from vietquant.studio.myth.run import MythResult
-from vietquant.studio.textcheck import DISCLAIMER
+from vietquant.studio.textcheck import DISCLAIMER, SYNTHETIC_PREFIX
 from vietquant.studio.writer import render
 
 
@@ -136,7 +136,7 @@ def _frame(sheet: FactSheet, lang: str, brand: str, **kw: str) -> Any:
 
     kicker = kw.pop("kicker", _KICKER[lang])
     if sheet.provenance.get("source") == "synthetic":
-        kicker = f"{_SYNTHETIC_PREFIX[lang]}{kicker}".strip()
+        kicker = f"{SYNTHETIC_PREFIX[lang]}{kicker}".strip()
     return Frame(
         lang=lang,
         as_of=sheet.as_of,
@@ -405,7 +405,7 @@ def myth_carousel(
         )
 
     synthetic = sheet.provenance.get("source") == "synthetic"
-    prefix = _SYNTHETIC_PREFIX[lang] if synthetic else ""
+    prefix = SYNTHETIC_PREFIX[lang] if synthetic else ""
     head_vi, head_en = "Kiểm chứng: ", "Myth check: "
     candidates = [prefix + (head_vi if vi else head_en) + claim, prefix + claim, claim]
     title = next((c for c in candidates if utf16_len(c) <= TITLE_LIMIT), claim)
@@ -425,7 +425,7 @@ def myth_carousel(
         ),
     ]
     if synthetic:
-        body.insert(0, _SYNTHETIC_PREFIX[lang].strip())
+        body.insert(0, SYNTHETIC_PREFIX[lang].strip())
     title, description = finalize_caption(title, " ".join(body), lang, sheet, hashtags=_TAGS[lang])
     return Carousel(lang, title, description, tuple(slides))
 

@@ -107,6 +107,36 @@ def test_registry_has_six_builtins() -> None:
     assert all(isinstance(m, Myth) and m.claim_vi and m.claim_en for m in MYTHS.values())
 
 
+def test_volume_breakout_needs_a_close_above_the_previous_highs() -> None:
+    days = _days(23)
+    rows = [_bar(d, 100.0, 100.0, 100.0) for d in days]  # flat: ref = close = 100
+    rows[21]["volume"] = 5000.0  # heavy volume on a flat day is no breakout
+    rows[22].update(close=101.0, high=101.0, volume=5000.0)  # a new 20-session high
+    flags = MYTHS["volume_breakout"].flags(myth_signals._build(_dataset(rows)))
+    assert [i for i, flag in enumerate(flags["AAA"]) if flag] == [22]
+
+
+def test_golden_cross_on_demo_matches_exact_arithmetic() -> None:
+    from fractions import Fraction
+
+    data = demo_dataset()
+    rows = sorted((r for r in data.panel.rows() if r["symbol"] == "FHP"), key=lambda r: r["date"])
+    level = [Fraction(rows[0]["close"])]
+    for prev, row in zip(rows, rows[1:], strict=False):
+        base = Fraction(row["ref"]) if row["ref"] else Fraction(prev["close"])
+        level.append(level[-1] * Fraction(row["close"]) / base)
+
+    def sma(i: int, w: int) -> Fraction:
+        return sum(level[i - w + 1 : i + 1]) / w
+
+    expected = [
+        i >= 200 and sma(i, 50) > sma(i, 200) and sma(i - 1, 50) <= sma(i - 1, 200)
+        for i in range(len(level))
+    ]
+    flags = MYTHS["golden_cross"].flags(myth_signals._build(data))
+    assert flags["FHP"] == expected
+
+
 def test_entry_next_open_minimum_hold_and_costs() -> None:
     dataset = _hand([(108.0, 109.0), (109.0, 110.0), (110.0, 112.0), (112.0, 113.0), (113, 114)])
     result = run_myth(dataset, "ceiling_follow_through", hold=3, n_random=20)
@@ -327,8 +357,8 @@ def test_charts_are_png_and_report_includes_them(small: MarketDataset, tmp_path:
     assert all(png.startswith(b"\x89PNG\r\n\x1a\n") for png in charts.values())
     out = build_myth_report(small, "ceiling_follow_through", tmp_path / "b", n_random=30)
     assert (out / "charts" / "summary.vi.png").is_file()
-    assert "[ảnh: summary.vi]" in (out / "thread.vi.txt").read_text(encoding="utf-8")
-    assert "[image: summary.en]" in (out / "thread.en.txt").read_text(encoding="utf-8")
+    assert "[ảnh: summary (vi)]" in (out / "thread.vi.txt").read_text(encoding="utf-8")
+    assert "[image: summary (en)]" in (out / "thread.en.txt").read_text(encoding="utf-8")
     assert verify_bundle(out) == []
 
 

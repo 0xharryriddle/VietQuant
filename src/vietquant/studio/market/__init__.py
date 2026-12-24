@@ -60,7 +60,7 @@ net, ceilings, floors), ``foreign_history`` (last 20 sessions: date, net_value),
 (last 252 sessions: date, close, state).
 ``contributions`` (symbol, points, ret: every member used, best first).
 
-Images are referenced in threads as ``[ảnh: breadth.vi]`` / ``[image: breadth.en]``; every
+Images are referenced in threads as ``[ảnh: breadth (vi)]`` / ``[image: breadth (en)]``; every
 language gets its own chart set, ``charts/<name>.<lang>.png`` (:func:`chart_name`).
 ``market_map`` and ``contributions`` are the new X charts (treemap and ranked bars); the daily
 bundle also carries a TikTok photo carousel per language (:func:`market_carousels`).

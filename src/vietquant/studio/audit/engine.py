@@ -312,12 +312,48 @@ def _index_closes(dataset: MarketDataset) -> tuple[str, list[tuple[date, float]]
     return name, series
 
 
-def _index_returns(series: Sequence[tuple[date, float]]) -> dict[date, float]:
-    return {b[0]: b[1] / a[1] - 1.0 for a, b in zip(series, series[1:], strict=False)}
+def _is_daily(days: Sequence[date]) -> bool:
+    """Whether a return series is daily: its median gap is under three days (holes in it and
+    weekends do not change that, as a count of dates per year would)."""
+    return statistics.median((b - a).days for a, b in zip(days, days[1:], strict=False)) < 3
+
+
+def _index_returns(series: Sequence[tuple[date, float]], days: Sequence[date]) -> dict[date, float]:
+    """The index change over each period of a return series dated ``days``.
+
+    A daily series (:func:`_is_daily`) is met date by date: each index session's change from the
+    session before it, and no change on a date the index does not list, so the next change holds
+    it whole.  Otherwise a period runs from the index close on or before the previous date to the
+    close on or before its own, so weekly or monthly returns meet a weekly or monthly benchmark;
+    the first date, and a date after a gap over 1.5 times the median one in calendar days, span
+    an unknown number of the series' periods and get no benchmark.  Neither do dates outside the
+    index history.
+    """
+    sessions = [d for d, _ in series]
+    closes = [c for _, c in series]
+    at = [bisect.bisect_right(sessions, d) - 1 for d in days]
+    if _is_daily(days):
+        return {
+            d: closes[i] / closes[i - 1] - 1.0 if sessions[i] == d else 0.0
+            for d, i in zip(days, at, strict=True)
+            if i >= 0 and sessions[0] < d <= sessions[-1]
+        }
+    gaps = [(b - a).days for a, b in zip(days, days[1:], strict=False)]
+    longest = 1.5 * statistics.median(gaps)
+    return {
+        days[k]: closes[at[k]] / closes[at[k - 1]] - 1.0
+        for k in range(1, len(days))
+        if at[k - 1] >= 0 and days[k] <= sessions[-1] and gaps[k - 1] <= longest
+    }
 
 
 def _regime_labels(series: Sequence[tuple[date, float]], seed: int) -> dict[date, str]:
-    """Calm/turbulent label *known at each date's close* from an online jump model."""
+    """Calm/turbulent label of each index date from a two-state jump model.
+
+    The two states are fitted on the whole index history (no ``train_end``); only the assignment
+    is online, so each date's label uses prices up to its close given those states.  The split
+    describes the past and could not have been traded.
+    """
     from vietquant.core.domain import NS_PER_DAY, Bar
     from vietquant.data.bars import MarketData
     from vietquant.regimes.jump import jump_regimes
@@ -335,7 +371,7 @@ def _regime_labels(series: Sequence[tuple[date, float]], seed: int) -> dict[date
 
 
 def _lagged(labels: Mapping[date, str], days: Sequence[date]) -> list[str | None]:
-    """Label known at the previous index close for each date (no look-ahead)."""
+    """Label of the previous index close for each date (the date's own move is not used)."""
     keys = sorted(labels)
     out: list[str | None] = []
     for day in days:

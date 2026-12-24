@@ -14,8 +14,10 @@ Vietnamese or English:
   and no word like ``là``/``mức``; otherwise ``âm``/``cộng`` are used and, after a verb that
   already says the direction (``giảm``, ``rose``), the sign is dropped.  English reads ``minus``
   and ``plus`` the same way.
-* Dates read as day, month, year words; tickers (``HPG``, ``VN30``) are spelled letter by letter
-  with Vietnamese letter names and the digits read as a number.
+* Dates read as day, month, year words; tickers (``HPG``, ``VN30``, ``VN30F2603``,
+  ``VN30F1M``) are spelled letter by letter with Vietnamese letter names, a run of up to three
+  digits reads as a number and a longer run (a contract month such as ``2603``) digit by digit.
+  A number followed by ``x`` (``12.5x``) reads ``lần`` / ``times``.
 
 Honest limits: this is rule-based text normalisation, not a language model.  Unusual layouts (a
 number glued to words, an ambiguous ``1.234`` in the wrong language) are read by the rule that
@@ -269,9 +271,9 @@ def _master(lang: str) -> re.Pattern[str]:
         + r"|(?P<vnindex>\bVN-Index\b)"
         r"|(?P<window>\b\d+[DWMY]\b)"
         r"|(?P<quarter>\bQ[1-4]\b)"
-        r"|(?P<ticker>(?<!\w)[A-Z]{2,6}\d{0,3}(?!\w))"
+        r"|(?P<ticker>(?<!\w)[A-Z]{2,6}(?:\d{1,4}[A-Z]{1,3})*\d{0,4}(?!\w))"
         rf"|(?P<number>(?P<sign>[+\-\u2212])?(?P<digits>{_NUM[lang]})"
-        r"(?P<unit>\s?%|\s+điểm\s?%|\s+pp\b)?)"
+        r"(?P<unit>\s?%|\s+điểm\s?%|\s+pp\b|x\b)?)"
     )
 
 
@@ -306,16 +308,17 @@ def _date_words(day: int, month: int, year: int, lang: str, prev: str) -> str:
 
 
 def _ticker_words(token: str, lang: str) -> str:
-    letters = re.match(r"[A-Z]+", token).group()  # type: ignore[union-attr]
-    tail = token[len(letters) :]
     known = _WORDS[lang].get(token)
     if known:
         return known
-    if lang == "vi":
-        spelled = " ".join(_VI_LETTERS[c] for c in letters)
-    else:
-        spelled = " ".join(letters)
-    return f"{spelled} {_number_words(tail, lang)}" if tail else spelled
+    words = []
+    for part in re.findall(r"[A-Z]+|\d+", token):
+        if part.isdigit():
+            table = _VI_DIGIT if lang == "vi" else tuple(_EN_ONES[:10])
+            words.append(_number_words(part, lang) if len(part) <= 3 else _digits(part, table))
+        else:
+            words.append(" ".join(_VI_LETTERS[c] for c in part) if lang == "vi" else " ".join(part))
+    return " ".join(words)
 
 
 def spoken(text: str, lang: str) -> str:
@@ -413,6 +416,8 @@ def _convert(match: re.Match[str], lang: str, text: str, prev: str, pct: str) ->
             tail = f" {pct}"
         elif compact == "điểm%":
             tail = " điểm phần trăm"
+        elif compact == "x":
+            tail = " lần" if lang == "vi" else " times"
         else:
             tail = " percentage points"
     return f"{lead}{words}{tail}"

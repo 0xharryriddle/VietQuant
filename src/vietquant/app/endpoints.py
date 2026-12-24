@@ -363,10 +363,10 @@ def _space_names(space: object) -> list[str]:
         check_untrusted_spec(space)
     except SearchError as exc:
         raise _invalid(str(exc), "space") from None
-    dims = space.get("params") if isinstance(space.get("params"), dict) else space
+    params = space.get("params")
+    dims, derived = (params, space.get("derived")) if isinstance(params, dict) else (space, None)
     if not 1 <= len(dims) <= MAX_OPT_DIMS:
         raise _invalid(f"Search 1 to {MAX_OPT_DIMS} parameters at a time.", "space")
-    derived = space.get("derived") if isinstance(space.get("params"), dict) else None
     for name in [*dims, *(derived if isinstance(derived, dict) else ())]:
         try:
             lab.check_search_name(name)
@@ -736,7 +736,7 @@ def factor_mine(app: AppServer, config: object) -> dict[str, Any]:
                         "groups": body.get("groups"),
                         "title": f"Best mined factor: {rows[0]['expr']}",
                     },
-                    rows[0]["expr"],
+                    str(rows[0]["expr"]),
                 )["payload"]
             except ApiError:
                 best_payload = None

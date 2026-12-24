@@ -26,6 +26,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -188,9 +189,18 @@ class Brief:
         return None
 
 
+_SYNTHETIC_WORDS = ("synthetic", "mô phỏng", "giả lập")
+
+
+def says_synthetic(text: str) -> bool:
+    """True when ``text`` calls data synthetic, in English or Vietnamese."""
+    folded = unicodedata.normalize("NFC", text).casefold()
+    return any(word in folded for word in _SYNTHETIC_WORDS)
+
+
 def is_synthetic(sources: tuple[Source, ...] | list[Source]) -> bool:
-    """True when any source name says the data is synthetic (``Synthetic ...``)."""
-    return any("synthetic" in s.name.casefold() for s in sources)
+    """True when any source name says the data is synthetic (:func:`says_synthetic`)."""
+    return any(says_synthetic(s.name) for s in sources)
 
 
 def published_date(published: str) -> date:

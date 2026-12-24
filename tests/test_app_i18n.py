@@ -106,6 +106,19 @@ def test_no_hard_coded_english_sentences_outside_the_dictionary(script):
     assert not offenders, offenders[:15]
 
 
+def test_every_strategy_the_server_offers_has_a_name_in_both_languages(catalog, script):
+    """Without a name in ``STRATEGY_NAMES`` or a ``term_<id>`` message the strategy picker shows
+    the identifier with spaces ("Stat arb pca") on the Vietnamese page too."""
+    from vietquant import lab
+
+    names = script[script.index("const STRATEGY_NAMES") : script.index("const stratLabel")]
+    named = set(re.findall(r"\b([a-z0-9_]+): t\('", names))
+    unnamed = sorted(
+        s for s in lab.strategy_catalog() if s not in named and f"term_{s}" not in catalog["vi"]
+    )
+    assert not unnamed, unnamed
+
+
 def test_index_loads_the_dictionary_before_the_script():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert html.index("/static/i18n.js") < html.index("/static/app.js")

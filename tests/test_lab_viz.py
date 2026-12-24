@@ -949,3 +949,152 @@ def test_rl_payload_rejects_malformed(rl_payload: dict[str, Any], path: str, val
 def test_rl_payload_requires_known_kind_fields() -> None:
     with pytest.raises(ValueError, match="missing key 'env'"):
         dashboard.validate_payload({"kind": "rl", "title": "x", "metrics": []})
+
+
+def test_log_axis_of_a_narrow_range_still_gets_ticks(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+    from importlib.resources import files
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = files("vietquant.viz").joinpath("assets", "dashboard.js").read_text(encoding="utf-8")
+    source = "\n".join(
+        re.search(rf"^function {name}\(.*?^\}}$", script, re.S | re.M).group(0)
+        for name in ("niceStep", "linearTicks", "logTicks")
+    )
+    probe = tmp_path / "ticks.js"
+    probe.write_text(  # an equity curve from 105k to 139k VND, padded like yRange
+        source + "\nconsole.log(JSON.stringify(logTicks(105000 * 0.97, 139146 * 1.03, 5)));\n",
+        encoding="utf-8",
+    )
+    ticks = json.loads(subprocess.run([node, str(probe)], capture_output=True, text=True).stdout)
+    inside = [t for t in ticks["ticks"] if 105000 * 0.97 <= t <= 139146 * 1.03]
+    assert len(inside) >= 2  # 1-2-5 multiples of powers of ten put none in this range
+
+
+def test_dashboard_times_are_dates_for_daily_bars_and_say_utc_otherwise(tmp_path: Path) -> None:
+    """A HOSE daily bar stamped at the 15:00 ICT close (08:00 UTC) reads as its date, not as
+    "08:00:00.000"; intraday stamps keep their clock and name its zone, on the axis too."""
+    import shutil
+    import subprocess
+    from importlib.resources import files
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = files("vietquant.viz").joinpath("assets", "dashboard.js").read_text(encoding="utf-8")
+    consts = [
+        re.search(rf"^const {name} = .*$", script, re.M).group(0)
+        for name in ("DAY", "pad2", "fmtDateTime", "fmtWhen")
+    ]
+    functions = [
+        re.search(rf"^function {name}\(.*?^\}}$", script, re.S | re.M).group(0)
+        for name in ("fmtDate", "fmtClock", "sameTimeOfDay", "fmtTick")
+    ]
+    probe = tmp_path / "times.js"
+    probe.write_text(
+        "\n".join([*functions, *consts])
+        + """
+const daily = [0, 1, 2, 5].map((d) => Date.UTC(2026, 3, 20 + d, 8));
+const intraday = [Date.UTC(2026, 3, 21, 2, 15), Date.UTC(2026, 3, 21, 2, 30)];
+const when = (xs, i) => fmtWhen(xs[i], sameTimeOfDay(xs), true);
+console.log(JSON.stringify({
+  daily: when(daily, 1), intraday: when(intraday, 0), midnight: when([0, 86400000], 1),
+  axis: [fmtTick(intraday[0], 'm', true), fmtTick(intraday[1], 'm')],
+  axisDay: fmtTick(daily[1], 'd', true),
+}));
+""",
+        encoding="utf-8",
+    )
+    done = subprocess.run([node, str(probe)], capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == {
+        "daily": "2026-04-21",
+        "intraday": "2026-04-21 02:15:00.000 UTC",
+        "midnight": "1970-01-02",
+        "axis": ["02:15 UTC", "02:30"],
+        "axisDay": "2026-04-21",
+    }
+
+
+def _in_vietnamese(tmp_path: Path, texts: list[str]) -> list[str]:
+    """``tr`` of ``dashboard.js`` with its own table, run on ``texts``."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = (Path(dashboard.__file__).parent / "assets" / "dashboard.js").read_text("utf-8")
+    probe = tmp_path / "tr.js"
+    probe.write_text(
+        script[script.index("const VI = {") : script.index("const L10N_ATTRS")]
+        + f"\nconsole.log(JSON.stringify({json.dumps(texts)}.map(tr)));\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run([node, str(probe)], capture_output=True, text=True, check=True)
+    return json.loads(done.stdout)
+
+
+def test_the_notes_of_a_run_are_shown_in_vietnamese(tmp_path: Path) -> None:
+    from vietquant import lab
+
+    run = lab.run_backtest_config(
+        {
+            "data": {"synthetic": {"symbols": ["AAA", "BBB"], "periods": 80, "seed": 3}},
+            "strategy": {"name": "buy_and_hold", "params": {}},
+            "account": {"max_leverage": "2"},
+        }
+    )
+    notes = run.payload["warnings"]
+    assert len(notes) >= 6  # synthetic, simulated, no fees, no slippage, universe, venue, leverage
+    shown = _in_vietnamese(tmp_path, notes)
+    assert [n for n, vi in zip(notes, shown, strict=True) if n == vi] == []
+    [share] = _in_vietnamese(
+        tmp_path, ["12.5% of the rows with a factor value could not enter an IC."]
+    )
+    assert share.startswith("12,5% ")  # a decimal comma, as in the numbers of the charts
+
+
+def test_every_reason_an_order_is_refused_for_has_vietnamese_text(tmp_path: Path) -> None:
+    from datetime import date
+    from decimal import Decimal as D
+
+    from vietquant.core.domain import Side
+    from vietquant.markets import get_market, get_rulebook
+    from vietquant.markets.rulebook import halt_reason
+
+    hose, book = get_market("vn.hose"), get_rulebook("vn.hnx")
+    ended = book.at(date(2026, 12, 28))
+    reasons = [
+        hose.check_order(Side.BUY, D(quantity), price, D(20000))
+        for quantity, price in (
+            (0, None), (150, None), (600_000, None), (100, D("20010.5")), (100, D(30000)),
+        )
+    ]  # fmt: skip
+    reasons += [f"trigger {reasons[-1]}", f"released order: {reasons[1]}"]
+    reasons += [hose.check_order_type("STOP"), halt_reason(book.id, ended)]
+    assert all(reasons)
+    shown = _in_vietnamese(tmp_path, [f"2 order(s) rejected: {r}" for r in reasons])
+    english = re.compile(r"\b(?:the|is|not|must|order|orders|from|quantity|price|outside)\b")
+    for reason, text in zip(reasons, shown, strict=True):
+        assert text.startswith("2 lệnh bị từ chối: ") and not english.search(text), reason
+    assert shown[-1].endswith(halt_reason(book.id, ended, lang="vi"))  # one wording everywhere
+
+
+def test_the_market_page_of_an_ended_venue_says_so_in_vietnamese(tmp_path: Path) -> None:
+    """The page of a venue that takes no orders any more opens its notes with "Ended: <reason>.";
+    on a Vietnamese page that line read "Ended: vn.hnx không nhận lệnh từ ngày …: no share is
+    listed on HNX any more: …" because its full stop hid the reason from the table."""
+    from vietquant.markets import get_rulebook
+    from vietquant.markets.rulebook import halt_status
+    from vietquant.viz.builders import market_payload
+
+    note = market_payload("vn.hnx", 2026)["warnings"][0]
+    reason = halt_status(get_rulebook("vn.hnx"))["halt_reason"]
+    assert note == f"Ended: {reason}."
+    [shown] = _in_vietnamese(tmp_path, [note])
+    english = re.compile(r"\b(?:Ended|takes|orders|share|listed|moved|after|trade|stock)\b")
+    assert shown.startswith("Đã ngừng giao dịch: vn.hnx không nhận lệnh từ ngày ")
+    assert not english.search(shown), shown

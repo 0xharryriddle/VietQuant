@@ -20,6 +20,7 @@ from vietquant.card.command import replay_problem
 from vietquant.card.findings import translate_finding
 from vietquant.card.model import Metric, ResearchCard
 from vietquant.card.page import NAV_CSS, cut, docs_links, head_tags, runner_label, tokens_css
+from vietquant.viz.svg import decimate
 
 __all__ = ["format_metric", "to_html", "to_markdown"]
 
@@ -569,7 +570,8 @@ h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 60
 ul.plain { margin: 0; padding-left: var(--sp-5); }
 ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
 pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
-  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+  border-radius: var(--r-2); white-space: pre-wrap; overflow-wrap: anywhere;
+  font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
 a { color: var(--accent); }
 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
@@ -612,8 +614,7 @@ def _equity_html(card: ResearchCard) -> str:
         return ""
     w, lang, e = _words(card), card.lang, escape
     n = len(values)
-    step = max(1, math.ceil((n - 1) / _EQUITY_POINTS))
-    picked = sorted({*range(0, n, step), n - 1})
+    picked = decimate([values], _EQUITY_POINTS)  # the low and high in the label are drawn
     lo, hi = min(values), max(values)
     span = (hi - lo) or 1.0
     width, height, pad = 600, 160, 4

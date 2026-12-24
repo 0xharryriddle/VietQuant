@@ -122,8 +122,10 @@ def run_studio(args: argparse.Namespace) -> int:
 
 
 def _day(text: str | None, name: str) -> date | None:
-    if text is None:
-        return None
+    return None if text is None else _required_day(text, name)
+
+
+def _required_day(text: str, name: str) -> date:
     try:
         return date.fromisoformat(text)
     except ValueError:
@@ -176,7 +178,7 @@ def _data(args: argparse.Namespace) -> int:
     if args.data_command == "demo":
         dataset = panel.demo_dataset(seed=args.seed, symbols=args.symbols, days=args.days)
     elif args.data_command == "fetch":
-        start, end = _day(args.start, "--start"), _day(args.end, "--end")
+        start, end = _required_day(args.start, "--start"), _required_day(args.end, "--end")
         symbols = [s.strip().upper() for s in (args.symbols or "").split(",") if s.strip()]
         indices = [s.strip().upper() for s in args.indices.split(",") if s.strip()]
         if args.source == "ssi":

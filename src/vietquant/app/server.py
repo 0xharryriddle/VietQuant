@@ -49,6 +49,7 @@ from vietquant.core.net import BIND_HOSTS, is_loopback_host_header
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
 from vietquant.data.io import untrusted_sql
+from vietquant.experiments import file_sha256
 from vietquant.lab.config import DEFAULT_INITIAL_CASH
 from vietquant.market.spec import BookSpec, book_spec
 from vietquant.markets import list_markets
@@ -358,7 +359,7 @@ class AppServer:
         self._write_lock = threading.Lock()
         self._cache_lock = threading.Lock()
         self._runs: OrderedDict[str, dict[str, Any]] = OrderedDict()
-        self._stats: dict[tuple[str, int, int], dict[str, Any]] = {}
+        self._stats: dict[tuple[str, str], dict[str, Any]] = {}
         self._serving = False
         self._thread: threading.Thread | None = None
         self._httpd = ThreadingHTTPServer((host, port), _handler_for(self))
@@ -412,9 +413,13 @@ class AppServer:
             self._heavy.release()
 
     def cached(self, kind: str, config: object, build: Callable[[], dict[str, Any]]) -> dict:
-        """Deterministic runs are memoised so exports do not recompute the simulation."""
+        """Deterministic runs are memoised so exports do not recompute the simulation.  The key
+        holds the SHA-256 of every workspace file the request names, so a file replaced or
+        edited since the last run (even one of the same size and time) is read again.  A run
+        whose files changed while it read them is not kept."""
+        files = self._named_files(config)
         key = hashlib.sha256(
-            kind.encode() + json.dumps(config, sort_keys=True, default=str).encode()
+            json.dumps([kind, config, files], sort_keys=True, default=str).encode()
         ).hexdigest()
         with self._cache_lock:
             hit = self._runs.get(key)
@@ -422,11 +427,33 @@ class AppServer:
                 self._runs.move_to_end(key)
                 return hit
         value = build()
-        with self._cache_lock:
-            self._runs[key] = value
-            while len(self._runs) > _CACHE_ENTRIES:
-                self._runs.popitem(last=False)
+        if self._named_files(config) == files:
+            with self._cache_lock:
+                self._runs[key] = value
+                while len(self._runs) > _CACHE_ENTRIES:
+                    self._runs.popitem(last=False)
         return value
+
+    def _named_files(self, node: object) -> dict[str, str]:
+        """``{name: sha256}`` of every string in a request that names a workspace file.
+
+        Every file a request may read is a workspace file named by a plain string somewhere in
+        it (``data.csv``, ``execution.detail.bars``, ``*_file``, a tape's ``data.file``, ...);
+        a string that only happens to equal a file name costs a hash, never a wrong hit."""
+        found: dict[str, str] = {}
+        stack = [node]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                stack.extend(item.values())
+            elif isinstance(item, list):
+                stack.extend(item)
+            elif isinstance(item, str) and item not in found:
+                try:
+                    found[item] = file_sha256(self.contain(item, "file"))
+                except (lab.LabConfigError, OSError):  # not a file (or a name too long to be one)
+                    continue
+        return found
 
     def resolve_csv(self, config: object) -> None:
         """Reject ``data.csv`` values that are absolute, traversing, or missing in the workspace."""
@@ -475,22 +502,22 @@ class AppServer:
     # ------------------------------------------------------------------ data files
 
     def csv_stats(self, path: Path) -> dict[str, Any]:
-        stat = path.stat()
-        key = (path.name, stat.st_mtime_ns, stat.st_size)
+        key = (path.name, file_sha256(path))
         with self._cache_lock:
             hit = self._stats.get(key)
         if hit is not None:
             return hit
-        info: dict[str, Any] = {"name": path.name, "size": stat.st_size}
+        info: dict[str, Any] = {"name": path.name, "size": path.stat().st_size}
         try:
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
                 bars = load_bars_csv(stream)
             info.update(_describe(bars))
         except (ValueError, UnicodeDecodeError) as exc:
             info["error"] = str(exc) if isinstance(exc, ValueError) else "file is not UTF-8"
-        with self._cache_lock:
-            self._stats = {k: v for k, v in self._stats.items() if k[0] != path.name}
-            self._stats[key] = info
+        if file_sha256(path) == key[1]:  # not replaced while it was read
+            with self._cache_lock:
+                self._stats = {k: v for k, v in self._stats.items() if k[0] != path.name}
+                self._stats[key] = info
         return info
 
     def list_data(self) -> list[dict[str, Any]]:
@@ -542,7 +569,6 @@ class AppServer:
         path = self.workspace / name
         if not path.is_file():
             raise ApiError(404, "not_found", "No such data file.")
-        stat = path.stat()
 
         def build() -> dict[str, Any]:
             try:
@@ -559,13 +585,7 @@ class AppServer:
             attach_data_provenance(payload, {"csv": name})
             return {"summary": report.to_dict()["summary"], "payload": payload}
 
-        key = {
-            "name": name,
-            "mtime": stat.st_mtime_ns,
-            "size": stat.st_size,
-            "frequency": frequency,
-            "market": market,
-        }
+        key = {"name": name, "frequency": frequency, "market": market}  # the file is hashed
         return self.cached("inspect", key, lambda: self.run_heavy(build))
 
     def save_csv(self, name: str, body: bytes, replace: bool) -> dict[str, Any]:

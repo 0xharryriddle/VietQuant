@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 
 from vietquant.analytics import annualized_volatility
 from vietquant.studio.facts import FactSheet, format_value
-from vietquant.studio.panel import MarketDataset, adjusted_closes, daily_returns
+from vietquant.studio.panel import MarketDataset, above, adjusted_closes, daily_returns
 
 VENUES = ("HOSE", "HNX", "UPCOM")
 MA_WINDOWS = (20, 50, 200)
@@ -154,7 +154,7 @@ def _ma_above(
                 mean = (prefix[i + 1] - prefix[i + 1 - w]) / w
                 slot = out[w][day]
                 slot[1] += 1
-                if level > mean:
+                if above(level, mean):
                     slot[0] += 1
     return out
 
@@ -296,10 +296,10 @@ def market_facts(
     history_days = sessions[-HISTORY_DAYS:]
     ma = _ma_above(adjusted, set(history_days), history_days[0])
     for w in MA_WINDOWS:
-        above, eligible = ma[w].get(day, [0, 0])
+        n_above, eligible = ma[w].get(day, [0, 0])
         add(
             f"pct_above_ma{w}",
-            above / eligible if eligible else None,
+            n_above / eligible if eligible else None,
             "pct",
             f"Mã trên MA{w}",
             f"Above MA{w}",
@@ -311,8 +311,10 @@ def market_facts(
             continue
         window = [level for _, level in series[-WINDOW_52W:]]
         eligible_52 += 1
-        highs += window[-1] >= max(window)
-        lows += window[-1] <= min(window)
+        top, bottom = max(window), min(window)
+        if above(top, bottom):  # a flat year has neither a high nor a low
+            highs += not above(top, window[-1])
+            lows += not above(window[-1], bottom)
     add("n_52w_eligible", eligible_52, "int", "Mã đủ dữ liệu 52 tuần", "Stocks with 52w history")
     add(
         "new_highs_52w",

@@ -6,10 +6,10 @@ from __future__ import annotations
 from vietquant.studio.facts import FactSheet
 from vietquant.studio.myth.run import MIN_HOLD, MythResult, _daily_returns, _sharpe_block, _verdict
 from vietquant.studio.panel import MarketDataset
+from vietquant.studio.textcheck import SYNTHETIC_PREFIX
 from vietquant.tables import Table
 
 _CHARTS = ("summary", "trades", "random", "equity", "yearly")
-_SYNTHETIC_PREFIX = {"vi": "[Dữ liệu mô phỏng] ", "en": "[Synthetic data] "}
 
 _VERDICT_TEXT = {
     "supported": (
@@ -49,8 +49,8 @@ def myth_facts(
     sheet = FactSheet(
         "myth",
         dates[-1],
-        _SYNTHETIC_PREFIX["vi"] * synthetic + f"Kiểm chứng huyền thoại: {myth.claim_vi}",
-        _SYNTHETIC_PREFIX["en"] * synthetic + f"Myth check: {myth.claim_en}",
+        SYNTHETIC_PREFIX["vi"] * synthetic + f"Kiểm chứng huyền thoại: {myth.claim_vi}",
+        SYNTHETIC_PREFIX["en"] * synthetic + f"Myth check: {myth.claim_en}",
     )
     add = sheet.add
     add("name", myth.name, "text")

@@ -175,7 +175,7 @@ def _draw_table(p: _Page, box: Box) -> None:
             f"{4 if p.narrow else 6} columns on this canvas",
             "show the rows that carry the story, or split the table over two scenes",
         )
-    pad = 24
+    pad = 16 if p.narrow else 24
     chosen = p.cv.sizes("body")[-1]
     widths: list[float] = []
     for size in dict.fromkeys([*p.cv.sizes("subhead"), *p.cv.sizes("body")]):
@@ -295,7 +295,7 @@ def _draw_heatmap(p: _Page, box: Box) -> None:
     legend_h = 0 if not p.narrow else size * lead + 64 + 16
     legend_w = 0 if p.narrow else 190
     head_h = size * lead + 12
-    cw = min((box.w - lw - legend_w) / n, 170.0)
+    cw = min((box.w - lw - legend_w) / n, 180.0)
     ch = min((box.h - head_h - legend_h) / n, cw)
     gx = box.x0 + lw
     gy = box.y0 + head_h

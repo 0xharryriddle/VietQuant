@@ -101,6 +101,20 @@ def test_bundle_is_deterministic_and_manifest_matches_files(tmp_path: Path) -> N
     assert manifest["engine"]["png"] == "none"
 
 
+def test_synthetic_label_is_on_the_cover_and_every_frame(tmp_path: Path) -> None:
+    from vietquant.video.brief import example_brief, parse_brief
+    from vietquant.video.plan import plan
+
+    storyboard = plan(parse_brief(example_brief("en")))  # synthetic example data
+    export_bundle(storyboard, tmp_path)
+    pictures = [tmp_path / "cover.svg", *sorted((tmp_path / "frames").glob("*.svg"))]
+    assert len(pictures) > 10
+    for picture in pictures:
+        text = picture.read_text(encoding="utf-8")
+        assert "Synthetic data" in text or "Source: Synthetic" in text, picture.name
+        assert "Synthetic data \u00b7 Source: Synthetic" not in text, picture.name  # said once
+
+
 def test_timeline_adds_up_and_voiceover_follows_scenes(tmp_path: Path) -> None:
     storyboard = tiny(builds=3)
     bundle = export_bundle(storyboard, tmp_path, captions="sidecar")
@@ -218,3 +232,84 @@ def test_preview_is_self_contained_and_script_parses(tmp_path: Path) -> None:
         script.write_text(preview_script(), encoding="utf-8")
         done = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("Synthetic daily index closes", "Synthetic newswire"),
+        ("Dữ liệu mô phỏng", "Tin giả lập"),
+    ],
+)
+def test_synthetic_portrait_export_fits_and_labels_every_picture(tmp_path: Path, names) -> None:
+    import copy
+    import re
+
+    from vietquant.video.brief import example_brief, parse_brief
+    from vietquant.video.plan import plan
+
+    raw = copy.deepcopy(example_brief("en"))
+    raw["format"], raw["platform"] = "portrait", "shorts"
+    for source, name in zip(raw["sources"], names, strict=True):
+        source["name"] = name
+    export_bundle(plan(parse_brief(raw)), tmp_path)  # strict: a footer overflow would raise
+    for picture in [tmp_path / "cover.svg", *sorted((tmp_path / "frames").glob("*.svg"))]:
+        svg = re.sub(r"<(title|desc)>.*?</\1>", "", picture.read_text(encoding="utf-8"), flags=re.S)
+        shown = re.sub(r"<[^>]+>", " ", svg).casefold()
+        assert any(w in shown for w in ("synthetic", "mô phỏng", "giả lập")), picture.name
+
+
+@pytest.mark.parametrize("lang", ["en", "vi"])
+@pytest.mark.parametrize(
+    ("fmt", "platform"), [("portrait", "shorts"), ("portrait", "tiktok"), ("square", "x")]
+)
+def test_series_a_session_apart_still_export(tmp_path: Path, lang, fmt, platform) -> None:
+    import copy
+
+    from vietquant.video.brief import example_brief, parse_brief
+    from vietquant.video.plan import plan
+
+    cases = {"late": ("vn30", slice(1, None)), "early": ("vn30", slice(None, -1))}
+    cases["peer"] = (("vnindex", "vn30"), slice(1, None))  # only the peer covers one more day
+    for name, (ids, keep) in cases.items():
+        raw = copy.deepcopy(example_brief(lang))
+        raw["format"], raw["platform"] = fmt, platform
+        for series in raw["series"]:
+            if series["id"] in ids:
+                series["points"] = series["points"][keep]
+        storyboard = plan(parse_brief(raw))
+        export_bundle(storyboard, tmp_path / name)  # strict
+        line = next(s for s in storyboard.scenes if s.kind == "line")
+        assert ("2026" in line.data["unit"]) == (name != "peer"), name
+        assert ("2026" in line.narration) == (name != "peer"), name
+
+
+@pytest.mark.parametrize(
+    ("lang", "source"),
+    [("en", "HOSE closing prices adjusted"), ("vi", "Giá đóng cửa điều chỉnh HOSE")],
+)
+def test_square_export_with_a_real_and_a_synthetic_source(tmp_path: Path, lang, source) -> None:
+    import copy
+
+    from vietquant.video.brief import example_brief, parse_brief
+    from vietquant.video.plan import plan
+
+    raw = copy.deepcopy(example_brief(lang))
+    raw["format"], raw["platform"] = "square", "x"
+    raw["sources"][0]["name"] = source  # the prices are real, the news is synthetic
+    export_bundle(plan(parse_brief(raw)), tmp_path)
+
+
+@pytest.mark.parametrize("template", ["explainer", "deep_dive"])
+@pytest.mark.parametrize(("fmt", "platform"), [("portrait", "shorts"), ("square", "x")])
+def test_example_long_templates_export_on_narrow_canvases(
+    tmp_path: Path, template, fmt, platform
+) -> None:
+    from vietquant.video.brief import example_brief, parse_brief
+    from vietquant.video.plan import plan
+
+    raw = example_brief("en") | {"template": template, "format": fmt, "platform": platform}
+    storyboard = plan(parse_brief(raw))
+    export_bundle(storyboard, tmp_path)  # strict
+    line = next(s for s in storyboard.scenes if s.id == "line")
+    assert "numbers on the chart" in line.narration  # what a narrow canvas draws

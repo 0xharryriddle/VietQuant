@@ -718,7 +718,13 @@ def build_site(
     files: dict[str, str] = {}
 
     def listing(
-        rel: str, shown: Sequence[dict[str, Any]], up: str, current, title: str, *, alt
+        rel: str,
+        shown: Sequence[dict[str, Any]],
+        up: str,
+        current: tuple[str, str] | None,
+        title: str,
+        *,
+        alt: dict[str, str] | None,
     ) -> None:
         files[rel] = _page(
             tree,

@@ -92,6 +92,30 @@ def test_retime_changes_scene_durations(tmp_path: Path, storyboard: Path) -> Non
     assert json.loads(out.read_text())["scenes"][0]["duration"] >= 12.5
 
 
+def test_outputs_never_replace_an_input(
+    tmp_path: Path, brief: Path, storyboard: Path, capsys: pytest.CaptureFixture
+) -> None:
+    first = json.loads(storyboard.read_text())["scenes"][0]["id"]
+    alias = tmp_path / "alias.json"
+    alias.symlink_to(brief)
+    saved = brief.read_bytes(), storyboard.read_bytes()
+    for argv in (
+        ("analyze", str(brief), "--out", str(alias)),
+        ("plan", str(brief), "--out", str(brief)),
+        ("frame", str(storyboard), first, "--out", str(storyboard)),
+        ("export", str(storyboard), "--out", str(tmp_path / "bundle"), "--card", str(storyboard)),
+    ):
+        assert run(*argv) == 2
+        assert "is an input of this command" in capsys.readouterr().err
+    assert (brief.read_bytes(), storyboard.read_bytes()) == saved
+    # the documented retime workflow writes the storyboard in place
+    durations = tmp_path / "d.json"
+    durations.write_text(json.dumps({first: 12.5}))
+    assert run("retime", str(storyboard), str(durations), "--out", str(storyboard)) == 0
+    assert json.loads(storyboard.read_text())["scenes"][0]["duration"] >= 12.5
+    assert run("retime", str(storyboard), str(durations), "--out", str(durations)) == 2
+
+
 def test_bad_input_exits_2(
     tmp_path: Path, brief: Path, storyboard: Path, capsys: pytest.CaptureFixture
 ) -> None:

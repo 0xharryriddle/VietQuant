@@ -88,6 +88,26 @@ function h(tag, attrs, ...kids) {
 }
 /** Replace a node's children, skipping null and false as `h` does (native replaceChildren writes them as text). */
 const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+/** A table box scrolls when its table needs more room than the screen gives. While it scrolls it is a
+ * named group in the tab order, so the arrow keys can scroll it (WCAG 2.1.1); when all fits it is not a stop.
+ * A group, not a region: several on one page would be landmarks with the same name. */
+const shownBoxes = new WeakSet();
+const SCROLL_WATCH = new ResizeObserver((entries) => {
+  for (const { target: box } of entries) {
+    if (!box.isConnected) { if (shownBoxes.has(box)) SCROLL_WATCH.unobserve(box); continue; }
+    shownBoxes.add(box);
+    if (box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1) {
+      box.tabIndex = 0; box.setAttribute('role', 'group'); box.setAttribute('aria-label', t('scrollable_table'));
+    } else { box.removeAttribute('tabindex'); box.removeAttribute('role'); box.removeAttribute('aria-label'); }
+  }
+});
+function scrollBox(attrs, ...kids) {
+  const box = h('div', attrs, ...kids);
+  SCROLL_WATCH.observe(box);
+  return box;
+}
+/** The header of a column of row buttons: no visible text, a name for screen readers. */
+const actsHead = () => h('th', { class: 'acts' }, h('span', { class: 'sr-only', text: t('actions') }));
 const SVGNS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs, ...kids) {
   const node = document.createElementNS(SVGNS, tag);
@@ -783,12 +803,12 @@ function configPage(box, intent, spec) {
   }
   runBtn.onclick = runNow;
 
-  const config = h('section', { class: 'config', 'aria-label': t('settings') },
+  const config = h('section', { class: 'config', 'aria-label': t('settings') }, h('h2', { class: 'sr-only', text: t('settings') }),
     h('div', { class: 'config-head' },
       h('div', { class: 'field' }, h('label', { class: 'lab', for: presetId, text: t('start_from') }), presetSel), modeBtn),
     h('div', { class: 'config-body' }, formBox, jsonBox),
     h('div', { class: 'config-foot' }, runBtn, undoBtn, resetBtn));
-  const resultsBox = h('section', { class: 'results', 'aria-label': t('results'), tabindex: '-1' }, bar, stage.root);
+  const resultsBox = h('section', { class: 'results', 'aria-label': t('results'), tabindex: '-1' }, h('h2', { class: 'sr-only', text: t('results') }), bar, stage.root);
   box.append(h('div', { class: 'page' },
     h('header', { class: 'page-head' }, h('h1', { text: spec.title }), spec.lede ? h('p', { class: 'lede', text: spec.lede }) : null),
     h('div', { class: 'workbench' }, config, resultsBox)));
@@ -899,7 +919,7 @@ function backtestForm(F, st, rerender) {
     const cur = getPath(c, 'strategy.params.' + k);
     strat.push(F.input(label, 'strategy.params.' + k, {
       kind, unit: STRAT_UNITS[k] || paramUnit(k), min: kind === 'int' ? 0 : undefined, optional: true, def: v == null ? null : v,
-      placeholder: v == null ? (DEC_PARAMS.includes(k) ? t('no_limit') : 'All') : undefined, hint: STRAT_HELP[k] || paramHelp(k) || (v == null ? null : cur == null ? t('default', { v0: fmtVal(v) }) : null),
+      placeholder: v == null ? (DEC_PARAMS.includes(k) ? t('no_limit') : t('all')) : undefined, hint: STRAT_HELP[k] || paramHelp(k) || (v == null ? null : cur == null ? t('default', { v0: fmtVal(v) }) : null),
       wide: v == null || typeof v === 'string',
     }));
   }
@@ -1576,7 +1596,7 @@ function mmResult(r) {
     h('p', { class: 'statement', text: t('earned_the_highest_mean_reward_over_of', { v0: policyLabel(bestName), v1: fmtNum(best.mean_reward, MM_DIGITS.mean_reward), v2: plural(r.episodes, 'noun_episode_episodes'), v3: fmtVal(r.episode_s) }) }),
     h('p', { class: 'mono faint', style: 'margin-bottom: var(--sp-2)', text: t('seeds_to', { seed: r.seed, v0: r.seed + r.episodes - 1 }) }),
     h('p', { class: 'fine', style: 'margin: 0 0 var(--sp-4)', text: t('simulated_market_order_flow_is_generated') }),
-    h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+    scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
       h('thead', {}, h('tr', {}, h('th', { text: t('policy') }), cols.map(([, l]) => h('th', { class: 'n', text: l })))),
       h('tbody', {}, ranked.map(([name, p]) => h('tr', {},
         h('td', {}, policyLabel(name), name === bestName ? h('span', { class: 'faint', text: t('best_reward') }) : null),
@@ -1697,7 +1717,7 @@ function dataPage(box) {
     if (!p) { previewBox.replaceChildren(); return; }
     put(previewBox, h('h2', { class: 'section-title', text: t('first_rows_of', { name: p.name }) }),
       p.error ? h('p', { class: 'note-block', style: 'margin-bottom: var(--sp-3)' }, h('b', { text: t('note') }), p.error) : null,
-      h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, p.header.map((c, i) => h('th', { class: i >= 2 ? 'n' : '', text: c })))),
         h('tbody', {}, p.preview.map((r) => h('tr', {}, r.map((c, i) => h('td', { class: i >= 2 ? 'n' : i === 1 ? 'num' : '', text: c }))))))));
   }
@@ -1709,8 +1729,8 @@ function dataPage(box) {
         h('p', {}, t('add_a_bar_file_above_or_start'), h('span', { class: 'mono', text: '--workspace DIR' }), t('to_use_a_folder_that_already_has'))));
       return;
     }
-    tableBox.replaceChildren(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
-      h('thead', {}, h('tr', {}, [[t('file')], [t('size'), 'n'], [t('symbols_2')], [t('rows'), 'n'], [t('from_3')], [t('to_2')], ['', 'acts']].map(([t, cls]) => h('th', { class: cls || null, text: t })))),
+    tableBox.replaceChildren(scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, [[t('file')], [t('size'), 'n'], [t('symbols_2')], [t('rows'), 'n'], [t('from_3')], [t('to_2')]].map(([t, cls]) => h('th', { class: cls || null, text: t })), actsHead())),
       h('tbody', {}, S.files.map((f) => h('tr', {},
         h('td', { class: 'file', text: f.name }), h('td', { class: 'n', text: fmtBytes(f.size) }),
         f.error
@@ -1763,8 +1783,8 @@ function homePage(box) {
     h('a', { href: '#/' + s.route, text: s.title }), h('p', { text: s.text }),
     s.demoLabel ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => go(s.route, { config: s.demo ? clone(s.demo()) : undefined, run: true }) }, s.demoLabel) : h('span'))));
   const recent = history.length
-    ? h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
-      h('thead', {}, h('tr', {}, h('th', { text: t('run') }), h('th', { text: t('kind') }), h('th', { text: t('result') }), h('th', { text: t('when') }), h('th', { class: 'acts', text: '' }))),
+    ? scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, h('th', { text: t('run') }), h('th', { text: t('kind') }), h('th', { text: t('result') }), h('th', { text: t('when') }), actsHead())),
       h('tbody', {}, history.map((e) => h('tr', {},
         h('td', { class: 'wrap', text: e.title }), h('td', { class: 'kind', text: KIND_NAMES[e.kind] || e.kind }),
         h('td', { class: 'num', text: e.headline || '' }), h('td', { class: 'num faint', text: ago(e.at) }),
@@ -2165,8 +2185,8 @@ function factorLead(r, cfg) {
   ];
   for (const note of s.notes || []) out.push(h('p', { class: 'fine', style: 'margin: 0 0 var(--sp-2)', text: note }));
   if (rows.length) {
-    out.push(h('h2', { class: 'section-title', text: t('leaderboard') }), h('div', { class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
-      h('thead', {}, h('tr', {}, h('th', { class: 'n', text: t('rank') }), h('th', { text: t('expression') }), [t('score'), t('mean_ic'), t('ic_ratio'), t('sharpe'), t('deflated_sharpe_2')].map((t) => h('th', { class: 'n', text: t })), holdout ? h('th', { class: 'n', text: t('holdout_ic') }) : null, h('th', { class: 'acts', text: '' }))),
+    out.push(h('h2', { class: 'section-title', text: t('leaderboard') }), scrollBox({ class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'n', text: t('rank') }), h('th', { text: t('expression') }), [t('score'), t('mean_ic'), t('ic_ratio'), t('sharpe'), t('deflated_sharpe_2')].map((t) => h('th', { class: 'n', text: t })), holdout ? h('th', { class: 'n', text: t('holdout_ic') }) : null, actsHead())),
       h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'n', text: fmtInt(x.rank) }), h('td', { class: 'wrap mono', text: x.expr }),
         numCell(x.score), numCell(x.ic_mean), numCell(x.ic_ir, 2), numCell(x.sharpe, 2), numCell(x.dsr, 2), holdout ? numCell(x.holdout_ic) : null,
         h('td', { class: 'acts' }, h('button', { class: 'btn btn-small', type: 'button', onclick: () => go('factor', { config: { ...clone(cfg), mode: 'eval', expression: x.expr, title: t('factor', { v0: x.expr.slice(0, 40) }) } }) }, t('evaluate')))))))));
@@ -2267,7 +2287,7 @@ function portfolioTrail(r) {
   if (!a) return [];
   return [h('h2', { class: 'section-title', text: t('whole_lot_allocation') }),
     h('p', { class: 'prose', style: 'margin-bottom: var(--sp-3)', text: t('of_is_spent_is_left_over_and', { v0: fmtNum(Number(a.spent), 0), v1: fmtNum(Number(a.cash), 0), v2: fmtNum(Number(a.leftover), 0), v3: fmtPct(a.tracking_gap), v4: a.optimal ? '' : t('the_rounding_is_not_proven_the_closest') }) }),
-    h('div', { class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
+    scrollBox({ class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
       h('thead', {}, h('tr', {}, h('th', { text: t('symbol') }), [t('last_close'), t('lots'), t('shares_3'), t('value'), t('target_weight'), t('held_weight')].map((t) => h('th', { class: 'n', text: t })))),
       h('tbody', {}, a.rows.map((x) => h('tr', {}, h('td', { text: x.symbol }), numCell(x.price, 2), numCell(x.lots, 0), numCell(x.shares, 0), numCell(Number(x.notional), 0), h('td', { class: 'n', text: fmtPct(x.target_weight, 1) }), h('td', { class: 'n', text: fmtPct(x.weight, 1) }))))))];
 }
@@ -2613,8 +2633,8 @@ function worldPage(box) {
     if (!r.series.length) { resultsBox.replaceChildren(h('div', { class: 'empty-state' }, h('p', { text: t('has_no_series_matching_try_a_shorter', { v0: provider() ? provider().title : t('the_provider'), query: r.query }) }))); return; }
     const stored = new Set(env.stored.map((m) => m.id));
     resultsBox.replaceChildren(h('p', { class: 'faint', style: 'margin-bottom: var(--sp-2)', text: t('for', { v0: plural(r.series.length, 'noun_result_results'), query: r.query }) }),
-      h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
-        h('thead', {}, h('tr', {}, [t('series'), t('title'), t('freq'), t('area'), t('unit'), ''].map((t, i) => h('th', { class: i === 5 ? 'acts' : null, text: t })))),
+      scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+        h('thead', {}, h('tr', {}, [t('series'), t('title'), t('freq'), t('area'), t('unit')].map((t) => h('th', { text: t })), actsHead())),
         h('tbody', {}, r.series.map((m) => h('tr', {},
           h('td', { class: 'file', text: m.id }), h('td', { class: 'wrap', text: m.title }), h('td', { text: m.frequency }), h('td', { text: m.area }), h('td', { class: 'wrap', text: m.unit }),
           h('td', { class: 'acts' },
@@ -2762,7 +2782,7 @@ function worldPage(box) {
         if (!alive || st.period !== period) return;
         revBox.replaceChildren(h('h3', { class: 'section-title', text: t('revisions_of', { period }) }),
           h('p', { class: 'faint', style: 'margin-bottom: var(--sp-2)', text: r.rows.length > 1 ? t('stored_each_row_is_what_a_reader', { v0: plural(r.rows.length, 'noun_value_values') }) : t('only_one_value_is_stored_for_this') }),
-          h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+          scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
             h('thead', {}, h('tr', {}, [t('known_from'), t('value'), t('dated_by'), t('revision')].map((t, i) => h('th', { class: i === 1 ? 'n' : null, text: t })))),
             h('tbody', {}, r.rows.map((x) => h('tr', {}, h('td', { class: 'num', text: fmtAt(x.available_at) }), h('td', { class: 'n', text: x.value }), h('td', {}, pitBadge(x.pit)), h('td', { class: 'mono', text: x.revision || '' })))))));
       } catch (err) { revBox.replaceChildren(errorBlock(t('revisions_could_not_be_read'), err.message)); }
@@ -2778,7 +2798,7 @@ function worldPage(box) {
   }
   function valuesTable(v, onRevs) {
     const rows = v.rows.slice(-200).reverse();
-    return h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+    return scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
       h('thead', {}, h('tr', {}, [t('period'), t('value'), t('known_from'), t('dated_by'), t('revisions')].map((t, i) => h('th', { class: i === 1 || i === 4 ? 'n' : null, text: t })))),
       h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { class: 'num', text: r.period }), h('td', { class: 'n', text: r.value }), h('td', { class: 'num', text: fmtAt(r.available_at) }), h('td', {}, pitBadge(r.pit)),
         h('td', { class: 'n' }, r.revisions > 1 ? h('button', { class: 'linkish', type: 'button', 'aria-label': t('show_the_revisions_of', { revisions: r.revisions, period: r.period }), onclick: () => onRevs(r.period) }, String(r.revisions)) : '1'))))));
@@ -2786,7 +2806,7 @@ function worldPage(box) {
   async function loadFetches(details) {
     try {
       const r = await apiJson('/api/world/series/fetches?id=' + encodeURIComponent(st.sid));
-      details.append(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      details.append(scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, [t('fetched'), t('source'), t('points'), t('new'), t('revised'), t('unchanged'), t('content_hash')].map((t, i) => h('th', { class: i >= 2 && i <= 5 ? 'n' : null, text: t })))),
         h('tbody', {}, r.fetches.slice().reverse().map((f) => h('tr', {}, h('td', { class: 'num', text: fmtAt(f.fetched_at) }), h('td', { text: f.source }), h('td', { class: 'n', text: fmtInt(f.points) }), h('td', { class: 'n', text: fmtInt(f.new_periods) }), h('td', { class: 'n', text: fmtInt(f.revisions) }), h('td', { class: 'n', text: fmtInt(f.unchanged) }), h('td', { class: 'mono', title: f.content_hash, text: f.content_hash.slice(0, 12) })))))));
     } catch (err) { details.append(errorBlock(t('the_fetch_log_could_not_be_read'), err.message)); }
@@ -2884,7 +2904,7 @@ function worldPage(box) {
       p.notes.length ? h('p', { class: 'faint', text: p.notes.join(' ') }) : null,
       h('div', { class: 'wd-legends' }, pitLegend(null)),
       h('div', { class: 'wd-panel-grid' },
-        h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+        scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
           h('thead', {}, h('tr', {}, cols.map(([key, label, cls]) => h('th', { class: cls || null, 'aria-sort': st.sort.key === key ? (st.sort.dir > 0 ? 'ascending' : 'descending') : 'none' },
             h('button', { class: 'sortbtn', type: 'button', onclick: () => { st.sort = { key, dir: st.sort.key === key ? -st.sort.dir : (key === 'value' ? -1 : 1) }; renderPanel(); } }, label, st.sort.key === key ? h('span', { 'aria-hidden': 'true', text: st.sort.dir > 0 ? '\u2191' : '\u2193' }) : null))))),
           h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { class: 'wrap' }, r.name, ' ', h('span', { class: 'faint mono', text: r.area })), h('td', { class: 'n', text: fmtValue(r.value) }), h('td', { class: 'num', text: r.period }), h('td', { class: 'num', text: fmtAt(r.available_at) }), h('td', {}, pitBadge(r.pit)),
@@ -3345,10 +3365,10 @@ function askPage(box, intent) {
   }
   catSel.onchange = () => { st.category = catSel.value; renderExamples(); };
 
-  const resultsBox = h('section', { class: 'results', 'aria-label': t('results'), tabindex: '-1' }, bar, stage);
+  const resultsBox = h('section', { class: 'results', 'aria-label': t('results'), tabindex: '-1' }, h('h2', { class: 'sr-only', text: t('results') }), bar, stage);
   const config = h('section', { class: 'config', 'aria-label': t('question') },
     h('div', { class: 'config-body' },
-      h('section', { class: 'group' }, h('h3', { text: t('question') }),
+      h('section', { class: 'group' }, h('h2', { text: t('question') }),
         h('div', { class: 'fields' }, h('div', { class: 'field wide' }, h('label', { class: 'lab', for: 'ask-q', text: t('your_question') }), qIn, qErr,
           h('span', { class: 'hint', id: 'ask-q-h', text: t('one_question_about_a_market_a_strategy', { v0: fmtInt(limits.ask_max_chars) }) })))),
       h('details', { class: 'group', open: !st.question }, h('summary', {}, t('example_questions')),
@@ -3485,6 +3505,9 @@ function buildNav() {
   const pref = themePref();
   const seg = (id, label, buttons) => h('div', { class: 'field' }, h('span', { class: 'lab', id: id + '-lab', text: label }),
     h('div', { class: 'seg full', id: id + '-seg', role: 'group', 'aria-labelledby': id + '-lab' }, buttons));
+  document.querySelector('.skip').textContent = t('skip_to_content');
+  nav.setAttribute('aria-label', t('sections'));
+  document.getElementById('toasts').setAttribute('aria-label', t('notifications'));
   nav.append(h('a', { class: 'wordmark', href: '#/home' }, h('b', { text: 'VietQuant' }), h('span', { id: 'ver', text: S.catalog ? S.catalog.version : '' })));
   const items = h('div', { class: 'nav-items' });
   for (const [title, ids] of NAV) {
@@ -3526,6 +3549,8 @@ const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: 
 if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', () => { if (themePref() === 'system' && current && current.retheme) current.retheme(); });
 
 async function init() {
+  // The hash names the page, so the skip link moves focus itself: following its #main would route to Runs.
+  document.querySelector('.skip').addEventListener('click', (e) => { e.preventDefault(); document.getElementById('main').focus(); });
   buildNav();
   try {
     S.catalog = await apiJson('/api/catalog');

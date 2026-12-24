@@ -116,7 +116,7 @@ def _trials(card: ResearchCard, ctx: Context) -> str | None:
         return None
     trials = card.evidence.get("trials")
     n = trials.get("n") if isinstance(trials, Mapping) else None
-    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+    if not isinstance(trials, Mapping) or isinstance(n, bool) or not isinstance(n, int) or n < 1:
         return "evidence.trials.n is missing or below 1: the trials were not counted"
     budget = trials.get("budget")
     if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int)):

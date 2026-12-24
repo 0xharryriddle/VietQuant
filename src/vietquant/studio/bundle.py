@@ -41,6 +41,7 @@ from vietquant.studio.textcheck import (
     ContentError,
     check_numbers,
     compliance_issues,
+    synthetic_label_issue,
     x_length,
 )
 from vietquant.studio.writer import METHOD_MARKER, Draft
@@ -293,6 +294,8 @@ def _check_thread(path: Path, lang: str, sheet: FactSheet) -> list[str]:
         problems.extend(_check_text(name, post, lang, sheet, post))
     if DISCLAIMER[lang] not in posts[-1][1]:
         problems.append(f"{path.name}: last post lacks the disclaimer")
+    if (label := synthetic_label_issue(posts[0][1], lang, sheet)) is not None:
+        problems.append(f"{path.name} post 1: {label}")
     return problems
 
 

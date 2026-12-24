@@ -22,8 +22,10 @@ from vietquant.hft import (
     depth_event,
     trade_event,
 )
+from vietquant.portfolio import Constraints
 from vietquant.portfolio.covariance import as_returns
 from vietquant.portfolio.hierarchical import herc
+from vietquant.portfolio.optimize import equal_weight
 from vietquant.research.event_study import event_study
 from vietquant.research.optimize import optimize, walk_forward_optimize
 from vietquant.research.search import Categorical, Int, Space
@@ -555,6 +557,31 @@ def test_portfolio_opt_frontiers_are_efficient(blocks: dict[str, list[float]]) -
     assert min_var["volatility"] == pytest.approx(
         min(a["volatility"] for a in payload["allocations"]), rel=1e-3
     )
+
+
+def test_portfolio_opt_frontiers_end_at_the_capped_maximum(
+    blocks: dict[str, list[float]],
+) -> None:
+    sample = {name: series[:120] for name, series in blocks.items()}
+    means = sorted((sum(series) / 120 for series in sample.values()), reverse=True)
+    top = 0.3 * sum(means[:3]) + 0.1 * means[3]  # filling the best assets first
+    payload = portfolio_opt_payload(
+        sample,
+        {"equal_weight": equal_weight(list(sample))},
+        constraints=Constraints(upper=0.3),
+        frontier_measures=("variance", "cvar"),
+        frontier_points=5,
+    )
+    for line in payload["frontiers"]:
+        assert len(line["risk"]) == len(line["return"]) == 5
+        assert line["return"][-1] == pytest.approx(top * 252, rel=1e-6)
+        assert all(b >= a - 1e-9 for a, b in zip(line["risk"], line["risk"][1:], strict=False))
+    assert [w for w in payload["warnings"] if "frontier" in w] == [
+        f"Efficient frontier ends at {top * 252:.1%} expected return, the highest the "
+        "constraints allow.",
+        f"The CVaR 95% frontier ends at {top * 252:.1%} expected return, the highest the "
+        "constraints allow.",
+    ]
 
 
 def _interp(xs: list[float], ys: list[float], x: float) -> float:

@@ -60,6 +60,10 @@ Invalid input exits 2 with `vietquant: error: …`.
 
 Unknown fields, unsorted or duplicated dates, NaN, unknown source ids and anything dated after `as_of` are rejected with the field named.
 
+Portrait, square and feed canvases are 1080 px wide, so the templates show less on them: the table keeps the period change, volatility and drawdown, the timeline three events, the method card a shorter text, and the line chart numbers its news marks instead of lettering them.
+
+Series may cover different dates. Every comparison (the subject against the benchmark, the ranking, the bars, the table and the line chart rebased to 100) then uses only the dates the subject and the benchmark share. The line, bars and compare scenes then name the shared dates. A peer that does not cover all of those dates is left out of the comparisons, and a benchmark that shares fewer than two observations with the subject is not compared at all. `plan` names each case in its warnings with the date ranges.
+
 ## Templates
 
 | Template | Shape |
@@ -73,7 +77,7 @@ Unknown fields, unsorted or duplicated dates, NaN, unknown source ids and anythi
 
 ## The bundle
 
-`export` writes one directory. With `--png none` (the default) it needs nothing but the standard library.
+`export` writes one directory. With `--png none` (the default) it needs nothing but the standard library. When the data is synthetic (a source whose name says "synthetic", "mô phỏng" or "giả lập"), every frame and the cover say so: through that source name where the footer prints it, else with "Synthetic data" / "Dữ liệu mô phỏng" in the footer, so a single picture taken out of the bundle still says so.
 
 | File | For |
 |---|---|

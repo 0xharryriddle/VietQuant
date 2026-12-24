@@ -52,6 +52,9 @@ VI = [
     ("03/12/2026", "ngày ba tháng mười hai năm hai nghìn không trăm hai mươi sáu"),
     ("ngày 04/04/2026", "ngày bốn tháng tư năm hai nghìn không trăm hai mươi sáu"),
     ("VN30 và HPG", "vê en ba mươi và hát pê giê"),
+    ("VN30F2603 giảm", "vê en ba mươi ép hai sáu không ba giảm"),
+    ("VN30F1M", "vê en ba mươi ép một em"),
+    ("gấp 12,5x", "gấp mười hai phẩy năm lần"),
     ("VN-Index tăng 3,24%", "vê en in đếch tăng ba phẩy hai bốn phần trăm"),
     ("Giá (15,43%).", "Giá, mười lăm phẩy bốn ba phần trăm."),
 ]
@@ -73,6 +76,9 @@ EN = [
     ("3 Dec 2026", "the third of December twenty twenty-six"),
     ("2026-12-03", "the third of December twenty twenty-six"),
     ("VN30 and HPG", "V N thirty and H P G"),
+    ("VN30F2603 fell", "V N thirty F two six zero three fell"),  # contract March 2026
+    ("VN30F1M rose", "V N thirty F one M rose"),
+    ("12.5x the average", "twelve point five times the average"),
 ]
 
 

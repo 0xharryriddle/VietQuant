@@ -13,14 +13,14 @@ from vietquant.studio.market.compute import (
     _known,
     chart_name,
 )
+from vietquant.studio.textcheck import SYNTHETIC_PREFIX, image_marker
 from vietquant.studio.writer import article_markdown, render
 
 
 def _marker(name: str, lang: str, images: Collection[str]) -> str:
     if name not in images:
         return ""
-    label = "ảnh" if lang == "vi" else "image"
-    return f" [{label}: {chart_name(name, lang)}]"
+    return " " + image_marker(name, lang)
 
 
 def _top_list(tag: str, sheet: FactSheet, limit: int) -> str:
@@ -69,7 +69,7 @@ def market_posts(
     synthetic = sheet.provenance.get("source") == "synthetic"
     if vi:
         head = (
-            "[Dữ liệu mô phỏng] Thị trường kiểu Việt Nam"
+            SYNTHETIC_PREFIX["vi"] + "Thị trường kiểu Việt Nam"
             if synthetic
             else "Thống kê thị trường chứng khoán Việt Nam"
         )
@@ -86,7 +86,7 @@ def market_posts(
         )
     else:
         head = (
-            "[Synthetic data] Vietnam-style market"
+            SYNTHETIC_PREFIX["en"] + "Vietnam-style market"
             if synthetic
             else "Vietnam equity market statistics"
         )

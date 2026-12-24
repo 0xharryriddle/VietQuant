@@ -239,6 +239,33 @@ def test_polish_falls_back_when_model_invents_number() -> None:
     assert len(notes) == 1 and "7.77%" in notes[0] and "sk-secret" not in notes[0]
 
 
+def test_polish_keeps_the_draft_when_the_model_drops_the_synthetic_label() -> None:
+    sheet = _sheet()
+    sheet.provenance["source"] = "synthetic"
+    draft = ["[Synthetic data] VN30 rose 1.23%.", "More."]
+    posts, notes = polish(
+        draft, sheet, "en", CONFIG, transport=lambda *_: _reply(["VN30 rose 1.23%.", "More."])
+    )
+    assert posts == finalize_thread(draft, "en", sheet)
+    assert posts[0].startswith("[Synthetic data] ")
+    assert len(notes) == 1 and "synthetic" in notes[0]
+
+
+def test_verify_flags_a_synthetic_thread_without_its_label(tmp_path: Path) -> None:
+    sheet = _sheet()
+    sheet.provenance["source"] = "synthetic"
+    threads = {
+        lang: finalize_thread([label + render("VN30 {ret:+}.", sheet, lang), "x"], lang, sheet)
+        for lang, label in (("vi", "[Dữ liệu mô phỏng] "), ("en", "[Synthetic data] "))
+    }
+    root = write_bundle(tmp_path / "b", sheet, Draft(threads, {}))
+    assert verify_bundle(root) == []
+    path = root / "thread.en.txt"
+    path.write_text(path.read_text(encoding="utf-8").replace("[Synthetic data] ", ""), "utf-8")
+    problems = verify_bundle(root)
+    assert any("thread.en.txt post 1" in p and "[Synthetic data]" in p for p in problems)
+
+
 def test_polish_falls_back_on_transport_error_and_advice() -> None:
     sheet = _sheet()
     draft = ["VN30 rose 1.23%."]

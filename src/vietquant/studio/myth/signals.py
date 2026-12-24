@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from vietquant.studio.panel import MarketDataset, adjusted_closes
+from vietquant.studio.panel import MarketDataset, above, adjusted_closes
 
 
 @dataclass(slots=True)
@@ -127,8 +127,8 @@ def _golden_cross(s: _Stock) -> list[bool]:
     for px in s.adj:
         prefix.append(prefix[-1] + px)
     for i in range(200, s.n):
-        out[i] = _sma(prefix, i, 50) > _sma(prefix, i, 200) and _sma(prefix, i - 1, 50) <= _sma(
-            prefix, i - 1, 200
+        out[i] = above(_sma(prefix, i, 50), _sma(prefix, i, 200)) and not above(
+            _sma(prefix, i - 1, 50), _sma(prefix, i - 1, 200)
         )
     return out
 
@@ -168,17 +168,16 @@ def _volume_breakout(s: _Stock, window: int = 20, multiple: float = 2.0) -> list
     prefix = [0.0]
     for v in s.volume:
         prefix.append(prefix[-1] + v)
-    peak: deque[int] = deque()  # indices with decreasing adjusted closes
+    peak: deque[int] = deque()  # the previous window - 1 sessions, decreasing adjusted closes
     for i, px in enumerate(s.adj):
+        while peak and peak[0] <= i - window:
+            peak.popleft()
+        if i >= window:  # a new high: above every close of the previous window - 1 sessions
+            average = (prefix[i] - prefix[i - window]) / window  # previous sessions only
+            out[i] = above(px, s.adj[peak[0]]) and s.volume[i] > multiple * average > 0.0
         while peak and s.adj[peak[-1]] <= px:
             peak.pop()
         peak.append(i)
-        while peak[0] <= i - window:
-            peak.popleft()
-        if i < window:
-            continue
-        average = (prefix[i] - prefix[i - window]) / window  # previous sessions only
-        out[i] = peak[0] == i and s.volume[i] > multiple * average > 0.0
     return out
 
 

@@ -336,6 +336,17 @@ def test_equity_series_is_drawn_as_a_labelled_inline_svg():
     assert "Đường vốn: sma 20." in vi and "thấp nhất 90,5, cao nhất 120,0" in vi
 
 
+def test_long_equity_series_draws_the_low_its_label_names():
+    points = [[f"d{i:04d}", 100_000.0 + 10 * i] for i in range(1000)]
+    points[501][1] = 60_000.0  # a one-session crash, recovered the next session
+    series = {"id": "equity", "kind": "series", "role": "equity", "points": points}
+    page = to_html(make_card(artifacts=(series,)))
+    assert "low 60,000.0" in page
+    path = re.search(r'<path class="line" d="([^"]+)"', page).group(1)
+    lowest = max(float(y) for y in re.findall(r"[ML][\d.]+ ([\d.]+)", path))
+    assert lowest == 156.0  # the bottom of the 160 px plot (4 px padding): the low is drawn
+
+
 @pytest.mark.parametrize(
     "artifacts",
     [

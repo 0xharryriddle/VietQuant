@@ -119,6 +119,55 @@ def test_tiny_pct_above_ma():
     assert out[3][DAYS[2]] == [1, 3]
 
 
+def test_demo_trend_counts_match_exact_arithmetic():
+    from fractions import Fraction
+
+    data = demo_dataset()
+    sheet = market.market_facts(data)
+    rows: dict[str, list[dict]] = {}
+    for row in data.panel.rows():
+        rows.setdefault(row["symbol"], []).append(row)
+    above = {20: [0, 0], 50: [0, 0], 200: [0, 0]}
+    highs = lows = 0
+    for items in rows.values():
+        items.sort(key=lambda r: r["date"])
+        if items[-1]["date"] != sheet.as_of:
+            continue
+        level = [Fraction(items[0]["close"])]  # exact close / ref chain
+        for prev, row in zip(items, items[1:], strict=False):
+            base = Fraction(row["ref"]) if row["ref"] else Fraction(prev["close"])
+            level.append(level[-1] * Fraction(row["close"]) / base)
+        for w, slot in above.items():
+            if len(level) >= w:
+                slot[1] += 1
+                slot[0] += level[-1] > sum(level[-w:]) / w
+        year = level[-252:]
+        if len(level) >= 252 and max(year) != min(year):
+            highs += year[-1] == max(year)
+            lows += year[-1] == min(year)
+    for w, (n_above, eligible) in above.items():
+        assert sheet.value(f"pct_above_ma{w}") == pytest.approx(n_above / eligible, abs=1e-12)
+    assert sheet.value("pct_above_ma20") == pytest.approx(31 / 60)  # UNV, flat, is not above
+    assert (sheet.value("new_highs_52w"), sheet.value("new_lows_52w")) == (highs, lows)
+
+
+def test_a_flat_year_is_neither_a_high_nor_a_low():
+    days = [date(2025, 1, 1) + timedelta(days=i) for i in range(252)]
+    rows = [_panel_row(d, "FLAT", "HOSE", 100.0, 100.0) for d in days]
+    data = MarketDataset(
+        Table.from_rows(rows, list(PANEL_COLUMNS), name="panel"),
+        Table.from_rows(
+            [{"date": d, "index": "VNINDEX", "close": 1000.0} for d in days],
+            ["date", "index", "close"],
+            name="indices",
+        ),
+        {"source": "test"},
+    )
+    sheet = market.market_facts(data)
+    assert sheet.value("n_52w_eligible") == 1
+    assert (sheet.value("new_highs_52w"), sheet.value("new_lows_52w")) == (0, 0)
+
+
 def test_as_of_selects_last_session_on_or_before():
     data = tiny_dataset()
     sheet = market.market_facts(data, DAYS[4] + timedelta(days=2))
@@ -197,7 +246,8 @@ def test_threads_finalize(lang):
     sheet = market.market_facts(demo_dataset())
     posts = market.market_posts(sheet, lang)
     assert 4 <= len(posts) <= 8
-    assert f"[{'ảnh' if lang == 'vi' else 'image'}: summary.{lang}]" in posts[0]
+    assert f"[{'ảnh' if lang == 'vi' else 'image'}: summary ({lang})]" in posts[0]
+    assert f"summary.{lang}" not in posts[0]  # X would link "summary.vi" (.vi is a domain)
     final = finalize_thread(posts, lang, sheet)
     assert len(final) >= len(posts)
     no_images = market.market_posts(sheet, lang, images=())
@@ -259,13 +309,13 @@ def test_build_report_with_charts(tmp_path):
         slides = sorted((out / "carousel" / lang).glob("*.jpg"))
         assert 7 <= len(slides) <= 10
         assert (out / f"caption.{lang}.txt").exists()
-    assert "[image: market_map.en]" in (out / "thread.en.txt").read_text(encoding="utf-8")
-    assert "[image: contributions.en]" in (out / "thread.en.txt").read_text(encoding="utf-8")
+    assert "[image: market_map (en)]" in (out / "thread.en.txt").read_text(encoding="utf-8")
+    assert "[image: contributions (en)]" in (out / "thread.en.txt").read_text(encoding="utf-8")
     assert "breadth.png" not in names
     for p in (out / "charts").glob("*.png"):
         assert p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-    assert "[image: breadth.en]" in (out / "thread.en.txt").read_text(encoding="utf-8")
-    assert "[ảnh: breadth.vi]" in (out / "thread.vi.txt").read_text(encoding="utf-8")
+    assert "[image: breadth (en)]" in (out / "thread.en.txt").read_text(encoding="utf-8")
+    assert "[ảnh: breadth (vi)]" in (out / "thread.vi.txt").read_text(encoding="utf-8")
     assert "charts/breadth.en.png" in (out / "article.en.md").read_text(encoding="utf-8")
     assert "charts/breadth.vi.png" in (out / "article.vi.md").read_text(encoding="utf-8")
 

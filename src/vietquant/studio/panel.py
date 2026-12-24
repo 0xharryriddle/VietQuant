@@ -26,12 +26,14 @@ import hashlib
 import json
 import math
 import random
+import re
 import string
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from vietquant.data.io import read_table
 from vietquant.markets import vn
@@ -86,11 +88,11 @@ _INDEX_INT = frozenset({"advances", "declines", "unchanged", "ceilings", "floors
 # --------------------------------------------------------------------------- validation
 
 
-def _is_day(value: object) -> bool:
+def _is_day(value: object) -> TypeGuard[date]:
     return isinstance(value, date) and not isinstance(value, datetime)
 
 
-def _is_number(value: object) -> bool:
+def _is_number(value: object) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -127,12 +129,12 @@ def validate_panel(panel: Table) -> None:
             price = cols[name][i]
             if not _is_number(price):
                 raise ValueError(f"{where}: {name} must be a number, got {price!r}")
-            if price <= 0:  # type: ignore[operator]
+            if price <= 0:
                 raise ValueError(f"{where}: non-positive {name} {price!r}")
         if cols["high"][i] < cols["low"][i]:  # type: ignore[operator]
             raise ValueError(f"{where}: high {cols['high'][i]!r} < low {cols['low'][i]!r}")
         volume = cols["volume"][i]
-        if not _is_number(volume) or volume < 0:  # type: ignore[operator]
+        if not _is_number(volume) or volume < 0:
             raise ValueError(f"{where}: volume must be a non-negative number, got {volume!r}")
         for name in optional_numeric:
             value = cols[name][i]
@@ -140,7 +142,7 @@ def validate_panel(panel: Table) -> None:
                 continue
             if not _is_number(value):
                 raise ValueError(f"{where}: {name} must be a number or None, got {value!r}")
-            if name in ("ref", "ceiling", "floor") and value <= 0:  # type: ignore[operator]
+            if name in ("ref", "ceiling", "floor") and value <= 0:
                 raise ValueError(f"{where}: non-positive {name} {value!r}")
         key = (day, symbol)
         if key in seen:
@@ -160,7 +162,7 @@ def validate_indices(indices: Table) -> None:
             raise ValueError(f"{where}: date must be a datetime.date, got {day!r}")
         if not isinstance(name, str) or not name:
             raise ValueError(f"{where}: index must be a non-empty string, got {name!r}")
-        if not _is_number(close) or close <= 0:  # type: ignore[operator]
+        if not _is_number(close) or close <= 0:
             raise ValueError(f"{where} ({name} {day}): close must be a positive number")
         if (day, name) in seen:
             raise ValueError(f"duplicate (date, index) {name} {day} at {where}")
@@ -349,6 +351,82 @@ def adjusted_closes(panel: Table) -> dict[str, list[tuple[date, float]]]:
     first close.
     """
     return _series(panel, adjust=True)
+
+
+# a thousands group never starts with 0: "0,012" is a decimal comma, not 12
+_GROUPED = re.compile(r"[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?%?")
+
+
+def ungrouped(text: str) -> str:
+    """``text`` with its thousands separators removed (``1,234,500`` gives ``1234500``).
+
+    A comma is read only as a thousands separator.  Any other comma, such as the decimal comma
+    of ``25,5``, raises ``ValueError`` rather than being dropped (which would read 255).
+    """
+    text = text.strip()
+    if "," not in text:
+        return text
+    if not _GROUPED.fullmatch(text):
+        raise ValueError(
+            f"{text!r}: a comma is read only as a thousands separator (1,234,500); "
+            "write decimals with a point (25.5, not 25,5)"
+        )
+    return text.replace(",", "")
+
+
+# Vietnamese grouping; a number that starts with 0 is never it
+_DOT_GROUPED = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")
+
+
+def _dot_grouped(cell: object) -> bool:
+    return isinstance(cell, str) and _DOT_GROUPED.fullmatch(cell.strip()) is not None
+
+
+def check_shares(
+    cells: Sequence[object], numbers: Sequence[float | None], name: str, *, whole: bool = True
+) -> None:
+    """Refuse share counts that read as Vietnamese grouping, naming the row (the header is row 1).
+
+    ``25.000`` writes 25,000 in Vietnamese, not 25, unless another cell of the column shows that
+    its point is a decimal one (``1234567.000``).  With ``whole``, a fraction is refused too.
+    """
+    decimals = any(isinstance(c, str) and "." in c and not _dot_grouped(c) for c in cells)
+    for i, (cell, number) in enumerate(zip(cells, numbers, strict=True)):
+        if number is None or not math.isfinite(number):  # refused by the dataset's own check
+            continue
+        if (not decimals and _dot_grouped(cell)) or (whole and number != int(number)):
+            raise ValueError(
+                f"{name} row {i + 2}: {cell!r} is not a whole number of shares; write "
+                "thousands as 25000 or 25,000, not 25.000"
+            )
+
+
+def check_vnd_prices(
+    cells: Sequence[object], numbers: Sequence[float | None], name: str, advice: str
+) -> None:
+    """Refuse a column of VND prices that are all below 1,000 and hold a fraction (``25.5``, a
+    price in thousands) or Vietnamese grouping (``25.500``).  ``900.0`` is a price."""
+    present = [
+        (c, n) for c, n in zip(cells, numbers, strict=True) if n is not None and math.isfinite(n)
+    ]
+    if (
+        present
+        and max(n for _, n in present) < 1000
+        and any(isinstance(c, str) and (n % 1 or _dot_grouped(c)) for c, n in present)
+    ):
+        raise ValueError(
+            f"{name}: every price is below 1,000, too small for prices in VND; {advice}"
+        )
+
+
+def above(a: float, b: float) -> bool:
+    """``a > b`` by more than the rounding noise of adjusted levels and their averages.
+
+    A flat price chained through ``close / ref`` ratios, or averaged, differs from itself in the
+    last bits; a relative margin of 1e-9 keeps such ties from deciding a comparison.  Both
+    values are positive price levels.
+    """
+    return a > b * (1.0 + 1e-9)
 
 
 def daily_returns(panel: Table) -> dict[str, list[tuple[date, float]]]:

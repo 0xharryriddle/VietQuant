@@ -97,13 +97,43 @@ def test_monthly_returns_match_daily_compounding(demo: MarketDataset) -> None:
     assert first not in {(y, m) for y, m, _ in got}
     for year, month, value in got:
         assert value == pytest.approx(growth[(year, month)] - 1.0, rel=1e-9, abs=1e-12)
-    sheet = history_facts(demo)
-    by_year: dict[int, float] = defaultdict(lambda: 1.0)
-    for year, _, value in got:
-        by_year[year] *= 1.0 + value
-    for n in range(1, int(sheet.value("years_n")) + 1):
-        year = int(sheet.value(f"yr{n}_label"))
-        assert sheet.value(f"yr{n}_return") == pytest.approx(by_year[year] - 1.0)
+
+
+@pytest.fixture(scope="module")
+def default_demo() -> MarketDataset:
+    return demo_dataset()  # 3 Jan 2023 to 23 Mar 2026
+
+
+def test_years_compound_daily_closes_and_partial_years_are_not_ranked(
+    default_demo: MarketDataset,
+) -> None:
+    from vietquant.studio.history import _series
+
+    series = _series(default_demo, "VNINDEX", None)
+    by_year: dict[int, float] = defaultdict(lambda: 1.0)  # first year: from the first close
+    for (_, before), (day, close) in zip(series, series[1:], strict=False):
+        by_year[day.year] *= close / before
+    sheet = history_facts(default_demo)
+    for n, year in enumerate((2023, 2024, 2025, 2026), 1):
+        assert sheet.value(f"yr{n}_label") == str(year)
+        assert sheet.value(f"yr{n}_return") == pytest.approx(by_year[year] - 1.0, rel=1e-9)
+    assert (sheet.value("years_n"), sheet.value("years_pos")) == (2, 1)  # 2024 and 2025
+    assert (sheet.value("best_year_label"), sheet.value("worst_year_label")) == ("2025", "2024")
+    partial = [sheet.value(f"yr{n}_partial") for n in range(1, 5)]
+    assert partial == ["start", "no", "no", "end"]
+    article = history_article(sheet, "en")
+    assert "| 2023 (from 3 Jan) |" in article and "| 2026 (YTD) |" in article
+    assert "1 of 2 full calendar years rose" in article
+    assert "| 2023 (từ 03/01) |" in history_article(sheet, "vi")
+
+
+def test_year_to_date_follows_the_last_session_of_the_year(default_demo: MarketDataset) -> None:
+    mid_december = history_facts(default_demo, date(2025, 12, 15))
+    assert mid_december.value("years_n") == 1  # December, but not the year's end: 2024 only
+    assert "the only full calendar year, 2024" in " ".join(history_posts(mid_december, "en"))
+    assert mid_december.value("yr3_partial") == "end"
+    year_end = history_facts(default_demo, date(2025, 12, 31))  # the last HOSE session of 2025
+    assert year_end.value("years_n") == 2 and year_end.value("yr3_partial") == "no"
 
 
 def test_crafted_facts() -> None:
@@ -201,3 +231,34 @@ def test_bundle_with_images_and_carousel_verifies(tmp_path: Path) -> None:
         files = sorted(p.name for p in (root / "carousel" / lang).glob("*.jpg"))
         assert len(files) >= 5 and files[0].startswith("01-")
         assert (root / f"caption.{lang}.txt").exists()
+
+
+def test_a_missing_year_is_not_bridged_into_a_full_year() -> None:
+    months = [(y, m) for y in (2019, 2020, 2022) for m in range(1, 13)]  # no 2021 data
+    days = [date(y, m, 30 if (y, m) == (2022, 12) else 4 if m == 1 else 15) for y, m in months]
+    last = {(2019, 1): 100.0, (2019, 12): 110.0, (2020, 12): 120.0, (2022, 1): 150.0}
+    closes = [last.get(key, 165.0 if key == (2022, 12) else 115.0) for key in months]
+    data = _crafted()
+    index = [{"date": d, "index": "VNINDEX", "close": c} for d, c in zip(days, closes, strict=True)]
+    indices = Table.from_rows(index, ("date", "index", "close"), name="indices")
+    sheet = history_facts(MarketDataset(data.panel, indices, {"source": "test"}))
+    assert sheet.value("yr3_label") == "2022" and sheet.value("yr3_partial") == "start"
+    assert sheet.value("yr3_return") == pytest.approx(165 / 150 - 1)  # not 165 / 120 - 1
+    assert sheet.value("years_n") == 1  # 2020
+    assert "2022 (from 4 Jan)" in history_article(sheet, "en")
+    assert not any(key.startswith("mo_2022_01") for key in sheet.facts)  # nor the month
+
+
+def test_quilt_rows_say_which_years_are_partial(default_demo: MarketDataset) -> None:
+    sheet = history_facts(default_demo)
+    labels = history_mod._quilt_data(sheet, "en")[0]
+    assert labels == ["2023 (from 3 Jan)", "2024", "2025", "2026 (YTD)"]
+
+
+def test_only_the_last_year_is_year_to_date(default_demo: MarketDataset) -> None:
+    rows = list(default_demo.indices.rows())
+    gap = [r for r in rows if not date(2024, 6, 10) < r["date"] < date(2025, 7, 1)]
+    indices = Table.from_rows(gap, list(default_demo.indices.columns), name="indices")
+    data = MarketDataset(default_demo.panel, indices, {"source": "test"})
+    labels = history_mod._quilt_data(history_facts(data), "en")[0]
+    assert labels == ["2023 (from 3 Jan)", "2024 (to 10 Jun)", "2025 (from 1 Jul)", "2026 (YTD)"]

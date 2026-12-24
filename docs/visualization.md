@@ -34,6 +34,8 @@ VietQuant draws charts in three ways. Each one works offline and needs no plotti
 
 Every dashboard is a single HTML file with its data embedded, so you can share one as an attachment.
 
+Dashboards show time in UTC. When every stamp of a chart falls at one time of day, as daily bars stamped at the 15:00 ICT close do, tooltips and the cursor label show the date only. Other times carry "UTC" in the tooltip and the cursor label, and the first clock label of the time axis says "UTC" for the rest. The date shown is the UTC date of the stamp, so a feed that stamps days at local midnight east of UTC reads one day early.
+
 ## Portfolio, runtime, market and agent dashboards
 
 Four builders in `vietquant.viz` turn results from other modules into dashboard payloads. Each payload goes through `write_dashboard(payload, "x.html")`, `render_dashboard(payload)` and `show(payload)` like any other, and `validate_payload` checks it against the documented schema. From the CLI, `vietquant live run|replay CONFIG --html run.html` writes the runtime dashboard (with bar closes or trade prices under the fills) and `vietquant markets vn.hose --html hose.html --year 2026 --reference 48000` writes the market dashboard; the portfolio and agent dashboards are Python calls.
@@ -72,13 +74,13 @@ max_sharpe          vol  18.0%  sharpe  1.27  weights [0.68, 0.32, 0.0, 0.0]
 
 The dashboard shows:
 
-- the efficient frontier (minimum-variance return up to the best single-asset return) with every optimiser's portfolio and every asset marked;
+- the efficient frontier (from the minimum-variance return up to the highest expected return the constraints allow) with every optimiser's portfolio and every asset marked;
 - a correlation heatmap in hierarchical-clustering order, the one hierarchical risk parity uses (single linkage on `sqrt((1 - rho) / 2)`);
 - weights and risk contributions per optimiser, with the equal-risk level marked;
 - with `factors=...`, the share of model variance from each factor and from specific risk per portfolio, plus the factor exposures (time-series OLS betas) per asset;
 - a table of expected return, volatility, Sharpe ratio and effective number of positions.
 
-Options: `optimizers` (default `equal_weight`, `inverse_volatility`, `min_variance`, `risk_parity`, `hrp`, `max_sharpe`), `options` per optimiser (for example `{"mean_variance": {"risk_aversion": 3.0}}`), `constraints` (a `vietquant.portfolio.Constraints`), `covariance` (default `ledoit_wolf`), `mu` (per-period expected returns, default the sample means), `periods_per_year` and an annual `risk_free`. Volatility and returns are annualised; `frontier_points` sets the frontier resolution. If a constraint makes high target returns unattainable, the frontier stops there and the dashboard says so in its warnings.
+Options: `optimizers` (default `equal_weight`, `inverse_volatility`, `min_variance`, `risk_parity`, `hrp`, `max_sharpe`), `options` per optimiser (for example `{"mean_variance": {"risk_aversion": 3.0}}`), `constraints` (a `vietquant.portfolio.Constraints`), `covariance` (default `ledoit_wolf`), `mu` (per-period expected returns, default the sample means), `periods_per_year` and an annual `risk_free`. Volatility and returns are annualised; `frontier_points` is the number of points on the frontier, evenly spaced in expected return up to the highest return the constraints allow. When that is below the best single asset, a warning says so; a point that cannot be solved (a cardinality limit can leave returns no portfolio reaches) is left out and reported too.
 
 Weights are fitted in sample on the returns you pass. They are not forecasts, and the dashboard says so.
 
@@ -489,6 +491,8 @@ chart.save("equity.svg")       # notebooks show it automatically
 ```
 
 `line_chart`, `area_chart`, `bar_chart`, `histogram`, `heatmap` and `scatter` take plain sequences and return an `SvgChart`. They accept `theme="light"` (the default) or `"dark"`. Output is deterministic, so a regenerated report diffs cleanly.
+
+Screen readers read every chart by a name. The name is `label=` when you pass it, otherwise the title. A chart with neither gets a name built from its kind and data, such as "Line chart of equity over time" or "Histogram of returns, 250 in 20 bins". The generated name is always English. Pass `decorative=True` for a chart that only repeats nearby text: it is then hidden from screen readers.
 
 ### PNG output
 

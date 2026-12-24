@@ -12,7 +12,7 @@ from vietquant.studio.audit.text import audit_article
 from vietquant.studio.bundle import verify_bundle, write_bundle
 from vietquant.studio.facts import FactSheet
 from vietquant.studio.panel import MarketDataset
-from vietquant.studio.textcheck import finalize_thread
+from vietquant.studio.textcheck import SYNTHETIC_PREFIX, finalize_thread, image_marker
 from vietquant.studio.writer import Draft, render
 from vietquant.tables import Table
 
@@ -117,7 +117,6 @@ _CASE_STUDY_IMAGES = ("card", "equity", "cost", None, None)
 
 def _case_study(sheet: FactSheet, lang: str, charts: Collection[str] = ()) -> list[str]:
     posts = []
-    word = "ảnh" if lang == "vi" else "image"
     for i, template in enumerate(_CASE_STUDY[lang]):
         if i == 2 and not sheet.value("sharpe_cost_2") and sheet.value("sharpe_cost_1") is None:
             continue
@@ -126,10 +125,10 @@ def _case_study(sheet: FactSheet, lang: str, charts: Collection[str] = ()) -> li
         post = render(template, sheet, lang)
         stem = _CASE_STUDY_IMAGES[i]
         if stem is not None and f"{stem}.{lang}" in charts:
-            post += f" [{word}: {stem}.{lang}]"
+            post += " " + image_marker(stem, lang)
         posts.append(post)
     if sheet.value("synthetic") == "yes" and posts:
-        posts[0] = ("[Dữ liệu mô phỏng] " if lang == "vi" else "[Synthetic data] ") + posts[0]
+        posts[0] = SYNTHETIC_PREFIX[lang] + posts[0]
     return finalize_thread(posts, lang, sheet)
 
 

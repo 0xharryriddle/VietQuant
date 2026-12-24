@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -238,6 +239,127 @@ def test_csv_upload_roundtrip_preview_and_backtest(server):
     # an uploaded file is named, never called synthetic, and has no seed to show
     assert payload["data_provenance"] == {"source": "csv", "name": "bars.csv"}
     assert not any(w.startswith("Synthetic data") for w in payload["warnings"])
+
+
+def same_size_bars(phase: float) -> str:
+    """Four symbols of 200 daily bars whose every field has a fixed width, so two phases give
+    files of the same size with different prices."""
+    rows = ["symbol,timestamp,open,high,low,close,volume"]
+    for k, symbol in enumerate(("AAA", "BBB", "CCC", "DDD")):
+        for i in range(200):
+            day = date(2023, 1, 2) + timedelta(days=i)
+            close = 500 + 200 * math.sin(i / (6 + k) + phase + k)
+            rows.append(
+                f"{symbol},{day.isoformat()}T00:00:00Z,{close:.4f},{close * 1.01:.4f},"
+                f"{close * 0.99:.4f},{close:.4f},1000"
+            )
+    return "\n".join(rows) + "\n"
+
+
+CACHED_RUNS = [
+    (
+        "/api/backtest",
+        {
+            "data": {"csv": "same.csv"},
+            "strategy": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}},
+        },
+        lambda result: result["summary"]["performance"]["total_return"],
+    ),
+    (
+        "/api/backtest/html",
+        {
+            "data": {"csv": "same.csv"},
+            "strategy": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}},
+        },
+        lambda page: embedded_payload(page)["series"]["equity"],
+    ),
+    (
+        "/api/portfolio",
+        {"data": {"csv": "same.csv"}, "lookback": 120},
+        lambda result: result["summary"],
+    ),
+    ("/api/data/same.csv/inspect", {}, lambda result: result["payload"]["prices"]),
+]
+
+
+@pytest.mark.parametrize(("path", "body", "pick"), CACHED_RUNS, ids=[c[0] for c in CACHED_RUNS])
+def test_a_replaced_file_is_read_again_even_with_the_same_size_and_time(tmp_path, path, body, pick):
+    """A run, its export and the data report are memoised; a workspace file replaced since by
+    one of the same size and modification time must not serve the old result."""
+
+    def run(app):
+        status, _, raw = post(app, path, body)
+        assert status == 200, raw[:300]
+        return pick(raw.decode() if path.endswith("/html") else json.loads(raw))
+
+    target = tmp_path / "same.csv"
+    first, second = same_size_bars(0.0), same_size_bars(1.5)
+    assert len(first) == len(second) and first != second
+    app = AppServer(port=0, workspace=tmp_path).start()
+    try:
+        target.write_text(first)
+        before = run(app)
+        stamp = target.stat()
+        target.write_text(second)
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        assert (target.stat().st_size, target.stat().st_mtime_ns) == (
+            stamp.st_size,
+            stamp.st_mtime_ns,
+        )
+        again = run(app)
+    finally:
+        app.shutdown()
+    fresh_app = AppServer(port=0, workspace=tmp_path).start()  # no cache: the oracle
+    try:
+        fresh = run(fresh_app)
+    finally:
+        fresh_app.shutdown()
+    assert fresh != before
+    assert again == fresh
+
+
+def test_a_file_replaced_during_a_run_leaves_no_result_under_its_old_content(tmp_path):
+    """The file is hashed for the key, replaced, and only then read by the run: that result
+    belongs to the new content and must not answer for the old one when it comes back."""
+    path, body, pick = CACHED_RUNS[0]
+    target = tmp_path / "same.csv"
+    first, second = same_size_bars(0.0), same_size_bars(1.5)
+    app = AppServer(port=0, workspace=tmp_path)
+    guard = app.guard_config
+
+    def replaced_first(config):
+        target.write_text(second)
+        return guard(config)
+
+    app.start()
+    try:
+        target.write_text(first)
+        app.guard_config = replaced_first
+        raced = pick(json.loads(post(app, path, body)[2]))
+        app.guard_config = guard
+        assert raced == pick(json.loads(post(app, path, body)[2]))
+        target.write_text(first)
+        restored = pick(json.loads(post(app, path, body)[2]))
+    finally:
+        app.shutdown()
+    assert restored != raced
+
+
+def test_the_data_listing_describes_the_replaced_file(tmp_path):
+    target = tmp_path / "same.csv"
+    first = same_size_bars(0.0)
+    second = first.replace("AAA,", "ZZZ,")  # same size, other symbol
+    app = AppServer(port=0, workspace=tmp_path).start()
+    try:
+        target.write_text(first)
+        assert json.loads(call(app, "GET", "/api/data/same.csv")[2])["symbols"][0] == "AAA"
+        stamp = target.stat()
+        target.write_text(second)
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        info = json.loads(call(app, "GET", "/api/data/same.csv")[2])
+    finally:
+        app.shutdown()
+    assert info["symbols"] == ["BBB", "CCC", "DDD", "ZZZ"]
 
 
 def test_csv_upload_validation(server):

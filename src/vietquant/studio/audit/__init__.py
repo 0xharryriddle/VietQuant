@@ -14,7 +14,7 @@ What is measured
 * Trade statistics: count, hit rate, payoff ratio, profit factor, expectancy, holding sessions.
 * Significance: probabilistic Sharpe ratio (PSR, against zero), deflated Sharpe ratio (DSR) for
   the declared ``n_trials``, stationary block-bootstrap Sharpe interval, minimum track record.
-* Robustness: Sharpe by year, by market regime (online jump model on the index), cost
+* Robustness: Sharpe by year, by market regime (two-state jump model on the index), cost
   sensitivity at 1x/2x/3x the fee schedule and the break-even cost multiple.
 * Vietnam rule checks (needs ``dataset``): quantity multiple of the 100-share lot, price inside
   the day's floor-ceiling band and inside the day's low-high range, exit at least T+2 sessions
