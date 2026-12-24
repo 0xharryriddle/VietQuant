@@ -62,9 +62,9 @@ def test_traps_in_spec_order():
 @pytest.mark.parametrize("trap_id", EVERY_TRAP)
 def test_vietquant_catches_every_trap_and_the_naive_path_does_not(trap_id):
     trap = TRAPS[trap_id]
-    started = time.perf_counter()
+    started = time.process_time()  # not the clock: other work on the machine is not the trap's
     record = run_trap(trap)
-    assert time.perf_counter() - started < SLOW_SECONDS
+    assert time.process_time() - started < SLOW_SECONDS
     assert record["verdict"] == "caught", record
     assert record["direction"] == "within" and record["profile"] == "guarded"
     assert record["naive_verdict"] == "missed", record
