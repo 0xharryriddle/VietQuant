@@ -62,7 +62,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from vietquant.core.domain import Side
 from vietquant.markets.base import MarketRules
@@ -192,9 +192,22 @@ class _Order:
     old_price: Decimal | None = None
 
 
-#: A market state: (ts_init, ts_event, best bid, best ask, trade price or None, the latest
-#: ts_event of this state and all before it).
-_State = tuple[int, int, Decimal | None, Decimal | None, Decimal | None, int]
+class _State(NamedTuple):
+    """The market of one instrument as one event left it."""
+
+    ts_init: int
+    ts_event: int
+    bid: Decimal | None
+    ask: Decimal | None
+    trade: Decimal | None  # the price, when the event is a trade
+    newest: int  # the latest ts_event of this state and all before it
+
+    def stamp(self, clock: str) -> int:
+        return self.ts_init if clock == "arrival" else self.ts_event
+
+    def touch(self, side: Side) -> Decimal | None:
+        """The best price a taker of ``side`` meets."""
+        return self.ask if side is Side.BUY else self.bid
 
 
 def _grain(ts: int) -> int:
@@ -202,19 +215,19 @@ def _grain(ts: int) -> int:
     return _NS if ts % _NS == 0 else 1_000_000 if ts % 1_000_000 == 0 else 1
 
 
-def _reaches(fill: FillEvent, price: Decimal | None, *, buy: bool) -> bool:
+def _reaches(fill: FillEvent, price: Decimal | None) -> bool:
     """Whether a market price fills ``fill``: at or below a buy, at or above a sell."""
-    return price is not None and (price <= fill.price if buy else price >= fill.price)
+    if price is None:
+        return False
+    return price <= fill.price if fill.side is Side.BUY else price >= fill.price
 
 
 def _backs(state: _State, fill: FillEvent, clock: str, window_ns: int) -> bool:
     """Whether ``state`` is a market event at the fill's venue time on ``clock`` that could have
     filled it."""
-    stamp = state[0] if clock == "arrival" else state[1]
-    if not fill.ts_event - window_ns <= stamp <= fill.ts_event:
+    if not fill.ts_event - window_ns <= state.stamp(clock) <= fill.ts_event:
         return False
-    buy = fill.side is Side.BUY
-    return _reaches(fill, state[4], buy=buy) or _reaches(fill, state[3 if buy else 2], buy=buy)
+    return _reaches(fill, state.trade) or _reaches(fill, state.touch(fill.side))
 
 
 class _Touch:
@@ -228,11 +241,11 @@ class _Touch:
         self.recent: deque[_State] = deque()
 
     def add(self, event: Event, trade: Decimal | None = None) -> _State:
-        top = max(event.ts_event, self.recent[-1][5]) if self.recent else event.ts_event
-        state = (event.ts_init, event.ts_event, self.bid, self.ask, trade, top)
+        newest = max(event.ts_event, self.recent[-1].newest) if self.recent else event.ts_event
+        state = _State(event.ts_init, event.ts_event, self.bid, self.ask, trade, newest)
         self.recent.append(state)
         # one state older than the horizon stays: it still stands there
-        while len(self.recent) > 1 and self.recent[1][0] < event.ts_init - self.keep_ns:
+        while len(self.recent) > 1 and self.recent[1].ts_init < event.ts_init - self.keep_ns:
             self.recent.popleft()
         return state
 
@@ -243,25 +256,22 @@ class _Touch:
         return (self.bid + self.ask) / 2
 
     def justifies(self, fill: FillEvent, clock: str, window_ns: int) -> bool:
-        at = 0 if clock == "arrival" else 1
         ts = fill.ts_event
         taker = fill.liquidity in ("taker", "")  # some brokers do not say
         standing: _State | None = None  # the latest state before the fill's time
         for state in reversed(self.recent):
             if _backs(state, fill, clock, window_ns):
                 return True
-            stamp = state[at]
-            if taker and stamp < ts and (standing is None or stamp > standing[at]):
+            stamp = state.stamp(clock)
+            if taker and stamp < ts and (standing is None or stamp > standing.stamp(clock)):
                 standing = state
-            newest = state[0 if at == 0 else 5]  # nothing further back is stamped later
+            # nothing further back is stamped later
+            newest = state.ts_init if clock == "arrival" else state.newest
             if newest < ts - window_ns and (
-                not taker or (standing is not None and standing[at] >= newest)
+                not taker or (standing is not None and standing.stamp(clock) >= newest)
             ):
                 break
-        if standing is None:
-            return False
-        buy = fill.side is Side.BUY
-        return _reaches(fill, standing[3 if buy else 2], buy=buy)
+        return standing is not None and _reaches(fill, standing.touch(fill.side))
 
 
 @dataclass
@@ -477,7 +487,7 @@ def audit_events(
     def market(event: Event, instrument: str, trade: Decimal | None = None) -> None:
         state = touch(instrument).add(event, trade)
         for clock, (stamps, fills) in waiting.get(instrument, {}).items():
-            stamp = state[0] if clock == "arrival" else state[1]
+            stamp = state.stamp(clock)
             i = bisect_left(stamps, stamp)
             while i < len(stamps) and stamps[i] <= stamp + window_ns:
                 j = fills[i]
