@@ -968,6 +968,7 @@ class _Runner:
             if self.per_eval is None:
                 self._inline(tasks[:1], out)
                 tasks = tasks[1:]
+            assert self.per_eval is not None  # _inline always runs the first task
             if not tasks or not _pool.worth_parallel(self.per_eval * len(tasks), self.workers):
                 self._inline(tasks, out)
                 return out

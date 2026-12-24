@@ -62,8 +62,12 @@ def contain_workspace_file(
     if bad:
         raise LabConfigError(f"{where} must be a relative path inside the workspace.")
     assert isinstance(name, str)
-    target = (root / name).resolve()
-    if not target.is_relative_to(root) or not target.is_file():
+    try:
+        target = (root / name).resolve()
+        found = target.is_relative_to(root) and target.is_file()
+    except (OSError, UnicodeEncodeError):  # a name no file system entry can have
+        found = False
+    if not found:
         raise LabConfigError(f"{where} was not found in the workspace.")
     return str(target)
 

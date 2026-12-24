@@ -8,7 +8,8 @@ or exhaustive; a pass covers only the checked times.
 value (:func:`vietquant.research.lookahead.audit_recursive`).  ``CONFIG`` is the JSON accepted by
 ``vietquant lab backtest`` (``data``, ``strategy``, ``account``, ``costs``, ...).
 
-Exit codes: 0 pass, 1 biased, 3 inconclusive (too few orders or nothing checked), 2 invalid input.
+Exit codes: 0 pass, 1 biased, 3 inconclusive (too few orders or nothing checked; for
+``recursive``, a feature that returned no value), 2 invalid input.
 """
 
 from __future__ import annotations
@@ -198,8 +199,10 @@ def _recursive(args: argparse.Namespace) -> int:
                 "the strategy records no values with ctx.record; pass --indicator or --feature"
             )
         outputs.append((label, report))
-        if report.status == "biased":
-            status = "biased"
+    for worst in ("biased", "inconclusive"):
+        if any(report.status == worst for _, report in outputs):
+            status = worst
+            break
     if args.json:
         print(json.dumps({label: r.to_dict() for label, r in outputs}, allow_nan=False))
     else:

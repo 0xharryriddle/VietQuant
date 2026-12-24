@@ -177,6 +177,22 @@ def study_args(store_path: Path, bars_csv: Path, out: Path, *extra: str) -> list
     ]  # fmt: skip
 
 
+def test_cli_refuses_to_write_over_its_inputs(
+    store_path: Path, bars_csv: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store, bars = store_path.read_bytes(), bars_csv.read_bytes()
+    assert run_cli(*study_args(store_path, bars_csv, bars_csv)) == 2
+    assert f"--out {bars_csv} is an input of this command" in capsys.readouterr().err
+    detail = study_args(store_path, bars_csv, bars_csv.with_name("card.json"))
+    assert run_cli(*detail, "--detail-json", str(store_path)) == 2
+    assert f"--detail-json {store_path} is an input" in capsys.readouterr().err
+    day = bar_day(340).date().isoformat()
+    brief = ("brief", "--db", str(store_path), "--series", str(bars_csv), "--as-of", day)
+    assert run_cli(*brief, "--out", str(store_path)) == 2
+    assert f"--out {store_path} is an input" in capsys.readouterr().err
+    assert store_path.read_bytes() == store and bars_csv.read_bytes() == bars
+
+
 def test_cli_event_study_writes_a_verifying_card(
     store_path: Path, bars_csv: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

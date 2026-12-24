@@ -44,8 +44,8 @@ print("accounting invariants hold:", max(sim.admin.invariants().values()) < 1e-1
 Global multi-strategy fund (simulation) | seed 7
 715 valuation dates, 2022-01-03 to 2024-09-27
 pods: ['tsmom_futures', 'carry_fx_futures', 'trend_following', 'crypto_risk_parity']
-net return -0.70%, volatility 6.46%, max drawdown -11.25%
-fees by kind: {'management': '81,232,493', 'expenses': '3,369,863', 'performance_accrual': '12,686,881', 'performance_crystallised': '3,799,573', 'performance_redemption': '105,187'}
+net return -16.95%, volatility 5.09%, max drawdown -18.77%
+fees by kind: {'management': '75,818,480', 'expenses': '3,369,863', 'performance_accrual': '0'}
 accounting invariants hold: True
 ```
 
@@ -80,15 +80,15 @@ wrote /tmp/vq-fund-demo.md
 
 ## Letter to investors
 
-From launch on 2022-06-30 to 2024-09-27 the fund returned **−0.70%** net of all fees (−0.30% a year) with annualised volatility 6.46%, a Sharpe ratio of −0.48 and a maximum drawdown of −11.25%.
- Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.04.
+From launch on 2022-06-30 to 2024-09-27 the fund returned **−16.95%** net of all fees (−7.68% a year) with annualised volatility 5.09%, a Sharpe ratio of −2.13 and a maximum drawdown of −18.77%.
+ Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.09.
 
-Net asset value at 2024-09-27: **1,903,787,184.13**; subscriptions 2,250,000,000.00, redemptions 409,216,820.05. Fees charged: management 81,232,493.13, expenses 3,369,863.01, performance 16,591,641.66.
+Net asset value at 2024-09-27: **1,671,569,840.83**; subscriptions 2,250,000,000.00, redemptions 389,776,620.02. Fees charged: management 75,818,479.90, expenses 3,369,863.01, performance 0.00.
 ```
 
 The report opens with the title, the simulation disclaimer and the run's warnings (`sim.warnings`) as one list, each line naming the pods it applies to first. Read them before the letter: they name what the numbers leave out.
 
-The Sharpe ratio of −0.48 is in excess of the demo's `analysis.risk_free` of 3 %, but no demo pod books interest on its cash (no `financing.cash_apr`): the returns are measured against 3 % a year that the pods never earn, which is what the warning says. With `risk_free` 0 the same run has a Sharpe ratio of −0.01; with `"financing": {"cash_apr": "0.03"}` on every pod it returns +6.21 % and has a Sharpe ratio of −0.03. All three are measurements of one synthetic path, not an estimate of skill.
+The Sharpe ratio of −2.13 is in excess of the demo's `analysis.risk_free` of 3 %, but no demo pod books interest on its cash (no `financing.cash_apr`): the returns are measured against 3 % a year that the pods never earn, which is what the warning says. With `risk_free` 0 the same run has a Sharpe ratio of −1.54; with `"financing": {"cash_apr": "0.03"}` on every pod it returns −4.48 % and has a Sharpe ratio of −0.80. All three are measurements of one synthetic path, not an estimate of skill, and the path is fragile. The futures have a daily bar on each CME trade date: none on a US holiday, whose sessions CME books on the next business day, and one on the short Good Friday session of 2023-04-07. With these bars every 21-bar rebalance of the three futures pods falls on another day (the first of the momentum pods on 2022-07-07 instead of 2022-06-30). The drawdown ladder then halves the momentum pod in August 2022 and closes the carry pod in September 2022, before the +54 % that pod's strategy made afterwards. The net return falls from +1.04 %, with a bar on every day the futures traded, to −16.95 %.
 
 `vietquant fund run SPEC` reads a spec file, `vietquant fund demo` runs the built-in one; both take `--seed N` to override the seed and one or more of `--json OUT`, `--html OUT` and `--markdown OUT`. Without an output flag the Markdown report goes to stdout. A bad spec exits with code 2 and a message that names the offending field (see [CLI](cli.md#vietquant-fund)).
 

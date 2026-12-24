@@ -39,6 +39,11 @@ def test_ask_plan_runs_nothing(session: ResearchSession):
     assert session.study.n_trials == 0 and not session.datasets
     with pytest.raises(ToolError, match="Closest questions"):
         call(session, "ask_plan", {"question": "blah blah"})
+    wrong = {"question": "Does a 30/90 SMA crossover work?", "market": "us.nyse"}
+    for tool in ("ask_plan", "ask_run"):
+        with pytest.raises(ToolError, match=r"unknown market 'us\.nyse'; choose from \["):
+            call(session, tool, wrong)
+    assert session.study.n_trials == 0
 
 
 def test_ask_run_counts_trials_in_the_session_and_obeys_its_budget(session: ResearchSession):

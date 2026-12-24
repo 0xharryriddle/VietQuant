@@ -752,19 +752,16 @@ def event_study_card(
     n_in = int(cfg["events_in"])
     n = primary.n
     a, b = primary.a, primary.b
-    if n < min_events or primary.t_stat is None or primary.p_value is None:
-        verdict = "inconclusive"
-    elif primary.p_value < level:
-        verdict = "supported"
-    else:
-        verdict = "not_supported"
     car_pct = None if primary.mean_car is None else primary.mean_car * 100.0
-    if verdict == "inconclusive":
+    p = primary.p_value
+    if n < min_events or primary.t_stat is None or p is None:
+        verdict = "inconclusive"
         extra = "" if car_pct is None else text["car_part"].format(car=car_pct)
         claim = text["few"].format(n=n, min_events=min_events, a=a, b=b, car=extra)
     else:
+        verdict = "supported" if p < level else "not_supported"
         claim = text[verdict].format(
-            n=n, a=a, b=b, car=car_pct, t=primary.t_stat, p=_p_text(primary.p_value), alpha=level
+            n=n, a=a, b=b, car=car_pct, t=primary.t_stat, p=_p_text(p), alpha=level
         )
     skipped_reasons: dict[str, int] = defaultdict(int)
     for _, _, reason in study.skipped:

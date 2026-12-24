@@ -388,9 +388,9 @@ class FundReport:
         risk["stress"] = [
             {"scenario": s.scenario, "pnl": s.pnl, "pnl_amount": s.pnl_amount} for s in rk.stress
         ]
-        if rk.liquidity is not None:
-            li = rk.liquidity
-            positions = {p.symbol: p for p in rk.book.positions}
+        if rk.liquidity is not None and rk.book is not None:  # a liquidity profile has a book
+            li, book = rk.liquidity, rk.book
+            positions = {p.symbol: p for p in book.positions}
             risk["liquidity"] = {
                 "participation": li.participation,
                 "max_days": li.max_days,
@@ -400,7 +400,7 @@ class FundReport:
                 "lines": [
                     {
                         "symbol": ln.symbol,
-                        "quantity": abs(positions[ln.symbol].units(rk.book.nav)),
+                        "quantity": abs(positions[ln.symbol].units(book.nav)),
                         "adv": positions[ln.symbol].adv,
                         "market_value": ln.market_value,
                         "days_to_liquidate": ln.days_to_liquidate,

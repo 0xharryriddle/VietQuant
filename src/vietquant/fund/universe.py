@@ -19,7 +19,8 @@ Everything here is *static reference data* wired into the existing market profil
   energy 8%, metals 7%, agriculture 5%, FX 3%, crypto 40%); CME sets dollar SPAN margins per
   contract and changes them, so pass the current figure to :func:`register_cme_markets`.
 * **Market profiles**: :func:`register_cme_markets` registers ``futures.cme.<root>`` through
-  :func:`vietquant.markets.futures.contract` and :func:`vietquant.markets.register_market`.
+  :func:`vietquant.markets.futures.contract` (the sector is its ``group``, which picks the CME
+  week and holiday rules) and :func:`vietquant.markets.register_market`.
 * **FX**: USD-quoted G10 majors (EUR/USD, GBP/USD, AUD/USD, NZD/USD) through
   :func:`vietquant.markets.fx.pair`.  Pairs quoted in JPY/CAD/CHF/NOK/SEK are excluded because
   the engine has a single account currency (an instrument's currency must equal its rules'
@@ -246,10 +247,13 @@ def future_spec(root: str) -> FutureSpec:
 
 
 def cme_rules(root: str, *, margin: Decimal | str | None = None) -> MarketRules:
-    """Rules ``futures.cme.<root>`` (not registered): spec multiplier/tick, sector margin."""
+    """Rules ``futures.cme.<root>`` (not registered): spec multiplier/tick, sector margin, the
+    sector's CME calendar."""
     spec = future_spec(root)
     chosen = SECTOR_MARGIN[spec.sector] if margin is None else Decimal(margin)
-    return futures_markets.contract(spec.root, spec.multiplier, spec.tick, chosen)
+    return futures_markets.contract(
+        spec.root, spec.multiplier, spec.tick, chosen, group=spec.sector
+    )
 
 
 def register_cme_markets(

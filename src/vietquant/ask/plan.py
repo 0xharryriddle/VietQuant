@@ -427,6 +427,15 @@ def finish_plan(
     )
 
 
+def _check_market(market: str) -> None:
+    """Refuse a market id that no profile registers; the message lists the known ids."""
+    from vietquant.markets import list_markets
+
+    known = list_markets()
+    if market not in known:
+        raise AskError(f"market: unknown market {market!r}; choose from {known}")
+
+
 def plan_question(
     question: str,
     *,
@@ -450,6 +459,8 @@ def plan_question(
         raise AskError("question: longer than 500 characters")
     if lang is not None and lang not in ("vi", "en"):
         raise AskError("lang: vi or en")
+    if market is not None:
+        _check_market(market)
     lang = lang or detect_lang(question)
     options: dict[str, Any] = {}
     for key, value in (("days", days), ("market", market), ("csv", csv), ("pack", pack)):

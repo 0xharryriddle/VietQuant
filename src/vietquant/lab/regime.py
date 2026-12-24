@@ -82,7 +82,7 @@ def _run_regime_gated(
     regime: Mapping[str, Any], loaded: LoadedData, inner: Any, config: BacktestConfig
 ) -> tuple[BacktestResult, Any]:
     """Run ``inner`` wrapped in :class:`~vietquant.regimes.RegimeGatedStrategy`."""
-    from vietquant.regimes import RegimeGatedStrategy
+    from vietquant.regimes.gating import RegimeGatedStrategy
 
     table = regime["result"].table
     try:

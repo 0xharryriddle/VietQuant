@@ -97,7 +97,7 @@ print(round(bill, 4), round(money_market_yield(bill, 91), 6), round(bond_equival
 
 | Function | Returns |
 |---|---|
-| `year_fraction(start, end, convention="ACT/365F")` | Day-count fraction; conventions `"ACT/365F"`, `"ACT/360"`, `"30/360"` (US), `"ACT/ACT"` (ISDA), or any name plugged into the `day_counts` [slot](layers.md). |
+| `year_fraction(start, end, convention="ACT/365F")` | Day-count fraction; conventions `"ACT/365F"`, `"ACT/360"`, `"30/360"` (US), `"ACT/ACT"` (ISDA), or any name plugged into the `day_counts` [slot](layers.md). A `datetime` (or pandas `Timestamp`) counts as its calendar date. |
 | `discount_factor(rate, t, compounding)`, `rate_from_discount(discount, t, compounding)` | A discount factor from a rate and back. |
 | `FixedCouponBond(...).cash_flows()` | Remaining `(time, amount)` payments. |
 | `dirty_price(bond, yield_, *, compounding=None)` | Present value of the cash flows (full price). |

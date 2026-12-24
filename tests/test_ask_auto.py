@@ -134,6 +134,19 @@ def test_unsuitable_and_invalid_requests_fail_clearly():
         research_auto(Q, dsr_threshold=2)
     with pytest.raises(AskError, match="could not tell"):
         research_auto("blah blah")
+    with pytest.raises(AskError, match=r"unknown market 'us\.nyse'; choose from \[.*'vn\.hose'"):
+        research_auto("Does a 30/90 SMA crossover work?", market="us.nyse")
+
+
+def test_cli_refuses_an_unknown_market_before_any_trial(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from vietquant.cli.main import main
+
+    out = tmp_path / "auto"
+    assert main(["research-auto", Q, "--market", "us.nyse", "--out", str(out)]) == 2
+    assert "unknown market 'us.nyse'; choose from [" in capsys.readouterr().err
+    assert not out.exists()
 
 
 def test_out_directory_with_an_old_study_is_refused(tmp_path: Path):

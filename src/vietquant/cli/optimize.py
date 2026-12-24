@@ -99,7 +99,11 @@ def run_optimize(args: argparse.Namespace) -> int:
 
     try:
         config = _read_config(args.config)
+        if not isinstance(config, dict):
+            raise LabConfigError(f"{args.config} must hold a JSON object (a lab backtest config)")
         space = _load_strict_json(args.space.read_text(encoding="utf-8-sig"))
+        if not isinstance(space, dict):
+            raise SearchError(f"{args.space} must hold a JSON object (the search space)")
         study = (
             None
             if args.study is None

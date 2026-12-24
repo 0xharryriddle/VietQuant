@@ -497,6 +497,11 @@ def random_filter_benchmark(
 ) -> dict[str, Any]:
     """Compare a filter with random filters that are in the market equally often.
 
+    ``returns`` are the *unfiltered* returns of what the filter gates (the strategy or the
+    market): the real mask and every random mask are applied to them, with 0 out of the market.
+    Returns that are already filtered (such as ``WalkForwardResult.oos_returns``) leave the
+    random masks only the bars where the real filter was in, which pushes the percentile and the
+    p-value toward the middle whatever the filter's skill.
     ``exposure_mask[t]`` is the *position* held during bar ``t`` (already shifted).  Each of the
     ``n`` random masks keeps the real number of in-market bars **exactly**:
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import random
 import re
@@ -26,6 +27,7 @@ from vietquant.lake.catalog import missing_ranges
 from vietquant.markets import get_market
 from vietquant.markets.base import TradingCalendar
 from vietquant.runtime.events import (
+    WOULD_TAKE,
     AccountEvent,
     BarEvent,
     BookLevel,
@@ -125,6 +127,112 @@ def trade(i: int, instrument: str = "BINANCE:BTCUSDT", step: int = SEC) -> Trade
         aggressor=Side.BUY if i % 2 else Side.SELL,
         trade_id=f"t{i}",
     )
+
+
+def order(i: int, **more: object) -> OrderEvent:
+    ts = T0 + i * SEC
+    return OrderEvent(
+        ts_event=ts, ts_init=ts + 5, client_order_id=f"o{i}", instrument="BINANCE:BTCUSDT",
+        state=OrderState.REJECTED, side=Side.SELL, quantity=D("0.5"), order_type="stop", **more,
+    )  # fmt: skip
+
+
+def fill(i: int, **more: object) -> FillEvent:
+    ts = T0 + i * SEC
+    return FillEvent(
+        ts_event=ts, ts_init=ts + 5, client_order_id=f"o{i}", instrument="BINANCE:BTCUSDT",
+        side=Side.BUY, price=D("30000.5"), quantity=D("0.5"), fee=D("15.1"), **more,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("kind", "plain", "full", "added"),
+    [
+        ("trades", trade(1), dataclasses.replace(trade(2), off_book=True), ["off_book"]),
+        (
+            "orders",
+            order(1),
+            order(2, trigger_price=D("29000.5"), reason_code=WOULD_TAKE),
+            ["trigger_price", "reason_code"],
+        ),
+        (
+            "fills",
+            fill(1),
+            fill(2, fee_instrument="BINANCE:BNBUSDT", fee_quantity=D("0.0251")),
+            ["fee_instrument", "fee_quantity"],
+        ),
+    ],
+)
+def test_added_columns_are_kept_and_older_files_read_their_default(
+    tmp_path, kind, plain, full, added
+):
+    pq = pytest.importorskip("pyarrow.parquet")
+    fresh = Lake(tmp_path / "new")
+    fresh.write_events([full, plain])
+    assert list(fresh.events(kinds=[kind])) == [plain, full]
+    old = Lake(tmp_path / "old")
+    old.write_events([plain])
+    digest = old.content_hash(kind)
+    [path] = old.root.rglob("part-*.parquet")
+    pq.write_table(pq.ParquetFile(path).read().drop_columns(added), path)
+    assert list(old.events(kinds=[kind])) == [plain]
+    assert old.content_hash(kind) == digest  # the digest of the old rows stands
+    query = f"SELECT {', '.join(added)} FROM {kind} ORDER BY ts_init"
+    assert list(old.query(query)[added[0]]) == [getattr(plain, added[0])]  # only old files
+    old.write_events([full])  # an old file and a new row in one partition
+    assert list(old.events(kinds=[kind])) == [plain, full]
+    assert old.content_hash(kind) == fresh.content_hash(kind) != digest
+    rows = old.query(query)
+    assert [list(rows[c]) for c in added] == [
+        [getattr(e, c) if not isinstance(getattr(e, c), Decimal) else float(getattr(e, c))
+         for e in (plain, full)]
+        for c in added
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("full", "added"),
+    [
+        (dataclasses.replace(trade(2), off_book=True), {"off_book": False}),
+        (
+            order(2, trigger_price=D("29000.5"), reason_code=WOULD_TAKE),
+            {"trigger_price": None, "reason_code": ""},
+        ),
+        (
+            fill(2, fee_instrument="BINANCE:BNBUSDT", fee_quantity=D("0.0251")),
+            {"fee_instrument": "", "fee_quantity": D(0)},
+        ),
+    ],
+)
+def test_ingesting_a_recording_again_completes_the_events_an_older_version_stored(
+    tmp_path, full, added
+):
+    pq = pytest.importorskip("pyarrow.parquet")
+    lake = Lake(tmp_path / "lake")
+    kind = full.kind
+    lake.write_events([dataclasses.replace(full, **added)])  # what the older version kept
+    [path] = lake.root.rglob("part-*.parquet")
+    pq.write_table(pq.ParquetFile(path).read().drop_columns(list(added)), path)
+    assert lake.write_events([full]).added == 0  # the same event, now complete
+    assert list(lake.events(kinds=[kind])) == [full]
+    assert lake.write_events([dataclasses.replace(full, **added)]).added == 0
+    assert list(lake.events(kinds=[kind])) == [full]
+
+
+def test_the_lake_stores_every_field_of_every_runtime_event():
+    from vietquant.lake.catalog import DATASETS
+    from vietquant.runtime import events
+
+    kinds = {
+        cls.kind: {f.name for f in dataclasses.fields(cls)}
+        for cls in vars(events).values()
+        if isinstance(cls, type) and issubclass(cls, events.Event) and cls is not events.Event
+    }
+    stored = {ds.event: set(ds.names) | ({"interval"} if ds.interval else set())
+              for ds in DATASETS.values()}  # fmt: skip
+    assert {
+        kind: names - stored[kind] for kind, names in kinds.items() if names - stored[kind]
+    } == {}
 
 
 # ------------------------------------------------------------------------------- bars
@@ -846,11 +954,11 @@ def _calendar(name: str) -> TradingCalendar:
     return get_market(name).calendar
 
 
-#: Venue, the local time its daily bars close, and a stretch of trading days.
+#: Venue, the local time its daily bars close, and a stretch of trade dates.
 PERIODS = [
     ("us.equity", time(16), date(2026, 3, 2), date(2026, 3, 20)),  # summer time from 8 March
     ("us.equity", time(16), date(2026, 10, 19), date(2026, 11, 13)),  # winter time, 1 November
-    ("fx.spot", time(17), date(2026, 3, 2), date(2026, 3, 20)),  # trades on Sunday 8 March
+    ("fx.spot", time(17), date(2026, 3, 2), date(2026, 3, 20)),  # summer time from Sunday 8 March
     ("vn.hose", time(15), date(2026, 3, 2), date(2026, 3, 27)),
     ("london.7d", time(19), date(2026, 3, 16), date(2026, 4, 3)),  # summer time from 29 March
     ("london.7d", time(19), date(2026, 10, 12), date(2026, 10, 30)),  # winter time, 25 October
@@ -864,7 +972,7 @@ def test_daily_ingest_at_random_times_ends_with_every_bar_and_full_coverage(
     tmp_path, market, close, first, last, convention, seed
 ):
     rng, cal = random.Random(f"{market}{first}{convention}{seed}"), _calendar(market)
-    days, tz = cal.trading_days(first, last), cal.tz
+    days, tz = cal.trade_dates(first, last), cal.tz
     stamps = [STAMPS[convention](d, close, tz) for d in days]
     closes = [datetime.combine(d, close, tz) for d in days]
     published = [t + timedelta(hours=rng.uniform(0, 5)) for t in closes]  # 0-5 h after the close

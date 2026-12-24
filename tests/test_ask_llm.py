@@ -119,6 +119,13 @@ def test_advice_is_refused_locally_and_never_reaches_the_model():
     assert plan.steps == () and plan.meta["test"] == "refused"
 
 
+def test_an_unknown_market_is_refused_before_the_model_is_called():
+    transport = FakeTransport({"intent": "trend", "params": {"fast": 5, "slow": 20}})
+    with pytest.raises(AskError, match=r"unknown market 'us\.nyse'; choose from \["):
+        plan_with_llm("Does it work?", market="us.nyse", transport=transport)
+    assert transport.calls == []
+
+
 def test_configuration_comes_from_the_environment_and_names_what_is_missing(monkeypatch):
     monkeypatch.delenv("VIETQUANT_LLM_API_KEY")
     with pytest.raises(AskError, match="VIETQUANT_LLM_API_KEY") as err:

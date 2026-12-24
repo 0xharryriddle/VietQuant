@@ -162,9 +162,7 @@ def _column(ds: Dataset, name: str, code: str, values: list[Any]) -> Any:
     return array
 
 
-def _trim(value: Decimal | None) -> Decimal | None:
-    if value is None:
-        return None
+def _trim(value: Decimal) -> Decimal:
     out = value.normalize(_CTX)
     return out if out.as_tuple().exponent <= 0 else out.quantize(_ONE, context=_CTX)  # type: ignore[operator]
 
@@ -173,7 +171,7 @@ def _decode(name: str, code: str, array: Any) -> list[Any]:
     base = code.rstrip("?")
     values = array.to_pylist()
     if base == "d":
-        return [_trim(v) for v in values]
+        return [None if v is None else _trim(v) for v in values]
     if base == "e":
         enum = _ENUMS[name]
         return [None if v is None else enum(v) for v in values]
@@ -217,8 +215,51 @@ def _sql_str(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _files_sql(files: Sequence[Path]) -> str:
-    return "read_parquet([" + ", ".join(_sql_str(str(f)) for f in files) + "])"
+def _files_sql(files: Sequence[Path], ds: Dataset) -> str:
+    return _with_added(ds, "read_parquet([" + ", ".join(_sql_str(str(f)) for f in files) + "]", "")
+
+
+def _added(ds: Dataset) -> dict[str, tuple[str, str]]:
+    """DuckDB type and default of every column of ``ds`` added after files were written."""
+    decimal = f"DECIMAL({_DECIMAL_PRECISION},{_DECIMAL_SCALE})"
+    kinds = {"b": ("BOOLEAN", "false"), "s": ("VARCHAR", "''"), "d": (decimal, f"0::{decimal}")}
+    codes = dict(ds.columns)
+    out = {}
+    for name in ds.added:
+        kind, default = kinds[codes[name].rstrip("?")]
+        out[name] = kind, "NULL" if codes[name].endswith("?") else default
+    return out
+
+
+def _with_added(ds: Dataset, scan: str, extra: str) -> str:
+    """The table of ``scan`` (an open ``read_parquet(`` call) with every column of ``ds``: one
+    added after a file was written reads as its default."""
+    if not ds.added:
+        return f"{scan}{extra})"
+    added = _added(ds)
+    null = ", ".join(f"NULL::{kind} AS {_qi(n)}" for n, (kind, _) in added.items())
+    fill = ", ".join(
+        f"coalesce({_qi(n)}, {default}) AS {_qi(n)}" for n, (_, default) in added.items()
+    )
+    return (
+        f"(SELECT * REPLACE ({fill}) FROM (SELECT * FROM {scan}{extra}, union_by_name = true) "
+        f"UNION ALL BY NAME SELECT {null} WHERE false))"
+    )
+
+
+def _latest_copies(ds: Dataset, rows: str) -> str:
+    """``rows`` (a query of distinct rows) without the copies an older version stored: a row with
+    only defaults in the added columns gives way to one that is equal in all the others."""
+    known = " OR ".join(
+        f"{_qi(n)} IS DISTINCT FROM {default}" for n, (_, default) in _added(ds).items()
+    )
+    same = " AND ".join(
+        f"f.{_qi(n)} IS NOT DISTINCT FROM d.{_qi(n)}" for n in ds.names if n not in ds.added
+    )
+    return (
+        f"SELECT * FROM (WITH d AS MATERIALIZED ({rows}), f AS (SELECT * FROM d WHERE {known}) "
+        f"SELECT * FROM d WHERE {known} OR NOT EXISTS (SELECT 1 FROM f WHERE {same}))"
+    )
 
 
 def _qi(name: str) -> str:
@@ -320,7 +361,9 @@ class Lake:
         order = ", ".join(_qi(n) for n in ds.order)
         parts = []
         if files:
-            parts.append(f"SELECT {cols}, 0 AS _pri, 0::BIGINT AS _pos FROM {_files_sql(files)}")
+            parts.append(
+                f"SELECT {cols}, 0 AS _pri, 0::BIGINT AS _pos FROM {_files_sql(files, ds)}"
+            )
         if new:
             pos = "_pos" if ds.interval else "0::BIGINT"
             parts.append(f"SELECT {cols}, 1 AS _pri, {pos} AS _pos FROM new_rows")
@@ -331,7 +374,8 @@ class Lake:
                 f"instrument, ts_event ORDER BY _pri DESC, _pos DESC) AS _rn FROM ({union})) "
                 f"WHERE _rn = 1 ORDER BY {order}"
             )
-        return f"SELECT DISTINCT {cols} FROM ({union}) ORDER BY {order}"
+        rows = f"SELECT DISTINCT {cols} FROM ({union})"
+        return f"{_latest_copies(ds, rows) if ds.added else rows} ORDER BY {order}"
 
     def _changed_sql(self, ds: Dataset, files: Sequence[Path]) -> str:
         """Count stored bars whose key ``new_rows`` repeats with other values or source."""
@@ -343,7 +387,7 @@ class Lake:
         )
         return (
             f"SELECT count(*) FROM (SELECT DISTINCT o.instrument, o.ts_event FROM "
-            f"(SELECT DISTINCT {cols} FROM {_files_sql(files)}) AS o JOIN (SELECT {cols} FROM "
+            f"(SELECT DISTINCT {cols} FROM {_files_sql(files, ds)}) AS o JOIN (SELECT {cols} FROM "
             f"(SELECT {cols}, row_number() OVER (PARTITION BY instrument, ts_event ORDER BY "
             f"_pos DESC) AS _rn FROM new_rows) WHERE _rn = 1) AS n ON "
             f"o.instrument = n.instrument AND o.ts_event = n.ts_event WHERE {differ})"
@@ -413,14 +457,12 @@ class Lake:
                 ts = cols["ts"][i]
                 if not isinstance(ts, datetime):
                     raise LakeError("bars.ts: expected timezone-aware datetimes")
-                rows.append(
-                    (
-                        _token(str(cols["symbol"][i]), "bars.symbol"),
-                        to_ns(ts),
-                        *(_decimal(cols[f][i], f) for f in ("open", "high", "low", "close")),
-                        _decimal(cols["volume"][i], "volume"),
-                    )
+                symbol = _token(str(cols["symbol"][i]), "bars.symbol")
+                open_, high, low, close = (
+                    _decimal(cols[f][i], f) for f in ("open", "high", "low", "close")
                 )
+                volume = _decimal(cols["volume"][i], "volume")
+                rows.append((symbol, to_ns(ts), open_, high, low, close, volume))
         else:
             items = self._iter_bars(data)
             rows = [
@@ -656,7 +698,7 @@ class Lake:
             if hi is not None:
                 where.append(f"ts_event <= {hi}")
             sql = (
-                f"SELECT * FROM {_files_sql(files)}"
+                f"SELECT * FROM {_files_sql(files, ds)}"
                 + (f" WHERE {' AND '.join(where)}" if where else "")
                 + " ORDER BY instrument, ts_event"
             )
@@ -746,14 +788,13 @@ class Lake:
         cols = ", ".join(_qi(n) for n in ds.names)
         selects = []
         if ds.interval:
-            for interval in sorted({p.interval for p in parts}):
+            for interval in sorted({p.interval for p in parts}, key=str):
                 files = [f for p in parts if p.interval == interval for f in p.files()]
-                selects.append(
-                    f"SELECT {cols}, {_sql_str(str(interval))} AS interval FROM {_files_sql(files)}"
-                )
+                scan = _files_sql(files, ds)
+                selects.append(f"SELECT {cols}, {_sql_str(str(interval))} AS interval FROM {scan}")
         else:
             selects.append(
-                f"SELECT {cols} FROM {_files_sql([f for p in parts for f in p.files()])}"
+                f"SELECT {cols} FROM {_files_sql([f for p in parts for f in p.files()], ds)}"
             )
         where = []
         if lo is not None:
@@ -795,10 +836,14 @@ class Lake:
                 if ds.interval:
                     types["interval"] = "VARCHAR"
                 spec = ", ".join(f"{_sql_str(k)}: {_sql_str(v)}" for k, v in types.items())
+                scan = _with_added(
+                    ds,
+                    f"read_parquet({_sql_str(glob)}",
+                    f", hive_partitioning = true, hive_types = {{{spec}}}",
+                )
                 conn.execute(
                     f"CREATE VIEW {_qi(ds.name)} AS SELECT *, "
-                    f"make_timestamp(ts_event // 1000) AS ts FROM read_parquet("
-                    f"{_sql_str(glob)}, hive_partitioning = true, hive_types = {{{spec}}})"
+                    f"make_timestamp(ts_event // 1000) AS ts FROM {scan}"
                 )
             else:
                 empty = arrow_schema(ds).empty_table()
@@ -837,9 +882,14 @@ class Lake:
 
     # ------------------------------------------------------------------ hashes, compaction
     def _hash_files(self, ds: Dataset, files: Sequence[Path] | None, table: Any = None) -> str:
-        items = ", ".join(f"CAST({_qi(n)} AS VARCHAR)" for n in ds.names)
-        row = f"CAST(list_value({items}) AS VARCHAR)"
-        source = "t" if table is not None else _files_sql(files or [])
+        items = ", ".join(f"CAST({_qi(n)} AS VARCHAR)" for n in ds.names if n not in ds.added)
+        # a column added later counts only where it is not its default: digests of old rows stand
+        row = f"CAST(list_value({items}) AS VARCHAR)" + "".join(
+            f" || CASE WHEN {_qi(n)} IS DISTINCT FROM {default} "
+            f"THEN {_sql_str(f'|{n}=')} || CAST({_qi(n)} AS VARCHAR) ELSE '' END"
+            for n, (_, default) in _added(ds).items()
+        )
+        source = "t" if table is not None else _files_sql(files or [], ds)
         if table is None and not files:
             return sha256(f"vq-lake/1|{ds.name}|0|0|0".encode()).hexdigest()
         sql = (

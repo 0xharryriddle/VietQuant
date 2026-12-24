@@ -50,11 +50,12 @@ class ReproduceReport:
     code_version_stored: str
     code_version_now: str
     rerun_metrics: dict[str, float] = field(default_factory=dict)
+    data_note: str = ""
 
     @property
     def data_match(self) -> bool | None:
-        """``None`` when no fingerprint was stored."""
-        if not self.data_fingerprint_stored:
+        """``None`` when the stored fingerprint cannot be compared; ``data_note`` says why."""
+        if self.data_note:
             return None
         return self.data_fingerprint_stored == self.data_fingerprint_rerun
 
@@ -68,6 +69,7 @@ class ReproduceReport:
             ],
             "config_hash_match": self.config_hash_match,
             "data_match": self.data_match,
+            "data_note": self.data_note,
             "code_version_stored": self.code_version_stored,
             "code_version_now": self.code_version_now,
         }
@@ -85,12 +87,12 @@ def _rerun(run: Run) -> tuple[dict[str, float], str]:
         from vietquant.rl.experiment import run_rl_experiment
 
         experiment = run_rl_experiment(run.config, base_dir=base_dir)
-        return rl_metrics(experiment.summary), fingerprint(run.config.get("env", {}))
+        return rl_metrics(experiment.summary), experiment.data_fingerprint
     if run.kind == "regime":
         from vietquant.regimes.study import run_regime_study
 
         study = run_regime_study(run.config, base_dir=base_dir)
-        return regime_metrics(study.summary), fingerprint(run.config.get("data", {}))
+        return regime_metrics(study.summary), fingerprint(study.data)
     raise ExperimentError(
         f"cannot reproduce a {run.kind!r} run: only backtest, rl and regime configs re-run"
     )
@@ -106,12 +108,26 @@ def reproduce(
     """Re-run the stored config and compare every stored metric within tolerance.
 
     Nothing is written to the store.  A metric missing from the re-run, or newly appearing, is
-    reported as a difference.  Failed or still-running runs cannot be reproduced.
+    reported as a difference.  Failed or still-running runs cannot be reproduced.  A regime or
+    RL run logged before its fingerprint covered the bars it reads has ``data_match`` ``None``.
     """
+    if not (rel_tol >= 0 and abs_tol >= 0):
+        raise ExperimentError("rel_tol and abs_tol must be non-negative numbers")
     run = (store or default_store()).get(run_id)
     if run.status != "ok":
         raise ExperimentError(f"run {run.id} has status {run.status!r}; only 'ok' runs reproduce")
     rerun_metrics, rerun_fp = _rerun(run)
+    note = ""
+    if not run.data_fingerprint:
+        note = "not recorded"
+    elif run.data_fingerprint != rerun_fp and run.kind in ("rl", "regime"):
+        # Older versions hashed the config block that names the data, not the data.
+        settings = run.config.get("env" if run.kind == "rl" else "data", {})
+        if run.data_fingerprint == fingerprint(settings):
+            note = (
+                "unknown: the run was logged when only the data settings were fingerprinted, "
+                "not the bars; log it again to compare the data"
+            )
     diffs = []
     for key in sorted(set(run.metrics) | set(rerun_metrics)):
         a, b = run.metrics.get(key), rerun_metrics.get(key)
@@ -128,4 +144,5 @@ def reproduce(
         code_version_stored=run.code_version,
         code_version_now=code_version(),
         rerun_metrics=rerun_metrics,
+        data_note=note,
     )

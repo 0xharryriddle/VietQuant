@@ -583,7 +583,9 @@ class FieldRecursion:
     """How one feature depends on warm-up length."""
 
     field: str
-    deviation_pct: dict[int, float]  # startup -> largest relative deviation (%) over the points
+    # startup -> largest relative deviation (%) over the points; inf where the window could not
+    # compute the field (``to_dict`` writes ``None`` there)
+    deviation_pct: dict[int, float]
     min_safe_startup: int | None  # smallest startup from which every longer one is within tolerance
     biased: bool  # deviates beyond tolerance at the declared warmup
     first_ts_ns: int | None  # first evaluation timestamp at which the warmup deviates
@@ -591,7 +593,7 @@ class FieldRecursion:
 
 @dataclass(frozen=True, slots=True)
 class RecursiveReport:
-    status: str  # "pass" or "biased"
+    status: str  # "pass", "biased" or "inconclusive" (no field was computed, nothing compared)
     warmup: int
     startups: tuple[int, ...]
     tolerance: float
@@ -608,7 +610,9 @@ class RecursiveReport:
             "fields": [
                 {
                     "field": f.field,
-                    "deviation_pct": {str(k): v for k, v in f.deviation_pct.items()},
+                    "deviation_pct": {
+                        str(k): v if math.isfinite(v) else None for k, v in f.deviation_pct.items()
+                    },
                     "min_safe_startup": f.min_safe_startup,
                     "biased": f.biased,
                     "first_time": None
@@ -690,7 +694,8 @@ def audit_recursive(
     ``startups`` plus ``warmup``.  A field deviates at ``s`` when
     ``|v - ref| > tolerance * max(|ref|, 1e-12)`` or when it is missing from the window.  The
     field is *biased* if it deviates at ``warmup`` at any point; ``first_ts_ns`` is the earliest
-    such evaluation timestamp.  Startups longer than the data are dropped."""
+    such evaluation timestamp.  Startups longer than the data are dropped.  The status is
+    ``"inconclusive"`` when the feature returned no field at any point (nothing was compared)."""
     if isinstance(warmup, bool) or not isinstance(warmup, int) or warmup < 1:
         raise ValueError("warmup must be a positive integer")
     if isinstance(n_points, bool) or not isinstance(n_points, int) or n_points < 1:
@@ -747,7 +752,7 @@ def audit_recursive(
                 first_bad.get(name),
             )
         )
-    status = "biased" if any(f.biased for f in fields) else "pass"
+    status = "biased" if any(f.biased for f in fields) else "pass" if fields else "inconclusive"
     return RecursiveReport(
         status, warmup, tuple(used), tolerance, tuple(timeline[e] for e in points), tuple(fields)
     )

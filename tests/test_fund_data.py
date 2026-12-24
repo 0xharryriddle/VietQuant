@@ -251,6 +251,11 @@ def _ret(u: fd.GlobalUniverse, sym: str) -> dict[int, float]:
     return {t: r for t, r in zip(u.timestamps, u.returns[sym], strict=True) if r is not None}
 
 
+def _previous_bar(u: fd.GlobalUniverse, sym: str) -> dict[int, int]:
+    stamps = [b.ts_ns for b in u.data.rows(sym)]
+    return dict(zip(stamps[1:], stamps[:-1], strict=True))
+
+
 def _stats(xs: list[float]) -> tuple[float, float]:
     m = sum(xs) / len(xs)
     return m, math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1))
@@ -290,7 +295,9 @@ def test_correlation_within_standard_error_of_target(
     plain: fd.GlobalUniverse, a: str, b: str
 ) -> None:
     ra, rb = _ret(plain, a), _ret(plain, b)
-    common = sorted(set(ra) & set(rb))
+    pa, pb = _previous_bar(plain, a), _previous_bar(plain, b)
+    # returns over the same span: a holiday of one venue folds two days into its next return
+    common = sorted(t for t in set(ra) & set(rb) if pa.get(t) == pb.get(t))
     xa, xb = [ra[t] for t in common], [rb[t] for t in common]
     ma, sa = _stats(xa)
     mb, sb = _stats(xb)

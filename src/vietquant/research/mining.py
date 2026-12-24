@@ -309,7 +309,7 @@ def make_proposer(spec: str | Mapping[str, Any], *, seed: int) -> Proposer:
     """Build a built-in proposer from ``"grammar_random"`` / ``"mutate"`` or a config mapping
     ``{"name": "grammar_random", "depth": 3, "batch": 8, ...}`` (extra keys are the constructor
     arguments)."""
-    config = {"name": spec} if isinstance(spec, str) else dict(spec)
+    config: dict[str, Any] = {"name": spec} if isinstance(spec, str) else dict(spec)
     name = config.pop("name", None)
     if name == "grammar_random":
         return GrammarRandom(seed, **config)

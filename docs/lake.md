@@ -16,7 +16,7 @@ Everything on this page runs on synthetic data. Set `VIETQUANT_LAKE` to point at
 
 - **One partition per instrument and year** (bars) or **per instrument and UTC day** (events). Directory names are percent-encoded, so `BTC/USDT` is a safe path.
 - **Exact numbers.** Prices, sizes and amounts are `decimal128(38, 10)`. A value that needs more than 10 fractional digits is rejected with the column named, never rounded. Timestamps are `int64` UTC nanoseconds, as in the runtime events; the SQL views add a `ts` column.
-- **Upserts.** Bars are keyed by `(instrument, ts_event)`, and the newest write wins. The write reports how many stored bars it replaced with other values or another source (`changed`), so a revision is never silent, but the old values are not kept: the lake is not a vintage store. Events are de-duplicated by whole-row equality. A write never edits a file in place. It merges the new rows with the files that overlap them, writes a new file and removes the old ones.
+- **Upserts.** Bars are keyed by `(instrument, ts_event)`, and the newest write wins. The write reports how many stored bars it replaced with other values or another source (`changed`), so a revision is never silent, but the old values are not kept: the lake is not a vintage store. Events are de-duplicated by whole-row equality; a stored event that lacks a field added after version 0.4 is replaced by its complete copy. A write never edits a file in place. It merges the new rows with the files that overlap them, writes a new file and removes the old ones.
 - **Deterministic order.** Rows are stored in a canonical order, so ties on the clock are broken by instrument, sequence and value, not by arrival.
 - **Content hashes.** A partition's hash is an order-independent digest of its rows. It does not change when files are compacted or split differently.
 
@@ -266,11 +266,13 @@ for event in islice(lake.events(["DEMO:AAA"], kinds=["trades"]), 2):
 aggressor    n  volume
       buy 1250  3750.0
      sell 1250  3750.0
-TradeTick(ts_event=1700000000000000000, ts_init=1700000000000050000, instrument='DEMO:AAA', price=Decimal('100.1'), size=Decimal('1'), aggressor=<Side.SELL: 'sell'>, trade_id='0')
-TradeTick(ts_event=1700000000001000000, ts_init=1700000000001050000, instrument='DEMO:AAA', price=Decimal('100.11'), size=Decimal('2'), aggressor=<Side.BUY: 'buy'>, trade_id='1')
+TradeTick(ts_event=1700000000000000000, ts_init=1700000000000050000, instrument='DEMO:AAA', price=Decimal('100.1'), size=Decimal('1'), aggressor=<Side.SELL: 'sell'>, trade_id='0', off_book=False)
+TradeTick(ts_event=1700000000001000000, ts_init=1700000000001050000, instrument='DEMO:AAA', price=Decimal('100.11'), size=Decimal('2'), aggressor=<Side.BUY: 'buy'>, trade_id='1', off_book=False)
 ```
 
 `Lake.events(instruments, kinds, start, end)` streams events in `ts_init` order, ready for runtime replay. Ties are broken by `ts_event`, then by dataset and row order, so a replay is deterministic. If a flush fails, the sink keeps its buffer and the error propagates; retrying is safe because exact repeats are dropped.
+
+Files written by version 0.4 lack some event fields: `off_book` of trades, `trigger_price` and `reason_code` of orders, `fee_instrument` and `fee_quantity` of fills. They read as the default (false, empty, zero or none). Write the same recording again to complete the stored events; they are replaced, not doubled.
 
 ## 7. Exact values
 

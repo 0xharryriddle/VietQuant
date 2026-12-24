@@ -47,6 +47,9 @@ class Dataset:
     columns: tuple[Column, ...]
     bucket: str = "date"
     interval: bool = False
+    #: columns added after files were written: a file without one reads as the column's default
+    #: (``False``, ``""``, 0, or null for a nullable column)
+    added: tuple[str, ...] = ()
 
     @property
     def time(self) -> str:
@@ -108,7 +111,9 @@ DATASETS: dict[str, Dataset] = {
                 ("size", "d"),
                 ("aggressor", "e?"),
                 ("trade_id", "s"),
+                ("off_book", "b"),
             ),
+            added=("off_book",),
         ),
         Dataset(
             "quotes",
@@ -177,7 +182,10 @@ DATASETS: dict[str, Dataset] = {
                 ("filled", "d"),
                 ("venue_order_id", "s"),
                 ("reason", "s"),
+                ("trigger_price", "d?"),
+                ("reason_code", "s"),
             ),
+            added=("trigger_price", "reason_code"),
         ),
         Dataset(
             "fills",
@@ -191,7 +199,10 @@ DATASETS: dict[str, Dataset] = {
                 ("fee", "d"),
                 ("liquidity", "s"),
                 ("trade_id", "s"),
+                ("fee_instrument", "s"),
+                ("fee_quantity", "d"),
             ),
+            added=("fee_instrument", "fee_quantity"),
         ),
         Dataset(
             "positions",

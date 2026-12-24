@@ -186,6 +186,15 @@ def _recipes(args: argparse.Namespace) -> int:
         print(f"budget:     {plan.budget} trial(s)")
         print(f"run:        vietquant recipes run {recipe.id} --lang {args.lang}")
         return 0
+    if args.market is not None:
+        from vietquant.ask.plan import AskError, _check_market
+
+        _check_market(args.market)
+        if not get_recipe(args.id).uses_market():
+            raise AskError(
+                f"--market: recipe {args.id} gives the same steps for every market (its analysis "
+                "applies no market rules), so a market would change nothing; drop it"
+            )
     data = {
         k: v
         for k, v in (("days", args.days), ("market", args.market), ("pack", args.pack))

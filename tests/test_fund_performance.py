@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import random
+import statistics
 from datetime import date
 
 import pytest
@@ -355,13 +356,32 @@ def test_sterling_average_annual_variant() -> None:
     cagr = (0.9 * 1.3 * 0.8 * 1.4) ** 0.5 - 1.0
     got = sterling_ratio(returns, 2, variant="average_annual")
     assert got == pytest.approx(cagr / (0.15 + 0.10), abs=1e-12)
+    # one block: its CAGR is that of [-0.2, 0.4] over one year
     assert sterling_ratio(returns, 2, variant="average_annual", years=1) == pytest.approx(
-        cagr / (0.20 + 0.10), abs=1e-12
+        (0.8 * 1.4 - 1.0) / (0.20 + 0.10), abs=1e-12
     )
     assert sterling_ratio(returns, 8, variant="average_annual") is None  # no complete block
     assert sterling_ratio(returns, 2, risk_free=0.01) == pytest.approx(
         (cagr - 0.01) / (max(drawdown_depths(returns)) + 0.10), abs=1e-12
     )
+
+
+def test_sterling_average_annual_takes_cagr_over_the_same_years() -> None:
+    # two strong years, then three flat-to-losing years: the 3-year Sterling must be negative
+    returns = [0.03] * 24 + [0.01, -0.01] * 18
+    cagr_3y = 0.9999**6 - 1.0  # (1.01 * 0.99) ** 18 compounded over 3 years
+    depth = 1.0 - 0.9999**6 / 1.01  # each 12-month block peaks at 1.01, ends at 0.9999**6
+    got = sterling_ratio(returns, 12, variant="average_annual")
+    assert got == pytest.approx(cagr_3y / (depth + 0.10), abs=1e-12)  # -0.0054288
+    assert got < 0.0
+
+
+def test_calmar_36m_uses_three_years_of_any_frequency() -> None:
+    daily = [0.01] * 300 + [-0.05] + [0.001] * 755  # the last 756 days: -5% then a recovery
+    cagr = (0.95 * 1.001**755) ** (252 / 756) - 1.0
+    assert calmar_36m(daily, 252) == pytest.approx(cagr / 0.05, rel=1e-12)
+    assert drawdown_report(daily, 252).calmar_36m == pytest.approx(cagr / 0.05, rel=1e-12)
+    assert calmar_36m(daily[-755:], 252) is None  # under 3 years of days
 
 
 def test_drawdown_report_collects_every_variant() -> None:
@@ -396,7 +416,9 @@ def test_rolling_performance_matches_window_functions_and_is_causal() -> None:
     w = a[t - 11 : t + 1]
     assert roll["annual_return"][t] == pytest.approx(analytics.annualized_return(w, 12), abs=1e-15)
     assert roll["volatility"][t] == pytest.approx(analytics.annualized_volatility(w, 12), abs=1e-15)
-    assert roll["sharpe"][t] == pytest.approx(analytics.sharpe_ratio(w, 12, 0.02 / 12), abs=1e-15)
+    excess = [r - 0.02 / 12 for r in w]  # the annual 2% split evenly across months
+    sharpe = statistics.mean(excess) / statistics.stdev(excess) * math.sqrt(12)
+    assert roll["sharpe"][t] == pytest.approx(sharpe, rel=1e-12)
     assert roll["max_drawdown"][t] == pytest.approx(max(drawdown_depths(w)), abs=1e-15)
     assert roll["worst"][t] == min(w)
     bumped = a[: t + 1] + [x + 0.5 for x in a[t + 1 :]]  # perturb strictly after t

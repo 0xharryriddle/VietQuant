@@ -31,13 +31,13 @@ $ head -n 12 fund.md
 
 ## Letter to investors
 
-From launch on 2022-06-30 to 2024-09-27 the fund returned **−0.70%** net of all fees (−0.30% a year) with annualised volatility 6.46%, a Sharpe ratio of −0.48 and a maximum drawdown of −11.25%.
- Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.04.
+From launch on 2022-06-30 to 2024-09-27 the fund returned **−16.95%** net of all fees (−7.68% a year) with annualised volatility 5.09%, a Sharpe ratio of −2.13 and a maximum drawdown of −18.77%.
+ Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.09.
 ```
 
-Keep the warnings in anything you show: they say what the numbers leave out. This one qualifies the headline: the Sharpe ratio of −0.48 is in excess of a 3 % cash rate (`analysis.risk_free`) that no demo pod earns, because none books interest on its cash. Measured on the same run, the Sharpe ratio is −0.01 with `risk_free` 0, and −0.03 when every pod books 3 % on its cash (`"financing": {"cash_apr": "0.03"}`, net return +6.21 %). Quote the headline with that sentence, or set the cash rate and quote the new number.
+Keep the warnings in anything you show: they say what the numbers leave out. This one qualifies the headline: the Sharpe ratio of −2.13 is in excess of a 3 % cash rate (`analysis.risk_free`) that no demo pod earns, because none books interest on its cash. Measured on the same run, the Sharpe ratio is −1.54 with `risk_free` 0, and −0.80 when every pod books 3 % on its cash (`"financing": {"cash_apr": "0.03"}`, net return −4.48 %). Quote the headline with that sentence, or set the cash rate and quote the new number.
 
-This fund **lost money net of fees** on its synthetic data. Keep that in the pitch. A simulated fund that always wins is a sign of overfitting, and readers who work in finance know it. The report's sections (NAV path, monthly net returns, fees, investors, dealing, pods, risk report, return quality, research integrity, reproducibility checks) are what a diligence reader asks for; see [fund platform](../fund-platform.md), [fund risk](../fund-risk.md) and [fund accounting](../fund-accounting.md).
+This fund **lost money net of fees** on its synthetic data (−16.95 % in two and a quarter years), and dating its futures bars by CME trade date instead of by every day the futures traded moves that figure by 18 percentage points ([hedge fund guide](../hedge-fund.md#quick-start-cli)). Keep both in the pitch. A simulated fund that always wins is a sign of overfitting, and readers who work in finance know it. The report's sections (NAV path, monthly net returns, fees, investors, dealing, pods, risk report, return quality, research integrity, reproducibility checks) are what a diligence reader asks for; see [fund platform](../fund-platform.md), [fund risk](../fund-risk.md) and [fund accounting](../fund-accounting.md).
 
 Change the fund by writing your own JSON spec and running `vietquant fund run spec.json --seed 11`. The seed makes a run reproducible; vary it to see how much of a result is luck.
 

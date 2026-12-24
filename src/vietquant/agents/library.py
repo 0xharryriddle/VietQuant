@@ -222,11 +222,17 @@ _PHASE_WORDS = {
 
 def vn_rules_table() -> str:
     """Markdown rule tables of the four Vietnamese venues, read from :mod:`vietquant.markets`."""
-    from vietquant.markets import get_market
+    from vietquant.markets import get_market, get_rulebook
+    from vietquant.markets.rulebook import halt_status
 
     ids = ("vn.hose", "vn.hnx", "vn.upcom", "vn.vn30f")
-    labels = ("HOSE", "HNX", "UPCoM", "VN30F")
     rules = [get_market(i) for i in ids]
+    # a venue whose rulebook ended (HNX shares after 2026-12-23) is labelled and explained
+    status = [halt_status(get_rulebook(i)) for i in ids]
+    labels = tuple(
+        f"{name} (no orders from {s['suspended_from']})" if s["suspended"] else name
+        for name, s in zip(("HOSE", "HNX", "UPCoM", "VN30F"), status, strict=True)
+    )
 
     def settlement(r) -> str:  # type: ignore[no-untyped-def]
         if r.margin is not None:
@@ -278,6 +284,7 @@ def vn_rules_table() -> str:
         "|---|" + "---|" * len(labels),
     ]
     lines += [f"| {name} | " + " | ".join(cells) + " |" for name, cells in rows]
+    lines += ["", *(f"Ended: {s['halt_reason']}." for s in status if s["suspended"])]
     lines += ["", "Sessions (Vietnam time, regular days):", ""]
     for label, r in zip(labels, rules, strict=True):
         parts = [

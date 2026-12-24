@@ -1699,16 +1699,20 @@ def time_weighted_return(
 
 
 def sessions_per_year(calendar: Any, years: Iterable[int]) -> float:
-    """Average number of trading days per calendar year of ``calendar`` over ``years``.
+    """Average number of trade dates (daily bars) per calendar year of ``calendar`` over
+    ``years``.
 
-    ``calendar`` is a :class:`vietquant.markets.base.TradingCalendar` (anything with
-    ``trading_days(start, end)``).  Use it instead of a hard-coded 252, for example the
-    Vietnamese calendar's own session count.
+    ``calendar`` is a :class:`vietquant.markets.base.TradingCalendar` (or any object with
+    ``trade_dates(start, end)``, else ``trading_days(start, end)``).  Use it instead of a
+    hard-coded 252, for example the Vietnamese calendar's own session count.  Trade dates, not
+    trading days: a CME Globex calendar trades on Sunday evenings and holidays but books them on
+    the next business day, so it has about 251 daily bars a year, not 312.
     """
     ys = list(years)
     if not ys:
         raise ValueError("years must not be empty")
-    total = sum(len(calendar.trading_days(date(y, 1, 1), date(y, 12, 31))) for y in ys)
+    days = getattr(calendar, "trade_dates", None) or calendar.trading_days
+    total = sum(len(days(date(y, 1, 1), date(y, 12, 31))) for y in ys)
     return total / len(ys)
 
 

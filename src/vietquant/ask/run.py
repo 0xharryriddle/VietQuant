@@ -28,6 +28,8 @@ from vietquant.ask import analyses
 from vietquant.ask.intents import _stressed_costs
 from vietquant.ask.plan import AskError, ResearchPlan, plan_command, plan_question
 from vietquant.card import Meter, Metric, ResearchCard, format_metric
+from vietquant.markets.rulebook import halt_status
+from vietquant.mcp.registry import ToolOutput
 from vietquant.mcp.tools import ResearchSession, ToolError, fingerprint_config
 from vietquant.research.study import MIN_OBS, Study, StudyError, serial_correlation
 from vietquant.studio.textcheck import DISCLAIMER, compliance_issues
@@ -177,8 +179,7 @@ class _Run:
     # -- plumbing
     def tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         out = self.session.tools[name].handler(args)
-        payload = getattr(out, "payload", out)
-        return dict(payload)
+        return dict(out.payload if isinstance(out, ToolOutput) else out)
 
     def load_data(self) -> None:
         data = self.plan.data
@@ -320,7 +321,7 @@ class _Run:
             return analyses.autocorr(rets, transform=args["transform"], lag=args["lag"])
         if tool == "stat_limit_hits":
             try:
-                rules = market_registry.get_market(args["market"])
+                rules = market_registry.resolve_market(args["market"])
             except ValueError as exc:
                 raise _StepError(str(exc)) from None
             if rules.band is None:
@@ -1236,6 +1237,7 @@ def _price_band(run: _Run) -> _Outcome:
             f"; on those days the next {res['horizon']}-day return of the names that hit averaged "
             f"{_f(res['mean_after'], 'pct', 2, lang)} against {_f(res['mean_other'], 'pct', 2, lang)} for the other names ({p_text})",
         )
+    halt_text, halt_limits = _halt_note(lang, meta["market"])
     claim = (
         counts
         + compare
@@ -1244,6 +1246,7 @@ def _price_band(run: _Run) -> _Outcome:
             f", nên giả thuyết {_verdict_word(lang, verdict)}.",
             f", so the hypothesis is {_verdict_word(lang, verdict)}.",
         )
+        + halt_text
     )
     metrics = [
         Metric("n_events", _t(lang, "Số lần kịch biên độ", "Limit hits"), res["n_events"], "int", 0, side, True),
@@ -1257,6 +1260,7 @@ def _price_band(run: _Run) -> _Outcome:
         Metric("band", _t(lang, "Biên độ giá", "Price band"), res["band"], "pct", 0, meta["market"]),
     ]  # fmt: skip
     limits = [
+        *halt_limits,
         _data_limit(plan),
         _t(
             lang,
@@ -1385,13 +1389,35 @@ def _lookahead(run: _Run) -> _Outcome:
     return _Outcome(verdict, claim, metrics, evidence, limits)
 
 
+def _halt_note(lang: str, market_id: str) -> tuple[str, list[str]]:
+    """``(sentence, limits)`` an answer adds when the rulebook version it reads (the latest, as
+    on a rule page) is suspended: the claim says from when, the first limit gives the rulebook's
+    own reason in the answer's language (which names where the market went); nothing
+    otherwise."""
+    status = halt_status(market_registry.get_rulebook(market_id), lang=lang)
+    if not status["suspended"]:
+        return "", []
+    since = status["suspended_from"]
+    sentence = _t(
+        lang,
+        f" {market_id} không nhận lệnh từ ngày {since}; quy định dùng ở đây là của phiên giao dịch cuối cùng trước ngày đó.",
+        f" {market_id} takes no orders from {since}; the rules used here are those of its last session before that day.",
+    )
+    reason = _t(
+        lang,
+        f"Theo hồ sơ quy định: {status['halt_reason']}.",
+        f"The rulebook says: {status['halt_reason']}.",
+    )
+    return sentence, [reason]
+
+
 def _rules(run: _Run) -> _Outcome:
     plan, lang, meta = run.plan, run.plan.lang, run.plan.meta
     if not _need(run, 0):
         return _missing(run)
     m = run.results[0]["markets"][0]
     band = None
-    rules = market_registry.get_market(m["id"])
+    rules = market_registry.resolve_market(m["id"])
     if rules.band is not None:
         band = float(rules.band.pct)
     band_text = (
@@ -1403,17 +1429,21 @@ def _rules(run: _Run) -> _Outcome:
         if band
         else _t(lang, "không có biên độ giá", "no daily price band")
     )
+    halt_text, halt_limits = _halt_note(lang, m["id"])
     short_ok = (
         _t(lang, "cho phép bán khống", "short selling allowed")
         if m["allow_short"]
         else _t(lang, "không cho phép bán khống", "no short selling")
     )
-    claim = _t(
-        lang,
-        f"Theo hồ sơ quy định của {m['name']} ({m['id']}): lô giao dịch {m['lot_size']} cổ phiếu, thanh toán T+{m['settlement_days']}, "
-        f"{band_text}, {short_ok}.",
-        f"According to the rulebook of {m['name']} ({m['id']}): lot size {m['lot_size']}, settlement T+{m['settlement_days']}, "
-        f"{band_text}, {short_ok}.",
+    claim = (
+        _t(
+            lang,
+            f"Theo hồ sơ quy định của {m['name']} ({m['id']}): lô giao dịch {m['lot_size']} cổ phiếu, thanh toán T+{m['settlement_days']}, "
+            f"{band_text}, {short_ok}.",
+            f"According to the rulebook of {m['name']} ({m['id']}): lot size {m['lot_size']}, settlement T+{m['settlement_days']}, "
+            f"{band_text}, {short_ok}.",
+        )
+        + halt_text
     )
     metrics = [
         Metric("lot_size", _t(lang, "Lô giao dịch", "Lot size"), int(float(m["lot_size"])), "int", 0, "", True),
@@ -1428,6 +1458,7 @@ def _rules(run: _Run) -> _Outcome:
         if url:
             sources.append({"title": _source_title(note[: url.start()]), "url": url.group(0)})
     limits = [
+        *halt_limits,
         _t(
             lang,
             "Câu trả lời lấy từ hồ sơ quy định tích hợp sẵn và có ngày hiệu lực; kiểm tra lại với sàn trước khi dựa vào.",

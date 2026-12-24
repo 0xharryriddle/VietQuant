@@ -516,14 +516,13 @@ def run(
         return serve_http(session, *http_target, allow_origins=args.allow_origin, token=token)
     server = McpServer(session)
     real_stdout = sys.stdout
-    if stdin is None:
-        stdin = sys.stdin.buffer
+    source = sys.stdin.buffer if stdin is None else stdin
+    sink = sys.stdout.buffer if stdout is None else stdout
     if stdout is None:
-        stdout = sys.stdout.buffer
         sys.stdout = sys.stderr  # stray prints must not corrupt the protocol stream
     _log(f"serving study {study.name!r} ({study.path})")
     try:
-        server.serve(stdin, stdout)
+        server.serve(source, sink)
     except (BrokenPipeError, KeyboardInterrupt):
         pass
     finally:

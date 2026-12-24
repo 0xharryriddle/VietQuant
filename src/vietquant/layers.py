@@ -644,7 +644,7 @@ def _module_name(path: Path, root: Path) -> str:
     return ".".join(parts)
 
 
-def _targets(node: ast.AST, package: list[str]) -> list[str]:
+def _targets(node: ast.Import | ast.ImportFrom | ast.Call, package: list[str]) -> list[str]:
     """Modules (dotted, below the root) that ``node`` imports; ``package`` is the importer's
     package below the root, against which a relative import is resolved."""
     if isinstance(node, ast.ImportFrom):
@@ -666,7 +666,7 @@ def _targets(node: ast.AST, package: list[str]) -> list[str]:
             for alias in node.names
             if alias.name.startswith(_ROOT + ".")
         ]
-    if isinstance(node, ast.Call) and node.args:
+    if node.args:
         func = node.func
         called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
         first = node.args[0]
@@ -692,6 +692,8 @@ def scan_imports(root: Path | str | None = None) -> list[ImportEdge]:
 
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node, deferred in _walk(tree, False):
+            if not isinstance(node, ast.Import | ast.ImportFrom | ast.Call):
+                continue
             for name in _targets(node, package):
                 target = _resolve(name, base)
                 if target and target != importer:

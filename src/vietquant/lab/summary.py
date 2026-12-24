@@ -226,10 +226,9 @@ def backtest_payload(
     symbols = list(loaded.data.symbols)
     prices = {}
     for symbol in symbols:
-        stamps, _ = loaded.data.series(symbol, "close")
-        bars = [loaded.data.bar(symbol, t) for t in stamps]
+        bars = loaded.data.rows(symbol)
         prices[symbol] = {
-            "t": [to_ms(t) for t in stamps],
+            "t": [to_ms(b.ts_ns) for b in bars],
             "o": [float(b.open) for b in bars],
             "h": [float(b.high) for b in bars],
             "l": [float(b.low) for b in bars],

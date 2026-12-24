@@ -231,8 +231,8 @@ def _resolve_calendar(calendar: Any) -> TradingCalendar | None:
 
 def _daily_readings(stamps: list[int], cal: TradingCalendar) -> list[str]:
     """The readings (:data:`_READINGS`) that date the daily ``stamps`` (UTC ns) best, in order
-    of preference: on the most distinct trading days of ``cal``, then with the fewest trading
-    days left without a bar between the first and the last.
+    of preference: on the most distinct trade dates of ``cal``, then with the fewest trade
+    dates left without a bar between the first and the last.
 
     One fetch is read one way, from its own bars and the stored bars next to it, so a series
     is judged by its own convention: a close in the session or at the local midnight ending
@@ -247,8 +247,8 @@ def _daily_readings(stamps: list[int], cal: TradingCalendar) -> list[str]:
     }
     scores: dict[str, tuple[int, int]] = {}
     for reading, days in dated.items():
-        held = {d for d in days if cal.is_trading_day(d)}
-        skipped = len(cal.trading_days(min(held), max(held))) - len(held) if held else 0
+        held = {d for d in days if cal.is_trade_date(d)}
+        skipped = len(cal.trade_dates(min(held), max(held))) - len(held) if held else 0
         scores[reading] = (len(held), -skipped)
     best = max(scores.values())
     return [reading for reading in _READINGS if scores[reading] == best]
@@ -284,7 +284,8 @@ def _windows(
 ) -> list[tuple[int, int]]:
     """Left-open windows ``(s, e]`` (UTC ns) in which a bar of ``cal`` can be stamped.
 
-    Daily bars: one window per trading day, from local midnight to the next local midnight, so
+    Daily bars: one window per trade date (``cal.is_trade_date``: a day on which a trading day
+    ends, so not the CME Sunday evening), from local midnight to the next local midnight, so
     a close stamped in the session (08:00Z for Vietnam), at midnight UTC or at the local
     midnight that ends the day (17:00Z) all fall in their own day.  Intraday bars: each session
     that is not a break, widened by one interval on both sides (bars stamped at their open or
@@ -300,7 +301,7 @@ def _windows(
     out: list[tuple[int, int]] = []
     while day <= last:
         if daily:
-            if cal.is_trading_day(day):
+            if cal.is_trade_date(day):
                 nxt = day + timedelta(days=1)
                 out.append((_local_ns(day, time.min, tz), _local_ns(nxt, time.min, tz)))
         else:
@@ -310,7 +311,7 @@ def _windows(
                 out.append(
                     (
                         _local_ns(day, session.start, tz) - interval_ns,
-                        _local_ns(day, session.end, tz) + interval_ns,
+                        to_ns(session.ends_at(day, tz)) + interval_ns,
                     )
                 )
         day += timedelta(days=1)

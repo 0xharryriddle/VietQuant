@@ -375,7 +375,7 @@ import vietquant as vq
 universe = vq.Universe(
     listings=[
         vq.Listing("AAA", "vn.hose", date(2020, 1, 2)),
-        vq.Listing("BBB", "vn.hnx", date(2020, 1, 2), date(2026, 12, 28)),  # moves to HOSE
+        vq.Listing("BBB", "vn.hnx", date(2020, 1, 2), date(2026, 12, 28)),  # moved to HOSE
         vq.Listing("BBB", "vn.hose", date(2026, 12, 28)),
         vq.Listing("CCC", "vn.hose", date(2020, 1, 2), date(2023, 6, 1)),  # delisted
     ],

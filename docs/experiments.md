@@ -6,14 +6,14 @@ Everything below runs on synthetic data. The ML section needs the `ml` extra (`p
 
 ## 1. The experiment registry
 
-The registry is one SQLite file with a `runs` table. Each operation opens its own short connection, so several processes can log to the same file. The location is `$VIETQUANT_EXPERIMENTS`, or `~/.vietquant/experiments.db`; `ExperimentStore(path)` and `vietquant exp --db PATH` override it.
+The registry is one SQLite file with a `runs` table. Each operation opens its own short connection, so several processes can log to the same file. The location is `$VIETQUANT_EXPERIMENTS`, or `~/.vietquant/experiments.db`; `ExperimentStore(path)` and `vietquant exp --db PATH` override it. `ExperimentStore(path, create=False)` opens an existing file only and raises when it is missing, as `vietquant exp` does.
 
 A run stores:
 
 | Field | Content |
 |---|---|
 | `id`, `name`, `kind`, `created` | A random 12-digit hexadecimal id, a label, the kind (`backtest`, `regime`, `rl`, `ml`, `custom`) and the UTC creation time. |
-| `config`, `config_hash` | The config as JSON and the SHA-256 of its canonical form (sorted keys, no NaN). |
+| `config`, `config_hash` | The config as JSON and the SHA-256 of its canonical form (sorted keys, no NaN). The hash is of the JSON text, so equal numbers written differently give different hashes: `1` and `1.0`, or `0.1` and `Decimal("0.1")` (written as the text `"0.1"`). |
 | `code_version` | The package version plus `+g<sha12>` for the git commit of the source tree, with `.dirty` when it has uncommitted changes. The suffix is added only when the imported package is `src/vietquant` of that git checkout: a wheel installed in a virtual environment inside another repository records the plain version. |
 | `data_fingerprint` | A SHA-256 over the inputs you name: `MarketData`, a `Table`, a file, bytes or any JSON value. Empty when you name none. |
 | `params`, `metrics`, `tags` | Free-form parameters, finite float metrics and tags. |
@@ -26,7 +26,7 @@ A run stores:
 
 Keep the original files, run records and sealed cards. Old fingerprints are not comparable with new ones; a mismatch across versions alone does not show that prices changed. Recompute from original inputs and compare metrics and source files separately. Do not rewrite old seals or treat an old hash as a valid cache key. The bar fingerprint alone does not cover corporate actions, costs or the full execution environment.
 
-`log_backtest(run, config, ...)` takes a finished `BacktestRun` and the config that made it. The data fingerprint hashes the bars that the run actually used. Metrics come from the summary: every `performance` key keeps its name, `trading` keys get a `trade_` prefix, and there are `probabilistic_sharpe`, `fills` and `orders`. `log_rl` and `log_regime` do the same for RL experiments and regime studies.
+`log_backtest(run, config, ...)` takes a finished `BacktestRun` and the config that made it. The data fingerprint hashes the bars that the run actually used. Metrics come from the summary: every `performance` key keeps its name, `trading` keys get a `trade_` prefix, and there are `probabilistic_sharpe`, `fills` and `orders`. `log_regime` fingerprints the bars the study ran on (`study.data`). `log_rl` stores the experiment's `data_fingerprint`: the `env` config together with what its environments read during the run, namely the bars of `env.config.data`, the lake files scanned for the `env.config.lake` window, and the `csv.path` and `files` of `env.config.node.replay` (in a directory, the `.jsonl` and `.jsonl.gz` recordings). Neither loads the data a second time, so a source whose bars change from one fetch to the next gives `data_match` `False` when the run is reproduced.
 
 ```python
 import json
@@ -110,7 +110,7 @@ print(report.ok, report.compared, report.config_hash_match, report.data_match)
 True 35 True True
 ```
 
-A match proves that the current code and data still give the same numbers on this machine. It says nothing about other platforms or library versions. A difference is reported per metric (`report.differences`), together with the stored and current `code_version`. Only `backtest`, `rl` and `regime` runs can be re-run; `ml` and `custom` runs raise.
+A match proves that the current code and data still give the same numbers on this machine. It says nothing about other platforms or library versions. A difference is reported per metric (`report.differences`), together with the stored and current `code_version`. Only `backtest`, `rl` and `regime` runs can be re-run; `ml` and `custom` runs raise. `report.data_match` is `None` when the stored fingerprint cannot be compared, and `report.data_note` says why: no fingerprint was stored, or an RL or regime run was logged by an older version that hashed only the data settings (such as `{"csv": "bars.csv"}`), not the bars. Log such a run again to compare its data.
 
 ## 2. From the command line
 
@@ -262,7 +262,7 @@ print(len(ens.predictions))
 
 ### Outlier gating
 
-`dissimilarity_index(train, x)` is FreqAI's DI: the distance from each probe row to its nearest training row, divided by the mean pairwise training distance (the zero diagonal included). `DIGate`, `IsolationForestGate` and `OneClassSVMGate` flag rows far from the training data; `gated_factory(base, gate)` wraps any model so it returns no prediction on flagged rows and drops detected outliers from training (unless that would drop more than `outlier_protection_pct`, default 30). Use a `scaler` so the features are comparable.
+`dissimilarity_index(train, x)` is FreqAI's DI: the distance from each probe row to its nearest training row, divided by the mean pairwise training distance (the zero diagonal left out, as in FreqAI). `DIGate`, `IsolationForestGate` and `OneClassSVMGate` flag rows far from the training data; `gated_factory(base, gate)` wraps any model so it returns no prediction on flagged rows and drops detected outliers from training (unless that would drop more than `outlier_protection_pct`, default 30). Use a `scaler` so the features are comparable.
 
 ```python
 from vietquant.ml import dissimilarity_index, gated_factory
@@ -274,7 +274,7 @@ print(sum(gated.folds["abstained"]) >= 0)
 ```
 
 ```text
-[1.0, 0.0, 2.0]
+[0.5, 0.0, 1.0]
 True
 ```
 
@@ -310,7 +310,7 @@ print({k: (round(v, 4) if isinstance(v, float) else v) for k, v in evaluation.to
 {'n': 2370, 'ic_pooled': -0.0192, 'ic_cross_sectional': 0.0193, 'hit_rate': 0.4945, 'long_short_return': 0.0059}
 ```
 
-`ic_pooled` is the Spearman correlation over all rows; `ic_cross_sectional` is the mean per-timestamp Spearman correlation (it needs at least 3 symbols per timestamp). `hit_rate` is the share of rows whose prediction has the sign of the label. `long_short_return` is the mean forward return of the top quantile minus the bottom one, and `evaluation.report` holds the full [factor report](features.md#factor-report). On this synthetic noise, the information coefficients and the hit rate are indistinguishable from zero and 0.5, which is correct: there is nothing to find.
+`ic_pooled` is the Spearman correlation over all rows; `ic_cross_sectional` is the mean per-timestamp Spearman correlation (it needs at least 3 symbols per timestamp). `hit_rate` is the share of rows whose prediction has the sign of the label; for a 0/1 classifier, a hit is a probability above 0.5 on a label of 1. `long_short_return` is the mean forward return of the top quantile minus the bottom one, and `evaluation.report` holds the full [factor report](features.md#factor-report). On this synthetic noise, the information coefficients and the hit rate are indistinguishable from zero and 0.5, which is correct: there is nothing to find.
 
 ### Trade the predictions
 

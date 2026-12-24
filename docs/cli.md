@@ -1,6 +1,6 @@
 # CLI reference
 
-Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`, `markets`, `providers` and `live` print readable text and accept `--json`. A command exits with `0` on success and `2` on invalid input. The error is one line, `vietquant: error: …`. In `lab`, `data`, `regime`, `rl`, `fund`, `factor`, `hft`, `methods`, `news`, `studio`, `topn` and `vndata` it names the file and the cause: `cannot read nofile.jsn: No such file or directory`, the line and column of malformed JSON, or the line and column name of a CSV price that is not a number, with its text when short. `audit`, `agent`, `evalbench`, `evals`, `exp`, `learn`, `marketplace`, `registry` and `study` name the file and the cause too when a file cannot be read or written. A config can hold credentials, so these messages give positions and field names, not the text of the config; in `lab`, `data`, `regime` and `rl` any other error, whose text could quote a config value, prints a fixed message such as `invalid lab input`. Run `vietquant <command> --help` for the full list of options. `vietquant --help` lists every command from a table in `vietquant/cli/parser.py` without importing the commands' modules; running a command imports only that command's module. `vietquant mcp --help` shows the tool groups as a pointer: an unknown name for `--toolsets` lists the valid ones. All files named below are synthetic examples under [`examples/`](../examples).
+Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`, `markets`, `providers` and `live` print readable text and accept `--json`. A command exits with `0` on success and `2` on invalid input. The error is one line, `vietquant: error: …`. In `lab`, `data`, `regime`, `rl`, `fund`, `factor`, `hft`, `methods`, `news`, `studio`, `topn` and `vndata` it names the file and the cause: `cannot read nofile.jsn: No such file or directory`, the line and column of malformed JSON, or the line and column name of a CSV price that is not a number, with its text when short. `audit`, `agent`, `evalbench`, `evals`, `exp`, `learn`, `marketplace`, `registry` and `study` name the file and the cause too when a file cannot be read or written. A config can hold credentials, so these messages give positions and field names, not the text of the config; in `lab`, `data`, `regime study` and `rl` any other error, whose text could quote a config value, prints a fixed message such as `invalid lab input`. In `regime`, `fund`, `factor`, `hft`, `methods`, `news` and `video` an output flag that names one of the command's input files is refused (exit `2`), whatever the spelling, symlink or hard link (`video retime --out` may still write over its storyboard). Run `vietquant <command> --help` for the full list of options. `vietquant --help` lists every command from a table in `vietquant/cli/parser.py` without importing the commands' modules; running a command imports only that command's module. `vietquant mcp --help` shows the tool groups as a pointer: an unknown name for `--toolsets` lists the valid ones. All files named below are synthetic examples under [`examples/`](../examples).
 
 ## Two distributions
 
@@ -175,7 +175,7 @@ $ vietquant research-auto QUESTION --out DIR [--budget 40] [--max-hypotheses N] 
 
 | Command | Effect |
 |---|---|
-| `ask` | Plan a falsifiable hypothesis with its rejection rule, run it on seeded synthetic data (or a CSV or pack under `--root`) and print the card. `--plan` prints the plan and runs nothing; `--llm` lets a model propose the plan and needs the `VIETQUANT_LLM_*` variables ([guide](ask.md)). |
+| `ask` | Plan a falsifiable hypothesis with its rejection rule, run it on seeded synthetic data (or a CSV or pack under `--root`) and print the card. `--plan` prints the plan and runs nothing; `--llm` lets a model propose the plan and needs the `VIETQUANT_LLM_*` variables ([guide](ask.md)). A `--market` that no profile registers is refused before planning (exit `2`, with the list of known ids), here and in `research-auto`. |
 | `quickstart` | Run the SMA 20/50 recipe, write `card.json`, `card.md` and `card.html` into `--out` and print the next commands. |
 | `research-auto` | Vary the question's family, count every trial in one study, stop at the budget or when the evidence stays insufficient, and write one card per hypothesis plus a summary card. |
 | `card show CARD` | Print a terminal summary. |
@@ -184,7 +184,7 @@ $ vietquant research-auto QUESTION --out DIR [--budget 40] [--max-hypotheses N] 
 | `card render CARD --format md\|html\|json --out OUT` | Write a card in another format. |
 | `card reproduce CARD [--root DIR]` | Rerun the card's command and compare hashes. |
 | `recipes list [--category C] [--lang vi\|en] [--json]`, `recipes show ID [--lang L]` | List the 76 recipes or print one with the plan it runs. |
-| `recipes run ID [--lang L] [--seed N] [--days N] [--market ID] [--pack DIR --root DIR] [--max-trials N] [--card OUT] [--json]` | Run one recipe and print its card. |
+| `recipes run ID [--lang L] [--seed N] [--days N] [--market ID] [--pack DIR --root DIR] [--max-trials N] [--card OUT] [--json]` | Run one recipe and print its card. `--market` must be a registered market id, and `recipes run` refuses it for a recipe whose steps do not depend on the market (exit `2`). |
 
 `--card OUT` also exists on `lab backtest`, `fund run`, `fund demo`, `video export`, `training build`, `evalbench run|score`. `news event-study` and `feed track` take `--out` for the card. Badges are described in [badges](badges.md).
 
@@ -322,7 +322,7 @@ The last command exits with `2`. Query and export results pass through `float`, 
 
 ## `vietquant exp`
 
-Browse, compare, reproduce and delete the runs in the [experiment registry](experiments.md). `--db FILE` goes before the subcommand and defaults to `$VIETQUANT_EXPERIMENTS` or `~/.vietquant/experiments.db`. Runs are created from Python with `log_backtest`, `log_rl`, `log_regime` or `track`, not from this command. Run ids can be abbreviated to any unambiguous prefix.
+Browse, compare, reproduce and delete the runs in the [experiment registry](experiments.md). `--db FILE` goes before the subcommand and defaults to `$VIETQUANT_EXPERIMENTS` or `~/.vietquant/experiments.db`. Runs are created from Python with `log_backtest`, `log_rl`, `log_regime` or `track`, not from this command, so a registry file that does not exist is an error (exit `2`) and is not created. Run ids can be abbreviated to any unambiguous prefix.
 
 | Command | Purpose |
 |---|---|

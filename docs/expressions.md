@@ -84,7 +84,9 @@ is no silent default.
 Semantics follow Qlib's `qlib.data.ops` as pandas evaluates them with `min_periods=1`: a window
 is defined from one observation; NaN and `±inf` are skipped; `Std/Var/Cov/Corr` use `ddof = 1`;
 `Skew`/`Kurt` are the bias-corrected sample statistics (windows `>= 3` / `>= 4`); `Rank` is the
-average-tie percentile of the current value; `Slope/Resi/Rsquare` regress on `0..n-1`;
+average-tie percentile of the current value; `Slope/Resi/Rsquare` regress the finite values on
+their positions `0..n-1` in the window, so a missing bar keeps its position, as Qlib's
+`rolling.pyx` does (on `1, 2, NaN, 4, 5` the slope is 1, not the 1.4 of the four values renumbered);
 `Rsquare` and `Corr` are NaN where an input's rolling std is `<= 2e-5`; division is IEEE.
 `CSRankDesc($close * $volume) <= 100` is "top 100 by traded value"; `CSRank` is ascending.
 Group maps are passed as `groups={"sector": {"AAA": "tech", ...}}`; a symbol without a label

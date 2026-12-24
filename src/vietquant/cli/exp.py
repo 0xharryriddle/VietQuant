@@ -74,7 +74,7 @@ def run_exp(args: argparse.Namespace) -> int:
 def _store(args: argparse.Namespace) -> Any:
     from vietquant.experiments import ExperimentStore
 
-    return ExperimentStore(args.db)
+    return ExperimentStore(args.db, create=False)
 
 
 def _print_table(headers: list[str], rows: list[list[str]]) -> None:
@@ -180,8 +180,7 @@ def _reproduce(args: argparse.Namespace) -> int:
         print(f"run {report.run_id}: {'REPRODUCED' if report.ok else 'DIFFERS'}")
         print(f"  metrics compared   {report.compared}")
         print(f"  config hash match  {report.config_hash_match}")
-        match = report.data_match
-        print(f"  data match         {'not recorded' if match is None else match}")
+        print(f"  data match         {report.data_note or report.data_match}")
         if report.code_version_stored != report.code_version_now:
             print(f"  code version       {report.code_version_stored} -> {report.code_version_now}")
         for d in report.differences:

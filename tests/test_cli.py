@@ -164,3 +164,34 @@ def test_invalid_invocations_fail(tmp_path: Path, args: tuple[str, ...]) -> None
     result = run_cli(tmp_path, *args)
     assert result.returncode == 2
     assert "usage:" in result.stderr
+
+
+def test_lab_book_config_must_be_an_object(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from vietquant.cli.main import main
+
+    pairs = tmp_path / "pairs.json"
+    pairs.write_text('[["seed", 3], ["duration_s", 5]]', encoding="utf-8")
+    assert main(["lab", "book", str(pairs)]) == 2
+    assert capsys.readouterr().err == "vietquant: error: config must be an object\n"
+    empty = tmp_path / "empty.json"  # every value from the calibrated defaults, not the demo
+    empty.write_text("{}", encoding="utf-8")
+    assert main(["lab", "book", str(empty), "--duration", "5"]) == 0
+    assert json.loads(capsys.readouterr().out)["title"] == "SIM-PERP order book"
+
+
+def test_optimize_names_the_file_that_is_not_an_object(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from vietquant.cli.main import main
+
+    config, space = tmp_path / "config.json", tmp_path / "space.json"
+    config.write_text("[]", encoding="utf-8")
+    space.write_text('{"fast": [5, 10]}', encoding="utf-8")
+    assert main(["optimize", str(config), "--space", str(space)]) == 2
+    assert f"{config} must hold a JSON object" in capsys.readouterr().err
+    config.write_text('{"data": {}, "strategy": {"name": "sma_crossover"}}', encoding="utf-8")
+    space.write_text("[5, 10]", encoding="utf-8")
+    assert main(["optimize", str(config), "--space", str(space)]) == 2
+    assert f"{space} must hold a JSON object" in capsys.readouterr().err

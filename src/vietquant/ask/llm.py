@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from vietquant.ask.intents import ALIASES, INTENTS, detect_lang, parse_question
-from vietquant.ask.plan import AskError, ResearchPlan, finish_plan
+from vietquant.ask.plan import AskError, ResearchPlan, _check_market, finish_plan
 from vietquant.card import Meter
 from vietquant.core.jsonio import _refusal_reason
 
@@ -291,6 +291,8 @@ def plan_with_llm(
     question = " ".join(question.split())
     if len(question) > 500:
         raise AskError("question: longer than 500 characters")
+    if market is not None:
+        _check_market(market)
     lang = lang or detect_lang(question)
     options: dict[str, Any] = {"llm": True}
     hints: dict[str, Any] = {}

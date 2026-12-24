@@ -28,6 +28,7 @@ from vietquant.ask.intents import ALIASES, detect_lang, parse_question
 from vietquant.ask.plan import (
     AskError,
     ResearchPlan,
+    _check_market,
     _recipe_for,
     expected_trials,
     finish_plan,
@@ -206,6 +207,8 @@ def research_auto(
         raise AskError("dsr_threshold: from 0 to 1")
     if not isinstance(question, str) or not question.strip():
         raise AskError("question: required text")
+    if market is not None:
+        _check_market(market)
     question = " ".join(question.split())
     lang = lang or detect_lang(question)
     recipe = _recipe_for(question)

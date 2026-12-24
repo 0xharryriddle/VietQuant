@@ -102,8 +102,9 @@ def _mean_se(values: Sequence[float]) -> tuple[float, float | None]:
     mean = math.fsum(values) / n
     if n < 2:
         return mean, None
-    var = math.fsum((v - mean) ** 2 for v in values) / (n - 1)
-    return mean, math.sqrt(var / n)
+    se = math.sqrt(math.fsum((v - mean) ** 2 for v in values) / (n - 1) / n)
+    # returns that agree up to rounding have no spread to test: 1e-17 is not a standard error
+    return mean, 0.0 if se <= max(1e-12, 1e-9 * abs(mean)) else se
 
 
 def _quantile(sorted_values: Sequence[float], q: float) -> float:
@@ -186,7 +187,8 @@ def event_study(
     ``table`` has one row per group and offset with the mean AR, its t-statistic, the mean CAR,
     its cross-sectional standard error, t-statistic, two-sided p-value (``n - 1`` degrees of
     freedom), the bootstrap ``1 - alpha`` percentile interval (``n_boot`` resamples of whole
-    events, seeded) and ``n``.  Events that cannot be measured are listed in ``skipped``.
+    events, seeded) and ``n``.  Events that cannot be measured are listed in ``skipped``; when
+    none can be measured the ``ValueError`` names the first five reasons.
     """
     if model not in _MODELS:
         raise ValueError(f"model must be one of {_MODELS}")
@@ -245,7 +247,12 @@ def event_study(
             continue
         rows.append((symbol, ts, value, result))
     if not rows:
-        raise ValueError("no event could be measured; see the reasons in the skipped list")
+        reasons = "; ".join(
+            f"{s} at {t.isoformat() if isinstance(t, datetime) else t}: {r}"
+            for s, t, r in skipped[:5]
+        )
+        more = f"; and {len(skipped) - 5} more" if len(skipped) > 5 else ""
+        raise ValueError(f"no event could be measured: {reasons or 'no events given'}{more}")
 
     groups: list[tuple[str, list[int]]] = [("all", list(range(len(rows))))]
     if by_quantile is not None:

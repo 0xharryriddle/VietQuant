@@ -790,9 +790,10 @@ def synthetic_global_universe(
 ) -> GlobalUniverse:
     """Seeded daily bars for catalogue ``symbols`` (+ ``etfs``) over ``periods`` *calendar* days
     from ``start`` (UTC).  The path of a member is drawn on every weekday (every day for perps);
-    a day its venue's calendar (``markets[symbol].calendar``: CME Globex, the NYSE for ETFs, FX
-    Monday to Friday, crypto every day) does not trade has no bar, and its move shows in the
-    next bar's return, so the other bars keep their draws.  Bar ``i`` closes at 22:00 UTC of its
+    a day that is not a trade date of its venue (``markets[symbol].calendar.is_trade_date``: CME
+    Globex books its holiday sessions on the next business day, the NYSE for ETFs, FX Monday to
+    Friday, crypto every day) has no bar, and its move shows in the next bar's return, so the
+    other bars keep their draws.  Bar ``i`` closes at 22:00 UTC of its
     date (:func:`day_ns`), so each member's venue dates it on that date; open = previous close,
     so the first bar is flat.
 
@@ -933,7 +934,7 @@ def synthetic_global_universe(
         for k, day in enumerate(grid):
             if px[k] is None:
                 continue
-            if not calendar.is_trading_day(day):  # no bar; its return compounds into the next
+            if not calendar.is_trade_date(day):  # no bar; its return compounds into the next
                 growth *= 1.0 + (rets[k] or 0.0)
                 px[k] = rets[k] = car[k] = fund[k] = None
                 closed_g[sym].add(k)
@@ -947,7 +948,7 @@ def synthetic_global_universe(
         returns_g[sym], price_g[sym], carry_g[sym], funding_g[sym] = rets, px, car, fund
 
     keep = [k for k in range(n) if ts_all[k] is not None]
-    timestamps = tuple(ts_all[k] for k in keep)  # type: ignore[misc]
+    timestamps = tuple(ts for ts in ts_all if ts is not None)
 
     def pick(series: list[float | None]) -> list[float | None]:
         return [series[k] for k in keep]

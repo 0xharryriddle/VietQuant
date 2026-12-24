@@ -85,9 +85,9 @@ for pod in sim.pods:
 ```text
 715 valuation dates, 2021-01-04 to 2023-09-29
 symbols ('6A', '6B', '6E', '6J', 'BTCUSDT', 'CL', 'ES', 'ETHUSDT', 'GC', 'NQ', 'ZB', 'ZN')
-tsmom_futures        tsmom                   return +16.2%  Sharpe +0.62  max drawdown -2.5%
-carry_fx_futures     carry                   return +27.0%  Sharpe +0.53  max drawdown -12.0%
-trend_following      trend_following         return +32.6%  Sharpe +0.84  max drawdown -7.8%
+tsmom_futures        tsmom                   return +6.8%  Sharpe -0.15  max drawdown -4.1%
+carry_fx_futures     carry                   return +2.6%  Sharpe -0.10  max drawdown -24.1%
+trend_following      trend_following         return +18.1%  Sharpe +0.42  max drawdown -8.8%
 crypto_risk_parity   risk_parity_vol_target  return -13.2%  Sharpe -0.45  max drawdown -31.5%
 ```
 
@@ -101,8 +101,8 @@ for seed in (1, 2):
 ```
 
 ```text
-seed 1: net return -21.0%, Sharpe -2.08, max drawdown -21.4%
-seed 2: net return +4.8%, Sharpe -0.07, max drawdown -10.4%
+seed 1: net return -11.6%, Sharpe -1.30, max drawdown -17.3%
+seed 2: net return -6.1%, Sharpe -1.17, max drawdown -12.2%
 ```
 
 A real research process would count this selection as a trial. Pass a `study` (or the spec's `study` block) to `run_fund` and every pod backtest is recorded and deflated; see [studies](../studies.md).
@@ -122,13 +122,13 @@ print(f"firm with stops   : vol {firm.ann_vol:.2%}, Sharpe {firm.sharpe:.2f}, ma
 ```
 
 ```text
-allocation weights on the last day: {'tsmom_futures': 0.4, 'carry_fx_futures': 0.217, 'trend_following': 0.242, 'crypto_risk_parity': 0.141}
+allocation weights on the last day: {'tsmom_futures': 0.4, 'carry_fx_futures': 0.219, 'trend_following': 0.239, 'crypto_risk_parity': 0.142}
 firm leverage: first 1.0 last 3.0
 tsmom_futures        ladder events: none
-carry_fx_futures     ladder events: [('2021-06-17', 'cut'), ('2021-07-22', 'terminate')]
-trend_following      ladder events: [('2022-03-04', 'cut')]
+carry_fx_futures     ladder events: [('2021-06-14', 'cut'), ('2021-07-23', 'terminate')]
+trend_following      ladder events: [('2021-09-23', 'cut')]
 crypto_risk_parity   ladder events: [('2021-04-13', 'cut'), ('2021-05-26', 'terminate')]
-firm with stops   : vol 8.82%, Sharpe 0.90, max drawdown -6.54%, P&L 22,371,600
+firm with stops   : vol 7.81%, Sharpe 0.34, max drawdown -12.15%, P&L 7,442,902
 ```
 
 Compare these events with the standalone pod returns of section 2. A pod can finish its two years well ahead and still be cut early: the ladder reacts to the loss from its peak P&L measured against its original capital, at the moment it happens, and a pod that is cut or terminated earns less (or nothing) afterwards. The firm leverage ran at the 3x cap at the end because the target volatility of 10 % is higher than what the allocated, partly stopped book delivers unlevered.
@@ -142,7 +142,7 @@ print(f"firm without stops: vol {free.ann_vol:.2%}, Sharpe {free.sharpe:.2f}, ma
 ```
 
 ```text
-firm without stops: vol 10.39%, Sharpe 0.80, max drawdown -9.96%, P&L 23,693,631
+firm without stops: vol 9.97%, Sharpe 0.05, max drawdown -18.35%, P&L 1,413,279
 ```
 
 Pod-manager payouts are the other thing a platform adds. They are paid on winners even when the firm as a whole loses, and they are not clawed back (set `payout_carry_losses` to change that).
@@ -154,9 +154,9 @@ print(f"firm gross P&L {sum(p.firm_gross_pnl):,.0f}, firm net P&L {sum(p.firm_ne
 ```
 
 ```text
-payouts paid to pod managers: 4,236,780
-pass-through costs:            4,970,098
-firm gross P&L 31,578,478, firm net P&L 22,371,600
+payouts paid to pod managers: 1,863,390
+pass-through costs:            5,129,330
+firm gross P&L 14,435,621, firm net P&L 7,442,902
 ```
 
 ## 4. The administrator: fees, equalisation, gates
@@ -174,16 +174,15 @@ for t in admin.transactions:
 
 ```text
 method: series
-  management                     900,656.51
+  management                     833,582.62
   expenses                       146,205.48
-  performance_accrual            337,669.03
-  performance_crystallised       257,092.65
-  performance_redemption          69,983.92
+  performance_accrual            131,017.80
+  performance_redemption          35,560.32
 2021-06-30 Alpha Pension        subscribe filled   requested  10,000,000.00  cash  10,000,000.00  
 2021-09-30 Beta Endowment       subscribe filled   requested   5,000,000.00  cash   5,000,000.00  
 2022-03-31 Gamma Family Office  subscribe filled   requested   7,500,000.00  cash   7,500,000.00  
-2023-03-31 Beta Endowment       redeem    carried  requested   3,752,212.96  cash  -3,752,212.99  partially filled, remainder carried
-2023-06-30 Beta Endowment       redeem    filled   requested     673,375.64  cash    -673,375.65  
+2023-03-31 Beta Endowment       redeem    carried  requested   3,471,525.59  cash  -3,471,525.56  partially filled, remainder carried
+2023-06-30 Beta Endowment       redeem    filled   requested     670,715.70  cash    -670,715.72  
 ```
 
 The redemption of 80 % of Beta Endowment's holding exceeded the gate (15 % of NAV per dealing day), so it was filled in part, and the remainder was carried to the next dealing date. A redemption stated as a fraction of the holding is carried as a fraction too, so the unpaid part keeps earning (or losing) the fund's return until it is paid: the second payment is that remainder valued at the next dealing NAV. Now the investors' capital accounts. Each one pays the performance fee on their own gain, measured from their own entry price; that is what a series of shares (or equalisation) is for.
@@ -198,11 +197,11 @@ print("largest accounting-identity violation:", f"{max(admin.invariants().values
 ```
 
 ```text
-Alpha Pension        in   10,000,000 out            0 gross    2,321,559 mgmt   490,084 perf   349,266 closing   11,397,062
-Beta Endowment       in    5,000,000 out    4,425,589 gross      865,163 mgmt   170,300 perf   133,556 closing    1,108,635
-Gamma Family Office  in    7,500,000 out            0 gross    1,183,868 mgmt   240,272 perf   181,924 closing    8,227,696
-sum of closing capital: 20,733,393.84  fund NAV: 20,733,393.84
-largest accounting-identity violation: 1.4e-20
+Alpha Pension        in   10,000,000 out            0 gross      722,415 mgmt   442,859 perf    39,275 closing   10,157,101
+Beta Endowment       in    5,000,000 out    4,142,241 gross      412,371 mgmt   162,211 perf    44,469 closing    1,035,635
+Gamma Family Office  in    7,500,000 out            0 gross      677,893 mgmt   228,512 perf    82,834 closing    7,831,336
+sum of closing capital: 19,024,071.19  fund NAV: 19,024,071.19
+largest accounting-identity violation: 1.3e-20
 ```
 
 The invariants are exact identities, checked in `Decimal`: investor capital sums to NAV, gross P&L equals net P&L plus every fee, assets equal gross asset value, each investor's capital moves on every date by exactly what that date posts to the investor, and the per-investor fees add up to the fund's fee ledger. The performance fee in a statement is posted (booked at fee dates and on redemption, plus the change of the not-yet-paid accrued fee), never a balancing figure: `s.performance_fee_booked` and `s.performance_fee_accrual` split it, and `s.reconciliation_delta` would show any gap. A violation of more than rounding dust would mean a bug. Equalisation is the other way to reach the same fairness. The `equalisation_shares` method keeps one series of shares and adjusts share counts at each crystallisation; it should agree with the series method to within share-rounding dust.
@@ -215,12 +214,12 @@ for name in ("Alpha Pension", "Beta Endowment", "Gamma Family Office"):
 ```
 
 ```text
-Alpha Pension        series  11,397,062.24  equalisation  11,397,062.24  difference    -0.00
-Beta Endowment       series   1,108,635.21  equalisation   1,108,635.21  difference    -0.00
-Gamma Family Office  series   8,227,696.39  equalisation   8,227,696.28  difference    -0.11
+Alpha Pension        series  10,157,100.54  equalisation  10,157,100.54  difference    -0.00
+Beta Endowment       series   1,035,634.51  equalisation   1,035,634.51  difference    -0.01
+Gamma Family Office  series   7,831,336.13  equalisation   7,831,336.13  difference    -0.00
 ```
 
-The two agree to within 11 cents on about twenty million. They need not agree exactly, because rounding and the order of share issues differ, and the equalisation conventions (Crowe, Trinity) are not a single standard; the [fund accounting guide](../fund-accounting.md) lists them.
+The two agree to within a cent on about nineteen million. They need not agree exactly, because rounding and the order of share issues differ, and the equalisation conventions (Crowe, Trinity) are not a single standard; the [fund accounting guide](../fund-accounting.md) lists them.
 
 ## 5. The risk report
 
@@ -239,15 +238,15 @@ print("breaches:", len(r.limits.breaches), " warnings:", len(r.limits.warnings))
 ```
 
 ```text
-book as of 2023-09-29: leverage 1.25x, net 0.27x NAV 20,733,394
-historical VaR 1.20%, ES 1.68% of NAV at 99%, 250 observations
-stress equity_crash +7.73%
-stress rates_shock  -0.75%
-stress usd_rally    -0.26%
-limit gross leverage     value 1.2508 bound 12.0000 utilisation 10% ok
-limit net leverage       value 0.2725 bound 4.0000 utilisation 7% ok
-limit 99% one-day VaR    value 0.0120 bound 0.0800 utilisation 15% ok
-limit fund drawdown      value 0.0338 bound 0.2000 utilisation 17% ok
+book as of 2023-09-29: leverage 1.30x, net 0.53x NAV 19,024,071
+historical VaR 1.18%, ES 2.01% of NAV at 99%, 250 observations
+stress equity_crash +4.97%
+stress rates_shock  -2.17%
+stress usd_rally    -0.60%
+limit gross leverage     value 1.2995 bound 12.0000 utilisation 11% ok
+limit net leverage       value 0.5304 bound 4.0000 utilisation 13% ok
+limit 99% one-day VaR    value 0.0118 bound 0.0800 utilisation 15% ok
+limit fund drawdown      value 0.0344 bound 0.2000 utilisation 17% ok
 breaches: 0  warnings: 0
 ```
 
@@ -271,11 +270,11 @@ print(f"report: observed {sm['observed_sharpe']:.2f}, smoothing-adjusted {sm['ad
 ```text
 27 monthly net returns
 smoothing weights [1.0, 0.0, 0.0]  smoothing index 1.0
-naive Sharpe 0.41, Lo-adjusted 0.73 (eta 6.08, standard error 1.17)
-report: observed 0.41, smoothing-adjusted 0.41
+naive Sharpe -0.31, Lo-adjusted -0.39 (eta 4.44, standard error 0.86)
+report: observed -0.31, smoothing-adjusted -0.31
 ```
 
-The fit puts all of the weight on lag 0, so the smoothing index is 1 and unsmoothing changes nothing. That is the expected outcome for a NAV marked daily to liquid futures, and the model cannot represent negative autocorrelation at all. Lo's adjustment is larger than the naive Sharpe ratio instead: an `eta` above the i.i.d. value of the square root of 12 (3.46) means the monthly returns are negatively autocorrelated. With 27 monthly points the standard error (1.17) is several times the gap between the two, so neither is evidence of anything; the point of the exercise is to look before quoting a Sharpe ratio. Alpha needs the same care. The report regresses the fund's daily net returns on the benchmark (ES) with Newey–West (HAC) standard errors, so autocorrelation and heteroskedasticity do not overstate the t-statistic.
+The fit puts all of the weight on lag 0, so the smoothing index is 1 and unsmoothing changes nothing. That is the expected outcome for a NAV marked daily to liquid futures, and the model cannot represent negative autocorrelation at all. Lo's adjustment is larger in size than the naive Sharpe ratio instead: an `eta` above the i.i.d. value of the square root of 12 (3.46) means the monthly returns are negatively autocorrelated. With 27 monthly points the standard error (0.86) is ten times the gap between the two, so neither is evidence of anything; the point of the exercise is to look before quoting a Sharpe ratio. Alpha needs the same care. The report regresses the fund's daily net returns on the benchmark (ES) with Newey–West (HAC) standard errors, so autocorrelation and heteroskedasticity do not overstate the t-statistic.
 
 ```python
 h = sim.analytics["hac"]
@@ -285,11 +284,11 @@ print(f"HAC lags {h['lags']}, observations {h['n_obs']}")
 ```
 
 ```text
-alpha -2.68% a year (t = -0.62, p = 0.536), beta -0.241 (t = -6.88), R-squared 0.229
+alpha -6.78% a year (t = -1.61, p = 0.109), beta -0.200 (t = -9.40), R-squared 0.183
 HAC lags 5, observations 587
 ```
 
-The alpha is not distinguishable from zero, while the beta to ES is clearly negative in this draw: the fund's positive total return and a positive alpha are different claims, and the second must survive its standard error. With one synthetic seed the answer is mostly a statement about the generator.
+The alpha of −6.78 % a year is not distinguishable from zero (p = 0.109), while the beta to ES is clearly negative in this draw: the fund's small positive total return (+1.2 % net) and its alpha are different claims, and an alpha must survive its standard error. With one synthetic seed the answer is mostly a statement about the generator.
 
 ## 7. The report
 

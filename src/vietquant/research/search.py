@@ -1490,12 +1490,13 @@ def make_sampler(spec: str | Sampler | Mapping[str, Any], **options: Any) -> Sam
         options = {**{k: v for k, v in spec.items() if k != "name"}, **options}
         spec = spec.get("name", "")
     name = spec.lower() if isinstance(spec, str) else None
-    try:
-        cls = None if name is None else samplers.get(name)
-    except PluginError as exc:
-        if samplers.is_disabled(name) or name in samplers.known():
-            raise SearchError(str(exc)) from None
-        cls = None
+    cls = None
+    if name is not None:
+        try:
+            cls = samplers.get(name)
+        except PluginError as exc:
+            if samplers.is_disabled(name) or name in samplers.known():
+                raise SearchError(str(exc)) from None
     if cls is None:
         raise SearchError(f"unknown sampler {spec!r}; choose from {samplers.names()}")
     try:

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from vietquant.cli.common import _file_error
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
 
 
 def _outputs(parser: argparse.ArgumentParser) -> None:
@@ -117,6 +117,7 @@ def _run(args: argparse.Namespace, *, with_card: bool = True) -> tuple[Any, Any]
 
 
 def _execute(args: argparse.Namespace) -> int:
+    _refuse_input_overwrite(args, ["spec"], ["json", "html", "markdown", "card"])
     report, card = _run(args, with_card=args.card is not None)
     written: list[Path] = []
     for target, render in (

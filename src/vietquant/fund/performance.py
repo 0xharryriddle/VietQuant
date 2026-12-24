@@ -516,15 +516,18 @@ def omega_curve(returns: Sequence[float], thresholds: Sequence[float]) -> list[f
 
 
 def calmar_36m(
-    returns: Sequence[float], periods_per_year: int = 12, window: int = 36
+    returns: Sequence[float], periods_per_year: int = 12, window: int | None = None
 ) -> float | None:
-    """Calmar ratio (Young 1991) over the trailing ``window`` periods (36 months by default).
+    """Calmar ratio (Young 1991) over the trailing ``window`` periods: by default the last
+    3 years, ``3 * periods_per_year`` periods (36 months of monthly returns).
 
     CAGR of the window divided by its maximum drawdown magnitude, via
     :func:`vietquant.analytics.calmar_ratio`.  ``None`` if fewer than ``window`` returns or no
     drawdown in the window.
     """
     x = _returns(returns)
+    if window is None:
+        window = 3 * _ppy(periods_per_year)
     if window < 2:
         raise ValueError("window must be at least 2")
     if len(x) < window:
@@ -546,11 +549,12 @@ def sterling_ratio(
 ) -> float | None:
     """Sterling ratio, ``(CAGR - risk_free) / (D + constant)`` with the 10% constant by default.
 
-    ``variant="max_drawdown"`` uses the whole-sample maximum drawdown for ``D`` (R
+    ``variant="max_drawdown"`` uses the whole-sample CAGR and maximum drawdown for ``D`` (R
     PerformanceAnalytics ``SterlingRatio``).  ``variant="average_annual"`` is the original
     Deane Sterling: ``D`` is the mean of the maximum drawdowns of the last ``years`` blocks of
     ``periods_per_year`` consecutive returns (blocks counted back from the end, each measured from
-    its own starting wealth; ``years=None`` uses every complete block).  ``constant`` is a fraction.
+    its own starting wealth; ``years=None`` uses every complete block), and the CAGR is taken over
+    the same blocks.  ``constant`` is a fraction.
     """
     x = _returns(returns)
     ppy = _ppy(periods_per_year)
@@ -558,6 +562,7 @@ def sterling_ratio(
         raise ValueError("constant must be non-negative")
     if variant == "max_drawdown":
         depth = max(drawdown_depths(x))
+        cagr = _cagr(x, ppy)
     elif variant == "average_annual":
         n_blocks = len(x) // ppy
         if n_blocks < 1:
@@ -568,12 +573,13 @@ def sterling_ratio(
             n_blocks = min(n_blocks, years)
         blocks = [x[len(x) - (b + 1) * ppy : len(x) - b * ppy] for b in range(n_blocks)]
         depth = math.fsum(max(drawdown_depths(b)) for b in blocks) / n_blocks
+        cagr = _cagr(x[len(x) - n_blocks * ppy :], ppy)
     else:
         raise ValueError("variant must be 'max_drawdown' or 'average_annual'")
     denom = depth + constant
     if denom <= _EPS:
         return None
-    return (_cagr(x, ppy) - risk_free) / denom
+    return (cagr - risk_free) / denom
 
 
 BurkeVariant = Literal["classic", "rms", "modified"]
@@ -719,7 +725,7 @@ def rolling_performance(
         "volatility": analytics.rolling(
             x, window, lambda w: analytics.annualized_volatility(w, ppy)
         ),
-        "sharpe": analytics.rolling_sharpe(x, window, ppy, risk_free / ppy),
+        "sharpe": analytics.rolling_sharpe(x, window, ppy, risk_free),
         "max_drawdown": analytics.rolling(x, window, lambda w: max(drawdown_depths(w))),
     }
     for name, fn in (extra or {}).items():

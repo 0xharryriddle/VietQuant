@@ -87,7 +87,7 @@ order_types       ["LO", "ATO", "ATC", "MP"]
 
 This shows only the relevant fields of the output.
 
-**Where the rulebooks apply.** Lab configs, the engine (`BacktestConfig.markets`), the runtime's risk engine and its simulated venue all resolve the version in force on each bar's date. A stock that moves from HNX to HOSE takes `vietquant.markets.vn_history.hnx_to_hose()`, which switches its band and ticks on 2026-12-28.
+**Where the rulebooks apply.** Lab configs, the engine (`BacktestConfig.markets`), the runtime's risk engine and its simulated venue all resolve the version in force on each bar's date. Every HNX-listed share moved to HOSE after the last HNX session of 2026-12-23, so `vn.hnx` rejects every order from 2026-12-24 and says what to use instead: the stock on HOSE (`vn.hose`), or `vietquant.markets.vn_history.hnx_to_hose()` for a run across the date, which switches the stock's band and ticks on 2026-12-28. In a lab, MCP or node config that book is the market id `"vn.hnx->vn.hose"` (for example `"market": "vn.hnx->vn.hose"`). The mover's orders wait through 24 and 25 December, when it does not trade, and are not rejected.
 
 **Dates before the first version are refused:**
 

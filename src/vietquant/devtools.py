@@ -373,12 +373,14 @@ def _imports(tree: ast.AST, importer: str, is_package: bool) -> list[_Import]:
     skipped, and a literal ``import_module("vietquant....")`` counts as an import."""
     found: list[_Import] = []
 
-    def external(name: str, node: ast.AST, deferred: bool, guarded: bool) -> None:
+    def external(name: str, node: ast.stmt | ast.expr, deferred: bool, guarded: bool) -> None:
         top = name.partition(".")[0]
         if top and top != _ROOT and top not in sys.stdlib_module_names:
             found.append(_Import("", (), deferred, guarded, node.lineno, external=top))
 
-    def internal(name: str, names: tuple[str, ...], node: ast.AST, d: bool, g: bool) -> None:
+    def internal(
+        name: str, names: tuple[str, ...], node: ast.stmt | ast.expr, d: bool, g: bool
+    ) -> None:
         star = "*" in names
         found.append(
             _Import(name, tuple(n for n in names if n != "*"), d, g, node.lineno, "", star)
@@ -489,11 +491,14 @@ class _Tree:
             self._exports = {}
             if self.kind(""):
                 for node in ast.parse(self.file("").read_text("utf-8")).body:
-                    target = node.target if isinstance(node, ast.AnnAssign) else None
-                    if isinstance(node, ast.Assign) and len(node.targets) == 1:
-                        target = node.targets[0]
-                    if getattr(target, "id", "") == "_EXPORTS" and getattr(node, "value", None):
-                        value = ast.literal_eval(node.value)
+                    if isinstance(node, ast.AnnAssign):
+                        target, source = node.target, node.value
+                    elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+                        target, source = node.targets[0], node.value
+                    else:
+                        continue
+                    if isinstance(target, ast.Name) and target.id == "_EXPORTS" and source:
+                        value = ast.literal_eval(source)
                         self._exports = {
                             k: v.removeprefix(_ROOT).lstrip(".") for k, v in value.items()
                         }

@@ -32,6 +32,7 @@ from vietquant.core.domain import Instrument
 from vietquant.data.bars import MarketData
 from vietquant.data.spec import load_data
 from vietquant.experiments.registry import canonical_json, code_version, fingerprint
+from vietquant.markets.rulebook import halt_status
 from vietquant.mcp.registry import (
     Registry,
     RunRecord,
@@ -542,9 +543,9 @@ class ResearchSession:
             return sanitize(to_dict() if callable(to_dict) else book)
 
         def summary(market_id: str) -> dict[str, Any]:
-            rules = market_registry.get_market(market_id)
+            rules = market_registry.resolve_market(market_id)  # also "vn.hnx->vn.hose"
             return {
-                "id": rules.id,
+                "id": market_id,
                 "name": rules.name,
                 "currency": rules.currency,
                 "lot_size": str(rules.lot_size),
@@ -553,6 +554,8 @@ class ResearchSession:
                 "allow_short": rules.allow_short,
                 "has_price_band": rules.band is not None,
                 "order_types": list(rules.order_types),
+                # a market that ended (vn.hnx after 2026-12-23) says so: suspended, from, why
+                **halt_status(market_registry.get_rulebook(market_id)),
             }
 
         wanted = args.get("market")
@@ -562,7 +565,7 @@ class ResearchSession:
                 "rulebooks_available": get_rulebook is not None,
             }
         try:
-            rules = market_registry.get_market(wanted)
+            rules = market_registry.resolve_market(wanted)
         except ValueError as exc:
             raise ToolError(str(exc)) from None
         detail = summary(wanted)

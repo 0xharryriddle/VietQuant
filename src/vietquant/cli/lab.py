@@ -128,7 +128,10 @@ def run_lab(args: argparse.Namespace) -> int:
             _emit(run.payload, args)
             _print(run.summary)
         elif args.lab_command == "book":
-            config = dict(_read_config(args.config) or lab.DEMO_BOOK)  # type: ignore[arg-type]
+            raw = _read_config(args.config)
+            if raw is not None and not isinstance(raw, dict):
+                raise lab.LabConfigError("config must be an object")
+            config = dict(lab.DEMO_BOOK if raw is None else raw)
             if args.seed is not None:
                 config["seed"] = args.seed
             if args.duration is not None:

@@ -44,6 +44,12 @@ run:        vietquant recipes run vn-limit-up-continuation --lang en
 and `--json`. From Python: `vietquant.recipes.RECIPES`, `list_recipes(category)`, `run_recipe(id, lang="en", seed=7)`
 which returns an `AskResult` (`card`, `plan`, `transcript`, `outputs`).
 
+`--market` must be a registered market id (`vietquant markets` lists them). In `recipes run`, only recipes whose
+steps depend on the market take it: backtests, price-band and cost recipes. A calendar, autocorrelation, sizing or
+factor recipe on synthetic bars applies no market rules, so `recipes run` refuses `--market` for it instead of
+recording a market that changed nothing (`Recipe.uses_market()` tells which); the Vietnam rule recipes name their
+market themselves. `vietquant ask`, `run_recipe`, the MCP tools and `card reproduce` keep a valid market as given.
+
 Synthetic data has no seasonality, momentum or limit-hit continuation built in, so most recipes end in `not_supported`.
 That is the point: they show how a rejection rule treats noise, and how a result only counts once every trial is counted.
 Swap in your own data with `vietquant ask "<the recipe question>" --csv FILE --root DIR`.

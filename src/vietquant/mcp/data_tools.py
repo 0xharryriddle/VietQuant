@@ -866,7 +866,7 @@ def _install_tools(session: ResearchSession) -> None:
 
     def dataset_bars(args: dict[str, Any]) -> dict[str, Any] | ToolOutput:
         handle = args["dataset"]
-        columns = list(args.get("columns") or _BAR_COLUMNS)
+        columns: list[str] = list(args.get("columns") or _BAR_COLUMNS)
         bad = [c for c in columns if c not in _BAR_COLUMNS]
         if bad:
             raise ToolError(f"unknown columns {bad}; choose from {list(_BAR_COLUMNS)}")
