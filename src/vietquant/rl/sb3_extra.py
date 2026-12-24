@@ -32,11 +32,13 @@ agent                     algorithm                                   actions
 Notes specific to these algorithms:
 
 * **Recurrent PPO is stateful.**  ``act`` carries the LSTM hidden state from call to call, so
-  the agent must be told when an episode starts: ``agent.reset_state()``, or wrap the
-  environment with :func:`notify_reset` (``compare_policies`` / ``evaluate_policy`` then
-  work correctly, and :class:`vietquant.rl.tune.RLObjective` does this itself).  Without a
-  reset the hidden state leaks across episodes (stale memory, never look-ahead).  The state is
-  not part of ``to_dict``.  Training uses SB3's own episode-boundary handling.
+  the agent must be told when an episode starts: ``agent.reset_state()``.  Its ``policy()``
+  has a ``reset_state()`` method that the evaluators, the experiment runner, tuning and the
+  other loops of :mod:`vietquant.rl` call after every ``env.reset``
+  (:func:`vietquant.rl.evaluate.reset_policy_state`); the policy raises ``ValueError`` if it is
+  asked to act before its first ``reset_state()``, so a loop or wrapper that never resets it
+  fails instead of leaking memory across episodes.  The state is not part of ``to_dict``.
+  Training uses SB3's own episode-boundary handling.
 * **ARS** trains by evaluating ``2 * n_delta`` perturbed policies for whole episodes per
   update, so ``learn(episodes=n)`` stops at the first update boundary after ``n`` episodes and
   may report up to ``2 * n_delta * n_eval_episodes - 1`` more.  ``normalize_reward`` is not
@@ -52,13 +54,11 @@ The environments are simulations: results say nothing about tradable performance
 from __future__ import annotations
 
 import importlib.util
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from vietquant.distribution import extra_install_command
 from vietquant.rl import sb3
-from vietquant.rl.agents import Agent
-from vietquant.rl.core import Env, Wrapper
 from vietquant.rl.sb3 import SB3Agent
 from vietquant.rl.spaces import Box, Discrete
 
@@ -72,7 +72,6 @@ __all__ = [
     "SB3QRDQN",
     "SB3RecurrentPPO",
     "available",
-    "notify_reset",
     "register",
 ]
 
@@ -253,6 +252,10 @@ class SB3RecurrentPPO(_ExtraAgent):
         self._lstm = None
         self._episode_start = True
 
+    def policy(self) -> _RecurrentPolicy:
+        """Greedy policy with ``reset_state()``; it refuses to act before the first reset."""
+        return _RecurrentPolicy(self)
+
     def _train(self, *args: Any, **kwargs: Any) -> Any:
         self.reset_state()
         return super()._train(*args, **kwargs)
@@ -304,6 +307,27 @@ class SB3RecurrentPPO(_ExtraAgent):
         return int(np.argmax(logits))
 
 
+class _RecurrentPolicy:
+    """``policy(observation, info=None)`` of a recurrent agent, with ``reset_state()``."""
+
+    def __init__(self, agent: SB3RecurrentPPO) -> None:
+        self._agent = agent
+        self._started = False
+
+    def reset_state(self) -> None:
+        self._agent.reset_state()
+        self._started = True
+
+    def __call__(self, observation: Sequence[float], info: Mapping[str, Any] | None = None) -> Any:
+        if not self._started:
+            raise ValueError(
+                "a recurrent policy must be told when an episode starts: call reset_state() "
+                "after every env.reset (vietquant.rl.evaluate.reset_policy_state)"
+            )
+        mask = None if info is None else info.get("action_mask")
+        return self._agent.act(observation, mask, explore=False)
+
+
 AGENT_CLASSES: dict[str, type[SB3Agent]] = {
     cls.name: cls for cls in (SB3QRDQN, SB3RecurrentPPO, SB3TRPO, SB3ARS, SB3TQC)
 }
@@ -315,27 +339,3 @@ def register() -> None:
     for algo, defaults in EXTRA_DEFAULTS.items():
         sb3._DEFAULTS.setdefault(algo, defaults)
     sb3.AGENT_CLASSES.update(AGENT_CLASSES)
-
-
-# ---------------------------------------------------------------------------- reset hook
-class _NotifyReset(Wrapper):
-    def __init__(self, env: Env, callback: Callable[[], None]) -> None:
-        super().__init__(env)
-        self._callback = callback
-
-    def reset(self, seed: int | None = None, options: Mapping[str, Any] | None = None) -> Any:
-        self._callback()
-        return self.env.reset(seed=seed, options=options)
-
-
-def notify_reset(env: Env, callback: Callable[[], None] | Agent) -> Env:
-    """``env`` wrapped so that every ``reset`` first calls ``callback`` (or ``agent.reset_state``).
-
-    Use with stateful agents: ``evaluate_policy(notify_reset(env, agent), agent.policy(), ...)``.
-    """
-    hook = callback if callable(callback) and not isinstance(callback, Agent) else None
-    if hook is None:
-        hook = getattr(callback, "reset_state", None)
-    if not callable(hook):
-        raise ValueError("callback must be callable or an agent with reset_state()")
-    return _NotifyReset(env, hook)

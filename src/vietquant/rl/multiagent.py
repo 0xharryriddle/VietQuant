@@ -398,7 +398,7 @@ class MultiAgentMarketEnv(Env):
         if session.steps >= session.n_steps:
             raise ValueError("episode is over; call reset()")
         if not self.action_space.contains(action):
-            raise ValueError(f"action must be an int in [0, {self.action_space.n - 1}]")
+            raise ValueError(f"action must be an int in [0, {len(self.action_names) - 1}]")
         session.apply(action)
         market.advance(market.now + self._setup.decision_ms / 1000.0)
         feats.update(market.drain_trades())

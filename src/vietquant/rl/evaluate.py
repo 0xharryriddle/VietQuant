@@ -6,7 +6,12 @@ The evaluators call it with the observation and ``info``: the ``info`` dict of t
 bools, or ``None`` when every action is valid).  That augmented dict is only handed to the
 policy; it is a copy, and the ``info`` values stored in tables stay JSON scalars.  Policies
 for environments with masks must not return a masked action.  ``Agent.policy()`` follows this
-convention.
+convention.  A *stateful* policy (one that remembers earlier steps, such as the policy of
+``sb3:recurrent_ppo``) has a ``reset_state()`` method; every loop in this package that plays a
+policy calls it through :func:`reset_policy_state` right after ``env.reset``, so each episode
+starts from a fresh state.  Such a policy refuses to act before its first ``reset_state()``, so
+a wrapper that drops the method fails instead of leaking memory across episodes; wrappers must
+forward it.
 
 **Seeds.**  Episode ``i`` of an evaluation starts with ``env.reset(seed=seed + i)``, so every
 policy compared with the same ``seed`` sees the same episodes (paired) and results do not
@@ -40,14 +45,28 @@ def _for_policy(env: Env, info: Info) -> dict[str, Any]:
     return {**info, "action_mask": env.action_mask()}
 
 
-def _play(env: Env, policy: Policy, seed: int) -> tuple[list[dict[str, Any]], float]:
-    """One episode; rows hold the action, reward, flags and the step's info."""
+def reset_policy_state(policy: Policy) -> None:
+    """Start a new episode for ``policy``: call its ``reset_state()`` when it has one."""
+    hook = getattr(policy, "reset_state", None)
+    if hook is not None:
+        hook()
+
+
+def _play(env: Env, policy: Policy, seed: int) -> tuple[list[dict[str, Any]], float, int]:
+    """One episode; rows hold the action, reward, flags and the step's info.
+
+    The last value fingerprints the episode: a hash of the first observation and of every
+    ``(observation, reward)`` that followed, equal for episodes that replay the same path.
+    """
     observation, info = env.reset(seed=seed)
+    reset_policy_state(policy)
     rows: list[dict[str, Any]] = []
+    trace: list[Any] = [tuple(observation)]
     total = 0.0
     while True:
         action = policy(observation, _for_policy(env, info))
         observation, reward, terminated, truncated, info = env.step(action)
+        trace.append((tuple(observation), reward))
         total += reward
         rows.append(
             {
@@ -60,7 +79,7 @@ def _play(env: Env, policy: Policy, seed: int) -> tuple[list[dict[str, Any]], fl
             }
         )
         if terminated or truncated:
-            return rows, total
+            return rows, total, hash(tuple(trace))
 
 
 def rollout(env: Env, policy: Policy, *, seed: int) -> Table:
@@ -70,7 +89,7 @@ def rollout(env: Env, policy: Policy, *, seed: int) -> Table:
     ``reward``, ``cumulative_reward``, ``terminated``, ``truncated`` and ``info_<key>`` for
     each scalar key of the step's ``info`` (``None`` where absent).
     """
-    rows, _ = _play(env, policy, seed)
+    rows, _, _ = _play(env, policy, seed)
     columns: dict[str, list[object]] = {"step": list(range(len(rows)))}
     if isinstance(env.action_space, Discrete):
         columns["action"] = [row["action"] for row in rows]
@@ -97,16 +116,19 @@ def _numeric_info(final_infos: Sequence[Info], key: str) -> list[float]:
 
 def _episodes(
     env: Env, policy: Policy, episodes: int, seed: int
-) -> tuple[list[float], list[int], list[Info]]:
+) -> tuple[list[float], list[int], list[Info], int]:
+    """Returns, steps and final infos of each episode, and the number of distinct episodes."""
     returns: list[float] = []
     steps: list[int] = []
     finals: list[Info] = []
+    paths: set[int] = set()
     for i in range(episodes):
-        rows, total = _play(env, policy, seed + i)
+        rows, total, path = _play(env, policy, seed + i)
         returns.append(total)
         steps.append(len(rows))
         finals.append(rows[-1]["info"])
-    return returns, steps, finals
+        paths.add(path)
+    return returns, steps, finals, len(paths)
 
 
 def evaluate_policy(
@@ -124,16 +146,20 @@ def evaluate_policy(
     Returns ``mean_return``, ``std_return`` (sample, ``n - 1``), ``min_return``,
     ``max_return``, ``mean_steps``, the percentile-bootstrap ``(1 - alpha)`` interval of the
     mean (``ci_low``, ``ci_high``; deterministic given the returns), the per-episode
-    ``returns`` and ``steps``, and ``info_means``: the mean over episodes of each requested
-    key of the *final* ``info`` (which must be numeric).  At least 2 episodes are needed for
-    the interval and the standard deviation.
+    ``returns`` and ``steps``, ``distinct_episodes`` and ``info_means``: the mean over
+    episodes of each requested key of the *final* ``info`` (which must be numeric).  At least
+    2 episodes are needed for the interval and the standard deviation.  ``distinct_episodes``
+    counts the different paths (observations and rewards) among the episodes; when every
+    episode replays the same path (for example a fixed data window whatever the seed) it is 1
+    and the interval is ``None``: one path seen ``episodes`` times is no sample.
     """
     _int("episodes", episodes, 2)
     _int("seed", seed, -(2**63))
-    returns, steps, finals = _episodes(env, policy, episodes, seed)
-    ci_low, ci_high = bootstrap_ci(returns, "mean", n_boot=n_boot, alpha=alpha, seed=seed)
+    returns, steps, finals, distinct = _episodes(env, policy, episodes, seed)
+    ci_low, ci_high = _interval(returns, distinct, n_boot, alpha, seed)
     return {
         "episodes": episodes,
+        "distinct_episodes": distinct,
         "seed": seed,
         "mean_return": statistics.fmean(returns),
         "std_return": statistics.stdev(returns),
@@ -161,13 +187,15 @@ def compare_policies(
 ) -> Table:
     """Evaluate every policy on the same episode seeds and test each against ``baseline``.
 
-    One row per policy: ``policy``, ``episodes``, ``mean_return``, ``std_return``, ``ci_low``,
-    ``ci_high`` and ``mean_steps``, plus the paired difference to the baseline (same episode
-    seeds, ``policy - baseline`` per episode): ``diff_mean``, ``diff_ci_low``, ``diff_ci_high``
-    and ``diff_pvalue`` (two-sided bootstrap test of a zero mean difference, see
-    :func:`vietquant.stats.bootstrap_pvalue`).  ``baseline`` defaults to the first policy;
-    its own difference columns are ``None``.  Pairing is exact when the seed fixes the
-    environment's exogenous randomness, whatever the policy does.
+    One row per policy: ``policy``, ``episodes``, ``distinct_episodes``, ``mean_return``,
+    ``std_return``, ``ci_low``, ``ci_high`` and ``mean_steps``, plus the paired difference to
+    the baseline (same episode seeds, ``policy - baseline`` per episode): ``diff_mean``,
+    ``diff_ci_low``, ``diff_ci_high`` and ``diff_pvalue`` (two-sided bootstrap test of a zero
+    mean difference, see :func:`vietquant.stats.bootstrap_pvalue`).  ``baseline`` defaults to
+    the first policy; its own difference columns are ``None``.  Pairing is exact when the seed
+    fixes the environment's exogenous randomness, whatever the policy does.  As in
+    :func:`evaluate_policy`, a policy whose episodes all replay one path has no interval, and
+    when the policy and the baseline both do, the difference has ``diff_mean`` only.
     """
     if not policies:
         raise ValueError("policies must not be empty")
@@ -178,12 +206,13 @@ def compare_policies(
     if baseline not in policies:
         raise ValueError(f"baseline {baseline!r} is not one of the policies {names}")
     results = {name: _episodes(env, policies[name], episodes, seed) for name in names}
-    base_returns = results[baseline][0]
+    base_returns, base_distinct = results[baseline][0], results[baseline][3]
     columns: dict[str, list[object]] = {
         key: []
         for key in (
             "policy",
             "episodes",
+            "distinct_episodes",
             "mean_return",
             "std_return",
             "ci_low",
@@ -196,11 +225,12 @@ def compare_policies(
         )
     }
     for name in names:
-        returns, steps, _ = results[name]
-        low, high = bootstrap_ci(returns, "mean", n_boot=n_boot, alpha=alpha, seed=seed)
+        returns, steps, _, distinct = results[name]
+        low, high = _interval(returns, distinct, n_boot, alpha, seed)
         row: dict[str, object] = {
             "policy": name,
             "episodes": episodes,
+            "distinct_episodes": distinct,
             "mean_return": statistics.fmean(returns),
             "std_return": statistics.stdev(returns),
             "ci_low": low,
@@ -213,13 +243,23 @@ def compare_policies(
         }
         if name != baseline:
             diffs = [a - b for a, b in zip(returns, base_returns, strict=True)]
-            d_low, d_high = bootstrap_ci(diffs, "mean", n_boot=n_boot, alpha=alpha, seed=seed)
             row["diff_mean"] = statistics.fmean(diffs)
-            row["diff_ci_low"], row["diff_ci_high"] = d_low, d_high
-            row["diff_pvalue"] = bootstrap_pvalue(diffs, null=0.0, n_boot=n_boot, seed=seed)
+            if distinct > 1 or base_distinct > 1:
+                d_low, d_high = bootstrap_ci(diffs, "mean", n_boot=n_boot, alpha=alpha, seed=seed)
+                row["diff_ci_low"], row["diff_ci_high"] = d_low, d_high
+                row["diff_pvalue"] = bootstrap_pvalue(diffs, null=0.0, n_boot=n_boot, seed=seed)
         for key, value in row.items():
             columns[key].append(value)
     return Table(columns, name="policy_comparison")
+
+
+def _interval(
+    returns: Sequence[float], distinct: int, n_boot: int, alpha: float, seed: int
+) -> tuple[float | None, float | None]:
+    """Bootstrap interval of the mean return; ``None`` when every episode is the same path."""
+    if distinct == 1:
+        return None, None
+    return bootstrap_ci(returns, "mean", n_boot=n_boot, alpha=alpha, seed=seed)
 
 
 def learning_curve(records: Sequence[Mapping[str, Any]], window: int) -> Table:

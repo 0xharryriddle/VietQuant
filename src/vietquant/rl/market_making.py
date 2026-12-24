@@ -49,6 +49,7 @@ from vietquant.market.book import BookSnapshot, Trade
 from vietquant.market.flow import AgentState, FlowParams, Quote, iter_market
 from vietquant.market.micro import order_flow_imbalance
 from vietquant.rl.core import Env
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.rl.spaces import Box, Discrete
 
 OBSERVATION_BOUNDS = (
@@ -425,6 +426,7 @@ def run_policy(
     abs_inventory: list[float] = []
     for episode in range(episodes):
         observation, _ = env.reset(seed=seed + episode)
+        reset_policy_state(policy)
         total, done, info = 0.0, False, {}
         while not done:
             observation, reward, done, _, info = env.step(policy(observation))

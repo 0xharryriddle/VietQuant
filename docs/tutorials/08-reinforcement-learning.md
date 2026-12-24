@@ -81,9 +81,9 @@ print(info)
 
 ```text
 {'returns_1': -0.005, 'returns_5': 1.875, 'returns_21': 1.695, 'rsi_14': 1.971, 'realized_volatility_21': 1.6, 'efficiency_ratio_20': -1.522, 'position': 0.0, 'time_remaining': 1.0, 'drawdown': 0.0}
-{'ts': '2019-02-11T00:00:00+00:00', 'equity': 1.0, 'position': 0.0, 'target_position': 0.0, 'price': 70.93, 'cost': 0.0, 'turnover': 0.0, 'pnl': 0.0, 'drawdown': 0.0, 'step': 0, 'episode_seed': 1515981520}
+{'ts': '2019-02-11T00:00:00+00:00', 'equity': 1.0, 'position': 0.0, 'target_position': 0.0, 'price': 70.93, 'cost': 0.0, 'turnover': 0.0, 'pnl': 0.0, 'drawdown': 0.0, 'step': 0, 'episode_seed': 1515981520, 'ruined': False}
 0.02544 False False
-{'ts': '2019-02-12T00:00:00+00:00', 'equity': 1.0257690012785907, 'position': 1.0, 'target_position': 1.0, 'price': 72.24, 'cost': 0.0005, 'turnover': 1.0, 'pnl': 0.02626900127859072, 'drawdown': 0.0, 'step': 1, 'episode_seed': 1515981520}
+{'ts': '2019-02-12T00:00:00+00:00', 'equity': 1.0257690012785907, 'position': 1.0, 'target_position': 1.0, 'price': 72.24, 'cost': 0.0005, 'turnover': 1.0, 'pnl': 0.02626900127859072, 'drawdown': 0.0, 'step': 1, 'episode_seed': 1515981520, 'ruined': False}
 ```
 
 The features are z-scored with each feature's own history up to the current bar (the default `normalize: expanding`), so nothing is fitted on future data. The observation belongs to the close of **2019-02-11** at 70.93. The agent chose to go long. That order was not filled at 70.93, which the agent has already seen. It was filled at the **open of 2019-02-12**, and the reward runs from the close of the 11th to the close of the 12th. Recompute it from the raw bars:

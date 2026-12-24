@@ -16,13 +16,23 @@ Notation: ``rho_t = pi(a_t|s_t) / b(a_t|s_t)``, ``w_i = prod_t rho_t`` for episo
 * **WPDIS**: PDIS with per-time self-normalisation (Thomas 2015, thesis section 3.7).
 * **DR**, doubly robust (Jiang & Li 2016, ICML; Thomas & Brunskill 2016): with
   ``V_DR^t = Vhat(s_t) + rho_t (r_t + gamma V_DR^{t+1} - Qhat(s_t, a_t))`` and
-  ``Vhat(s) = sum_a pi(a|s) Qhat(s, a)``: unbiased whatever ``Qhat`` is (it only changes the
-  variance) and low-variance when ``Qhat`` is good.  ``Qhat`` is a Fitted Q Evaluation
-  model fitted with cross-fitting over episodes (``folds``), so it never sees the episode it
-  corrects.
+  ``Vhat(s) = sum_a pi(a|s) Qhat(s, a)``: unbiased whatever ``Qhat`` is, as long as it does not
+  depend on the episode it corrects (it only changes the variance), and low-variance when
+  ``Qhat`` is good.  ``Qhat`` is a Fitted Q Evaluation model fitted with cross-fitting over
+  episodes (``folds``), so it never sees the episode it corrects (``folds=1`` does).
 * **FQE**, direct method (Le, Voloshin & Yue 2019, ICML): fit ``Q^pi`` by regression on
   ``r + gamma sum_a' pi(a'|s') Q(s', a')`` and average ``Vhat`` over initial states.  Low
-  variance, biased wherever the model class or data coverage is wrong.
+  variance, but not unbiased: small samples and a wrong model class or poor data coverage
+  bias it.  When every episode ends ``terminated`` it fits one stationary ``Q^pi`` by
+  iteration.  When some episode was cut (``truncated``) the value depends on the steps left:
+  from ``Q_0 = 0`` it applies the fitted backup once per step, each time on all rows
+  (transitions are assumed time-homogeneous), so ``Q_k`` is the value with ``k`` steps to go,
+  for ``k`` up to the longest logged episode (``iterations`` and ``tol`` are unused,
+  ``initial_q`` only acts as the regression prior).  Its value at step ``t`` averages
+  ``Q_{h-t}`` over the cut lengths ``h > t``, whose distribution is the Kaplan-Meier estimate
+  from the logged episodes (an episode that ended in a terminal state is censored).  DR uses
+  the same values, which depend only on what is known at step ``t``, not on how the episode
+  ends.
 * **behaviour**: the mean logged return, the baseline to improve on.
 
 Confidence intervals are percentile bootstraps over *episodes* (episodes are the iid unit);
@@ -35,8 +45,11 @@ the DR interval conditions on the cross-fitted model.
 behaviour must give positive probability to every action the target can take (coverage),
 otherwise IS-type estimates are biased; the target must be a function of the observation and
 the action mask only (:func:`~vietquant.rl.offline.action_probabilities`).  Truncated episodes
-count as finite-horizon returns (no tail correction), so ``V`` is the value of the episodes
-as logged.  ``clip`` caps each ``rho_t`` (a bias for variance trade).
+count as finite-horizon returns (no tail correction), so ``V`` is the value of episodes cut as
+the logged ones are: with cut lengths of several values, the ``h``-step values averaged over
+their distribution.  The cut must be a time limit drawn independently of what happens in the
+episode, not a stop that depends on the state or the actions.  ``clip`` caps each ``rho_t`` (a
+bias for variance trade).
 """
 
 from __future__ import annotations
@@ -48,9 +61,14 @@ from typing import Any
 
 from vietquant.rl.agents import _int, _num
 from vietquant.rl.core import Env
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.rl.offline import (
     FittedQAgent,
     TransitionDataset,
+    _chol_solve,
+    _cholesky,
+    _dot,
+    _QModel,
     action_probabilities,
 )
 from vietquant.rl.spaces import Box, Discrete
@@ -113,8 +131,9 @@ class _Context:
         self.gamma = _num("gamma", gamma, minimum=0.0, maximum=1.0)
         if clip is not None:
             clip = _num("clip", clip, minimum=0.0, open_low=True)
-        self.n = dataset.n_actions
-        assert self.n is not None
+        n = dataset.n_actions
+        assert n is not None  # _need_discrete
+        self.n = n
         self._cache: dict[tuple[Any, Any], list[float]] = {}
         self.pi_cur = [
             self._probs(
@@ -124,6 +143,7 @@ class _Context:
         ]
         self.bounds = dataset.episode_bounds
         self.rewards = [list(dataset.rewards[lo:hi]) for lo, hi in self.bounds]
+        self.horizon = _fqe_horizon(dataset)
         self._clip = clip
         self._rho: list[list[float]] | None = None
         self._models: dict[Any, Any] = {}
@@ -179,38 +199,221 @@ class _Context:
 
     # -- fitted Q models
     def fqe_model(
-        self,
-        rows: Sequence[int] | None,
-        spec: Mapping[str, Any],
-        space: Box | None,
-        dataset: TransitionDataset | None = None,
-    ) -> FittedQAgent:
-        """FQE model trained on the episodes ``rows`` (all if ``None``)."""
-        data = dataset or self.dataset
-        box = space or self.dataset.observation_box()
-        model = FittedQAgent(box, Discrete(self.n), gamma=self.gamma, **spec)
-        if rows is None:
-            sub = data
-            row_ids = list(range(len(data)))
-        else:
-            sub = data.subset(rows)
-            row_ids = [i for p in rows for i in range(*self.bounds[p])]
-        nxt = []
-        for i in row_ids:
-            mask = None if self.dataset.next_masks is None else self.dataset.next_masks[i]
-            nxt.append(self._probs(self.dataset.next_observations[i], mask))
-        model.fit_policy_evaluation(sub, nxt)
-        return model
+        self, rows: Sequence[int] | None, spec: Mapping[str, Any], space: Box | None
+    ) -> _FQE:
+        """FQE model trained on the episodes ``rows`` (all if ``None``; repeats allowed).
 
-    def v_hat(self, model: FittedQAgent, i: int) -> tuple[float, float]:
-        """``(Qhat(s_i, a_i), Vhat(s_i))`` under ``pi``."""
-        q = model.q_values(self.dataset.observations[i])
+        When every episode of the dataset ends ``terminated``, one stationary ``Q^pi`` by fitted
+        Q iteration.  Otherwise ``Q_k`` (``k`` steps to go) by :func:`_backups`, with the
+        cut lengths of the training episodes (:func:`_cut_lengths`).
+        """
+        box = space or self.dataset.observation_box()
+        data = self.dataset
+        weights = [1] * len(data) if rows is None else [0] * len(data)
+        if rows is not None:
+            for p in rows:
+                for i in range(*self.bounds[p]):
+                    weights[i] += 1
+        nxt: list[list[float] | None] = [None] * len(data)
+        for i, w in enumerate(weights):
+            if w:
+                mask = None if data.next_masks is None else data.next_masks[i]
+                nxt[i] = self._probs(data.next_observations[i], mask)
+        if self.horizon is None:
+            agent = FittedQAgent(box, Discrete(self.n), gamma=self.gamma, **spec)
+            sub = data if rows is None else data.subset(rows)
+            ids = (
+                range(len(data))
+                if rows is None
+                else [i for p in rows for i in range(*self.bounds[p])]
+            )
+            agent.fit_policy_evaluation(sub, [nxt[i] for i in ids])  # type: ignore[misc]
+            return _FQE(agent, None, None)
+        # the backups leave the agent unchanged, so refits share it and the features
+        key = ("prepared", str(sorted(spec.items())), box)
+        if key not in self._models:
+            agent = FittedQAgent(box, Discrete(self.n), gamma=self.gamma, **spec)
+            self._models[key] = (agent, agent._prepare(data))
+        agent, prep = self._models[key]
+        cuts = _cut_lengths(data, range(len(self.bounds)) if rows is None else rows)
+        return _FQE(agent, _backups(agent, prep, data, weights, nxt, max(cuts)), cuts)
+
+    def v_hat(self, model: _FQE, i: int) -> tuple[float, float]:
+        """``(Qhat(s_i, a_i), Vhat(s_i))`` under ``pi`` for row ``i``."""
+        q = model.q_values(self.dataset.observations[i], self.dataset.steps[i])
         v = sum(p * x for p, x in zip(self.pi_cur[i], q, strict=True))
         return q[self.dataset.actions[i]], v
 
-    def initial_value(self, model: FittedQAgent, pos: int) -> float:
+    def initial_value(self, model: _FQE, pos: int) -> float:
         lo, _ = self.bounds[pos]
         return self.v_hat(model, lo)[1]
+
+
+def _fqe_horizon(dataset: TransitionDataset) -> int | None:
+    """Longest logged episode when some episode was cut (``truncated``), so that the value
+    depends on the steps left; ``None`` when every episode ends ``terminated``."""
+    bounds = dataset.episode_bounds
+    if all(dataset.terminated[hi - 1] for _, hi in bounds):
+        return None
+    return max(hi - lo for lo, hi in bounds)
+
+
+def _cut_lengths(dataset: TransitionDataset, episodes: Sequence[int]) -> dict[int, float]:
+    """Distribution of the length at which episodes are cut, from the episodes at
+    positions ``episodes`` (repeats allowed).
+
+    Kaplan-Meier estimate: the lengths of cut episodes are the events, an episode that ended in
+    a terminal state is censored (its cut would have come later), so the cut must not depend on
+    what happens in the episode.  A step that ends in a terminal state is never also cut, so a
+    terminal end at length ``h`` leaves the set at risk before a cut at ``h``.  Mass left after
+    the last cut goes to the longest of these episodes.
+    """
+    ends = []
+    for p in episodes:
+        lo, hi = dataset.episode_bounds[p]
+        ends.append((hi - lo, not dataset.terminated[hi - 1]))
+    probs: dict[int, float] = {}
+    alive = 1.0
+    for h in sorted({n for n, cut in ends if cut}):
+        events = sum(n == h and cut for n, cut in ends)
+        p_h = alive * events / (events + sum(n > h for n, _ in ends))
+        probs[h] = p_h
+        alive -= p_h
+    if alive > 0.0:
+        longest = max(n for n, _ in ends)
+        probs[longest] = probs.get(longest, 0.0) + alive
+    return probs
+
+
+def _backups(
+    agent: FittedQAgent,
+    prep: Mapping[str, Any],
+    data: TransitionDataset,
+    weights: Sequence[int],
+    nxt: Sequence[Sequence[float] | None],
+    horizon: int,
+) -> list[_QModel]:
+    """``Q_1 .. Q_horizon`` of fitted Q evaluation from ``Q_0 = 0`` on the rows with weight > 0.
+
+    Each backup regresses ``r + gamma sum_a' pi(a'|s') Q_{k-1}(s', a')`` (``r`` on terminated
+    rows) with the agent's regression.  That regression is linear in the targets and the
+    targets are linear in the previous parameters, so the sums over rows are taken once and
+    every backup is an affine map of the parameters: ``theta_k = c + G theta_{k-1}``.
+    """
+    feats, nfeats = prep["feats"], prep["nfeats"]
+    gamma, lam, q0 = agent.gamma, agent.ridge, agent.initial_q
+    rows = [i for i, w in enumerate(weights) if w]
+    models: list[_QModel] = []
+    if agent.features == "tabular":
+        index: dict[tuple[Any, int], int] = {}
+        for i in rows:
+            index.setdefault((feats[i], data.actions[i]), len(index))
+        count, total = [0.0] * len(index), [0.0] * len(index)
+        flows: list[dict[tuple[Any, int], float]] = [{} for _ in index]
+        for i in rows:
+            g, w = index[(feats[i], data.actions[i])], weights[i]
+            count[g] += w
+            total[g] += w * data.rewards[i]
+            if not data.terminated[i]:
+                for b, p in enumerate(nxt[i]):  # type: ignore[arg-type]
+                    if p:
+                        key = (nfeats[i], b)
+                        flows[g][key] = flows[g].get(key, 0.0) + w * p
+        base = [(total[g] + lam * q0) / (count[g] + lam) for g in range(len(index))]
+        const, links = [], []
+        for g, flow in enumerate(flows):
+            scale = gamma / (count[g] + lam)
+            const.append(base[g] + scale * q0 * sum(v for k, v in flow.items() if k not in index))
+            links.append([(index[k], scale * v) for k, v in flow.items() if k in index])
+        theta = base  # Q_0 = 0: the first backup regresses the rewards
+        for k in range(horizon):
+            if k:
+                theta = [
+                    c + sum(x * theta[h] for h, x in link)
+                    for c, link in zip(const, links, strict=True)
+                ]
+            model = agent._new_model()
+            for (cell, a), g in index.items():
+                model.table.setdefault(cell, list(model.default))[a] = theta[g]
+            models.append(model)
+        return models
+    width, n_act = agent.n_features, agent._n
+    by_action: list[list[int]] = [[] for _ in range(n_act)]
+    for i in rows:
+        by_action[data.actions[i]].append(i)
+    chols: list[list[list[float]] | None] = []
+    rhs: list[list[float]] = []
+    cross: list[list[list[list[float]]]] = []  # cross[a][b][j][k]: sum w phi_j pi(b) psi_k
+    for a in range(n_act):
+        gram = [[0.0] * width for _ in range(width)]
+        c = [lam * (q0 if j == 0 else 0.0) for j in range(width)]
+        g_ab = [[[0.0] * width for _ in range(width)] for _ in range(n_act)]
+        for i in by_action[a]:
+            phi, w = feats[i], weights[i]
+            for j in range(width):
+                c[j] += w * phi[j] * data.rewards[i]
+                for k in range(width):
+                    gram[j][k] += w * phi[j] * phi[k]
+            if not data.terminated[i]:
+                psi = nfeats[i]
+                for b, p in enumerate(nxt[i]):  # type: ignore[arg-type]
+                    if p:
+                        for j in range(width):
+                            row, s = g_ab[b][j], w * p * phi[j]
+                            for k in range(width):
+                                row[k] += s * psi[k]
+        for j in range(width):
+            gram[j][j] += lam
+        chols.append(_cholesky(gram) if by_action[a] else None)
+        rhs.append(c)
+        cross.append(g_ab)
+    params = [[0.0] * width for _ in range(n_act)]  # Q_0 = 0
+    for k in range(horizon):
+        model = agent._new_model()
+        new = []
+        for a, chol in enumerate(chols):
+            if chol is None:
+                new.append(model.w[a])
+                continue
+            b = list(rhs[a])
+            if k:
+                for nb in range(n_act):
+                    for j, row in enumerate(cross[a][nb]):
+                        b[j] += gamma * _dot(row, params[nb])
+            new.append(_chol_solve(chol, b))
+        model.w = new
+        params = new
+        models.append(model)
+    return models
+
+
+class _FQE:
+    """A fitted ``Q^pi``: the stationary model of ``agent``, or ``models[k - 1] = Q_k`` for
+    ``k`` steps to go with the cut-length distribution ``cuts``.
+
+    At step ``t`` the value to go averages ``Q_{h - t}`` over the cut lengths ``h > t``
+    (weights ``cuts[h]``): it uses only what is known at ``t``, not how the episode ends.
+    Past the last cut length of the training episodes it is ``Q_1``.
+    """
+
+    def __init__(
+        self, agent: FittedQAgent, models: list[_QModel] | None, cuts: Mapping[int, float] | None
+    ) -> None:
+        self.agent, self.models, self.cuts = agent, models, cuts
+
+    def q_values(self, observation: Sequence[float], step: int) -> list[float]:
+        if self.models is None or self.cuts is None:
+            return self.agent.q_values(observation)
+        f = self.agent._feat(observation)
+        live = [(h, p) for h, p in self.cuts.items() if h > step]
+        if not live:
+            return list(self.models[0].q(f))
+        mass = sum(p for _, p in live)
+        out = [0.0] * self.agent._n
+        for h, p in live:
+            for a, x in enumerate(self.models[h - step - 1].q(f)):
+                out[a] += p / mass * x
+        return out
 
 
 def _fqe_spec(options: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -233,7 +436,7 @@ def _dr_terms(
     order = list(range(n_ep))
     random.Random(seed).shuffle(order)
     fold_of = {pos: k % folds for k, pos in enumerate(order)}
-    models: dict[int, FittedQAgent] = {}
+    models: dict[int, _FQE] = {}
     for k in range(folds):
         train = [pos for pos in range(n_ep) if fold_of[pos] != k] if folds > 1 else None
         models[k] = ctx.fqe_model(train, spec, space)
@@ -328,7 +531,9 @@ def fitted_q_evaluation(
     """Direct-method value from Fitted Q Evaluation fitted on the whole dataset.
 
     ``fqe`` holds :class:`~vietquant.rl.offline.FittedQAgent` options (``features``,
-    ``bins``, ``degree``, ``iterations``, ``ridge``, ``initial_q``).
+    ``bins``, ``degree``, ``iterations``, ``ridge``, ``initial_q``).  When some episode was cut,
+    fitted backups (one per step, ``iterations`` unused) give the value of episodes cut as the
+    logged ones are, like the importance-sampling estimates (module docstring).
     """
     ctx = _Context(dataset, policy, gamma, None)
     model = ctx.fqe_model(None, _fqe_spec(fqe), observation_space)
@@ -396,8 +601,9 @@ def evaluate_offline(
     sample size of the trajectory weights, for the IS family and DR, else ``None``) and
     ``n_episodes``.  ``target_policy`` is a callable ``policy(observation, info)`` (deterministic)
     or an object with ``probs(observation, mask)``.  See the module docstring for the
-    estimators; ``fqe`` options go to the FQE model (default tabular, 10 bins); the FQE
-    interval refits the model on ``fqe_n_boot`` resampled datasets.
+    estimators; ``fqe`` options go to the FQE model (default tabular, 10 bins; ``iterations``
+    is unused when some episode was cut); the FQE interval refits the model on ``fqe_n_boot``
+    resampled datasets.
     """
     unknown = [m for m in methods if m not in METHODS]
     if unknown or not methods:
@@ -445,18 +651,22 @@ def evaluate_offline(
                 if sum(w) == 0.0:
                     raise ValueError("all importance weights are zero")
 
-                def stat(idx: list[int], x: list[float] = x, w: list[float] = w) -> float:
+                def wis_stat(idx: list[int], x: list[float] = x, w: list[float] = w) -> float:
                     den = sum(w[i] for i in idx)
                     return sum(x[i] for i in idx) / den if den > 0.0 else float("nan")
 
+                stat = wis_stat
             elif method == "pdis":
                 stat = mean_stat(ctx.pdis_terms())
             elif method == "wpdis":
                 cr, cum = _wpdis_arrays(ctx)
 
-                def stat(idx: list[int], cr: list = cr, cum: list = cum) -> float:  # type: ignore[type-arg,misc]
+                def wpdis_stat(
+                    idx: list[int], cr: list[list[float]] = cr, cum: list[list[float]] = cum
+                ) -> float:
                     return _wpdis(idx, cr, cum, ctx.gamma)
 
+                stat = wpdis_stat
             else:
                 if folds > n_ep:
                     raise ValueError("folds cannot exceed the number of episodes")
@@ -525,6 +735,7 @@ def monte_carlo_value(
     returns = []
     for i in range(episodes):
         obs, info = env.reset(seed=seed + i)
+        reset_policy_state(policy)
         total, disc = 0.0, 1.0
         while True:
             mask = env.action_mask()

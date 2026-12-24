@@ -113,6 +113,22 @@ def test_split_mode_oracle_and_uniform():
     assert info["cost_bps"] == pytest.approx(env.miss_penalty)
 
 
+def test_split_mode_oracle_is_an_action_the_agent_can_take():
+    # split weights are normalised, so an action sends the whole child or nothing; with drifting
+    # venues a partial send can be cheaper than both, but no action can play it
+    env = OrderRoutingEnv(actions="split", drift=0.3)
+    oracle = baseline_policies(env)["oracle"]
+    for seed in range(10):
+        obs, info = env.reset(seed=seed)
+        done = False
+        while not done:
+            sent = sum(env.oracle_sizes())
+            assert sent == 0.0 or sent == pytest.approx(env.child_size, rel=1e-12)
+            obs, _, done, _, info = env.step(oracle(obs, info))
+            assert info["expected_cost_bps"] == pytest.approx(info["oracle_cost_bps"], abs=1e-9)
+        assert info["regret"] == pytest.approx(0.0, abs=1e-9)
+
+
 def test_venue_parameters_drift_hidden_from_agent():
     env = OrderRoutingEnv(drift=0.4, n_orders=60)
     obs, info = env.reset(seed=1)

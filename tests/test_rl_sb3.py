@@ -10,10 +10,11 @@ from typing import Any
 import pytest
 
 from vietquant.lab import LabConfigError
-from vietquant.rl import Env, book_policies, make
+from vietquant.rl import Env, book_policies, make, sb3
 from vietquant.rl.agents import SB3_AGENTS, Agent, agent_names, make_agent
 from vietquant.rl.evaluate import compare_policies, evaluate_policy
 from vietquant.rl.experiment import run_rl_experiment
+from vietquant.rl.offline import FiniteMDP
 from vietquant.rl.sb3 import SB3Agent, load_sb3, train_sb3
 from vietquant.rl.spaces import Box, Discrete
 
@@ -239,6 +240,46 @@ def test_learn_runs_until_the_requested_number_of_episodes():
     assert all(r["steps"] == 10 and r["reward"] <= 10.0 for r in records)
     more = agent.learn(env, 3, seed=2)
     assert len(more) >= 3 and agent.episodes_done == len(records) + len(more)
+
+
+def test_learn_finishes_the_episodes_when_they_outgrow_the_probe():
+    # action 0 ends the episode at once, action 1 pays 1 and continues (up to 50 steps): the
+    # agent learns to continue, so episodes grow far longer than the probe that sized the budget
+    moves = [[[(1.0, 1, 0.0)], [(1.0, 0, 1.0)]], [[(1.0, 1, 0.0)], [(1.0, 1, 0.0)]]]
+    env = FiniteMDP(moves, terminal={1}, start=[1.0, 0.0], horizon=50)
+    agent = make_agent("sb3:dqn", env, seed=0)
+    records = agent.learn(env, 100, seed=0)
+    assert len(records) >= 100 and agent.episodes_done == len(records)
+
+
+class _LongAfterProbe(Env):
+    """The first episode (the step-budget probe) ends at once, later ones after 1000 steps."""
+
+    id = "test/LongAfterProbe-v0"
+    observation_space = Box.uniform(0.0, 1.0, 1)
+    action_space = Discrete(2)
+    observation_names = ("x",)
+    action_names = ("a", "b")
+
+    def __init__(self) -> None:
+        self.episodes = self.t = 0
+
+    def reset(self, seed=None, options=None):
+        self.episodes, self.t = self.episodes + 1, 0
+        return (0.0,), {}
+
+    def step(self, action):
+        self.t += 1
+        return (0.0,), 0.0, self.episodes == 1 or self.t >= 1000, False, {}
+
+
+def test_learn_refuses_episodes_longer_than_the_limit(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sb3, "_MAX_PROBE_STEPS", 100)
+    env = _LongAfterProbe()
+    agent = make_agent("sb3:ppo", env, algo_kwargs=FAST)
+    with pytest.raises(ValueError, match="TimeLimit"):
+        agent.learn(env, 2, seed=0)
+    assert agent.timesteps_done > 0  # what was trained before the error is counted
 
 
 def test_invalid_use_raises_clear_errors():

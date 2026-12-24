@@ -250,6 +250,11 @@ class StatArbEnv(Env):
         """True when built from ``data``; False for per-episode synthetic universes."""
         return self._fixed is not None
 
+    @property
+    def bar_times(self) -> tuple[int, ...]:
+        """Timestamps (ns, UTC) of the bars every symbol shares (empty for synthetic data)."""
+        return tuple(self._ts)
+
     def split(self, *, start: str | None = None, end: str | None = None) -> StatArbEnv:
         """A sibling env whose decision bars lie in ``[start, end]`` (ISO, inclusive).
 

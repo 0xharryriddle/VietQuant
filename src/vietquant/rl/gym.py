@@ -14,7 +14,7 @@ import numpy as np
 
 from vietquant.market.profile import SimulationError
 from vietquant.rl import spaces as vq_spaces
-from vietquant.rl.core import Env
+from vietquant.rl.core import Env, Wrapper
 from vietquant.rl.market_making import OBSERVATION_BOUNDS, MarketMakingEnv
 from vietquant.rl.registry import environments
 from vietquant.rl.registry import make as make_env
@@ -250,10 +250,9 @@ class GymnasiumEnv(gym.Env[np.ndarray, Any]):
         if self._discrete:
             mask = self.vq_env.action_mask()
             n = self.vq_env.action_space.n  # type: ignore[union-attr]
-            self._mask = (
-                np.ones(n, dtype=np.int8) if mask is None else np.asarray(mask, dtype=np.int8)
-            )
-            out["action_mask"] = self._mask.copy()
+            array = np.ones(n, dtype=np.int8) if mask is None else np.asarray(mask, dtype=np.int8)
+            self._mask = array
+            out["action_mask"] = array.copy()
         self._last_info = out
         return out
 
@@ -338,17 +337,43 @@ def to_gymnasium(
     return GymnasiumEnv(env, **kwargs)
 
 
+class _FirstResetSeed(Wrapper):
+    """Gives the first reset that comes without a seed the seed ``seed``."""
+
+    def __init__(self, env: Env, seed: int) -> None:
+        super().__init__(env)
+        self._first: int | None = seed
+
+    def reset(
+        self, seed: int | None = None, options: Mapping[str, Any] | None = None
+    ) -> tuple[Any, dict[str, Any]]:
+        if seed is None:
+            seed = self._first
+        self._first = None
+        return self.env.reset(seed=seed, options=options)
+
+
 def make_vec(
     env_id: str,
     num_envs: int,
     config: Mapping[str, Any] | None = None,
     **kwargs: Any,
 ) -> gym.vector.SyncVectorEnv:
-    """``num_envs`` independent copies in a ``SyncVectorEnv``; seed via ``reset(seed=...)``."""
+    """``num_envs`` independent copies in a ``SyncVectorEnv``.
+
+    ``reset(seed=s)`` seeds copy ``i`` with ``s + i``; a first ``reset()`` without a seed seeds
+    copy ``i`` with the config's ``seed`` plus ``i`` (``i`` without a config seed), so the
+    copies get different episode seeds.
+    """
     if isinstance(num_envs, bool) or not isinstance(num_envs, int) or num_envs < 1:
         raise ValueError("num_envs must be a positive int")
+    base = (config or {}).get("seed")
+    first = 0 if base is None else base
     return gym.vector.SyncVectorEnv(
-        [lambda: to_gymnasium(env_id, config, **kwargs) for _ in range(num_envs)]
+        [
+            lambda i=i: GymnasiumEnv(_FirstResetSeed(make_env(env_id, config), first + i), **kwargs)
+            for i in range(num_envs)
+        ]
     )
 
 

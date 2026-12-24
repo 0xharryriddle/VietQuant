@@ -65,6 +65,7 @@ from typing import Any
 
 from vietquant.rl.agents import Agent, agent_class, make_agent
 from vietquant.rl.core import Env
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.rl.market_making import check_keys, config_number
 from vietquant.rl.multiagent import (
     OBSERVATION_NAMES,
@@ -302,6 +303,7 @@ def _start_episode(policies: Mapping[str, Policy], seed: int) -> None:
         hook = getattr(policy, "start_episode", None)
         if hook is not None:
             hook(seed)
+        reset_policy_state(policy)
 
 
 def play(
@@ -396,6 +398,10 @@ class PolicyMixture:
         rng = random.Random(f"{self.salt}/{seed}")
         self.active = rng.choices(range(len(self.policies)), self.weights)[0]
         _start_episode({"c": self.policies[self.active]}, seed)
+
+    def reset_state(self) -> None:
+        """Start a new episode for a stateful active component."""
+        reset_policy_state(self.policies[self.active])
 
     def __call__(self, observation: Sequence[float], info: Mapping[str, Any] | None = None) -> Any:
         return self.policies[self.active](observation, info)
@@ -522,7 +528,7 @@ class _Hub:
             seed = self.seed if self._resets == 0 else None
             self._observations, infos = game.reset(seed=seed)
             self._infos = infos
-            _start_episode(self.fixed, self.seed + self._resets)
+            _start_episode({**self.fixed, **self._retired}, self.seed + self._resets)
             self._resets += 1
             self._done = False
             for name in requests:

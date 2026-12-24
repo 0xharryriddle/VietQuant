@@ -35,7 +35,7 @@ from typing import Any, ClassVar
 from vietquant.core.domain import from_ns, to_ns
 from vietquant.data.bars import MarketData
 from vietquant.features.panel import FeatureSpec, compute_features
-from vietquant.rl.core import Action, Env, Info, Observation, StepResult
+from vietquant.rl.core import Action, Env, Info, Observation, StepResult, _note_read
 from vietquant.rl.spaces import Box, Discrete
 
 __all__ = ["DEFAULT_FEATURES", "TradingEnv"]
@@ -109,7 +109,9 @@ def load_market(spec: object, symbols: Sequence[str]) -> MarketData:
 
     if spec is None:
         spec = {"synthetic": {"symbols": list(symbols), "periods": 1500, "seed": 0}}
-    return load_data(spec).data
+    data = load_data(spec).data
+    _note_read(data)
+    return data
 
 
 # ------------------------------------------------------------------ features
@@ -327,7 +329,8 @@ class BarEnv(Env):
 
     Decision indices run over ``t0 .. t_max`` (``t_max + 1`` is the last bar inside ``end``);
     an episode takes ``episode_length`` decisions starting at ``t0`` or, with ``random_start``,
-    at an offset drawn from the episode seed.
+    at an offset drawn from the episode seed.  Without ``random_start`` every episode is the same
+    window of the same data, whatever the seed.
     """
 
     def __init__(
@@ -386,6 +389,11 @@ class BarEnv(Env):
         """ISO timestamps of the decision bars (the closes at which an agent may act)."""
         return tuple(self._bar_iso(i) for i in range(self._t0, self._t_max + 1))
 
+    @property
+    def bar_times(self) -> tuple[int, ...]:
+        """Timestamps (ns, UTC) of every bar the environment reads: its own calendar."""
+        return tuple(self._ts)
+
     def _begin(self, seed: int | None, options: Mapping[str, Any] | None) -> None:
         if options:
             raise ValueError("reset options are not supported")
@@ -420,9 +428,12 @@ class BarEnv(Env):
         self._equity = equity
         return change
 
+    @property
+    def _ruined(self) -> bool:
+        return self._equity <= self.stop_equity * self.initial_equity
+
     def _done(self) -> bool:
-        ruined = self._equity <= self.stop_equity * self.initial_equity
-        done = ruined or self._t >= self._stop
+        done = self._ruined or self._t >= self._stop
         self._active = not done
         return done
 
@@ -469,7 +480,8 @@ class TradingEnv(BarEnv):
     ``info``: ``ts`` (bar just closed), ``equity``, ``position`` (weight held at that close),
     ``target_position`` (what the last action asked for), ``price`` (close), ``cost``
     (commission plus slippage, in equity units), ``turnover``, ``pnl`` (gross of ``cost``; per
-    step ``pnl - cost`` is the equity change), ``drawdown``, ``step``, ``episode_seed``.
+    step ``pnl - cost`` is the equity change), ``drawdown``, ``step``, ``episode_seed``,
+    ``ruined`` (equity at or below ``stop_equity * initial_equity``: the episode ends early).
     """
 
     id: ClassVar[str] = "vietquant/Trading-v0"
@@ -676,6 +688,7 @@ class TradingEnv(BarEnv):
             "drawdown": self._dd,
             "step": self._step_count,
             "episode_seed": self._episode_seed,
+            "ruined": self._ruined,
         }
 
     def reset(
@@ -692,9 +705,8 @@ class TradingEnv(BarEnv):
             if not self.action_space.contains(action):
                 raise ValueError(f"action must be one target position in {self.action_space}")
             return float(action[0])
-        space = self.action_space
-        if not space.contains(action):
-            raise ValueError(f"action must be an int in [0, {space.n - 1}]")
+        if not self.action_space.contains(action):
+            raise ValueError(f"action must be an int in [0, {len(self._positions) - 1}]")
         return self._positions[action]  # type: ignore[index]
 
     def step(self, action: Action) -> StepResult:

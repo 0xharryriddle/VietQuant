@@ -23,6 +23,7 @@ from vietquant.rl.experiment import (
     run_rl_evaluation,
     run_rl_experiment,
 )
+from vietquant.rl.registry import make
 from vietquant.rl.trading import TradingEnv
 from vietquant.rl.wrappers import NormalizeObservation
 from vietquant.stats import bootstrap_pvalue
@@ -338,6 +339,50 @@ def test_comparison_is_recomputable_from_the_episode_table(trading_run: RLExperi
             assert row["agent_beats"] is None
 
 
+class _SellOnce:
+    """Stateful policy: sells everything on the first step after ``reset_state()``, then nothing."""
+
+    def __init__(self) -> None:
+        self.first = False
+
+    def reset_state(self) -> None:
+        self.first = True
+
+    def __call__(self, observation: Any, info: Any = None) -> tuple[float]:
+        first, self.first = self.first, False
+        return (1.0,) if first else (0.0,)
+
+
+class _SellOnceAgent(RandomAgent):
+    def policy(self) -> _SellOnce:  # type: ignore[override]
+        return _SellOnce()
+
+
+def test_stateful_policies_start_every_episode_fresh() -> None:
+    # reset after every env.reset, the policy is the "immediate" baseline; without the reset
+    # every later episode would sell nothing until the forced liquidation at the end
+    config = {
+        "seed": 5,
+        "env": {"id": "vietquant/Liquidation-v0", "config": {}},
+        "agent": {"name": "random"},
+        "train": {"episodes": 2, "eval_every": 2, "eval_episodes": 2},
+        "evaluate": {"episodes": 4, "n_boot": 100, "baselines": ["immediate"]},
+    }
+    env = make("vietquant/Liquidation-v0")
+    run = run_rl_evaluation(config, _SellOnceAgent(env.observation_space, env.action_space))
+    ev = run.tables["evaluation"]
+    returns: dict[str, list[float]] = {}
+    for policy, value in zip(ev["policy"], ev["return"], strict=True):
+        returns.setdefault(policy, []).append(value)  # type: ignore[arg-type]
+    assert len(returns["agent"]) == 4
+    assert returns["agent"] == pytest.approx(returns["immediate"])
+    roll = run.tables["test_rollout"]
+    agent_rows = [
+        c for p, c in zip(roll["policy"], roll["cumulative_reward"], strict=True) if p == "agent"
+    ]
+    assert agent_rows[-1] == pytest.approx(returns["agent"][0])
+
+
 def test_rollout_is_the_first_test_episode_of_every_policy(trading_run: RLExperiment) -> None:
     ev, roll = trading_run.tables["evaluation"], trading_run.tables["test_rollout"]
     first = {
@@ -408,6 +453,34 @@ def test_warnings_flag_every_baseline_the_agent_does_not_beat(trading_run: RLExp
         assert mentioned is (not v["beats"]), name
     assert any("overlapping" in w for w in warnings)
     assert any("Only 6 test episodes" in w for w in warnings)
+
+
+def test_identical_test_episodes_have_no_interval(capsys: pytest.CaptureFixture[str]) -> None:
+    from vietquant.cli.rl import _print
+
+    # without price noise every liquidation episode is the same path, whatever the seed
+    run = run_rl_experiment(
+        {
+            "seed": 5,
+            "env": {"id": "vietquant/Liquidation-v0", "config": {"sigma": 0.0}},
+            "agent": {"name": "reinforce", "params": {"bounds": "observed"}},
+            "train": {"episodes": 4, "eval_every": 2, "eval_episodes": 2},
+            "evaluate": {"episodes": 4, "n_boot": 100, "baselines": ["twap", "random"]},
+        }
+    )
+    test = run.summary["test"]
+    for name, policy in test["policies"].items():
+        if name == "random":
+            assert policy["distinct_episodes"] == 4 and policy["ci_low"] is not None
+        else:
+            assert policy["distinct_episodes"] == 1 and policy["ci_low"] is None, name
+    twap = test["agent_vs_baselines"]["twap"]
+    assert twap["p_value"] is None and twap["beats"] is False
+    assert test["agent_vs_baselines"]["random"]["p_value"] is not None
+    assert any("identical" in w for w in run.summary["warnings"])
+    validate_payload(run.payload)
+    _print(run.summary, {})
+    assert "no CI: every episode is the same path" in capsys.readouterr().out
 
 
 def test_payload_validates_and_renders(trading_run: RLExperiment) -> None:

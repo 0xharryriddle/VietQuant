@@ -178,7 +178,8 @@ print("european", round(ost.european_price(env), 3), " binomial (American, 500 s
 
 result = rl.compare_policies(env, ost.baseline_policies(env), episodes=2000, seed=1_000_000, baseline="lsm")
 for row in result.rows():
-    print(f"{row['policy']:22s} {row['mean_return']:6.3f}  [{row['ci_low']:6.3f}, {row['ci_high']:6.3f}]")
+    interval = f"[{row['ci_low']:6.3f}, {row['ci_high']:6.3f}]" if row["distinct_episodes"] > 1 else "one path"
+    print(f"{row['policy']:22s} {row['mean_return']:6.3f}  {interval}")
 ```
 
 ```text
@@ -186,12 +187,12 @@ for row in result.rows():
 {'type': 'discrete', 'n': 2, 'names': ['continue', 'exercise']}
 european 5.166  binomial (American, 500 steps) 5.784
 lsm                     6.013  [ 5.702,  6.322]
-exercise_immediately    0.000  [ 0.000,  0.000]
+exercise_immediately    0.000  one path
 never                   5.485  [ 5.118,  5.861]
 binomial_boundary       6.086  [ 5.771,  6.377]
 ```
 
-The defaults are a put with strike 100, rate 6% and 50 exercise dates. The reference prices are 5.166 (European, closed form) and 5.784 (tree, exercise on the environment's 50 dates). The Monte Carlo means of 2,000 episodes bracket them with intervals of about ±0.3: `never` 5.49 against 5.17, `lsm` 6.01 and `binomial_boundary` 6.09 against 5.78 (the intervals contain the reference prices). Exercising at once, whatever the price, earns nothing for an at-the-money option. Because the three rules see the same 2,000 paths, their differences have much smaller noise than their levels.
+The defaults are a put with strike 100, rate 6% and 50 exercise dates. The reference prices are 5.166 (European, closed form) and 5.784 (tree, exercise on the environment's 50 dates). The Monte Carlo means of 2,000 episodes bracket them with intervals of about ±0.3: `never` 5.49 against 5.17, `lsm` 6.01 and `binomial_boundary` 6.09 against 5.78 (the intervals contain the reference prices). Exercising at once, whatever the price, earns nothing for an at-the-money option; all its episodes are the same, so it has no interval. Because the three rules see the same 2,000 paths, their differences have much smaller noise than their levels.
 
 Now let a tabular Q-learner find the exercise rule from the observation alone:
 

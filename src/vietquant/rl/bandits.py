@@ -1088,7 +1088,7 @@ class StrategySelectionEnv(Env):
     def step(self, action: int) -> StepResult:
         self._require_active()
         if not self.action_space.contains(action):
-            raise ValueError(f"action must be an int in [0, {self.action_space.n - 1}]")
+            raise ValueError(f"action must be an int in [0, {len(self.strategy_names) - 1}]")
         returns = self._returns[self._t]
         best = max(range(len(returns)), key=lambda i: (returns[i], -i))
         chosen = returns[action]

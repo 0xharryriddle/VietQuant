@@ -589,7 +589,7 @@ class QLearningAgent(_ValueAgent):
     ) -> None:
         super().__init__(observation_space, action_space, **params)
         size = observation_space.shape[0]
-        if isinstance(bins, int) and not isinstance(bins, bool):
+        if isinstance(bins, int):  # a bool too: _int rejects it by name
             self._bins = [_int("bins", bins)] * size
         else:
             self._bins = [_int("bins", b) for b in bins]

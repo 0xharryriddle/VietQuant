@@ -171,6 +171,63 @@ def test_make_vec_uses_constructor_seed_once() -> None:
     assert again != first
 
 
+def test_make_vec_without_a_seed_gives_distinct_copies() -> None:
+    vec = make_vec("vietquant/Hedging-v0", 3)
+    vec.reset()
+    _, rewards, *_ = vec.step([(0.5,)] * 3)
+    expected = []
+    for i in range(3):  # a first reset without a seed seeds copy i with i
+        single = make("vietquant/Hedging-v0")
+        single.reset(seed=i)
+        expected.append(single.step((0.5,))[1])
+    assert rewards == expected and len(set(rewards)) == 3
+    config = {"episode_length": 20, "random_start": True}
+    batched = make_vec("vietquant/Trading-v0", 3, config, backend="numpy")
+    _, infos = batched.reset()
+    prices = [make("vietquant/Trading-v0", config).reset(seed=i)[1]["price"] for i in range(3)]
+    assert infos["price"].tolist() == prices and len(set(prices)) == 3
+
+
+def test_a_vector_of_your_own_environments_keeps_their_seeds() -> None:
+    def build(seed: int):
+        return lambda: make("vietquant/Hedging-v0", seed=seed)
+
+    alone = []
+    for seed in (10, 20):
+        env = build(seed)()
+        env.reset()
+        alone.append(env.step((0.5,))[1])
+    vec = SyncVectorEnv([build(10), build(20)])
+    vec.reset()
+    assert vec.step([(0.5,)] * 2)[1] == alone
+    vec = SyncVectorEnv([build(10), build(20)], seed=10)  # an explicit seed wins: 10 and 11
+    vec.reset()
+    assert vec.step([(0.5,)] * 2)[1][0] == alone[0]
+    assert vec.step([(0.5,)] * 2)[1][1] != alone[1]
+
+
+def test_make_vec_starts_from_the_seed_in_the_config() -> None:
+    # copy 0 plays what one environment with that config plays; copy i the config seed + i
+    vec = make_vec("vietquant/Hedging-v0", 3, {"seed": 42})
+    vec.reset()
+    _, rewards, *_ = vec.step([(0.5,)] * 3)
+    alone = make("vietquant/Hedging-v0", {"seed": 42})
+    alone.reset()
+    assert rewards[0] == alone.step((0.5,))[1]
+    expected = []
+    for i in range(3):
+        single = make("vietquant/Hedging-v0")
+        single.reset(seed=42 + i)
+        expected.append(single.step((0.5,))[1])
+    assert rewards == expected
+    config = {"episode_length": 20, "random_start": True, "seed": 42}
+    batched = make_vec("vietquant/Trading-v0", 3, config, backend="numpy")
+    _, infos = batched.reset()
+    prices = [make("vietquant/Trading-v0", config).reset(seed=42 + i)[1]["price"] for i in range(3)]
+    assert infos["price"].tolist() == prices
+    assert prices[0] == make("vietquant/Trading-v0", config).reset()[1]["price"]
+
+
 def test_sync_vector_matches_single_env_trajectories() -> None:
     config = {"episode_length": 15, "random_start": True}
     vec = make_vec("vietquant/Trading-v0", 3, config)

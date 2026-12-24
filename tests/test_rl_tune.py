@@ -214,7 +214,21 @@ def test_selection_of_the_best_of_many_noise_configs_is_flagged() -> None:
     assert report["corrected_score"] < best.score - 0.1
     assert report["psr_zero"] > 0.8  # ignoring the 40 trials the winner looks significant
     assert report["dsr"] < 0.5 * report["psr_zero"]  # the deflated Sharpe does not
-    assert report["expected_max_null"] > 0
+    # the winner is about as good as the best of 40 equals is expected to be by luck
+    assert abs(report["expected_max_null"] - best.score) < 0.5 * report["score_std_across_configs"]
+
+
+def test_corrected_score_needs_a_score_in_return_units() -> None:
+    rng = random.Random(2)
+    trials = []
+    for i in range(10):
+        returns = [rng.gauss(0.0, 1.0) for _ in range(60)]
+        score = 15.87 * statistics.fmean(returns)  # e.g. annualised: not in return units
+        trials.append(Trial(i, i, {"c": i}, 1, 0, score, 0, 0, tuple(returns), {}))
+    best = max(trials, key=lambda t: t.score)
+    report = selection_report(trials, best, n_boot=100)
+    assert report["bootstrap_optimism"] > 0  # still reported, in return units
+    assert report["corrected_score"] is None and report["corrected_score_reason"]
 
 
 def test_a_truly_better_config_survives_deflation() -> None:
@@ -228,18 +242,20 @@ def test_a_truly_better_config_survives_deflation() -> None:
 
 
 def test_selection_report_without_returns_uses_scores_and_bonferroni() -> None:
+    scores = [100.1, 100.5, 100.2, 100.3]
     trials = [
         Trial(i, i, {"c": i}, 1, 0, s, 0, 0, None, {"diff_pvalue": 0.004})
-        for i, s in enumerate([0.1, 0.5, 0.2, 0.3])
+        for i, s in enumerate(scores)
     ]
     report = selection_report(trials, trials[1])
     assert "dsr" not in report and "bootstrap_optimism" not in report
     assert report["pvalue_bonferroni"] == pytest.approx(0.016)
-    from vietquant import analytics
-
-    spread = statistics.stdev([0.1, 0.5, 0.2, 0.3])
-    assert report["expected_max_null"] == pytest.approx(analytics.expected_max_sharpe(4, spread**2))
-    assert 0.9 * spread < report["expected_max_null"] < 1.2 * spread  # E[max of 4 N(0,1)] = 1.03
+    # the best of 4 equals with mean m and spread s is expected near m + 1.03 s
+    # (E[max of 4 N(0, 1)] = 1.0294); when minimising, near m - 1.03 s
+    mean, spread = statistics.fmean(scores), statistics.stdev(scores)
+    assert mean + 0.9 * spread < report["expected_max_null"] < mean + 1.2 * spread
+    low = selection_report(trials, trials[0], maximize=False)["expected_max_null"]
+    assert mean - 1.2 * spread < low < mean - 0.9 * spread
 
 
 def test_each_config_is_represented_by_its_largest_budget() -> None:

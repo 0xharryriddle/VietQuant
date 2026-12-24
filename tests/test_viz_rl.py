@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import math
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -14,7 +16,7 @@ from typing import Any
 import pytest
 
 from vietquant.rl.marl import train_marl
-from vietquant.rl.tune import run_tune
+from vietquant.rl.tune import TuneResult, run_tune
 from vietquant.rl.validation import run_walk_forward
 from vietquant.tables import Table
 from vietquant.viz import render_dashboard
@@ -43,8 +45,8 @@ def walk_forward() -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def tune() -> dict[str, Any]:
-    result = run_tune(
+def tune_result() -> TuneResult:
+    return run_tune(
         {
             "env": {"id": "vietquant/Liquidation-v0"},
             "agent": {"name": "ppo", "params": {}},
@@ -54,7 +56,11 @@ def tune() -> dict[str, Any]:
             "validation": {"episodes": 6, "n_boot": 50},
         }
     )
-    return tune_payload(result)
+
+
+@pytest.fixture(scope="module")
+def tune(tune_result: TuneResult) -> dict[str, Any]:
+    return tune_payload(tune_result)
 
 
 @pytest.fixture(scope="module")
@@ -273,6 +279,61 @@ def test_real_offline_study_renders() -> None:
     validate_payload(payload)
     assert payload["kind"] == "rl_offline"
     assert '"kind":"rl_offline"' in render_dashboard(payload)
+
+
+def test_tune_payload_says_why_the_corrected_score_is_empty(tune_result: TuneResult) -> None:
+    why = (
+        "the score is not the mean episode return, so the bootstrap optimism "
+        "(in return units) cannot be subtracted from it"
+    )
+    report = {**tune_result.selection, "corrected_score": None, "corrected_score_reason": why}
+    payload = tune_payload(dataclasses.replace(tune_result, selection=report))
+    validate_payload(payload)
+    assert payload["selection"]["corrected_score"] is None
+    assert payload["selection"]["corrected_score_reason"] == why
+    assert tune_payload(tune_result)["selection"]["corrected_score_reason"] is None
+    with pytest.raises(ValueError, match="corrected_score_reason"):
+        validate_payload(broken(payload, "selection", "corrected_score_reason", value=3))
+
+
+def test_rl_verdict_calls_a_difference_without_p_value_untested(tmp_path) -> None:
+    """One test path each leaves nothing to pair: the run statement and its KPI say the difference
+    is untested, in English and Vietnamese, instead of reading the missing p-value as not
+    significant."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = files("vietquant.viz").joinpath("assets", "dashboard.js").read_text(encoding="utf-8")
+    parts = [
+        script[script.index("const VI = {") : script.index("const L10N_ATTRS")],  # tr and its table
+        re.search(r"^const isNum = .*$", script, re.M).group(0),
+        re.search(r"^function rlVerdict\(.*?^\}$", script, re.S | re.M).group(0),
+    ]
+    probe = tmp_path / "verdict.js"
+    probe.write_text(
+        "\n".join(parts)
+        + """
+const say = (v) => [v.said, v.ctx, tr(v.said), tr(v.ctx)];
+console.log(JSON.stringify({
+  none: say(rlVerdict(null, 'n/a')), missing: say(rlVerdict(NaN, 'n/a')),
+  low: say(rlVerdict(0.01, '0.010')).slice(0, 2), high: say(rlVerdict(0.4, '0.400')).slice(0, 2),
+}));
+""",
+        encoding="utf-8",
+    )
+    done = subprocess.run([node, str(probe)], capture_output=True, text=True, check=True)
+    untested = [
+        " is untested: one path each, no p-value.",
+        "untested, one path each",
+        " chưa được kiểm định: mỗi bên một đường, không có p-value.",
+        "chưa kiểm định, mỗi bên một đường",
+    ]
+    assert json.loads(done.stdout) == {
+        "none": untested,
+        "missing": untested,
+        "low": [" is significant", "paired p = 0.010"],
+        "high": [" is not significant", "paired p = 0.400"],
+    }
 
 
 def test_tune_selection_accepts_sharpe_basis(tune) -> None:

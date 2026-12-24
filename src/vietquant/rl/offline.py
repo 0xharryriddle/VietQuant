@@ -63,6 +63,7 @@ from vietquant.rl.agents import (
     _num,
 )
 from vietquant.rl.core import Env
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.rl.spaces import Box, Discrete
 from vietquant.tables import Table, require
 
@@ -168,6 +169,10 @@ class EpsilonGreedyPolicy(StochasticPolicyBase):
         self.base = base
         self.n_actions = _int("n_actions", n_actions)
         self.epsilon = _num("epsilon", epsilon, minimum=0.0, maximum=1.0)
+
+    def reset_state(self) -> None:
+        """Start a new episode for a stateful ``base``."""
+        reset_policy_state(self.base)
 
     def probs(
         self, observation: Sequence[float], mask: Sequence[bool] | None = None
@@ -792,6 +797,7 @@ def collect(
     any_mask = False
     for ep in range(episodes):
         observation, info = env.reset(seed=seed + ep)
+        reset_policy_state(policy)
         mask = env.action_mask()
         for t in range(max_steps + 1):
             if t == max_steps:
@@ -1070,6 +1076,23 @@ class _QModel:
             for j, x in enumerate(f):
                 w[j] -= s * x
 
+    def max_change(self, old: _QModel) -> float:
+        """Largest parameter change from ``old`` (bins or weights of this model)."""
+        if self.tabular:
+            return max(
+                (
+                    abs(u - v)
+                    for key, row in self.table.items()
+                    for u, v in zip(row, old.table.get(key, old.default), strict=True)
+                ),
+                default=0.0,
+            )
+        return max(
+            abs(u - v)
+            for w, o in zip(self.w, old.w, strict=True)
+            for u, v in zip(w, o, strict=True)
+        )
+
     def to_json(self) -> dict[str, Any]:
         if self.tabular:
             return {"table": [[list(k), list(v)] for k, v in sorted(self.table.items())]}
@@ -1086,6 +1109,51 @@ class _QModel:
             if len(w) != self.n or any(len(r) != len(self.w[0]) for r in w):
                 raise ValueError("malformed agent state: weight shape does not match the agent")
             self.w = w
+
+
+class _Regression:
+    """One regression step of fitted Q iteration on a fixed set of rows.
+
+    Tabular: per (bin, action) the mean target, shrunk toward ``initial_q`` by ``ridge``
+    pseudo-counts.  Linear: ridge least squares on the features per action, the intercept
+    shrunk toward ``initial_q``.  Actions (or bins) without rows keep ``initial_q``.
+    """
+
+    def __init__(
+        self, agent: FittedQAgent, feats: Sequence[Any], actions: Sequence[int], rows: Iterable[int]
+    ) -> None:
+        self.agent, self.feats = agent, feats
+        self.groups: dict[Any, list[int]] = {}
+        self.by_action: list[list[int]] = [[] for _ in range(agent._n)]
+        for i in rows:
+            if agent.features == "tabular":
+                self.groups.setdefault((feats[i], actions[i]), []).append(i)
+            else:
+                self.by_action[actions[i]].append(i)
+        self.chols = [
+            _cholesky(_gram([feats[i] for i in r], agent.n_features, agent.ridge)) if r else None
+            for r in self.by_action
+        ]
+
+    def fit(self, y: Sequence[float]) -> _QModel:
+        """A fresh model fitted to the targets ``y[i]`` of the rows."""
+        agent = self.agent
+        lam, q0 = agent.ridge, agent.initial_q
+        model = agent._new_model()
+        for (key, a), rows in self.groups.items():
+            row = model.table.setdefault(key, list(model.default))
+            row[a] = (sum(y[i] for i in rows) + lam * q0) / (len(rows) + lam)
+        width = agent.n_features
+        for a, chol in enumerate(self.chols):
+            if chol is None:
+                continue
+            b = [lam * (q0 if j == 0 else 0.0) for j in range(width)]
+            for i in self.by_action[a]:
+                phi, yi = self.feats[i], y[i]
+                for j in range(width):
+                    b[j] += phi[j] * yi
+            model.w[a] = _chol_solve(chol, b)
+        return model
 
 
 class _OfflineBase(_FeatureAgent):
@@ -1112,7 +1180,7 @@ class _OfflineBase(_FeatureAgent):
             raise ValueError("features must be 'tabular' or 'linear'")
         self.features = features
         size = observation_space.shape[0]
-        if isinstance(bins, int) and not isinstance(bins, bool):
+        if isinstance(bins, int):  # a bool too: _int rejects it by name
             self._bins = [_int("bins", bins)] * size
         else:
             self._bins = [_int("bins", b) for b in bins]
@@ -1402,48 +1470,14 @@ class FittedQAgent(_QAgentBase):
             next_allowed = filtered
         else:
             self._bc = None
-        tabular = self.features == "tabular"
-        n_act, lam, q0 = self._n, self.ridge, self.initial_q
-        feats, acts = prep["feats"], dataset.actions
-        groups: dict[Any, list[int]] = {}
-        if tabular:
-            for i, f in enumerate(feats):
-                groups.setdefault((f, acts[i]), []).append(i)
-        else:
-            by_action: list[list[int]] = [[] for _ in range(n_act)]
-            for i, a in enumerate(acts):
-                by_action[a].append(i)
-            chols = [
-                _cholesky(_gram([feats[i] for i in rows], self.n_features, lam)) if rows else None
-                for rows in by_action
-            ]
+        regression = _Regression(self, prep["feats"], dataset.actions, range(len(dataset)))
         model = self._new_model()
         records: list[Record] = []
         for k in range(self.iterations):
             y = self._backup(model, dataset, prep, next_probs, next_allowed)
-            delta = 0.0
-            if tabular:
-                new: dict[tuple[int, ...], list[float]] = {}
-                for (key, a), rows in groups.items():
-                    row = new.setdefault(key, list(model.default))
-                    row[a] = (sum(y[i] for i in rows) + lam * q0) / (len(rows) + lam)
-                for key, row in new.items():
-                    old = model.table.get(key, model.default)
-                    delta = max(delta, max(abs(u - v) for u, v in zip(row, old, strict=True)))
-                model.table = new
-            else:
-                width = self.n_features
-                for a in range(n_act):
-                    if chols[a] is None:
-                        continue
-                    b = [lam * (q0 if j == 0 else 0.0) for j in range(width)]
-                    for i in by_action[a]:
-                        phi, yi = feats[i], y[i]
-                        for j in range(width):
-                            b[j] += phi[j] * yi
-                    w = _chol_solve(chols[a], b)  # type: ignore[arg-type]
-                    delta = max(delta, max(abs(u - v) for u, v in zip(w, model.w[a], strict=True)))
-                    model.w[a] = w
+            new = regression.fit(y)
+            delta = new.max_change(model)
+            model = new
             records.append({"iteration": k, "delta": delta, "mean_target": sum(y) / len(y)})
             if delta < self.tol:
                 break

@@ -169,11 +169,77 @@ def test_costs_make_delta_hedging_lossy_and_bands_trade_less() -> None:
 def test_delta_hedge_beats_no_hedge_under_other_models(model: str) -> None:
     env = HedgingEnv(model=model)
     policies = baseline_policies(env)
-    hedged = evaluate_hedger(env, policies["bs_delta"], episodes=200, seed=2)
-    bare = evaluate_hedger(env, policies["no_hedge"], episodes=200, seed=2)
+    episodes = 60 if model == "heston" else 200  # a Heston episode prices one integral per date
+    hedged = evaluate_hedger(env, policies["bs_delta"], episodes=episodes, seed=2)
+    bare = evaluate_hedger(env, policies["no_hedge"], episodes=episodes, seed=2)
     assert hedged["std_pnl"] < {"heston": 0.5, "merton": 1.0}[model] * bare["std_pnl"]
     if model == "heston":  # jumps leave the tail of the Merton book unhedged
         assert hedged["cvar"] < bare["cvar"]
+
+
+# Heston (v0 = theta = 0.04, kappa 1.5, xi 0.5, rho -0.7) call prices from an independent
+# Gil-Pelaez integration of the Albrecher et al. characteristic function (scipy.integrate.quad);
+# QuantLib's AnalyticHestonEngine gives 4.184377 at T = 0.249315 where the old marks gave 4.3512.
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"maturity": 0.25, "rate": 0.03}, 4.190264743425807),
+        ({"maturity": 0.25, "rate": 0.03, "strike": 110.0}, 0.5298662902323841),
+        ({"maturity": 1.0}, 7.024291416814599),
+    ],
+)
+def test_heston_premium_is_the_heston_price(config: dict, expected: float) -> None:
+    assert HedgingEnv(model="heston", **config).premium == pytest.approx(expected, abs=1e-8)
+
+
+# QuantLib's AnalyticHestonEngine (v0 = theta = 0.04, kappa 1.5, xi 4, rho -0.99, r = 0): the
+# 1-year call, then the calls at the dates seed 0 visits with maturity 36 days and 3-day steps,
+# 33 to 3 days left at spot 101.70545364028933 and variance at zero (QuantLib at 1e-12), where
+# the COS range check refused to price.  scipy's QAWF integration of the Lewis formula agrees.
+HESTON_ZERO_VARIANCE_CALLS = [
+    1.798331599811316, 1.7882575923813862, 1.7782237123644213, 1.7682488917483854,
+    1.7583607140715283, 1.7486007771493202, 1.7390346541233774, 1.7297719081563039,
+    1.7210107672071557, 1.7131542138054725, 1.7071870883149385,
+]  # fmt: skip
+
+
+def test_heston_with_a_large_vol_of_vol_prices_every_date_like_quantlib() -> None:
+    env = HedgingEnv(model="heston", xi=4.0, rho=-0.99, maturity=1.0, n_steps=12)
+    assert env.premium == pytest.approx(2.027043758930583, abs=1e-8)
+    env = HedgingEnv(model="heston", xi=4.0, rho=-0.99, maturity=36 / 365, n_steps=12)
+    env.reset(seed=0)
+    marks = []
+    for _ in range(11):
+        _, _, _, _, info = env.step((0.5,))
+        assert info["spot"] == 101.70545364028933 and info["variance"] <= 0.0
+        marks.append(info["option_value"])
+    assert marks == pytest.approx(HESTON_ZERO_VARIANCE_CALLS, abs=1e-8)
+
+
+def test_heston_marks_and_reference_delta_are_the_heston_ones() -> None:
+    env = HedgingEnv(model="heston", options=[{"kind": "put", "strike": 95.0}], rate=0.03,
+                     maturity=0.25)  # fmt: skip
+    _, info = env.reset(seed=0)
+    assert info["option_value"] == pytest.approx(1.8611465280422266, abs=1e-8)  # call by parity
+    call = HedgingEnv(model="heston", bs_delta_feature=True)
+    observation, _ = call.reset(seed=0)
+    # central difference (h = 1e-3) of the same independent price at T = 1/12, r = 0
+    assert observation[-1] == pytest.approx(0.5614006673937411, abs=1e-6)
+    flat = HedgingEnv(model="heston", xi=0.0)  # deterministic variance v0 = theta: Black-Scholes
+    assert flat.premium == pytest.approx(bs_price(100.0, 100.0, 1 / 12, 0.0, 0.2), abs=1e-12)
+
+
+def test_a_tiny_vol_of_vol_costs_no_more_than_a_large_one() -> None:
+    env = HedgingEnv(model="heston", xi=1e-4)
+    env.reset(seed=0)
+    _, _, _, _, info = env.step((0.5,))
+    average = 0.04 + (info["variance"] - 0.04) * (1 - math.exp(-1.5 * env._tau(1))) / (
+        1.5 * env._tau(1)
+    )  # the limit xi -> 0 is Black-Scholes at the average variance
+    limit = bs_price(info["spot"], 100.0, env._tau(1), 0.0, math.sqrt(average))
+    assert info["option_value"] == pytest.approx(limit, abs=1e-4)
+    # the Lewis integral needs a number of nodes that grows like 1 / xi (39,000 here)
+    assert len(env._cf_cache) < 5_000
 
 
 def test_vega_hedge_with_a_second_option_removes_most_of_the_risk() -> None:
@@ -182,8 +248,8 @@ def test_vega_hedge_with_a_second_option_removes_most_of_the_risk() -> None:
     )
     policies = baseline_policies(env)
     assert "delta_vega" in policies
-    vega = evaluate_hedger(env, policies["delta_vega"], episodes=200, seed=9)
-    delta = evaluate_hedger(env, policies["bs_delta"], episodes=200, seed=9)
+    vega = evaluate_hedger(env, policies["delta_vega"], episodes=60, seed=9)
+    delta = evaluate_hedger(env, policies["bs_delta"], episodes=60, seed=9)
     assert vega["std_pnl"] < delta["std_pnl"]
 
 
@@ -263,6 +329,7 @@ def test_a_learned_hedge_beats_not_hedging() -> None:
         ({"hedge_range": [0, 2]}, "hedge_range"),
         ({"kappa": 1.0}, "kappa"),
         ({"model": "heston", "sigma": 0.2}, "sigma"),
+        ({"model": "heston", "rho": -1.0}, "rho"),
         ({"observe_variance": True}, "observe_variance"),
         ({"action": "discrete", "hedge_option": True}, "discrete"),
         ({"options": []}, "options"),

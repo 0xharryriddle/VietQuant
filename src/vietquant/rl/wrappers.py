@@ -108,9 +108,12 @@ class NormalizeObservation(Wrapper):
     * :meth:`get_state` / :meth:`set_state` move statistics between environments, so train
       statistics can normalise a test environment: ``test.set_state(train.get_state());
       test.freeze()``.
-    * A seeded ``reset(seed=s)`` restores the statistics held at construction or at the last
-      ``set_state``, which keeps ``reset(seed=s)`` a reproducible start; unseeded resets keep
-      accumulating.  A frozen tracker with no data passes observations through (clipped).
+    * A seeded ``reset(seed=s)`` restores the *baseline*: the statistics held at construction,
+      at the last ``set_state`` or at the last ``freeze``, which keeps ``reset(seed=s)`` a
+      reproducible start; unseeded resets keep accumulating.  ``freeze`` makes the statistics
+      learned so far the baseline, so a frozen tracker keeps them through the seeded resets of
+      ``evaluate_policy``, ``compare_policies`` and ``rollout``.  A frozen tracker with no data
+      passes observations through (clipped).
     """
 
     def __init__(self, env: Env, clip: float = 10.0, update: bool = True) -> None:
@@ -128,8 +131,9 @@ class NormalizeObservation(Wrapper):
 
     # ------------------------------------------------------------------ statistics
     def freeze(self) -> None:
-        """Stop updating the statistics."""
+        """Stop updating the statistics and keep the current ones as the seeded-reset baseline."""
         self.update = False
+        self._baseline = self.get_state()
 
     def unfreeze(self) -> None:
         """Resume updating the statistics."""
@@ -270,7 +274,7 @@ class DiscretizeAction(Wrapper):
 
     def step(self, action: Action) -> StepResult:
         if not self.action_space.contains(action):
-            raise ValueError(f"action must be an int in [0, {self.action_space.n})")
+            raise ValueError(f"action must be an int in [0, {len(self.grid)})")
         assert isinstance(action, int)
         return self.env.step(self.grid[action])
 

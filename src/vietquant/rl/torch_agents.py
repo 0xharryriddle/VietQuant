@@ -521,7 +521,8 @@ class TorchDQNAgent(Agent):
         z = self._support()
         dz = (self.v_max - self.v_min) / (self.n_atoms - 1)
         tz = (r[:, None] + bootstrap[:, None] * z[None, :]).clamp(self.v_min, self.v_max)
-        b = (tz - self.v_min) / dz
+        # float rounding can put tz = v_max a hair above the last atom: keep b inside the support
+        b = ((tz - self.v_min) / dz).clamp(0, self.n_atoms - 1)
         lower, upper = b.floor().long(), b.ceil().long()
         probs = torch.softmax(next_logits, dim=-1)
         # when b is an integer, lower == upper and both weights below would be 0: give it all

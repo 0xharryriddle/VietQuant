@@ -505,6 +505,11 @@ class PairsTradingEnv(Env):
         """True when built from ``data`` (fixed bars); False for per-episode synthetic pairs."""
         return self._series is not None
 
+    @property
+    def bar_times(self) -> tuple[int, ...]:
+        """Timestamps (ns, UTC) of the bars both symbols share (empty for synthetic pairs)."""
+        return tuple(self._ts)
+
     def split(self, *, start: str | None = None, end: str | None = None) -> PairsTradingEnv:
         """A sibling env whose *decision* bars lie in ``[start, end]`` (ISO, inclusive).
 
@@ -559,11 +564,12 @@ class PairsTradingEnv(Env):
                 sigma_common=self.sigma_common,
                 p0=self.p0,
             )
-            self._f = _Features(self._a, self._b, self)
+            f = _Features(self._a, self._b, self)
             self._first, self._last = self.warmup, n_bars - 1
         else:
+            assert self._fixed is not None  # built together with the series
             self._a, self._b = self._series
-            self._f = self._fixed
+            f = self._fixed
             if self.episode_length is None:
                 self._first, self._last = self._lo, self._hi
             else:
@@ -573,7 +579,8 @@ class PairsTradingEnv(Env):
         self._cash = self.initial_equity
         self._qa = self._qb = 0.0
         self._pos = 0.0
-        self._beta_ref = self._f.beta[self._t]
+        self._f = f
+        self._beta_ref = f.beta[self._t]
         self._equity = self.initial_equity
         self._active = True
         return self._observe(), self._info()

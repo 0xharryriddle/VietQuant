@@ -22,6 +22,8 @@ Contract every environment keeps:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
+from pathlib import Path
 from typing import Any, ClassVar
 
 from vietquant.rl.spaces import Box, Discrete
@@ -30,6 +32,20 @@ Observation = tuple[float, ...]
 Action = int | Sequence[float]
 Info = dict[str, Any]
 StepResult = tuple[Observation, float, bool, bool, Info]
+
+#: While :mod:`vietquant.rl.experiment` runs an experiment, the bars and files its environments
+#: read (the inputs of its data fingerprint), each once in the order first read; ``None``
+#: outside an experiment.
+_READ: ContextVar[dict[object, object] | None] = ContextVar("vietquant_rl_read", default=None)
+
+
+def _note_read(*inputs: object) -> None:
+    """Record what an environment read (``MarketData`` or a file ``Path``) for the experiment
+    that is running; outside an experiment this does nothing."""
+    read = _READ.get()
+    if read is not None:
+        for item in inputs:  # a runtime env reads its files again at every reset
+            read.setdefault(item if isinstance(item, Path) else id(item), item)
 
 
 class Env:

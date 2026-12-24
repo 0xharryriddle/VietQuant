@@ -215,6 +215,19 @@ def test_c51_projection_splits_mass_between_neighbouring_atoms() -> None:
     assert float(loss) == pytest.approx(0.0, abs=1e-3)
 
 
+def test_c51_target_at_v_max_stays_on_the_last_atom() -> None:
+    # in float32, (v_max - v_min) / dz is a hair above 10 for this support: the target v_max
+    # must still land on the last of the 11 atoms, not index past it
+    agent = C51Agent(
+        SignEnv.observation_space, SignEnv.action_space, n_atoms=11, v_min=-0.3, v_max=0.3, seed=0
+    )
+    next_logits = torch.zeros((1, 11))
+    pred_top = torch.full((1, 11), -30.0)
+    pred_top[0, 10] = 0.0
+    loss = agent._c51_loss(pred_top, next_logits, torch.tensor([0.3]), torch.tensor([0.0]))
+    assert float(loss) == pytest.approx(0.0, abs=1e-3)
+
+
 def test_quantile_huber_loss_matches_a_direct_computation() -> None:
     agent = QRDQNAgent(
         SignEnv.observation_space, SignEnv.action_space, n_quantiles=3, kappa=1.0, seed=0

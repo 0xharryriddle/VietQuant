@@ -196,6 +196,11 @@ def _evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _p(value: float | None) -> str:
+    """A paired p-value, or why there is none (both policies replayed one path)."""
+    return "no p-value: one path each" if value is None else f"p={value:.3f}"
+
+
 def _print(summary: dict[str, Any], files: dict[str, Any]) -> None:
     test = summary["test"]
     agent = summary["agent"]
@@ -210,14 +215,18 @@ def _print(summary: dict[str, Any], files: dict[str, Any]) -> None:
     print(f"out-of-sample, {test['episodes']} episodes (reference {test['reference']}):")
     for name, row in test["policies"].items():
         diff = row["diff_vs_reference"]
-        tail = "" if diff is None else f"  diff {diff['diff_mean']:+.4g} (p={diff['p_value']:.3f})"
-        print(
-            f"  {name:<20} mean {row['mean_return']:>9.4g}  "
-            f"CI [{row['ci_low']:.4g}, {row['ci_high']:.4g}]{tail}"
-        )
+        tail = "" if diff is None else f"  diff {diff['diff_mean']:+.4g} ({_p(diff['p_value'])})"
+        distinct = row["distinct_episodes"]
+        if distinct == 1:
+            ci = "no CI: every episode is the same path (1 distinct)"
+        else:
+            ci = f"CI [{row['ci_low']:.4g}, {row['ci_high']:.4g}]"
+            if distinct < test["episodes"]:
+                ci += f" ({distinct} distinct)"
+        print(f"  {name:<20} mean {row['mean_return']:>9.4g}  {ci}{tail}")
     for name, v in test["agent_vs_baselines"].items():
         verdict = "beats" if v["beats"] else "does not beat"
-        print(f"agent {verdict} {name}: {v['diff_mean']:+.4g}, p={v['p_value']:.3f}")
+        print(f"agent {verdict} {name}: {v['diff_mean']:+.4g}, {_p(v['p_value'])}")
     for warning in summary["warnings"]:
         print(f"warning: {warning}")
     if files:

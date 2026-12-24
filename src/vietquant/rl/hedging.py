@@ -19,12 +19,21 @@ position::
 
 ``option_value_change = -(V' - V)``, ``hedge_pnl = shares (S' - S) + contracts (O' - O)``,
 ``carry`` the interest on the post-trade cash, ``premium_edge = premium - V_0`` on step 0.
-Marks ``V`` are model-implied (exact Black-Scholes for GBM, Merton's series for Merton,
-Black-Scholes at the expected-average-variance volatility for Heston, which is an
-approximation); they only shape the intermediate rewards.  Because ``V`` at maturity is the
-payoff, the PnLs telescope: **cumulative pnl = terminal wealth - total payoff**, whatever the
-marks.  ``info`` reports every component and, on the last step, ``terminal_pnl``,
-``terminal_payoff`` and ``entropic_utility = -exp(-a terminal_pnl)``.
+Marks ``V`` and the default premium are model prices: Black-Scholes for GBM, Merton's series
+for Merton and, for Heston, the semi-analytic price at the date's variance (the Lewis 2001
+single integral, whose characteristic-function terms are computed once per remaining maturity
+and reused; the COS method of :class:`vietquant.derivatives.heston.HestonModel` where that
+integral does not converge; Black-Scholes at the average variance when ``xi = 0``, which is
+then exact).  A parameter set whose at-the-money marks at zero variance cannot be computed is
+refused by the constructor.  Because ``V`` at maturity is the payoff, the PnLs telescope:
+**cumulative pnl = terminal wealth - total payoff**, whatever the marks.  Heston marks are the
+cost of an episode (median CPU time): a 21-date episode took 10 ms with the defaults and
+17-67 ms with ``xi`` 1-1.5 (0.16 ms under GBM); with ``xi`` 2-4 and ``rho = -0.99`` the
+variance often sits at zero, where the integral converges slowly, and a 12-date episode took
+0.3-1 s (2-9 s with ``xi = 4``, ``rho = -0.999`` and ``kappa = 0.1``).  The Greeks are only
+computed when asked for (the ``bs_delta`` feature, the baselines).  ``info`` reports every
+component and, on the last step,
+``terminal_pnl``, ``terminal_payoff`` and ``entropic_utility = -exp(-a terminal_pnl)``.
 
 Actions.  ``action="continuous"``: ``(h,)`` (or ``(h, g)`` with ``hedge_option``), holdings
 as fractions of ``N`` in ``hedge_range`` (default ``[-1, 1]``; a short call needs ``h`` in
@@ -65,11 +74,14 @@ describe a synthetic market only.
 
 from __future__ import annotations
 
+import cmath
 import math
 import random
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
+from vietquant.derivatives.fourier import Heston
+from vietquant.derivatives.heston import HestonModel
 from vietquant.derivatives.pricing import (
     bs_delta,
     bs_gamma,
@@ -80,11 +92,15 @@ from vietquant.derivatives.pricing import (
     merton_price,
     payoff,
 )
+from vietquant.numerics.quadrature import QuadratureError, quad
 from vietquant.rl.core import Env
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.rl.market_making import check_keys
 from vietquant.rl.spaces import Box, Discrete
 
 _SEED_STRIDE = 1_000_003
+_CF_CACHE = 200_000  # characteristic-function terms kept per environment (about 50 MB)
+_MANY_TURNS = 1_000.0  # radians the Lewis integrand may turn before the COS method goes first
 _CONFIG_KEYS = frozenset(
     {
         "model",
@@ -239,6 +255,8 @@ class HedgingEnv(Env):
             self.theta = _num("theta", h["theta"], 0.0, 100.0, low_open=True)
             self.xi = _num("xi", h["xi"], 0.0, 100.0)
             self.rho = _num("rho", h["rho"], -1.0, 1.0)
+            if abs(self.rho) == 1.0:
+                raise ValueError("rho must be a number in (-1, 1)")
             self.sigma = math.sqrt(self.theta)
         else:
             default_sigma = 0.2 if self.model == "gbm" else 0.15
@@ -329,12 +347,19 @@ class HedgingEnv(Env):
         self._i = 0
         self._done = True
         self._config: dict[str, Any] = {}
+        self._heston_marks: dict[
+            tuple[int, str, float, bool], tuple[float, float, float, float]
+        ] = {}
+        self._cf_cache: dict[tuple[float, float], tuple[complex, complex]] = {}
+        if self.model == "heston" and self.xi > 0.0:
+            self._heston = Heston(0.0, self.kappa, self.theta, self.xi, self.rho)
+            self._check_heston_pricing()
 
         value = self._book_value(0)
         self.premium = (
             value if premium is None else _num("premium", premium, -1e12, 1e12)
         )  # fmt: skip
-        self._initial_value = value  # at s0; recomputed per episode for Heston (v0 fixed)
+        self._initial_value = value  # every episode starts at s0 (and v0)
         self.premium_fv = self.premium * math.exp(self.rate * self.maturity)
         self._reset_state()
 
@@ -387,7 +412,9 @@ class HedgingEnv(Env):
         return self._path[index], (self._var[index] if self._var else None)
 
     def _vol(self, tau: float, variance: float | None) -> float:
-        """Black-Scholes-equivalent volatility used for the GBM/Heston marks."""
+        """Black-Scholes-equivalent volatility: the GBM and Leland vol, and the Heston marks
+        when ``xi = 0`` (deterministic variance, where Black-Scholes at the average variance is
+        exact)."""
         if self.model == "heston" and variance is not None:
             v = max(variance, 0.0)
             x = self.kappa * tau
@@ -399,13 +426,211 @@ class HedgingEnv(Env):
             )
         return self.sigma
 
+    def _cf_terms(self, tau: float, u: float) -> tuple[complex, complex]:
+        """``(exp C, D)`` with ``phi(u - i/2) = exp(C + v D)`` the Heston characteristic function
+        of ``ln(S_T / F)`` at remaining maturity ``tau``.
+
+        ``C`` and ``D`` depend on ``tau`` and ``u`` only, never on the spot or the variance, so
+        they are computed once per (remaining maturity, node) and reused by every date and
+        episode (the quadrature nodes repeat, see :meth:`_heston_option`).
+        """
+        key = (tau, u)
+        terms = self._cf_cache.get(key)
+        if terms is None:
+            w = u - 0.5j
+            c = self._heston.cf(w, tau)  # the variance is 0: exp(C)
+            terms = (0j, 0j) if c == 0 else (c, self._heston.cf_dv0(w, tau) / c)
+            if len(self._cf_cache) < _CF_CACHE:
+                self._cf_cache[key] = terms
+        return terms
+
+    def _heston_option(
+        self, kind: str, strike: float, spot: float, v: float, tau: float, greeks: bool = True
+    ) -> tuple[float, float, float, float]:
+        """Heston ``(price, delta, gamma, vega)``; ``greeks=False`` skips the integrals of the
+        Greeks where it can and returns them as ``nan``.
+
+        An option whose time value is provably below ``1e-12 K e^{-r tau}``
+        (:meth:`_time_value_bound`) is worth its forward intrinsic value, with delta 0 or 1 for
+        a call (-1 or 0 for a put) and no gamma or vega.  Every other state uses
+        :meth:`_lewis_option` with 2,000 subintervals; where that does not converge (an
+        oscillating, slowly decaying integrand near zero variance) or its cost grows like
+        ``1 / xi`` (a small vol of vol), the COS method of
+        :class:`~vietquant.derivatives.heston.HestonModel`, and where COS refuses its range
+        (heavy tails) the Lewis integral with 50,000 subintervals.
+        """
+        x = math.log(spot / strike) + self.rate * tau
+        if self._time_value_bound(x, v, tau) <= 1e-12:
+            pv_strike = strike * math.exp(-self.rate * tau)
+            price, delta = (spot - pv_strike, 1.0) if x > 0.0 else (0.0, 0.0)  # the call
+            if kind == "put":
+                price, delta = price + pv_strike - spot, delta - 1.0
+            return price, delta, 0.0, 0.0
+        # near xi = 0 the integrand decays like the normal law of the average variance, below
+        # 1e-15 from about u = 8.3 / (volatility sqrt(tau))
+        reach = 8.3 / (self._vol(tau, v) * math.sqrt(tau))
+        if self._turn_rate(x, v, tau) * reach <= _MANY_TURNS:
+            try:
+                return self._lewis_option(kind, strike, spot, v, tau, 2_000, greeks)
+            except QuadratureError:
+                pass
+        model = HestonModel(v, self.kappa, self.theta, self.xi, self.rho)
+        try:
+            g = model.greeks(spot, strike, tau, self.rate, kind="call" if kind == "call" else "put")
+        except ValueError:  # the COS range check failed
+            return self._lewis_option(kind, strike, spot, v, tau, 50_000, greeks)
+        return g.price, g.delta, g.gamma, g.vega_v0 * 2.0 * math.sqrt(v)
+
+    def _time_value_bound(self, x: float, v: float, tau: float) -> float:
+        """Upper bound on the time value of an option over ``K e^{-r tau}``, at log forward
+        moneyness ``x = ln(S / K) + r tau``: the time value is the out-of-the-money option's
+        price, and ``(s - K)^+ <= c_p K^(1-p) s^p``, ``(K - s)^+ <= c'_q K^(1+q) s^(-q)`` turn it
+        into the moments ``M(z) = E[(S_T / F)^z]`` (the characteristic function at ``-i z``),
+        ``c_p e^(p x) M(p)`` for a call above the forward and ``c'_q e^(-q x) M(-q)`` for a put
+        below it.  Only moments well inside their explosion time are used (Andersen and
+        Piterbarg 2007), so the bound is finite and exact.
+        """
+        best = math.inf
+        for n in (2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0):
+            z = n if x < 0.0 else -n
+            if tau >= 0.5 * self._explosion_time(z):
+                break
+            try:
+                c = self._heston.cf(-1j * z, tau)  # exp(C) at zero variance
+                log_m = math.log(c.real) + v * (self._heston.cf_dv0(-1j * z, tau) / c).real
+            except (OverflowError, ValueError):  # the moment is too large to help
+                break
+            if x < 0.0:  # c_p with p = n
+                log_c = (n - 1.0) * math.log(n - 1.0) - n * math.log(n)
+            else:  # c'_q with q = n
+                log_c = n * math.log(n) - (n + 1.0) * math.log(n + 1.0)
+            best = min(best, math.exp(min(log_c + z * x + log_m, 0.0)))
+        return best
+
+    def _explosion_time(self, z: float) -> float:
+        """The maturity at which ``E[S_T^z]`` becomes infinite, for ``z`` outside ``[0, 1]``:
+        ``D`` of ``M(z) = exp(C + v D)`` solves ``D' = xi^2 D^2 / 2 + b D + (z^2 - z) / 2``
+        with ``b = rho xi z - kappa`` and blows up unless both roots are positive."""
+        b = self.rho * self.xi * z - self.kappa
+        disc = b * b - self.xi * self.xi * (z * z - z)
+        if disc >= 0.0:
+            if b < 0.0:
+                return math.inf
+            root = math.sqrt(disc)
+            return math.log((b + root) / (b - root)) / root if root > 0.0 else 2.0 / b
+        root = math.sqrt(-disc)
+        return (math.pi - 2.0 * math.atan(b / root)) / root
+
+    def _turn_rate(self, x: float, v: float, tau: float) -> float:
+        """How fast the integrand of :meth:`_lewis_option` turns, in radians per unit of ``u``:
+        1.5 times ``|X| + (kappa theta tau + v) |rho| / xi``, the asymptotic slope of its phase
+        (at most 1.3 times that was seen at smaller ``u``)."""
+        return 1.5 * (abs(x) + (self.kappa * self.theta * tau + v) * abs(self.rho) / self.xi)
+
+    def _lewis_option(
+        self, kind: str, strike: float, spot: float, v: float, tau: float, budget: int, greeks: bool
+    ) -> tuple[float, float, float, float]:
+        """Heston ``(price, delta, gamma, vega)`` by the Lewis (2001) single integral.
+
+        ``call = S - e^{-r tau / 2} sqrt(S K) / pi * J0`` with ``J_m = int_0^U Re((i u)^m e^{i u X}
+        phi(u - i/2)) / (u^2 + 1/4) du`` and ``X = ln(S / K) + r tau``; delta, gamma and the
+        variance sensitivity differentiate under the integral (``J1``, ``J2`` and the integral
+        weighted by ``D``), so no finite differences.  The contour only needs ``E[sqrt(S_T)]``,
+        finite for every Heston parameter set.  ``U`` is the first power of two where
+        ``|phi| < 1e-15`` (the ``J2`` integrand), at most ``2^20``.  Each integral is adaptive
+        Gauss-Kronrod with at most ``budget`` subintervals on each span of a fixed partition:
+        ``[0, 1/4], [1/4, 1/2], ..., [U/2, U]``, each cut into a power of two of equal spans no
+        longer than one period of the integrand's oscillation (:meth:`_turn_rate`; a
+        Gauss-Kronrod rule over many oscillations can agree with its embedded Gauss rule by
+        chance and stop at a wrong value).  Each integral ends at the first power of two ``U``
+        (at most ``2^20``) where ``u`` times the modulus of its integrand is below 1% of its
+        tolerance.  The nodes are dyadic, so the characteristic-function terms repeat.  Without
+        ``greeks`` only ``J0`` is computed and the Greeks are ``nan``.
+        """
+        x = math.log(spot / strike) + self.rate * tau
+        cf = self._cf_terms
+        scale = math.exp(-0.5 * self.rate * tau) * math.sqrt(strike) / math.pi
+        root = math.sqrt(spot)
+        turn = self._turn_rate(x, v, tau)
+        spans = [(0.0, 0.25)]
+
+        def integral(factor: Callable[[float, complex], complex], tol: float, rel: float) -> float:
+            def weighted(u: float) -> complex:  # the integrand before e^{i u X}
+                c, d = cf(tau, u)
+                return factor(u, d) * c * cmath.exp(v * d) / (u * u + 0.25)
+
+            upper = 4.0
+            while upper < 2.0**20 and max(abs(weighted(w)) * w for w in (upper, 1.37 * upper)) > (
+                0.01 * tol
+            ):
+                upper *= 2.0
+            while spans[-1][1] < upper:
+                a = spans[-1][1]  # the next piece is [a, 2a]
+                n = 1 << max(0, math.ceil(a * turn / (2.0 * math.pi)) - 1).bit_length()
+                spans.extend((a + a * j / n, a + a * (j + 1) / n) for j in range(n))
+            inside = [s for s in spans if s[1] <= upper]
+
+            def f(u: float) -> float:
+                c, d = cf(tau, u)
+                return (factor(u, d) * c * cmath.exp(v * d + 1j * u * x)).real / (u * u + 0.25)
+
+            return math.fsum(
+                quad(f, a, b, abs_tol=tol / len(inside), rel_tol=rel, max_intervals=budget)
+                for a, b in inside
+            )
+
+        # absolute tolerances: about 1e-9 S on the price, 1e-8 on delta, 1e-7 on gamma and on
+        # dV/dv / S; the Greeks also stop at 1e-6 relative (gamma is huge at zero variance)
+        j0 = integral(lambda u, d: 1.0, 1e-9 * spot / (scale * root), 1e-8)
+        price = spot - scale * root * j0
+        if kind == "put":  # parity
+            price += strike * math.exp(-self.rate * tau) - spot
+        if not greeks:
+            return price, math.nan, math.nan, math.nan
+        j1 = integral(lambda u, d: 1j * u, 1e-8 * root / scale, 1e-6)
+        j2 = integral(lambda u, d: -u * u, 1e-7 * spot * root / scale, 1e-6)
+        jv = integral(lambda u, d: d, 1e-7 * spot / (scale * root), 1e-6)
+        delta = 1.0 - scale * (0.5 * j0 + j1) / root - (kind == "put")
+        gamma = -scale * (j2 - 0.25 * j0) / (spot * root)
+        vega = -2.0 * math.sqrt(v) * scale * root * jv  # dV / dsqrt(v)
+        return price, delta, gamma, vega
+
+    def _check_heston_pricing(self) -> None:
+        """Refuse a parameter set whose hardest states cannot be priced by either method: zero
+        variance at the shortest and the longest remaining maturity, at each strike."""
+        try:
+            for kind, strike, _ in self.options:
+                for tau in (self.dt, self.maturity):
+                    self._heston_option(kind, strike, strike, 0.0, tau)
+        except ValueError as exc:  # neither the Lewis integral nor COS converged
+            raise ValueError(
+                f"these Heston parameters cannot be priced (xi={self.xi}, rho={self.rho}, "
+                f"kappa={self.kappa}, theta={self.theta}, maturity={self.maturity}): {exc}"
+            ) from None
+
     def _option(
-        self, kind: str, strike: float, spot: float, tau: float, variance: float | None,
-        vol: float | None = None,
-    ) -> tuple[float, float, float, float]:  # fmt: skip
-        """``(price, delta, gamma, vega)`` of one option under the reference model."""
+        self, kind: str, strike: float, index: int, vol: float | None = None, greeks: bool = True
+    ) -> tuple[float, float, float, float]:
+        """``(price, delta, gamma, vega)`` of one option at date ``index`` (reference model).
+
+        Heston (``xi > 0``) prices with :meth:`_heston_option` at the date's variance; its vega
+        is ``dV/dsqrt(v)``.  Those values are cached per date of the episode because the
+        reward, the observation and the baselines ask for the same date; ``greeks=False`` (the
+        marks) leaves the Greeks out of that computation (``nan``).
+        """
+        spot, variance = self._state_at(index)
+        tau = self._tau(index)
         if tau <= 0.0:
             return payoff(kind, spot, strike), 0.0, 0.0, 0.0  # type: ignore[arg-type]
+        if self.model == "heston" and vol is None and self.xi > 0.0:
+            marks = self._heston_marks.get((index, kind, strike, True))
+            if marks is None and not greeks:
+                marks = self._heston_marks.get((index, kind, strike, False))
+            if marks is None:
+                assert variance is not None  # Heston paths carry their variance
+                marks = self._heston_option(kind, strike, spot, max(variance, 0.0), tau, greeks)
+                self._heston_marks[(index, kind, strike, greeks)] = marks
+            return marks
         eq_vol = self._vol(tau, variance) if vol is None else vol
         vega = bs_vega(spot, strike, tau, self.rate, eq_vol, 0.0, kind)  # type: ignore[arg-type]
         if self.model == "merton" and vol is None:
@@ -424,15 +649,10 @@ class HedgingEnv(Env):
         )
 
     def _book_value(self, index: int) -> float:
-        spot, var = self._state_at(index)
-        tau = self._tau(index)
-        return sum(
-            q * self._option(kind, k, spot, tau, var)[0] for kind, k, q in self.options
-        )  # fmt: skip
+        return sum(q * self._option(kind, k, index, greeks=False)[0] for kind, k, q in self.options)
 
     def _hedge_option_price(self, index: int) -> float:
-        spot, var = self._state_at(index)
-        return self._option("call", self.hedge_strike, spot, self._tau(index), var)[0]
+        return self._option("call", self.hedge_strike, index, greeks=False)[0]
 
     def book_greeks(self, vol: float | None = None) -> dict[str, float]:
         """Value, delta, gamma and vega of the sold book at the current decision date.
@@ -441,18 +661,15 @@ class HedgingEnv(Env):
         quantities (not divided by the notional).  ``vol`` overrides the reference-model
         volatility with a Black-Scholes one.  Causal: uses the current state only.
         """
-        spot, var = self._state_at(self._i)
-        tau = self._tau(self._i)
         total = [0.0, 0.0, 0.0, 0.0]
         for kind, k, q in self.options:
-            for j, x in enumerate(self._option(kind, k, spot, tau, var, vol)):
+            for j, x in enumerate(self._option(kind, k, self._i, vol)):
                 total[j] += q * x
         return dict(zip(("value", "delta", "gamma", "vega"), total, strict=True))
 
     def hedge_option_greeks(self) -> dict[str, float]:
         """Price, delta, gamma, vega of one unit of the hedging option at the current date."""
-        spot, var = self._state_at(self._i)
-        parts = self._option("call", self.hedge_strike, spot, self._tau(self._i), var)
+        parts = self._option("call", self.hedge_strike, self._i)
         return dict(zip(("value", "delta", "gamma", "vega"), parts, strict=True))
 
     def reference_vol(self) -> float:
@@ -499,6 +716,7 @@ class HedgingEnv(Env):
         else:
             self._episode += 1 if self._path else 0
         self._simulate(random.Random(self._base_seed * _SEED_STRIDE + self._episode))
+        self._heston_marks.clear()
         self._i = 0
         self._done = False
         self._reset_state()
@@ -692,6 +910,7 @@ def terminal_pnls(env: HedgingEnv, policy: Policy, *, episodes: int, seed: int) 
     out = []
     for i in range(episodes):
         observation, info = env.reset(seed=seed + i)
+        reset_policy_state(policy)
         while True:
             observation, _, done, truncated, info = env.step(policy(observation, info))
             if done or truncated:
@@ -760,6 +979,7 @@ def evaluate_hedger(
     turnovers: list[float] = []
     for i in range(_num("episodes", episodes, 2, 10**9, integer=True)):
         observation, info = env.reset(seed=seed + i)
+        reset_policy_state(policy)
         while True:
             observation, _, done, truncated, info = env.step(policy(observation, info))
             if done or truncated:
