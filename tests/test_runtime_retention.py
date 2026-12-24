@@ -152,6 +152,8 @@ def test_retention_bounds_the_stores_and_does_not_change_the_trading() -> None:
     assert len(rt.oms) <= 4 + working
     assert len(rt.cache.orders()) <= 4 + working
     assert len(venue._orders) <= 4 + working  # the paper venue's own order records
+    # and what it keeps to act on linked orders: four sessions filled 1 GiB in eight days with it
+    assert len(venue._contingency._done) <= 4
 
 
 def test_a_node_keeps_the_last_retained_events_and_counts_them_all() -> None:

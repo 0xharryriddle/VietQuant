@@ -809,3 +809,25 @@ class ContingencyManager(Generic[K]):
             else:
                 actions.append(Cancel(child, f"parent {order_id} {status} before any fill"))
         return actions
+
+    def forget(self, order_id: K) -> None:
+        """Drop everything kept about an order that has ended (a venue that forgets its old
+        orders).  Orders still open keep their links to each other; to them it looks as it did:
+        an ended sibling, or a parent that has released its children, gets no action."""
+        self._done.discard(order_id)
+        self._released.discard(order_id)
+        self._policy.pop(order_id, None)
+        gid = self._group_of.pop(order_id, None)
+        if gid is not None:
+            members = self._groups[gid].members
+            members.remove(order_id)
+            if not members:
+                del self._groups[gid]
+        parent = self._parent_of.pop(order_id, None)
+        if parent is not None:
+            children = self._children[parent]
+            children.remove(order_id)
+            if not children:
+                del self._children[parent]
+        for child in self._children.pop(order_id, ()):
+            del self._parent_of[child]

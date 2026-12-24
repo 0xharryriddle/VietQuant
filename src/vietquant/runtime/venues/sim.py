@@ -1218,7 +1218,9 @@ class SimulatedVenue:
             done = self._done
             done.append(o.request.client_order_id)
             while len(done) > self._retain:
-                self._orders.pop(done.popleft(), None)
+                old = done.popleft()
+                self._orders.pop(old, None)
+                self._contingency.forget(old)
         self._send(o, self._order_event(o, state, reason, code))
         actions = self._contingency.on_terminal(
             o.request.client_order_id, state.value, o.total - o.remaining
