@@ -93,7 +93,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
@@ -809,6 +809,11 @@ class Executor:
         # retries go by the host's alarm and a close is never given up
         self._broker = False
         self._waited = ""  # the wait last reported
+        self._waited_ns = 0  # when the close started to wait (the first wait reported)
+        self._blocked = False  # the wait last reported says the close cannot be sent
+        #: what a held-back market close tells the user (the host logs and pushes each once):
+        #: ``(level, message, state, reason)``, state ``waiting``, ``gone`` or ``blocked``
+        self.exit_waits: list[tuple[str, str, str, str]] = []
         # an order that ended without filling and goes again (an exit leg, a DCA or grid level,
         # a limit entry), by key: (its ends in a row, the time before which it does not go)
         self._retry: dict[str, tuple[int, int]] = {}
@@ -1875,24 +1880,60 @@ class Executor:
             )
             return
         size = port.round_quantity(self.symbol, room.quantity)
+        held_back = bool(room.reason) and size < min(quantity, room.held)
+        # the wait the close is told to be in ("" when none): its level and its end, or what its
+        # reason says before the first ":" (the rest can carry a price that changes), so a halt
+        # after a close the venue announced is told.  One that ends within a second (the order
+        # rate window) is not told: a wait already told stays told
+        wait = ""
+        if held_back:
+            if room.ready_ns is None:
+                wait = f"{room.level} {room.reason.split(':')[0]}"
+            elif room.ready_ns - port.ts_ns > NS_PER_SECOND:
+                wait = f"{room.level} {room.ready_ns}"
         if size > 0:
             self._last_try_ns = port.ts_ns
-            if self._send(port, "close", self.exit_side, size, "market", reduce_only=True) is None:
+            handle = self._send(port, "close", self.exit_side, size, "market", reduce_only=True)
+            if handle is None:
                 self._close_refused(port, port.last_error or "rounds to zero")
                 return
-        if room.reason and size < min(quantity, room.held):
-            # once per wait: its end, or what its reason says before the first ":" (the rest
-            # can carry a price that changes)
-            wait = room.reason.split(":")[0] if room.ready_ns is None else str(room.ready_ns)
-            if wait != self._waited:
-                self._waited = wait
-                self._note(
-                    room.level,
-                    f"{self._what()}: {self.held} {self.symbol} still held; the close waits: "
-                    f"{room.reason}",
+            # the end of a wait that was reported goes the same way, once the order was not
+            # refused as it was sent (that refusal comes back as its end: tried again); a part
+            # sent while the same wait holds the rest (one order at a time) ends nothing
+            if self._waited and wait != self._waited and port.is_open(handle):
+                rules = port.rules(self.symbol)  # none: an instrument without market rules
+                since = from_ns(self._waited_ns).astimezone(
+                    UTC if rules is None else rules.calendar.tz
                 )
-            if size <= 0:  # a partial close sends the rest when it fills
-                self._wake_at(port, room.ready_ns)
+                self._waited = ""
+                gone = f"it waited since {since:%Y-%m-%d %H:%M}"
+                self._exit_wait(
+                    "warning",
+                    f"{self._what()}: the close of {size} {self.symbol} goes now; {gone}",
+                    "gone",
+                    gone,
+                )
+        # told once per wait; after one that says the close cannot be sent, a wait that does
+        # not say so is not told (a restricted share between its auctions, the calendar after
+        # the kill switch was re-armed): next comes that the close goes, or another such wait
+        if (
+            wait
+            and wait != self._waited
+            and not (self._waited and self._blocked and room.level != "error")
+        ):
+            if not self._waited:
+                self._waited_ns = port.ts_ns
+            self._waited = wait
+            self._blocked = room.level == "error"
+            self._exit_wait(
+                room.level,
+                f"{self._what()}: {self.held} {self.symbol} still held; the close waits: "
+                f"{room.reason}",
+                "blocked" if room.level == "error" else "waiting",
+                room.reason,
+            )
+        if held_back and size <= 0:  # a partial close sends the rest when it fills
+            self._wake_at(port, room.ready_ns)
 
     def _close_refused(self, port: ExecutorPort, reason: str) -> None:
         """A close the venue or the risk engine refused: try again after 1, 2, 4, ... up to 60
@@ -1918,6 +1959,12 @@ class Executor:
         """A message the host logs at ``level``; it also goes to :attr:`warnings`."""
         self.warnings.append(message)
         self.notes.append((level, message))
+
+    def _exit_wait(self, level: str, message: str, state: str, reason: str) -> None:
+        """A held-back market close starts to wait (``waiting``; ``blocked`` when nothing may
+        go), or goes after a wait (``gone``): the host logs it and pushes it to the user."""
+        self.warnings.append(message)
+        self.exit_waits.append((level, message, state, reason))
 
     def _what(self) -> str:
         """What the close is for: the level reached, or the close type."""

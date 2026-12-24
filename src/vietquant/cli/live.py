@@ -96,6 +96,11 @@ def add_live_parser(commands: argparse._SubParsersAction) -> None:
         metavar="S",
         help="seconds a paper venue may stamp a fill after its market event (paper: 0.25)",
     )
+    audit.add_argument(
+        "--match-clock",
+        choices=("exchange", "arrival"),
+        help="clock the venue matched on (default: the config's, else told from the recording)",
+    )
     audit.add_argument("--json", action="store_true", help="print the report as JSON")
 
 
@@ -211,7 +216,7 @@ class _PriceSink:
 
         if isinstance(event, BarEvent):
             self.prices.setdefault(event.instrument, []).append((event.ts_event, event.close))
-        elif isinstance(event, TradeTick):
+        elif isinstance(event, TradeTick) and not event.off_book:
             self.prices.setdefault(event.instrument, []).append((event.ts_event, event.price))
 
     def flush(self) -> None:
@@ -513,6 +518,8 @@ def _audit(args: argparse.Namespace) -> int:
         options["rules"] = provider_rules(names)
     if args.fill_window < 0:
         raise ValueError("--fill-window must be >= 0")
+    if args.match_clock:
+        options["match_clock"] = args.match_clock
     report = audit_recording(args.recording, fill_window_s=args.fill_window, **options)
     if args.json:
         print(json.dumps(report.to_dict(), indent=2, default=str))

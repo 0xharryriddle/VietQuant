@@ -1,9 +1,11 @@
 """DNSE LightSpeed OpenAPI: Vietnamese market data (``DnseData``) and trading (``DnseBroker``).
 
-Sources (read 2026-11-20): developers.dnse.com.vn guides (Market Data WebSocket, Trading Data
-WebSocket, Lệnh giao dịch, Sandbox, Rate Limits, Versioning), the OpenAPI spec
+Sources (read 2026-11-20, re-read 2026-12-23): developers.dnse.com.vn guides (Market Data
+WebSocket, Trading Data WebSocket, Lệnh giao dịch, Enums Dữ liệu thị trường, Sandbox, Rate
+Limits, Versioning, changelog), the OpenAPI spec
 ``dnse-tech/openapi-sdk/spec/dnse-openapi-2026-09-15.yaml`` and the official Python SDK
-(``dnse-tech/openapi-sdk``) for the exact REST signature and WebSocket framing.
+(``dnse-tech/openapi-sdk``) for the exact REST signature and WebSocket framing.  Where the guide,
+the spec and the SDK name a field differently, every documented name is accepted.
 
 **Units.**  DNSE quotes *stock* prices in **thousands of VND** in every market-data message
 (REST secdef/trades/quotes/OHLC, WebSocket tick/top_price/ohlc/security_definition) and in
@@ -127,10 +129,49 @@ _CONTROL = frozenset(
     {"welcome", "auth_success", "subscribed", "unsubscribed", "ping", "pong",
      "connection_expired", "error"}
 )  # fmt: skip
-_IGNORED_TYPES = frozenset({"b", "mi", "emi", "ii", "f", "s"})  # forming bars, indices, sessions
+_IGNORED_TYPES = frozenset({"b", "mi", "emi", "ii", "f"})  # forming bars, indices, foreign
+#: product group (``session`` channel, ``tscProdGrpId``) of each venue (Enums: productGrpId)
+_VENUE_GROUPS = {"HOSE": "STO", "HNX": "STX", "UPCOM": "UPX", "HNXDS": "FIO"}
+_GROUP_VENUES = {group: venue for venue, group in _VENUE_GROUPS.items()}
+#: ``symbolTradingSanctionStatusCode`` values that stop trading of the listing (Enums): SUS
+#: "Tạm ngừng", TFR "Ngưng giao dịch do hạn chế", DTL "Hủy niêm yết chuyển sàn" (the listing on
+#: this market ended; the shares trade on the market of the new listing, a security of its own)
+_HALT_SANCTIONS = frozenset({"SUS", "TFR", "DTL"})
+#: ``symbolAdminStatusCode`` of restricted shares: RES "Hạn chế giao dịch", CR "Kiểm soát và hạn
+#: chế giao dịch".  Under the KRX rules (since 2025-05-05) they trade only in call auctions (ATO,
+#: the 15-minute periodic auctions PCA, ATC), never in continuous trading; CTR "Kiểm soát"
+#: (controlled only) trades normally.
+_RESTRICTED = frozenset({"RES", "CR"})
+_S = InstrumentStatus
+#: ``session`` eventId -> (status of a normal share, status of a restricted one); ``None`` leaves
+#: that status as it is.  Texts from Enums Dữ liệu thị trường, eventId.  When continuous
+#: trading starts or resumes a restricted share is in the periodic auctions, never TRADING.
+_SESSION_EVENTS: dict[str, tuple[InstrumentStatus | None, InstrumentStatus | None, str]] = {
+    "AX1": (_S.PRE_OPEN, _S.PRE_OPEN, "Bảng giao dịch bắt đầu hoạt động"),
+    "AD1": (_S.PRE_OPEN, _S.PRE_OPEN, "Bắt đầu nhận lệnh"),
+    "AA1": (_S.AUCTION, _S.AUCTION, "Bắt đầu phiên khớp lệnh định kỳ mở cửa"),
+    "AB1": (_S.TRADING, _S.AUCTION, "Bắt đầu phiên khớp lệnh liên tục"),
+    "BB1": (
+        _S.TRADING,
+        _S.AUCTION,
+        "Bắt đầu phiên khớp lệnh liên tục cho chứng khoán thông thường",
+    ),
+    "CD1": (None, _S.AUCTION, "Bắt đầu phiên PCA"),
+    "CD3": (None, None, "Thực hiện khớp lệnh PCA"),
+    "AD2": (None, None, "Thực hiện khớp lệnh định kỳ"),
+    # no InstrumentStatus means a lunch break: PRE_OPEN (no matching) keeps the day orders that
+    # CLOSED would expire in a simulated venue; the calendar refuses orders in the break anyway
+    "AW8": (_S.PRE_OPEN, _S.PRE_OPEN, "Nghỉ trưa"),
+    "AW9": (_S.TRADING, _S.AUCTION, "Tiếp tục giao dịch sau nghỉ trưa"),
+    "BC1": (_S.AUCTION, _S.AUCTION, "Bắt đầu phiên khớp lệnh định kỳ đóng cửa"),
+    "CC1": (None, _S.AUCTION, "Bắt đầu phiên PCA đóng cửa"),
+    "AC2": (None, None, "Thực hiện khớp lệnh định kỳ đóng cửa"),
+    "AB2": (_S.CLOSED, _S.CLOSED, "Kết thúc giao dịch của bảng"),
+}
 
 #: order types the DNSE guide "Lệnh giao dịch" lists per exchange; HNXDS is not documented per
 #: board: the API reference lists these NORMAL types, PLO/ATO-less HNX rules are not applied.
+#: Every type but LO is sent with price 0 ("Nếu orderType ≠ LO, giá đặt truyền lên luôn = 0").
 ORDER_TYPES = {
     "HOSE": frozenset({"ATO", "ATC", "LO", "MTL"}),
     "HNX": frozenset({"ATC", "LO", "MAK", "MOK", "MTL", "PLO"}),
@@ -138,6 +179,7 @@ ORDER_TYPES = {
     "HNXDS": frozenset({"LO", "MTL", "MOK", "MAK", "ATO", "ATC"}),
 }
 MARKET_ORDER = {"HOSE": "MTL", "HNX": "MTL", "HNXDS": "MTL"}  # generic "market" -> venue type
+SESSION_TIMEOUT = 3.0  # seconds for one ``GET /market/trading-session``
 
 _INFO = ProviderInfo(
     name="dnse",
@@ -162,9 +204,13 @@ _INFO = ProviderInfo(
         "no keyless endpoint exists: REST answers 401 'X-API-Key header required' (2026-11-20)",
         "stock prices are normalised from thousands of VND to VND; derivatives stay in points",
         "bar ts = bar close (DNSE stamps the bar start); streamed bars are ohlc_closed only",
-        "security_definition is a beginning-of-day message: status is HALTED or TRADING (=not "
-        "halted); the session phase is not part of it",
-        "expected_price (ATO/ATC) is emitted as StatusEvent AUCTION with the values in detail",
+        "security_definition is a beginning-of-day message: status is HALTED (securityStatus "
+        "HALT, sanction SUS/TFR/DTL) or the session state; restricted shares (RES/CR) are noted",
+        "the session channel of each product group (and GET /market/trading-session at start "
+        "and after a reconnect) gives the session state: auction, continuous, lunch break "
+        "(pre_open) or closed; a periodic auction (PCA) applies to restricted shares only",
+        "expected_price is a StatusEvent with the values in detail and the session state (AUCTION "
+        "until a session event is known); it never replaces HALTED",
         "derivative bars use the symbol type (HNXDS:VN30F1M), ticks the contract (HNXDS:41I1G4000)",
     ),
 )
@@ -322,14 +368,27 @@ def _trade(msg: Mapping[str, Any], ts_init: int) -> TradeTick:
         price=_price(_need(msg, "matchPrice"), PRICE_SCALE[venue], "matchPrice"),
         size=_size(_need(msg, "matchQtty"), "matchQtty"),
         aggressor=side,
+        off_book=str(msg.get("boardId") or "G1") != "G1",  # G1: the round-lot book
     )
 
 
-def _levels(raw: object, scale: int, reverse: bool) -> tuple[BookLevel, ...]:
+def _ict_day(ns: int) -> date:
+    return g.ns_to_datetime(ns).astimezone(_ICT).date()
+
+
+def _levels(raw: object, scale: int, reverse: bool, field: str) -> tuple[BookLevel, ...]:
+    if not raw:  # no levels, however the empty side is written
+        return ()
+    if not isinstance(raw, list):
+        raise AdapterError(f"DNSE quote field {field!r} is not a list of levels: {raw!r}")
     levels = []
-    for item in raw or ():
+    for item in raw:
         price = _price(_need(item, "price"), scale, "price")
-        size = _size(_need(item, "quantity"), "quantity")
+        # the guide names the size "quantity", the official SDK reads "qtty": accept both
+        key = "quantity" if "quantity" in item else "qtty"
+        if key not in item:
+            raise AdapterError("DNSE quote level lacks field 'quantity' (or 'qtty')")
+        size = _size(item[key], key)
         if price > 0 and size > 0:  # placeholder/empty levels carry no liquidity
             levels.append(BookLevel(price=price, size=size))
     return tuple(sorted(levels, key=lambda level: level.price, reverse=reverse))
@@ -339,8 +398,8 @@ def _quote(msg: Mapping[str, Any], ts_init: int, wanted: frozenset[str]) -> list
     venue = _venue_of(msg)
     instrument = instrument_id(venue, str(_need(msg, "symbol")))
     ts_event = ts_ns(_need(msg, "time"))
-    bids = _levels(msg.get("bid"), PRICE_SCALE[venue], True)
-    asks = _levels(msg.get("offer"), PRICE_SCALE[venue], False)
+    bids = _levels(msg.get("bid"), PRICE_SCALE[venue], True, "bid")
+    asks = _levels(msg.get("offer"), PRICE_SCALE[venue], False, "offer")
     out: list[Event] = []
     if "quotes" in wanted:
         out.append(
@@ -363,41 +422,266 @@ def _quote(msg: Mapping[str, Any], ts_init: int, wanted: frozenset[str]) -> list
     return out
 
 
-def _secdef(msg: Mapping[str, Any], ts_init: int) -> StatusEvent:
-    venue = _venue_of(msg)
-    scale = PRICE_SCALE[venue]
+def _halted(msg: Mapping[str, Any]) -> bool:
+    """Whether a security definition stops trading of its listing (HALT or a halt sanction)."""
     sanction = str(msg.get("symbolTradingSanctionStatusCode") or "")
-    halted = msg.get("securityStatus") == "HALT" or sanction in ("SUS", "TFR")
-    detail = (
-        f"security_definition board={msg.get('boardId', '')} "
-        f"security={msg.get('securityStatus', '')} admin={msg.get('symbolAdminStatusCode', '')} "
-        f"method={msg.get('symbolTradingMethodStatusCode', '')} sanction={sanction}"
-    )
-    return StatusEvent(
-        ts_event=ts_ns(_need(msg, "time")),
-        ts_init=ts_init,
-        instrument=instrument_id(venue, str(_need(msg, "symbol"))),
-        status=InstrumentStatus.HALTED if halted else InstrumentStatus.TRADING,
-        reference=_price(_need(msg, "basicPrice"), scale, "basicPrice"),
-        floor=_price(_need(msg, "floorPrice"), scale, "floorPrice"),
-        ceiling=_price(_need(msg, "ceilingPrice"), scale, "ceilingPrice"),
-        detail=detail,
-    )
+    return msg.get("securityStatus") == "HALT" or sanction in _HALT_SANCTIONS
 
 
-def _expected(msg: Mapping[str, Any], ts_init: int) -> StatusEvent:
-    venue = _venue_of(msg)
-    scale = PRICE_SCALE[venue]
-    price = _price(_need(msg, "expectedTradePrice"), scale, "expectedTradePrice")
-    qty = _size(_need(msg, "expectedTradeQuantity"), "expectedTradeQuantity")
-    close = _price(msg.get("closePrice") or 0, scale, "closePrice")
-    return StatusEvent(
-        ts_event=ts_ns(_need(msg, "time")),
-        ts_init=ts_init,
-        instrument=instrument_id(venue, str(_need(msg, "symbol"))),
-        status=InstrumentStatus.AUCTION,
-        detail=f"expected_price={price} expected_quantity={qty} close_price={close}",
-    )
+class _StatusBook:
+    """What DNSE said about the trading state of each instrument of a stream.
+
+    ``security_definition`` says whether an instrument is halted (never replaced by a session
+    or an indicative price until a security definition says otherwise) and whether it is a
+    restricted share.  ``session`` messages (and rows of ``GET /market/trading-session``) give
+    the session of a product group on ``board``, which applies to every instrument of that
+    group: a normal share follows the continuous-trading events, a restricted one the periodic
+    auctions (PCA), and both the opening and closing auctions, the lunch break and the end of
+    trading.  A session message older than one already applied to its group changes nothing.
+    An unknown ``eventId``, product group or board changes nothing and is logged once.
+    ``venues`` maps each subscribed symbol to its venue."""
+
+    def __init__(self, venues: Mapping[str, str] | None = None, board: str = "G1") -> None:
+        self._venues = dict(venues or {})
+        self.board = board
+        self._halted: set[str] = set()
+        self._kept: dict[str, int] = {}  # halts kept through a reconnect -> the reconnect
+        self._restricted: set[str] = set()
+        # product group -> [normal, restricted] status, from the session events applied
+        self._phase: dict[str, list[InstrumentStatus | None]] = {}
+        self._phase_ns: dict[str, int] = {}
+        # the last status sent per instrument, with its venue date
+        self._emitted: dict[str, tuple[InstrumentStatus, date]] = {}
+        self._logged: set[str] = set()
+
+    def groups(self) -> list[str]:
+        """Product groups of the subscribed instruments (their ``session`` channels)."""
+        return sorted({_VENUE_GROUPS[v] for v in self._venues.values() if v in _VENUE_GROUPS})
+
+    def _known(self, instrument: str, venue: str, day: date) -> InstrumentStatus | None:
+        """HALTED, or the status the group's session events of ``day`` give; ``None`` without."""
+        if instrument in self._halted:
+            return InstrumentStatus.HALTED
+        group = _VENUE_GROUPS.get(venue, "")
+        phase = self._phase.get(group)
+        if phase is None or _ict_day(self._phase_ns[group]) != day:  # yesterday says nothing
+            return None
+        return phase[instrument in self._restricted]
+
+    def _current(
+        self, instrument: str, venue: str, ts_ns: int, unknown: InstrumentStatus
+    ) -> tuple[InstrumentStatus, int]:
+        """The status to report with a message of ``ts_ns`` and the time it holds since: a
+        session's status keeps the session event's time.  Without one ``unknown``; a restricted
+        share, which never trades continuously, is in an auction."""
+        status = self._known(instrument, venue, _ict_day(ts_ns))
+        if status is None:
+            restricted = instrument in self._restricted
+            return (InstrumentStatus.AUCTION if restricted else unknown), ts_ns
+        if status is InstrumentStatus.HALTED:
+            return status, self._kept.get(instrument, ts_ns)
+        return status, self._phase_ns[_VENUE_GROUPS[venue]]
+
+    def drop(self, ts_init: int) -> list[Event]:
+        """Forget the auctions (a reconnect can have lost the event that ended one).  A break,
+        a close and a halt stay: the risk engine ends them when the data shows that the market
+        trades again.  A halt is said again as kept
+        (``vietquant.runtime.risk.KEPT_THROUGH_RECONNECT``): the security definition that lifts
+        it can be lost as well, so a print after this ends it."""
+        for group, phase in list(self._phase.items()):
+            if phase[0] not in (InstrumentStatus.PRE_OPEN, InstrumentStatus.CLOSED):
+                del self._phase[group], self._phase_ns[group]
+        out: list[Event] = []
+        for symbol, venue in self._venues.items():
+            instrument = instrument_id(venue, symbol)
+            if instrument not in self._halted:
+                continue
+            self._kept[instrument] = ts_init
+            out.append(
+                self._sent(
+                    StatusEvent(
+                        ts_event=ts_init,
+                        ts_init=ts_init,
+                        instrument=instrument,
+                        status=InstrumentStatus.HALTED,
+                        detail=self._detail(instrument, "halt"),
+                    )
+                )
+            )
+        return out
+
+    def printed(self, instrument: str, traded_ns: int) -> None:
+        """A main-book trade after a halt was kept ends it, as the risk engine has it, so the
+        venue's next word of the share is sent."""
+        since = self._kept.get(instrument)
+        if since is not None and traded_ns > since:
+            del self._kept[instrument]
+            self._halted.discard(instrument)
+
+    def unheard(self, ts_init: int) -> list[Event]:
+        """A neutral status for each instrument still reported in an auction by a session that
+        is no longer known, so that nothing waits for an event that was lost."""
+        out: list[Event] = []
+        for symbol, venue in self._venues.items():
+            instrument = instrument_id(venue, symbol)
+            sent = self._emitted.get(instrument)
+            if sent is None or sent[0] in (InstrumentStatus.TRADING, InstrumentStatus.HALTED):
+                continue
+            if _VENUE_GROUPS.get(venue, "") in self._phase:
+                continue
+            status, _ = self._current(instrument, venue, ts_init, InstrumentStatus.TRADING)
+            if status is sent[0]:
+                continue
+            detail = self._detail(instrument, "session unknown since the stream reconnected")
+            out.append(
+                self._sent(
+                    StatusEvent(
+                        ts_event=ts_init,
+                        ts_init=ts_init,
+                        instrument=instrument,
+                        status=status,
+                        detail=detail,
+                    )
+                )
+            )
+        return out
+
+    def _sent(self, event: StatusEvent) -> StatusEvent:
+        self._emitted[event.instrument] = (event.status, _ict_day(event.ts_event))
+        return event
+
+    def _detail(self, instrument: str, text: str) -> str:
+        """``text``, saying that a restricted share has no continuous trading: the phrase the
+        risk engine reads (``vietquant.runtime.risk.AUCTIONS_ONLY``)."""
+        if instrument in self._kept:
+            text = f"{text}; kept through a reconnect"
+        if instrument in self._restricted:
+            return f"{text}; restricted share: call auctions only"
+        return text
+
+    def _once(self, key: str, text: str, ts_init: int) -> list[Event]:
+        if key in self._logged:
+            return []
+        self._logged.add(key)
+        return [_log("warning", text, ts_init)]
+
+    def secdef(self, msg: Mapping[str, Any], ts_init: int) -> StatusEvent:
+        venue = _venue_of(msg)
+        scale = PRICE_SCALE[venue]
+        instrument = instrument_id(venue, str(_need(msg, "symbol")))
+        admin = str(msg.get("symbolAdminStatusCode") or "")
+        sanction = str(msg.get("symbolTradingSanctionStatusCode") or "")
+        self._kept.pop(instrument, None)  # the venue's own word again
+        (self._halted.add if _halted(msg) else self._halted.discard)(instrument)
+        (self._restricted.add if admin in _RESTRICTED else self._restricted.discard)(instrument)
+        detail = (
+            f"security_definition board={msg.get('boardId', '')} "
+            f"security={msg.get('securityStatus', '')} admin={admin} "
+            f"method={msg.get('symbolTradingMethodStatusCode', '')} sanction={sanction}"
+        )
+        status, since = self._current(
+            instrument, venue, ts_ns(_need(msg, "time")), InstrumentStatus.TRADING
+        )
+        return self._sent(
+            StatusEvent(
+                ts_event=since,
+                ts_init=ts_init,
+                instrument=instrument,
+                status=status,
+                reference=_price(_need(msg, "basicPrice"), scale, "basicPrice"),
+                floor=_price(_need(msg, "floorPrice"), scale, "floorPrice"),
+                ceiling=_price(_need(msg, "ceilingPrice"), scale, "ceilingPrice"),
+                detail=self._detail(instrument, detail),
+            )
+        )
+
+    def expected(self, msg: Mapping[str, Any], ts_init: int) -> StatusEvent:
+        """An indicative auction price: AUCTION until a session event of its group is known,
+        then the session state; a halted instrument stays HALTED."""
+        venue = _venue_of(msg)
+        scale = PRICE_SCALE[venue]
+        instrument = instrument_id(venue, str(_need(msg, "symbol")))
+        price = _price(_need(msg, "expectedTradePrice"), scale, "expectedTradePrice")
+        qty = _size(_need(msg, "expectedTradeQuantity"), "expectedTradeQuantity")
+        close = _price(msg.get("closePrice") or 0, scale, "closePrice")
+        status, since = self._current(
+            instrument, venue, ts_ns(_need(msg, "time")), InstrumentStatus.AUCTION
+        )
+        return self._sent(
+            StatusEvent(
+                ts_event=since,
+                ts_init=ts_init,
+                instrument=instrument,
+                status=status,
+                detail=self._detail(
+                    instrument,
+                    f"expected_price={price} expected_quantity={qty} close_price={close}",
+                ),
+            )
+        )
+
+    def session(self, msg: Mapping[str, Any], ts_init: int) -> list[Event]:
+        """A session event of a product group and board: the new status of each subscribed
+        instrument of the group whose status changes."""
+        event_id = str(msg.get("eventId") or "")
+        group = str(msg.get("tscProdGrpId") or "")
+        board = str(msg.get("boardId") or "")
+        venue = _GROUP_VENUES.get(group)
+        if venue is None or board != self.board:
+            return self._once(
+                f"group:{group}/{board}",
+                f"DNSE session message of product group {group!r} board {board!r} is not "
+                "followed: status unchanged",
+                ts_init,
+            )
+        mapped = _SESSION_EVENTS.get(event_id)
+        if mapped is None:
+            return self._once(
+                f"event:{event_id}",
+                f"unknown DNSE session event {event_id!r} on {group}/{board}: status unchanged",
+                ts_init,
+            )
+        stamp = msg.get("time") or msg.get("sendingTime")  # guide: time; SDK: sendingTime
+        try:
+            ts_event = ts_init if stamp is None else ts_ns(stamp)
+        except AdapterError:
+            return self._once(
+                f"time:{group}",
+                f"DNSE session time {stamp!r} unreadable: status unchanged",
+                ts_init,
+            )
+        last = self._phase_ns.get(group, 0)
+        if ts_event < last:
+            return []
+        day = _ict_day(ts_event)
+        if last and _ict_day(last) != day:
+            del self._phase[group]
+        self._phase_ns[group] = ts_event
+        normal, restricted, text = mapped
+        phase = self._phase.setdefault(group, [None, None])
+        phase[0], phase[1] = normal or phase[0], restricted or phase[1]
+        out: list[Event] = []
+        for symbol, v in self._venues.items():
+            instrument = instrument_id(v, symbol)
+            status = self._known(instrument, v, day) if v == venue else None
+            if status is None or self._emitted.get(instrument) == (status, day):
+                continue
+            detail = (
+                f"session {event_id} ({text}) on {group}/{board}, "
+                f"tradingSessionId={msg.get('tradingSessionId', '')}"
+            )
+            out.append(
+                self._sent(
+                    StatusEvent(
+                        ts_event=ts_event,
+                        ts_init=ts_init,
+                        instrument=instrument,
+                        status=status,
+                        detail=self._detail(instrument, detail),
+                    )
+                )
+            )
+        return out
 
 
 def _bar(msg: Mapping[str, Any], venues: Mapping[str, str], ts_init: int) -> Event:
@@ -430,25 +714,43 @@ def data_events(
     venues: Mapping[str, str] | None = None,
     wanted: frozenset[str] = frozenset(_CHANNELS),
     ts_init: int,
+    book: _StatusBook | None = None,
 ) -> list[Event]:
-    """Normalise one DNSE market-data message (``T`` = t/te/q/bc/sd/e) to events.
+    """Normalise one DNSE market-data message (``T`` = t/te/q/bc/sd/e/s) to events.
 
-    ``venues`` maps a subscribed bar symbol to its venue (bar messages carry no market id).
-    Forming bars (``b``), indices, foreign-investor and session messages produce nothing.
-    Unknown message types produce a warning ``LogEvent`` instead of being dropped silently.
+    ``venues`` maps a subscribed symbol to its venue (bar and session messages carry no market
+    id of the instrument).  ``book`` keeps the trading state between messages (halts, restricted
+    shares, the session of each product group); without it each message is read on its own.
+    Forming bars (``b``), indices and foreign-investor messages produce nothing.  Unknown message
+    types produce a warning ``LogEvent`` instead of being dropped silently.
     """
     kind = msg.get("T")
     try:
         if kind in ("t", "te"):
-            return [_trade(msg, ts_init)] if "trades" in wanted else []
+            if "trades" not in wanted:
+                return []
+            tick = _trade(msg, ts_init)
+            if book is not None and not tick.off_book:
+                book.printed(tick.instrument, tick.ts_event)
+            return [tick]
         if kind == "q":
             return _quote(msg, ts_init, wanted)
         if kind == "bc":
-            return [_bar(msg, venues or {}, ts_init)] if "bars" in wanted else []
-        if kind == "sd":
-            return [_secdef(msg, ts_init)] if "status" in wanted else []
-        if kind == "e":
-            return [_expected(msg, ts_init)] if "status" in wanted else []
+            if "bars" not in wanted:
+                return []
+            bar = _bar(msg, venues or {}, ts_init)
+            if book is not None and isinstance(bar, BarEvent) and bar.volume > 0:
+                book.printed(bar.instrument, ts_ns(_need(msg, "time"), "time"))  # its open
+            return [bar]
+        if kind in ("sd", "e", "s"):
+            if "status" not in wanted:
+                return []
+            state = book or _StatusBook(venues)
+            if kind == "sd":
+                return [state.secdef(msg, ts_init)]
+            if kind == "e":
+                return [state.expected(msg, ts_init)]
+            return state.session(msg, ts_init)
     except AdapterError as exc:
         if "unsupported DNSE marketId" not in str(exc):
             raise
@@ -516,6 +818,7 @@ class _Rest:
         query: Mapping[str, Any] | None = None,
         body: Any = None,
         headers: Mapping[str, str] | None = None,
+        timeout: float = 15.0,
     ) -> Any:
         key, secret = _credentials()
         signed = auth_headers(
@@ -528,6 +831,7 @@ class _Rest:
             headers={**signed, **(headers or {})},
             body=body,
             limiter=self._limiter,
+            timeout=timeout,
         )
         return g.loads(raw) if raw else None
 
@@ -666,18 +970,19 @@ def build_subscriptions(
     if "bars" in wanted:
         for interval in bar_intervals:
             names.append(f"ohlc_closed.{_RESOLUTIONS[interval][1]}.{encoding}")
-    message = {
-        "action": "subscribe",
-        "channels": [{"name": name, "symbols": tickers} for name in names],
-    }
-    return message, venues, wanted
+    plan: list[dict[str, Any]] = [{"name": name, "symbols": tickers} for name in names]
+    if "status" in wanted:  # "session.{productGroupId}.{boardId}.{encoding}", symbols []
+        for group in _StatusBook(venues).groups():
+            plan.append({"name": f"session.{group}.{boards[0]}.{encoding}", "symbols": []})
+    return {"action": "subscribe", "channels": plan}, venues, wanted
 
 
 class DnseData:
     """DNSE market data: ``bars`` over signed REST and ``stream`` over the WebSocket gateway.
 
     ``encoding`` is ``"json"`` or ``"msgpack"``; ``boards`` the boards to subscribe (``G1`` =
-    round lots); ``bar_intervals`` the ``ohlc_closed`` resolutions; ``trade_extra`` selects the
+    round lots; the session of the first one sets the instruments' trading state);
+    ``bar_intervals`` the ``ohlc_closed`` resolutions; ``trade_extra`` selects the
     ``tick_extra`` channel (with the aggressor side) over plain ``tick``.
     """
 
@@ -765,10 +1070,52 @@ class DnseData:
         )
         items = raw if isinstance(raw, list) else [raw]
         now = g.now_ns()
-        return [_secdef(item, now) for item in items]
+        book = _StatusBook()
+        return [book.secdef(item, now) for item in items]
+
+    async def _sessions_now(self, book: _StatusBook) -> list[Event]:
+        """The current session of each product group of ``book`` on its board, from ``GET
+        /market/trading-session`` ("Truy vấn thông tin phiên giao dịch hiện tại").  A group
+        that cannot be read is a warning: the calendar and the market data decide until its next
+        session event."""
+        groups = book.groups()
+        replies = await asyncio.gather(
+            *(
+                asyncio.to_thread(
+                    self._rest.call,
+                    "GET",
+                    "/market/trading-session",
+                    query={"boardId": book.board, "tscProdGrpId": group},
+                    timeout=SESSION_TIMEOUT,
+                )
+                for group in groups
+            ),
+            return_exceptions=True,
+        )
+        out: list[Event] = []
+        for group, reply in zip(groups, replies, strict=True):
+            if isinstance(reply, AdapterError):
+                text = (
+                    f"DNSE session of {group}/{book.board} could not be read ({reply}); the "
+                    "calendar and the market data decide until its next session event"
+                )
+                out.append(_log("warning", text, g.now_ns()))
+                continue
+            if isinstance(reply, BaseException):
+                raise reply
+            rows = reply.get("tradingSessions") if isinstance(reply, Mapping) else None
+            for row in rows if isinstance(rows, list) else ():
+                if isinstance(row, Mapping) and row.get("boardId") == book.board:
+                    out += book.session({"tscProdGrpId": group, **row}, g.now_ns())
+        return out + book.unheard(g.now_ns())
 
     async def stream(self, symbols: Sequence[str], channels: Sequence[str]) -> AsyncIterator[Event]:
-        """Live events; ``channels`` among trades, quotes, book, bars, status."""
+        """Live events; ``channels`` among trades, quotes, book, bars, status.
+
+        With ``status`` the stream also follows the ``session`` channel of the product group of
+        each instrument and reads the current session over REST at start and after each
+        reconnect (see :class:`_StatusBook`); the read after a reconnect runs beside the
+        messages.  A message that cannot be read is skipped and logged once."""
         message, venues, wanted = build_subscriptions(
             symbols,
             channels,
@@ -777,15 +1124,65 @@ class DnseData:
             trade_extra=self.trade_extra,
             encoding=self.encoding,
         )
-        async for item in messages(
-            WS_URL, [message], encoding=self.encoding, max_reconnects=self._max_reconnects
-        ):
-            now = g.now_ns()
-            if item is RECONNECTED:
-                yield _log("warning", "dnse stream reconnected; ticks in the gap are lost", now)
-                continue
-            for event in data_events(item, venues=venues, wanted=wanted, ts_init=now):
+        book = _StatusBook(venues, self.boards[0])
+        if "status" in wanted:
+            for event in await self._sessions_now(book):
                 yield event
+        source = messages(
+            WS_URL, [message], encoding=self.encoding, max_reconnects=self._max_reconnects
+        )
+        skipped: set[str] = set()
+        read: asyncio.Task[list[Event]] | None = None  # the session read after a reconnect
+        waiting: asyncio.Future[Any] | None = None  # the next message, while a read runs
+        try:
+            while True:
+                if read is not None:
+                    waiting = waiting or asyncio.ensure_future(anext(source))
+                    await asyncio.wait({waiting, read}, return_when=asyncio.FIRST_COMPLETED)
+                    if read.done():
+                        for event in read.result():
+                            yield event
+                        read = None
+                        continue
+                try:
+                    item = await (waiting or anext(source))
+                except StopAsyncIteration:
+                    break
+                waiting = None
+                now = g.now_ns()
+                if item is RECONNECTED:
+                    yield _log("warning", "dnse stream reconnected; ticks in the gap are lost", now)
+                    if "status" in wanted:
+                        if read is not None:
+                            read.cancel()
+                        for event in book.drop(now):
+                            yield event
+                        read = asyncio.create_task(self._sessions_now(book))
+                    continue
+                try:
+                    events = data_events(item, venues=venues, wanted=wanted, ts_init=now, book=book)
+                except (
+                    AdapterError,
+                    ArithmeticError,
+                    AttributeError,
+                    TypeError,
+                    ValueError,
+                ) as exc:
+                    why = f"{str(exc).split(':')[0]}"
+                    if why in skipped:
+                        continue
+                    skipped.add(why)
+                    events = [_log("warning", f"DNSE message skipped: {exc}", now)]
+                for event in events:
+                    yield event
+            if read is not None:
+                for event in await read:
+                    yield event
+        finally:
+            pending = [task for task in (read, waiting) if task is not None and not task.done()]
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
 
     async def close(self) -> None:
         return None
@@ -804,10 +1201,11 @@ def _rest_bars(page: Mapping[str, Any], scale: int, seconds: int) -> list[tuple[
     arrays = [page.get(key) for key in ("t", "o", "h", "l", "c", "v")]
     if any(a is None for a in arrays) and not any(arrays):
         return []
-    if any(not isinstance(a, list) for a in arrays) or len({len(a) for a in arrays}) != 1:
+    lists = [a for a in arrays if isinstance(a, list)]
+    if len(lists) != len(arrays) or len({len(a) for a in lists}) != 1:
         raise AdapterError("DNSE OHLC payload arrays t/o/h/l/c/v are missing or differ in length")
     rows = []
-    for t, o, h, low, c, v in zip(*arrays, strict=True):
+    for t, o, h, low, c, v in zip(*lists, strict=True):
         close = g.ns_to_datetime(_bar_close(int(t) * 1_000_000_000, seconds))
         rows.append(
             (
@@ -846,8 +1244,9 @@ _VN_INFO = ProviderInfo(
     verified="",
     notes=(
         "reference and flow tables (not bars): listing, index_members, price_limits, status, "
-        "trading_days, foreign_flow, foreign_room, block_trades, volume_profile; industries, "
-        "corporate_events and proprietary_flow are not documented by DNSE",
+        "trading_days, foreign_flow, foreign_room, block_trades, volume_profile; industries and "
+        "proprietary_flow are not documented by DNSE; market corporate actions (added "
+        "2026-10-15) are not read yet",
         "built from the official OpenAPI spec only and run against synthetic payloads, never live",
         "index membership and listings are current-state only; snapshot them",
     ),
@@ -882,10 +1281,11 @@ class DnseVnData:
     (the maximum is not documented [unverified]).  ``block_boards`` are the put-through boards
     scanned by :meth:`block_trades`.
 
-    Not documented by DNSE, so ``NotAvailable``: sector (ICB) codes, market-level corporate
-    events (``corporate-action-history`` is per account), proprietary flow, bonds, the price
-    band of a past day, index weights (``weight`` is ``None``).  ``index_members`` and
-    ``listing`` serve the current state only.
+    ``NotAvailable``: sector (ICB) codes, proprietary flow, bonds, the price band of a past day
+    and index weights (``weight`` is ``None``) are not documented by DNSE; market-level
+    corporate events are documented since the changelog of 2026-10-15 ("GET Market Corporate
+    Actions") but are not in the spec of 2026-09-15 this adapter follows, so they are not read
+    yet.  ``index_members`` and ``listing`` serve the current state only.
     """
 
     info = _VN_INFO
@@ -1034,8 +1434,9 @@ class DnseVnData:
 
     def corporate_events(self, start: date, end: date) -> Table:
         raise ref.NotAvailable(
-            "DNSE documents corporate-action history per account only "
-            "(/accounts/{accountNo}/corporate-action-history); use SsiVnData.corporate_events"
+            "DNSE added 'GET Market Corporate Actions' on 2026-10-15, after the OpenAPI spec "
+            "(2026-09-15) this adapter follows, so it is not read yet; use "
+            "SsiVnData.corporate_events"
         )
 
     def price_limits(self, on: date | None = None, symbols: Sequence[str] | None = None) -> Table:
@@ -1069,7 +1470,8 @@ class DnseVnData:
     def status(self, symbols: Sequence[str]) -> Table:
         """Halt flag and administrative, method and sanction codes of ``symbols`` today
         (``GET /price/{symbol}/secdef``).  ``halted`` follows the adapter's stream mapping:
-        ``securityStatus == HALT`` or sanction ``SUS``/``TFR``."""
+        ``securityStatus == HALT`` or sanction ``SUS``/``TFR``/``DTL`` (the listing on that
+        market ended for a transfer: the row of the new market is a listing of its own)."""
         items, fetched = self._secdef_rows(list(symbols))
         out = []
         for item in items:
@@ -1082,7 +1484,7 @@ class DnseVnData:
                     "symbol": str(_need(item, "symbol")).upper(),
                     "exchange": venue,
                     "board": _text(item.get("boardId")),
-                    "halted": item.get("securityStatus") == "HALT" or sanction in ("SUS", "TFR"),
+                    "halted": _halted(item),
                     "admin_status": _text(item.get("symbolAdminStatusCode")),
                     "method_status": _text(item.get("symbolTradingMethodStatusCode")),
                     "sanction_status": sanction,
@@ -1179,20 +1581,22 @@ class DnseVnData:
         return self._cite(table, "/price/{symbol}/foreign-trading", params, fetched)
 
     def foreign_room(self, symbol: str, start: date, end: date) -> Table:
-        """Daily ``foreignerOrderLimitQuantity`` (room_total) and ``foreignerBuyPossibleQuantity``
-        (room_remaining) at the last ``foreign-trading`` row of each day.  The documentation
-        sample has remaining above total, so the meaning of both is [unverified] and only
-        negative values are refused."""
+        """Daily ``foreignerBuyPossibleQuantity`` (room_total) and ``foreignerOrderLimitQuantity``
+        (room_remaining) at the last ``foreign-trading`` row of each day.  The Market Data
+        WebSocket guide names ``foreignerOrderLimitQuantity`` "Room còn lại có thể mua" and
+        ``foreignerBuyPossibleQuantity`` "Tổng room sở hữu tối đa của NĐT nước ngoài", and the
+        samples of the guide and of the spec have the second above the first; the spec's field
+        texts say the opposite.  Only negative values are refused."""
         ticker, found, fetched = self._last_foreign_rows(symbol, start, end)
         out = [
             {
                 "symbol": ticker,
                 "date": day,
                 "room_total": _size(
-                    _need(row, "foreignerOrderLimitQuantity"), "foreignerOrderLimitQuantity"
+                    _need(row, "foreignerBuyPossibleQuantity"), "foreignerBuyPossibleQuantity"
                 ),
                 "room_remaining": _size(
-                    _need(row, "foreignerBuyPossibleQuantity"), "foreignerBuyPossibleQuantity"
+                    _need(row, "foreignerOrderLimitQuantity"), "foreignerOrderLimitQuantity"
                 ),
                 "available_at": self._closed(day),
             }
@@ -1322,8 +1726,8 @@ def build_order(
 
     Prices are VND for stocks and index points for derivatives; stock prices must be whole VND
     (a price like ``24.35`` is a thousands-of-VND value and is refused).  ``price`` is ``0`` for
-    every type except ``LO``/``PLO``, as the DNSE guide requires.  DNSE orders have no time in
-    force: only ``"day"`` is accepted.
+    every type except ``LO``, PLO included: "Nếu orderType ≠ LO, giá đặt truyền lên luôn = 0"
+    (guide "Lệnh giao dịch").  DNSE orders have no time in force: only ``"day"`` is accepted.
     """
     venue, ticker = split_instrument(order.instrument)
     if venue not in ORDER_TYPES:
@@ -1351,7 +1755,7 @@ def build_order(
             f"order_type {order.order_type!r} is not supported on {venue}; "
             f"DNSE lists {sorted(ORDER_TYPES[venue])}"
         )
-    if kind in ("LO", "PLO"):
+    if kind == "LO":
         if order.price is None or order.price <= 0:
             raise ValueError(f"{kind} orders need a positive price")
         if market_type == "STOCK" and order.price != order.price.to_integral_value():
@@ -1392,7 +1796,11 @@ _PENDING = {"pendingreplace": "pending_replace", "pendingcancel": "pending_cance
 
 
 class _FillTracker:
-    """Derive per-fill ``FillEvent``s from DNSE's cumulative ``fillQuantity``/``averagePrice``."""
+    """Derive per-fill ``FillEvent``s from DNSE's cumulative ``fillQuantity``/``averagePrice``.
+
+    A report whose ``lastQuantity`` ("Khối lượng khớp gần nhất") equals the new volume gives
+    the fill its ``lastPrice`` ("Giá khớp gần nhất"); otherwise the price is the change of
+    ``averagePrice`` times volume, which carries the rounding of the average."""
 
     def __init__(self) -> None:
         self._seen: dict[str, tuple[Decimal, Decimal]] = {}  # order id -> (filled, notional)
@@ -1402,17 +1810,41 @@ class _FillTracker:
         self._seen[order_id] = (filled, notional)
 
     def update(
-        self, order_id: str, filled: Decimal, average: Decimal
+        self,
+        order_id: str,
+        filled: Decimal,
+        average: Decimal,
+        last_quantity: Decimal | None = None,
+        last_price: Decimal | None = None,
     ) -> tuple[Decimal, Decimal] | None:
         before_qty, before_notional = self._seen.get(order_id, (Decimal(0), Decimal(0)))
         if filled <= before_qty:
             return None
+        delta = filled - before_qty
+        if last_price is not None and last_price > 0 and last_quantity == delta:
+            notional = average * filled if average > 0 else before_notional + last_price * delta
+            self._seen[order_id] = (filled, notional)
+            return delta, last_price
         if average <= 0:
             raise AdapterError(f"DNSE order {order_id} filled {filled} without an averagePrice")
         notional = average * filled
         self._seen[order_id] = (filled, notional)
-        delta = filled - before_qty
         return delta, (notional - before_notional) / delta
+
+
+def _reject_reason(payload: Mapping[str, Any]) -> str:
+    """The venue's reason: ``error`` ("Mã lỗi nếu lệnh bị từ chối"), else ``errorMessage``
+    (conditional orders, the SDK); the spec's sample placeholder ``<no value>`` is none."""
+    for key in ("error", "errorMessage"):
+        text = str(payload.get(key) or "").strip()
+        if text and text != "<no value>":
+            return text
+    return ""
+
+
+def _optional(payload: Mapping[str, Any], key: str) -> Decimal | None:
+    value = payload.get(key)
+    return None if value is None or value == "" else g.dec(value, key)
 
 
 def order_events(
@@ -1448,7 +1880,13 @@ def order_events(
     price = g.dec(payload.get("price") or 0, "price")
     out: list[Event] = []
     average = g.dec(payload.get("averagePrice") or 0, "averagePrice")
-    delta = fills.update(order_id, filled, average)
+    delta = fills.update(
+        order_id,
+        filled,
+        average,
+        _optional(payload, "lastQuantity"),
+        _optional(payload, "lastPrice"),
+    )
     if delta is not None:
         out.append(
             FillEvent(
@@ -1482,7 +1920,7 @@ def order_events(
             price=_tidy(price) if price > 0 else None,
             filled=filled,
             venue_order_id=order_id,
-            reason=reason or str(payload.get("rejectReason") or ""),
+            reason=reason or _reject_reason(payload),
         )
     )
     return out
@@ -1528,7 +1966,13 @@ class DnseBroker:
     their replies (the stream can be faster than the reply); reports behind it wait too.
     ``restore_orders`` matches the orders of an earlier run by their journaled venue id, and
     their update history (``GET /accounts/{no}/executions/{orderId}``) gives what they filled
-    while no run listened, one fill per update at the time DNSE recorded it.  The account
+    while no run listened, one fill per update at the time DNSE recorded it.  An amend of a
+    stock order can cancel it and place a new one ("hệ thống hủy lệnh hiện tại và đặt lại một
+    lệnh mới"): when the reply names another id, the new id's reports are this order's, the
+    old id's state reports no longer speak for it (its late fills still count) and the new id
+    is journaled.  Conditional orders (``orderCategory`` STOP or OCO) on the order channel are
+    not orders of this adapter: each is logged once and the normal order it places when it
+    triggers is reported on its own.  The account
     number comes from ``account_no`` or ``DNSE_ACCOUNT_NO``, the loan package from
     ``loan_package_id`` or ``DNSE_LOAN_PACKAGE_ID`` (never guessed: it decides margin use; list
     them with :meth:`loan_packages`), the trading token from ``DNSE_TRADING_TOKEN`` or
@@ -1556,7 +2000,8 @@ class DnseBroker:
             "real orders by default (DNSE production, mode 'live'); only an instance created "
             "with sandbox=True declares paper trading",
             "order types per exchange: HOSE ATO/ATC/LO/MTL, HNX ATC/LO/MAK/MOK/MTL/PLO, UPCoM LO",
-            "generic 'market' maps to MTL; only time_in_force 'day'; STOP/OCO/BOND not supported",
+            "generic 'market' maps to MTL; only time_in_force 'day'; every type but LO is sent "
+            "with price 0; STOP/OCO/BOND not supported (their events are logged, not traded)",
             "trading prices are VND; stock prices must be whole VND (thousands are refused)",
             "DNSE orders carry no client id: ids are matched in memory, so cancel() only knows "
             "orders submitted by this instance or restored with their venue id; foreign order "
@@ -1605,6 +2050,9 @@ class DnseBroker:
         self._unread: set[str] = set()  # venue ids of restored orders whose history is unread
         self._reading = asyncio.Lock()
         self._unmapped: set[str] = set()  # order statuses already logged as unmapped
+        self._conditional: set[str] = set()  # STOP/OCO order ids already logged
+        self._amending: dict[str, asyncio.Future[None]] = {}  # venue id -> amend in flight
+        self._replaced: dict[str, str] = {}  # venue id an amend replaced -> its successor
 
     # -- configuration -----------------------------------------------------------------
 
@@ -1662,9 +2110,11 @@ class DnseBroker:
             "/registration/trading-token",
             body={"otpType": otp_type, "passcode": passcode},
         )
-        token = reply.get("tradingToken") if isinstance(reply, dict) else None
+        token = None  # the spec names it tradingToken, the sandbox page trading-token
+        if isinstance(reply, dict):
+            token = reply.get("tradingToken") or reply.get("trading-token")
         if not token:
-            raise AdapterError("DNSE did not return a tradingToken")
+            raise AdapterError("DNSE did not return a tradingToken (or trading-token)")
         self._token = str(token)
         self._token_expiry = time.monotonic() + TOKEN_LIFETIME - 120
 
@@ -1881,6 +2331,8 @@ class DnseBroker:
         """Modify a live LO order (``PUT /accounts/{no}/orders/{id}``).
 
         Stocks accept price and quantity together; derivatives exactly one of them per request.
+        Reports of the order wait for the reply, which can name a new order id (see the class
+        docstring); so do reports of ids this broker does not know yet.
         """
         known = self._by_client.get(client_order_id)
         if known is None:
@@ -1904,12 +2356,47 @@ class DnseBroker:
             if quantity <= 0 or quantity != quantity.to_integral_value():
                 raise ValueError(f"quantity must be a positive whole number, got {quantity}")
             body["quantity"] = int(quantity)
-        await asyncio.to_thread(
-            self._trading_call,
-            "PUT",
-            f"/accounts/{self._account_no()}/orders/{known[0]}",
-            query={"marketType": self.market_type, "orderCategory": "NORMAL"},
-            body=body,
+        old = known[0]
+        sent = asyncio.get_running_loop().create_future()
+        self._sending.add(sent)
+        self._amending[old] = sent
+        try:
+            reply = await asyncio.to_thread(
+                self._trading_call,
+                "PUT",
+                f"/accounts/{self._account_no()}/orders/{old}",
+                query={"marketType": self.market_type, "orderCategory": "NORMAL"},
+                body=body,
+            )
+            self._remap(client_order_id, old, reply)
+        finally:
+            self._sending.discard(sent)
+            if self._amending.get(old) is sent:
+                del self._amending[old]
+            sent.set_result(None)
+
+    def _remap(self, client_order_id: str, old: str, reply: Any) -> None:
+        """Follow an amend whose reply names an order id other than ``old``.  The new id's fill
+        tracking starts at the reply's ``fillQuantity``: what the new order already reports as
+        filled when it is placed was filled, and booked, under the old id."""
+        new = str(reply.get("id") or "") if isinstance(reply, Mapping) else ""
+        if not new or new == old:
+            return
+        _, request = self._by_client[client_order_id]
+        self._by_client[client_order_id] = (new, request)
+        self._by_venue[new] = (client_order_id, request.instrument)
+        self._replaced[old] = new
+        filled = _size(reply.get("fillQuantity") or 0, "fillQuantity")
+        average = g.dec(reply.get("averagePrice") or 0, "averagePrice")
+        self._fills.seed(new, filled, average * filled)
+        self._pump.put(
+            _log(
+                "warning",
+                f"DNSE amend of {client_order_id} replaced order {old} by {new}: reports of {new} "
+                f"are this order's, state reports of {old} are not (its fills still count); the "
+                f"order journal keeps {old}, so after a restart check {new} at DNSE",
+                g.now_ns(),
+            )
         )
 
     async def account(self) -> AccountEvent:
@@ -1942,15 +2429,31 @@ class DnseBroker:
         )
 
     def _venue_of_symbol(self, symbol: str) -> str:
+        """The market a stock trades on, from its security definition.  A listing whose
+        sanction is ``DTL`` ("Hủy niêm yết chuyển sàn") ended for a transfer, so while the
+        shares are listed on two markets (HNX to HOSE, last HNX session 2026-12-23) the other
+        listing decides; only when every row is such a listing does its market answer.  A
+        remembered market that takes no orders any more is asked about again.  Rows of two
+        markets that both trade are refused: the market cannot be told."""
         if self.market_type == "DERIVATIVE":
             return "HNXDS"
-        if symbol not in self._venues:
-            raw = self._call(
-                "GET", f"/price/{quote(symbol, safe='')}/secdef", query={"boardId": "G1"}
+        known = self._venues.get(symbol)
+        if known is not None and ref.takes_orders(known, g.now_ns()):
+            return known
+        raw = self._call("GET", f"/price/{quote(symbol, safe='')}/secdef", query={"boardId": "G1"})
+        items = raw if isinstance(raw, list) else [raw]
+        ended = [i for i in items if i.get("symbolTradingSanctionStatusCode") == "DTL"]
+        listed = [i for i in items if i not in ended] or ended
+        venues = {_venue_of(i) for i in listed}
+        now = g.now_ns()
+        markets = sorted(v for v in venues if ref.takes_orders(v, now)) or sorted(venues)
+        if len(markets) != 1:
+            raise AdapterError(
+                f"DNSE security definition of {symbol} names markets {markets}: cannot tell "
+                "where it trades"
             )
-            item = raw[0] if isinstance(raw, list) else raw
-            self._venues[symbol] = _venue_of(item)
-        return self._venues[symbol]
+        self._venues[symbol] = markets[0]
+        return markets[0]
 
     async def positions(self) -> list[PositionEvent]:
         raw = await asyncio.to_thread(
@@ -2012,10 +2515,16 @@ class DnseBroker:
         else:
             payload = item
         if "orderStatus" in payload:
+            category = payload.get("orderCategory")  # absent before 2026-12-01: a normal order
+            if category not in (None, "", "NORMAL"):
+                return self._conditional_order(payload, str(category), now)
             venue_id = str(_need(payload, "id"))
+            amending = self._amending.get(venue_id)
+            if amending is not None:  # the amend's reply decides whose reports these are
+                await asyncio.wait({amending})
             known = self._by_venue.get(venue_id)
             if known is None and self._sending:
-                # The stream can report an order before its POST reply names it.
+                # The stream can report an order before its POST (or amend) reply names it.
                 await asyncio.wait(set(self._sending))
                 known = self._by_venue.get(venue_id)
             if known is None:
@@ -2023,7 +2532,7 @@ class DnseBroker:
                 venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
                 known = (f"dnse:{venue_id}", instrument_id(venue, symbol))
             caught = await self._catch_up([venue_id], now) if venue_id in self._unread else []
-            return caught + order_events(
+            events = order_events(
                 payload,
                 instrument=known[1],
                 client_order_id=known[0],
@@ -2031,6 +2540,18 @@ class DnseBroker:
                 ts_init=now,
                 logged=self._unmapped,
             )
+            successor = self._replaced.get(venue_id)
+            if successor is not None:  # an amend replaced it: only its fills still count
+                events = [e for e in events if not isinstance(e, OrderEvent)]
+                key = f"replaced:{venue_id}"
+                if key not in self._conditional:
+                    self._conditional.add(key)
+                    text = (
+                        f"DNSE order {venue_id} was replaced by {successor} on amend: its state "
+                        f"{payload.get('orderStatus')!r} does not change {known[0]}"
+                    )
+                    events.append(_log("info", text, now))
+            return caught + events
         if "openQuantity" in payload or "accumulateQuantity" in payload:
             symbol = str(_need(payload, "symbol"))
             venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
@@ -2043,6 +2564,23 @@ class DnseBroker:
                 )
             ]
         return [_log("warning", f"unrecognised DNSE trading message T={kind!r}", now)]
+
+    def _conditional_order(
+        self, payload: Mapping[str, Any], category: str, now: int
+    ) -> list[Event]:
+        """A STOP or OCO order event ("Order Event trả thêm dữ liệu lệnh điều kiện STOP và lệnh
+        OCO", changelog 2026-12-01): not an order of this adapter, logged once per id."""
+        order_id = str(payload.get("id") or "")
+        if order_id in self._conditional:
+            return []
+        self._conditional.add(order_id)
+        text = (
+            f"DNSE {category} order {order_id} ({payload.get('symbol')}, status "
+            f"{payload.get('orderStatus')!r}) is a conditional order this adapter does not trade "
+            "or track; the normal order it places when it triggers (externalOrderId "
+            f"{payload.get('externalOrderId')}) is reported on its own"
+        )
+        return [_log("warning", text, now)]
 
     async def events(self) -> AsyncIterator[Event]:
         self._pump.start(self._updates)

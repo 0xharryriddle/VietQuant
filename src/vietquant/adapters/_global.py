@@ -163,13 +163,14 @@ def ambiguous_submit(exc: AdapterError, status: int | None) -> bool:
 
 
 def json_message(detail: str) -> str:
-    """The ``message`` / ``errorMessage`` of a JSON error body, else the raw text."""
+    """The ``errorMessage`` / ``message`` / ``msg`` (SSI: ``{"code", "msg"}``) of a JSON error
+    body, else the raw text."""
     try:
         body = json.loads(detail)
     except json.JSONDecodeError:
         return detail
     if isinstance(body, dict):
-        for key in ("errorMessage", "message", "rejectReason"):
+        for key in ("errorMessage", "message", "msg", "rejectReason"):
             if isinstance(body.get(key), str):
                 return body[key]
     return detail

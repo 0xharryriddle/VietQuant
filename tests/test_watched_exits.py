@@ -489,7 +489,12 @@ def test_dca_levels_settling_on_different_days_are_closed_as_each_settles():
     assert s.sent[3].quantity == D(100)
     s.fill(s.sent[3], "100", "17600")
     assert executor.close_type is CloseType.STOP_LOSS and s.rt.accounting.quantity(AAA) == 0
-    assert len(s.notes("warning")) == 2  # one per wait: Wednesday's lot, then Thursday's
+    # one per wait (Wednesday's lot, then Thursday's) and one as each close goes
+    assert [m.split("; ")[-1] for m in s.notes("warning")[1::2]] == [
+        "it waited since 2026-03-11 10:00",
+        "it waited since 2026-03-11 13:00",
+    ]
+    assert len(s.notes("warning")) == 4
 
 
 def settled_hose(**barriers: Decimal) -> tuple[Session, Executor]:
@@ -912,8 +917,11 @@ def test_a_node_watches_an_executor_stop_on_a_broker_without_stop_orders(tmp_pat
         provider_factory=factory(Feed([]), **{"fake-broker": broker}),
     )
     strategy = node.runtime.add_strategy(RuntimeExecutorStrategy("ex", [HL]))
+    traded = []  # what the node names to a broker that asks, before it reads positions
+    broker.expect_instruments = traded.extend
 
     async def scenario():
+        assert traded == [HL]
         barriers = Barriers(stop_loss=D("0.05"), take_profit=D("0.05"))
         executor = strategy.start(PositionConfig(HL, "buy", D(1), barriers=barriers))
         await until(lambda: executor.is_done)

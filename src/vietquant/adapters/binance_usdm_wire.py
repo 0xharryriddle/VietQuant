@@ -1004,10 +1004,12 @@ def selftest() -> list[str]:
     }  # fmt: skip
     events = decode_order_trade_update(order, ts)
     check(
-        [type(e).__name__ for e in events] == ["FillEvent", "OrderEvent"]
-        and events[0].liquidity == "maker"
-        and events[0].fee == Decimal("0.0002")
-        and events[1].state is OrderState.PARTIALLY_FILLED,
+        len(events) == 2
+        and isinstance(fill := events[0], FillEvent)
+        and isinstance(update := events[1], OrderEvent)
+        and fill.liquidity == "maker"
+        and fill.fee == Decimal("0.0002")
+        and update.state is OrderState.PARTIALLY_FILLED,
         "ORDER_TRADE_UPDATE decoding",
     )
     account = {
@@ -1022,8 +1024,10 @@ def selftest() -> list[str]:
     }  # fmt: skip
     events = decode_account_update(account, ts)
     check(
-        [type(e).__name__ for e in events] == ["AccountEvent", "PositionEvent"]
-        and events[1].quantity == Decimal("-0.5"),
+        len(events) == 2
+        and isinstance(events[0], AccountEvent)
+        and isinstance(position := events[1], PositionEvent)
+        and position.quantity == Decimal("-0.5"),
         "ACCOUNT_UPDATE decoding",
     )
     _, expired = decode_user_event({"e": "listenKeyExpired", "E": 1}, ts)

@@ -25,6 +25,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import re
 import select
 import ssl
 import threading
@@ -178,8 +179,11 @@ class _SafeRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def _redacted(url: str) -> str:
+    """``url`` for an error text: without its query, and with the account number of an
+    ``/accounts/{number}`` path (DNSE, OANDA) masked."""
     parts = urllib.parse.urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}{parts.path}"
+    path = re.sub(r"(/accounts/)[^/]+", r"\1***", parts.path)
+    return f"{parts.scheme}://{parts.netloc}{path}"
 
 
 def _urllib_request(

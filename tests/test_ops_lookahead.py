@@ -516,6 +516,24 @@ def test_cli_recursive_uses_the_indicator_and_declared_warmup(config_file, capsy
     assert "BIASED" in capsys.readouterr().out
 
 
+def test_cli_recursive_json_writes_null_where_a_window_cannot_compute(config_file, capsys):
+    # an SMA(30) needs 30 bars: the 20-bar windows (the declared warm-up) cannot compute it
+    argv = ("recursive", str(config_file), "--indicator", "sma:30", "--startups", "20,40,80")
+    assert cli(*argv, "--json") == 1
+    report = json.loads(capsys.readouterr().out)["sma:30"]
+    assert report["status"] == "biased"
+    assert all(f["deviation_pct"]["20"] is None for f in report["fields"])
+    assert all(f["deviation_pct"]["40"] == 0 for f in report["fields"])  # exact from 30 bars on
+
+
+def test_cli_recursive_is_inconclusive_when_nothing_was_compared(config_file, capsys):
+    # 200 bars: an SMA(500) has no value in any window or in the full history
+    argv = ("recursive", str(config_file), "--indicator", "sma:500", "--warmup", "50")
+    assert cli(*argv) == 3
+    assert "INCONCLUSIVE" in capsys.readouterr().out
+    assert cli(*argv, "--indicator", "ema:5") == 3  # one feature checked, one not
+
+
 def test_cli_rejects_bad_input(config_file, tmp_path, capsys):
     assert cli("recursive", str(config_file)) == 2  # sma_crossover records nothing
     assert "records no values" in capsys.readouterr().err

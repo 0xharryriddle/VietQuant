@@ -240,8 +240,7 @@ class TradingNode(NodeBuild, NodeKill):
         result.killed = rt.risk.killed
         result.kill_reason = rt.risk.kill_reason
         result.kill_code = rt.kill_code
-        if rt.notifier is not None:
-            rt.notifier.flush()
+        if rt.notifier is not None:  # at most 10 s for what is queued (run_live closed it)
             rt.notifier.close()
         return result
 
@@ -373,6 +372,8 @@ class TradingNode(NodeBuild, NodeKill):
             await self._shutdown()
             self._queue = None
             self._stop_early = False
+            if self.runtime.notifier is not None:  # off the loop: other sessions may share it
+                await asyncio.to_thread(self.runtime.notifier.close)
         return self._finish()
 
     def _feed_specs(self) -> list[dict[str, Any]]:
@@ -424,6 +425,9 @@ class TradingNode(NodeBuild, NodeKill):
                     "opposite position: turn it off or use a broker that enforces reduce-only"
                 )
             slot.venue.bind(broker)
+            expect = getattr(broker, "expect_instruments", None)
+            if callable(expect):  # optional: names what the node trades before positions()
+                expect(sorted({i for s in rt.strategies for i in s.instruments}))
             self._providers.append(broker)
         try:
             await rt.venue.start()  # a broker venue locks its order journal here

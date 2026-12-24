@@ -14,9 +14,11 @@ those exit levels themselves; executors are not restored after a restart, and
 On a broker the port asks the risk engine what an exit may send now
 (:meth:`~vietquant.runtime.risk.RiskEngine.exit_room`) and when the session takes an order
 (:meth:`~vietquant.runtime.risk.RiskEngine.opens_at`); a limit exit outside today's price band
-waits for the next trading day's first session, and a status with a new band wakes the
-executors of its instrument.  An executor that waits or retries sets ``wake_ns``; the strategy
-keeps one clock alarm per executor at that time (``wake:<id>``) and logs the executor's
+waits for the next trading day's first session, a market order waits while the venue's status
+says a call auction runs that the calendar does not know (the periodic auctions of a
+restricted share), and a status with a new band, or one saying the instrument trades again,
+wakes the executors of its instrument.  An executor that waits or retries sets ``wake_ns``; the
+strategy keeps one clock alarm per executor at that time (``wake:<id>``) and logs the executor's
 ``notes`` (a wait once, a fifth refusal in a row as an error).  A broker that takes
 day orders only (``ProviderInfo.time_in_force``) gets ``"day"`` where an executor asks for
 ``"gtc"``.  Where the broker has no market order for the instrument
@@ -45,7 +47,6 @@ executors only need ``instrument -> rules``, orders and quotes.
 from __future__ import annotations
 
 import dataclasses
-import re
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -94,12 +95,14 @@ from vietquant.runtime.events import (
     BookDelta,
     BookSnapshot,
     FillEvent,
+    InstrumentStatus,
     OrderEvent,
     OrderState,
     QuoteTick,
     StatusEvent,
     TimerEvent,
     TradeTick,
+    interval_ns,
 )
 from vietquant.runtime.risk import ExitRoom
 from vietquant.runtime.strategy import Strategy, TwapExecutor, to_decimal
@@ -116,14 +119,6 @@ _FILL_WAIT_NS = 5 * NS_PER_SECOND
 # ... and once a reconcile check ran after that request, or this long after the end came, the
 # end goes to the executor with the fills booked so far.
 _FILL_GIVE_UP_NS = 60 * NS_PER_SECOND
-_INTERVAL = re.compile(r"([1-9][0-9]*)([smhdw])")
-_UNIT_NS = {
-    "s": NS_PER_SECOND,
-    "m": 60 * NS_PER_SECOND,
-    "h": 3600 * NS_PER_SECOND,
-    "d": 86400 * NS_PER_SECOND,
-    "w": 7 * 86400 * NS_PER_SECOND,
-}
 
 _WIRE = {
     "market": "market",
@@ -157,14 +152,6 @@ def _sides(
     if (bid is None and ask is None) or (bid is not None and ask is not None and bid > ask):
         return None
     return bid, ask
-
-
-def _interval_ns(interval: str) -> int | None:
-    """The length of a bar interval such as ``"1m"`` or ``"4h"`` (``None``: not of that form)."""
-    match = _INTERVAL.fullmatch(interval)
-    if match is None:
-        return None
-    return int(match.group(1)) * _UNIT_NS[match.group(2)]
 
 
 class RuntimePort:
@@ -252,6 +239,10 @@ class RuntimePort:
         except (ValueError, TypeError) as exc:
             self.last_error = str(exc)
             return None
+        if self.strategy.host.oms.find(cid).refused_locally:  # type: ignore[attr-defined]
+            # the risk engine refused it as it was sent: not open from now on (its end, a
+            # rejection, reaches the executor as any other)
+            self.strategy._ended[cid] = _ENDED[OrderState.REJECTED]
         price = self.price(symbol) if market else None
         if price is not None:
             self.strategy._market_price[cid] = price
@@ -526,6 +517,8 @@ class RuntimeExecutorStrategy(Strategy):
         self._drain()
 
     def on_trade(self, event: TradeTick) -> None:
+        if event.off_book:  # no price of the book: watched levels do not see it
+            return
         self._fresh = frozenset((event.instrument,))
         self._trade_event = event
         try:
@@ -549,9 +542,12 @@ class RuntimeExecutorStrategy(Strategy):
         self._drain()
 
     def on_status(self, event: StatusEvent) -> None:
-        """A status with a price band can let an exit that waited for today's band go: the
-        executors of that instrument that wait for an alarm look again now."""
-        if event.reference is None and event.floor is None and event.ceiling is None:
+        """A status with a price band can let an exit that waited for today's band go, and one
+        that says the instrument trades (continuous trading after a call auction the venue
+        announced) a market order that waited for it: the executors of that instrument that
+        wait for an alarm look again now."""
+        banded = not (event.reference is None and event.floor is None and event.ceiling is None)
+        if not banded and event.status is not InstrumentStatus.TRADING:
             return
         for executor in self.orchestrator.active():
             if executor.symbol == event.instrument and executor.wake_ns is not None:
@@ -715,8 +711,12 @@ class RuntimeExecutorStrategy(Strategy):
 
     def on_stop(self) -> None:
         """Bring the executors up to date and log, as a warning, every one that still holds a
-        position at a broker: nothing watches its levels any more."""
+        position at a broker: nothing watches its levels any more.  One whose close is not done
+        logs it as an error and as a ``blocked`` held-back close (``exit_waits``, pushed to the
+        user like a close that waits): executors are not restored after a restart, so that
+        close is never sent."""
         self.orchestrator.update(self.port, tick=True)
+        self._drain()  # what that update did is told first
         port = self.port
         for executor in self.orchestrator.executors.values():
             if not executor.is_active:
@@ -740,16 +740,34 @@ class RuntimeExecutorStrategy(Strategy):
                 continue
             levels = executor.watched_levels()
             unwatched = f"its {', '.join(levels)} no longer watched; " if levels else ""
+            stops = f"executor {executor.id} stops with {executor.held} {executor.symbol} held: "
+            orders = (
+                "its orders at the broker are cancelled at shutdown unless "
+                "run.cancel_on_shutdown is false"
+            )
+            if executor.status is Status.SHUTTING_DOWN:
+                why = (
+                    f"{unwatched}its close is not done and executors are not restored after a "
+                    f"restart; {orders}; close the position at the broker"
+                )
+                self.log(
+                    stops + why,
+                    level="error",
+                    executor=executor.id,
+                    instrument=executor.symbol,
+                    quantity=str(executor.held),
+                    exit_waits="blocked",
+                    symbol=executor.symbol,
+                    reason=why,
+                )
+                continue
             self.log(
-                f"executor {executor.id} stops with {executor.held} {executor.symbol} held: "
-                f"{unwatched}its orders at the broker are cancelled at shutdown unless "
-                "run.cancel_on_shutdown is false; protect or close the position at the broker",
+                f"{stops}{unwatched}{orders}; protect or close the position at the broker",
                 level="warning",
                 executor=executor.id,
                 instrument=executor.symbol,
                 quantity=str(executor.held),
             )
-        self._drain()
 
     def _uses(self, event: BarEvent) -> bool:
         """Whether the executors use this bar: bars of one interval per instrument, the shortest
@@ -760,7 +778,7 @@ class RuntimeExecutorStrategy(Strategy):
         if current == interval:
             return True
         far = 1 << 63  # an interval not of the form "<n><s|m|h|d|w>" ranks last
-        if current is None or (_interval_ns(interval) or far) < (_interval_ns(current) or far):
+        if current is None or (interval_ns(interval) or far) < (interval_ns(current) or far):
             if current is not None:
                 self._bars.pop(instrument, None)
             self._interval[instrument] = interval
@@ -803,6 +821,18 @@ class RuntimeExecutorStrategy(Strategy):
             for level, message in executor.notes:
                 self.log(message, level=level, executor=executor.id)
             executor.notes.clear()
+            # a held-back market close: the runtime turns ``exit_waits`` into a notification
+            # and the bot's monitor into an alert (once per wait, never per retry)
+            for level, message, state, reason in executor.exit_waits:
+                self.log(
+                    message,
+                    level=level,
+                    executor=executor.id,
+                    exit_waits=state,
+                    symbol=executor.symbol,
+                    reason=reason,
+                )
+            executor.exit_waits.clear()
             if (  # gave up with a position open
                 executor.close_type is CloseType.FAILED
                 and executor.held

@@ -14,18 +14,31 @@ loss-free round trip used by the recorder and the API server.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, fields
 from decimal import Decimal
 from enum import Enum
 from typing import Any, ClassVar
 
-from vietquant.core.domain import Side
+from vietquant.core.domain import NS_PER_SECOND, Side
 
 
 def instrument_id(venue: str, symbol: str) -> str:
     if not venue or not symbol or ":" in venue:
         raise ValueError("venue and symbol must be nonempty and venue must not contain ':'")
     return f"{venue}:{symbol}"
+
+
+_INTERVAL = re.compile(r"([1-9][0-9]*)([smhdw])")
+_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86_400, "w": 604_800}
+
+
+def interval_ns(interval: str) -> int | None:
+    """The length of a bar interval such as ``"1m"`` or ``"4h"`` (``None``: not of that form)."""
+    match = _INTERVAL.fullmatch(interval)
+    if match is None:
+        return None
+    return int(match.group(1)) * _UNIT_SECONDS[match.group(2)] * NS_PER_SECOND
 
 
 def split_instrument(value: str) -> tuple[str, str]:
@@ -62,6 +75,8 @@ class TradeTick(Event):
     size: Decimal
     aggressor: Side | None = None
     trade_id: str = ""
+    #: a trade off the main order book (put-through, odd lot): it says nothing of the session
+    off_book: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

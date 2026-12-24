@@ -110,7 +110,7 @@ class Duration:
             return ts_ns + self.amount * env.need_bar_ns()
         calendar = env.need_calendar()
         day = from_ns(ts_ns).astimezone(env.tz).date()
-        return _local_midnight(calendar.add_trading_days(day, self.amount), env.tz)
+        return _local_midnight(calendar.add_trade_dates(day, self.amount), env.tz)
 
     def before(self, ts_ns: int, env: Environment) -> int:
         """The start of the look-back window of this span that ends at ``ts_ns``."""
@@ -123,7 +123,7 @@ class Duration:
         counted = 0
         while counted < self.amount - 1:
             day -= timedelta(days=1)
-            if calendar.is_trading_day(day):
+            if calendar.is_trade_date(day):
                 counted += 1
         return _local_midnight(day, env.tz)
 

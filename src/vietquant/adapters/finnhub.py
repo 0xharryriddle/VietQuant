@@ -46,10 +46,11 @@ def parse_candles(
     if status != "ok":
         raise AdapterError(f"Finnhub candle status {status!r}: {payload.get('error', '')}")
     columns = [payload.get(k) for k in ("t", "o", "h", "l", "c", "v")]
-    if any(not isinstance(c, list) for c in columns) or len({len(c) for c in columns}) != 1:
+    arrays = [c for c in columns if isinstance(c, list)]
+    if len(arrays) != len(columns) or len({len(c) for c in arrays}) != 1:
         raise AdapterError("Finnhub candle arrays are missing or differ in length")
     rows = []
-    for t, o, h, low, c, v in zip(*columns, strict=True):
+    for t, o, h, low, c, v in zip(*arrays, strict=True):
         close = g.ns_to_datetime((int(g.dec(t, "t")) + seconds) * 1_000_000_000)
         rows.append(
             (close, g.dec(o, "o"), g.dec(h, "h"), g.dec(low, "l"), g.dec(c, "c"), g.dec(v, "v"))

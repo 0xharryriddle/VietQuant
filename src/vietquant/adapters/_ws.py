@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -61,7 +61,7 @@ async def stream_messages(
     max_reconnects: int | None = None,
     on_connect: Callable[[Any], Any] | None = None,
     label: str | None = None,
-) -> AsyncIterator[Any]:
+) -> AsyncGenerator[Any, None]:
     """Yield decoded messages (and ``RECONNECTED`` markers) until cancelled.
 
     ``on_connect(websocket)`` may be a coroutine that authenticates before subscribing.

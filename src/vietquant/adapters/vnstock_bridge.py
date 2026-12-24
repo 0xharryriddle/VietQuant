@@ -79,8 +79,9 @@ def _vnstock() -> Any:
 
 def _moment(value: object) -> datetime:
     """Aware datetime of a candle ``time`` (pandas Timestamp, datetime or ISO string)."""
-    if hasattr(value, "to_pydatetime"):
-        value = value.to_pydatetime()
+    to_py = getattr(value, "to_pydatetime", None)
+    if to_py is not None:
+        value = to_py()
     if isinstance(value, str):
         try:
             value = datetime.fromisoformat(value.strip())

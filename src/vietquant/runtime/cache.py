@@ -11,6 +11,7 @@ exactly what has been delivered so far.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterator
 from decimal import Decimal
 
 from vietquant.core.domain import Side
@@ -27,24 +28,27 @@ from vietquant.runtime.events import (
     QuoteTick,
     StatusEvent,
     TradeTick,
+    interval_ns,
 )
 
 
 class OrderBook:
     """Price-level book rebuilt from ``BookSnapshot`` and ``BookDelta`` events."""
 
-    __slots__ = ("asks", "bids", "sequence", "ts_init")
+    __slots__ = ("asks", "bids", "sequence", "ts_event", "ts_init")
 
     def __init__(self) -> None:
         self.bids: dict[Decimal, Decimal] = {}
         self.asks: dict[Decimal, Decimal] = {}
         self.sequence = 0
+        self.ts_event = 0  # the newest exchange stamp applied
         self.ts_init = 0
 
     def apply_snapshot(self, event: BookSnapshot) -> None:
         self.bids = {lv.price: lv.size for lv in event.bids if lv.size > 0}
         self.asks = {lv.price: lv.size for lv in event.asks if lv.size > 0}
         self.sequence = event.sequence
+        self.ts_event = max(self.ts_event, event.ts_event)
         self.ts_init = event.ts_init
 
     def apply_delta(self, event: BookDelta) -> None:
@@ -54,6 +58,7 @@ class OrderBook:
         else:
             side.pop(event.price, None)
         self.sequence = event.sequence or self.sequence
+        self.ts_event = max(self.ts_event, event.ts_event)
         self.ts_init = event.ts_init
 
     def best_bid(self) -> BookLevel | None:
@@ -114,7 +119,14 @@ class Cache:
         self.last_ts_init = max(self.last_ts_init, event.ts_init)
         kind = type(event)
         if kind is TradeTick:
-            self._trades[event.instrument] = event  # type: ignore[attr-defined]
+            if not event.off_book:  # type: ignore[attr-defined]  # no price of the book
+                last = self._trades.get(event.instrument)  # type: ignore[attr-defined]
+                # a late print does not replace a newer one; a stamp ahead of the node clock
+                # counts as its arrival, so that it cannot hold the price for ever
+                if last is None or min(event.ts_event, event.ts_init) >= min(
+                    last.ts_event, last.ts_init
+                ):
+                    self._trades[event.instrument] = event  # type: ignore[attr-defined]
         elif kind is QuoteTick:
             self._quotes[event.instrument] = event  # type: ignore[attr-defined]
         elif kind is BarEvent:
@@ -157,10 +169,42 @@ class Cache:
         return self._quotes.get(instrument)
 
     def trade(self, instrument: str) -> TradeTick | None:
+        """The newest trade of the main order book (``TradeTick.off_book`` ones are not kept)."""
         return self._trades.get(instrument)
 
     def book(self, instrument: str) -> OrderBook | None:
         return self._books.get(instrument)
+
+    def prints(self, of: str, since_ns: int) -> Iterator[int]:
+        """Times after ``since_ns`` at which a main order book is known to have traded: the
+        newest trade, and the open of each bar with volume, of the instrument ``of`` or, for
+        ``"VENUE:"``, of every instrument of the venue."""
+        venue = of.endswith(":")
+        for name, trade in self._trades.items():
+            if (name.startswith(of) if venue else name == of) and trade.ts_event > since_ns:
+                yield trade.ts_event
+        for (name, interval), series in self._bars.items():
+            length = interval_ns(interval)
+            if length is None or not (name.startswith(of) if venue else name == of):
+                continue
+            for bar in reversed(series):
+                if bar.ts_event - length <= since_ns:
+                    break
+                if bar.volume > 0:
+                    yield bar.ts_event - length
+
+    def venue_data_since(self, venue: str, since_ns: int, quotes: bool = True) -> bool:
+        """Whether an instrument of ``venue`` has traded on the main book (:meth:`prints`), or
+        with ``quotes`` had a quote or a book change, stamped by the exchange at or after
+        ``since_ns``.  Looked up on demand."""
+        prefix = f"{venue}:"
+        if next(self.prints(prefix, since_ns - 1), None) is not None:
+            return True
+        return quotes and any(
+            name.startswith(prefix) and item.ts_event >= since_ns
+            for items in (self._quotes, self._books)
+            for name, item in items.items()
+        )
 
     def status(self, instrument: str) -> StatusEvent | None:
         return self._status.get(instrument)

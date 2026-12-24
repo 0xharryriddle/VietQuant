@@ -363,7 +363,7 @@ def build_order(order: OrderRequest) -> dict[str, str]:
 def _order_type(raw: dict[str, Any]) -> str:
     kind = str(raw.get("type") or raw.get("order_type") or "market")
     tif = raw.get("time_in_force")
-    auction = {("market", "opg"): "MOO", ("limit", "opg"): "LOO"}
+    auction: dict[tuple[str, object], str] = {("market", "opg"): "MOO", ("limit", "opg"): "LOO"}
     auction |= {("market", "cls"): "MOC", ("limit", "cls"): "LOC"}
     return auction.get((kind, tif), kind)
 

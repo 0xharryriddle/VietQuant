@@ -4,10 +4,11 @@ FRED is not price data, so ``bars`` raises ``AdapterError`` rather than inventin
 :meth:`FredData.series`.  ``api_key`` comes from ``FRED_API_KEY`` (free, 120 requests/min).
 
 Causality: a FRED observation dated 2026-09-30 may only have been published weeks later and
-revised since.  Each row carries ``realtime_start``, the first date the value was known for the
-requested real-time window; pass ``realtime_start``/``realtime_end`` (vintage dates) to get a
-value as known on a past day, and filter on ``realtime_start`` in backtests.  The default
-window is today, i.e. the latest revised values, which are look-ahead for historical decisions.
+revised since.  Each row carries ``realtime_start``, the first day inside the requested
+real-time window on which the value was current.  The default window is today only, so every
+row then carries today's date and the latest revised values, which are look-ahead for
+historical decisions.  Pass ``realtime_start``/``realtime_end`` (vintage dates) to get values as
+known on past days; a window over several vintages returns one row per vintage, oldest first.
 Missing observations (FRED's ``"."``) are dropped, not filled.
 """
 
@@ -66,7 +67,8 @@ class FredData:
         verified="",
         notes=(
             "use series(); bars() raises because macro series are not OHLCV",
-            "rows carry realtime_start so backtests can respect publication dates",
+            "rows carry realtime_start; with the default window it is today, so pass "
+            "realtime_start/realtime_end to respect publication dates",
         ),
     )
 
@@ -83,7 +85,8 @@ class FredData:
         realtime_start: date | None = None,
         realtime_end: date | None = None,
     ) -> Table:
-        """Observations of ``series_id`` (e.g. ``"DGS10"``, ``"CPIAUCSL"``) oldest first."""
+        """Observations of ``series_id`` (e.g. ``"DGS10"``, ``"CPIAUCSL"``) by date, then by
+        ``realtime_start``."""
         if not isinstance(series_id, str) or not series_id.strip():
             raise ValueError("series_id must be a nonempty string")
         key = credential(KEY_ENV)
@@ -97,7 +100,7 @@ class FredData:
             "realtime_end": _day(realtime_end, "realtime_end"),
         }
         raw = request("GET", self._url, params=params, limiter=self._limiter)
-        rows = sorted(parse_observations(g.loads(raw)))
+        rows = sorted(parse_observations(g.loads(raw)), key=lambda r: (r[0], r[2]))
         return Table(
             {
                 "date": [r[0] for r in rows],

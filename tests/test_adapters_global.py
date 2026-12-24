@@ -41,6 +41,7 @@ from vietquant.runtime.events import (
     OrderEvent,
     OrderState,
     QuoteTick,
+    StatusEvent,
     TradeTick,
 )
 
@@ -736,8 +737,22 @@ def test_oanda_rejects_bad_instrument_and_price() -> None:
         oanda.OandaData(price="X")
 
 
+def test_oanda_says_the_status_again_on_the_first_price_of_a_new_day() -> None:
+    state: dict[str, Any] = {}
+
+    def price(when: str) -> list[str]:
+        line = {"type": "PRICE", "instrument": "EUR_USD", "time": when, "tradeable": False}
+        events = oanda.pricing_events(line, 3, state)
+        return [e.status.value for e in events if isinstance(e, StatusEvent)]
+
+    assert price("2026-03-20T20:59:00.000000000Z") == ["halted"]  # Friday 16:59 in New York
+    assert price("2026-03-21T02:00:00.000000000Z") == []  # 22:00 Friday: the same day there
+    assert price("2026-03-22T21:06:00.000000000Z") == ["halted"]  # Sunday, still not tradeable
+    assert price("2026-03-22T21:07:00.000000000Z") == []
+
+
 def test_oanda_pricing_events_quote_and_tradeability() -> None:
-    state: dict[str, bool] = {}
+    state: dict[str, Any] = {}
     events: list[Any] = []
     for line in jsonl("oanda_pricing_stream.jsonl"):
         events += oanda.pricing_events(line, 3, state)
@@ -1222,6 +1237,25 @@ def test_fred_series_drops_missing_sorts_and_keeps_vintage(monkeypatch: pytest.M
     assert (params["observation_start"], params["observation_end"]) == ("2026-01-01", "2026-06-01")
     assert params["realtime_start"] == "2026-11-20" and params["realtime_end"] is None
     assert "fred-test" not in repr(table)
+
+
+def test_fred_vintages_of_one_date_come_in_publication_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # two vintages of one date in FRED's order (by realtime_start); the revision is smaller
+    payload = {
+        "observations": [
+            {"realtime_start": "2024-02-13", "date": "2024-01-01", "value": "308.417"},
+            {"realtime_start": "2025-02-12", "date": "2024-01-01", "value": "308.024"},
+        ]
+    }
+    monkeypatch.setenv("FRED_API_KEY", "fred-test")
+    monkeypatch.setattr(fred, "request", FakeRequest(json.dumps(payload).encode()))
+    table = fred.FredData().series(
+        "CPIAUCSL", realtime_start=date(1776, 7, 4), realtime_end=date(9999, 12, 31)
+    )
+    assert table["realtime_start"] == (date(2024, 2, 13), date(2025, 2, 12))
+    assert table["value"] == (308.417, 308.024)
 
 
 def test_fred_errors_are_clear(monkeypatch: pytest.MonkeyPatch) -> None:

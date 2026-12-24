@@ -32,9 +32,10 @@ import threading
 import urllib.parse
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from vietquant.adapters import _global as g
 from vietquant.adapters._http import USER_AGENT, RateLimiter, request
@@ -67,6 +68,7 @@ from vietquant.tables import Table
 TOKEN_ENV = "OANDA_PRACTICE_TOKEN"
 ACCOUNT_ENV = "OANDA_PRACTICE_ACCOUNT_ID"
 VENUE = "OANDA"
+_NEW_YORK = ZoneInfo("America/New_York")
 REST_URL = "https://api-fxpractice.oanda.com"
 STREAM_URL = "https://stream-fxpractice.oanda.com"
 _GRANULARITY = {
@@ -133,9 +135,10 @@ def parse_candles(
 
 
 def pricing_events(
-    message: dict[str, Any], ts_init: int, tradeable: dict[str, bool]
+    message: dict[str, Any], ts_init: int, tradeable: dict[str, tuple[bool, date]]
 ) -> list[Event]:
-    """Map a pricing-stream line to ``QuoteTick`` and, when tradeability flips, ``StatusEvent``.
+    """Map a pricing-stream line to ``QuoteTick`` and, when tradeability flips or a new day
+    starts (in New York, OANDA's day), ``StatusEvent``: a status holds for its day only.
 
     ``tradeable`` is the per-instrument state carried between calls.
     """
@@ -147,8 +150,9 @@ def pricing_events(
     bids, asks = message.get("bids") or [], message.get("asks") or []
     out: list[Event] = []
     flag = bool(message.get("tradeable"))
-    if tradeable.get(symbol) != flag:
-        tradeable[symbol] = flag
+    day = g.ns_to_datetime(ts_event).astimezone(_NEW_YORK).date()
+    if tradeable.get(symbol) != (flag, day):
+        tradeable[symbol] = (flag, day)
         out.append(
             StatusEvent(
                 ts_event=ts_event,
@@ -355,7 +359,7 @@ class OandaData:
             f"{self._stream}/v3/accounts/{_account_id()}/pricing/stream?"
             + urllib.parse.urlencode({"instruments": instruments})
         )
-        tradeable: dict[str, bool] = {}
+        tradeable: dict[str, tuple[bool, date]] = {}
         async for message in reconnecting_lines(
             url, auth_headers(), max_reconnects=self._max_reconnects
         ):
@@ -614,7 +618,7 @@ class OandaPracticeBroker:
         if kind == "ORDER_CANCEL":
             client = tx.get("clientOrderID")
             order = self._orders.get(client) if client else None
-            if order is None:  # the cancel transaction carries no instrument or size
+            if not client or order is None:  # the cancel carries no instrument or size
                 return [_gap_log(f"cancel of untracked order {tx.get('orderID')} ignored")]
             return [self._event(client, order, OrderState.CANCELED, ts_event, ts_init, tx)]
         if kind in ("MARKET_ORDER_REJECT", "LIMIT_ORDER_REJECT"):

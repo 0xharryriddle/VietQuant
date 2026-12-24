@@ -178,7 +178,7 @@ class Runtime(RuntimeRecovery):
     ) -> None:
         self.rules_of = RulesRegistry(rules) if isinstance(rules, Mapping) else rules
         self.clock: Clock = clock or SimClock()
-        self.bus = _TimedBus(on_error=on_handler_error)
+        self.bus: Bus = _TimedBus(on_error=on_handler_error)
         self.cache = Cache(bar_history=bar_history, retain_orders=retain_orders)
         self.oms = OrderManager(
             order_prefix,
@@ -294,6 +294,10 @@ class Runtime(RuntimeRecovery):
                 data=dict(data or {}),
             )
         )
+        if data and "exit_waits" in data:
+            # an executor's held-back market close (``RuntimeExecutorStrategy`` logs it once)
+            fields = {k: data.get(k, "") for k in ("symbol", "reason", "executor")}
+            self._notify("exit_waits", **fields, state=data["exit_waits"])
 
     def add_strategy(self, strategy: Strategy) -> Strategy:
         if self._started:
@@ -1021,11 +1025,14 @@ class Runtime(RuntimeRecovery):
                     ):
                         mark = self._quoted_price(instrument)
             cache.update(event)
-            if monitor is not None:  # an exchange stamp in the future counts as the arrival
+            # an exchange stamp in the future counts as the arrival; an off-book trade does not
+            # show that the book's data is alive
+            if monitor is not None and not (kind is TradeTick and event.off_book):  # type: ignore[attr-defined]
                 ts_init = event.ts_init
                 monitor.on_market(instrument, min(event.ts_event or ts_init, ts_init))
             if kind is TradeTick:
-                mark = event.price  # type: ignore[attr-defined]
+                if cache.trade(instrument) is event:  # neither off the book nor a late one
+                    mark = event.price  # type: ignore[attr-defined]
             elif kind is BarEvent:
                 mark = event.close  # type: ignore[attr-defined]
             elif kind is QuoteTick or kind is BookSnapshot:

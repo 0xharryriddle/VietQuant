@@ -53,7 +53,12 @@ refused, naming the instruments without a price; that refusal does not count tow
 
 ``rules_of`` may return a :class:`~vietquant.markets.rulebook.Rulebook`: the version in force on
 the venue-local date of the event clock is used (an order dated before the book's first version
-is rejected, "no market rules").  The position ledger's own settlement rules
+is rejected, "no market rules"; on a date whose version is ``suspended`` and after which the book
+never trades again (:func:`~vietquant.markets.rulebook.resumes_on` is ``None``), such as
+``vn.hnx`` from 2026-12-24 when its shares moved to HOSE, every order is rejected with
+:func:`~vietquant.markets.rulebook.halt_reason`, which names what to trade instead, and an exit
+gets no room; a suspension that ends, such as a mover's 2026-12-24/25 on ``hnx_to_hose()``, is
+left to the venue, where orders wait).  The position ledger's own settlement rules
 (:class:`~vietquant.runtime.accounting.Accounting`) still come from its ``rules_of``.
 
 A broker refuses what a simulated venue keeps waiting: a sell of shares not settled yet, a market
@@ -75,8 +80,13 @@ from zoneinfo import ZoneInfo
 
 from vietquant.adapters.base import OrderRequest
 from vietquant.core.domain import NS_PER_SECOND, Side, from_ns, to_ns
-from vietquant.markets.base import CONDITIONAL_ORDER_TYPES, MarketRules, Phase
-from vietquant.markets.rulebook import Rulebook, rules_on
+from vietquant.markets.base import (
+    CONDITIONAL_ORDER_TYPES,
+    MarketRules,
+    Phase,
+    TradingCalendar,
+)
+from vietquant.markets.rulebook import Rulebook, halt_on, resumes_on, rules_on
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.cache import Cache
 from vietquant.runtime.events import (
@@ -104,6 +114,25 @@ _DAY_NS = 86_400 * 1_000_000_000
 CAP_SHARE = Decimal("0.9")
 # phases a resting limit order can be placed in (a post-close session takes only its own type)
 _TAKES_ORDERS = frozenset(Phase) - {Phase.CLOSED, Phase.BREAK, Phase.POST_CLOSE}
+#: instrument statuses in which the book does not match continuously: a market order waits
+_CALL_STATES = frozenset({InstrumentStatus.AUCTION, InstrumentStatus.PRE_OPEN})
+#: instrument statuses in which nothing trades: an exit waits while one of today says so
+_STOPPED_STATES = frozenset({InstrumentStatus.HALTED, InstrumentStatus.CLOSED})
+#: how soon :meth:`RiskEngine.opens_at` looks again while a call auction the venue announced
+#: runs (its end is not announced in advance; a status of continuous trading ends it at once)
+_RECHECK_NS = 60 * NS_PER_SECOND
+#: how long into a continuous session the calendar alone still believes the venue's word of an
+#: auction, break or close (an overrun); after it the message that ended it is taken as lost
+_OVERRUN = timedelta(minutes=10)
+#: what the ``detail`` of a venue status says of an instrument that has no continuous trading
+#: (a restricted share: periodic call auctions only); the DNSE adapter writes it
+AUCTIONS_ONLY = "call auctions only"
+#: what the ``detail`` of a halt says when the adapter kept it through a reconnect, in whose gap
+#: the message that ended it can be lost: a print after it ends it
+KEPT_THROUGH_RECONNECT = "kept through a reconnect"
+#: the same of a halt of a whole exchange (SSI's flag is per board): a print of any share of the
+#: exchange after it ends it
+EXCHANGE_HALT_KEPT = f"exchange halt {KEPT_THROUGH_RECONNECT}"
 
 
 class _Waiting(str):
@@ -165,7 +194,7 @@ def _next_start(calendar: Any, now: datetime, phases: frozenset[Phase]) -> int |
     for _ in range(15):
         for session in calendar.sessions(day):
             start = datetime.combine(day, session.start, tzinfo=calendar.tz)
-            end = datetime.combine(day, session.end, tzinfo=calendar.tz)
+            end = session.ends_at(day, calendar.tz)
             if session.phase in phases and end > local:
                 return to_ns(max(start, local))
         day += timedelta(days=1)
@@ -508,9 +537,11 @@ class RiskEngine:
         ``held`` is the position the exit closes (the opposite leg under hedging); the room
         never exceeds it.  Nothing goes while the kill switch is armed.  A market-type exit
         waits for continuous trading and any other exit for a session that takes orders, by the
-        venue calendar.  Where the broker takes no market order (:attr:`venue_market_orders`) a
-        market exit goes as a limit at the far end of today's band (:meth:`band_edge`): it waits
-        for a session that takes orders, and while that band is not known.  Nothing goes while
+        venue calendar; nothing goes while the venue's latest status of the instrument, dated
+        today, says it is halted (``level`` ``"error"``) or closed.  Where the broker takes no
+        market order (:attr:`venue_market_orders`) a market exit goes as a limit at the far end
+        of today's band (:meth:`band_edge`): it waits for a session that takes orders, and while
+        that band is not known.  Nothing goes while
         ``max_orders_per_second`` orders went out in the last second (``ready_ns``: when the
         oldest leaves the window).  A sell of a long position under T+n settlement waits for its
         shares, less what the instrument's other working sells claim (``replacing``: the client
@@ -535,15 +566,42 @@ class RiskEngine:
         if self.killed:
             return ExitRoom(_ZERO, held, f"kill switch active: {self.kill_reason}", None, "error")
         try:
-            rules = self._resolve(self._rules_of(instrument))
+            source = self._rules_of(instrument)
+            rules = self._resolve(source)
         except (KeyError, ValueError):
             return ExitRoom(want, held)  # the order is refused with the reason when it is sent
+        halt = self._halt(instrument, source)
+        if halt is not None:
+            return ExitRoom(_ZERO, held, halt, None, "error")
+        pause = self._suspension(instrument, source)
+        if pause is not None:  # nothing reaches the venue before the share trades again
+            return ExitRoom(_ZERO, held, *pause)
         # where the broker has no market order the exit goes as a day limit at the band's end
         at_band = order_type == "market" and not self.venue_market_orders(instrument)
         now_ns = self._now()
         closed = self._closed_for(rules, "limit" if at_band else order_type)
         if closed is not None:
             return ExitRoom(_ZERO, held, *closed)
+        status = self._cache.status(instrument)  # no known end: a status that trades wakes it
+        if status is not None and status.status in _STOPPED_STATES:
+            tz = rules.calendar.tz
+            moment = from_ns(status.ts_event).astimezone(tz)
+            halted = status.status is InstrumentStatus.HALTED
+            # as the session check: an earlier day's status, or a close that continuous trading
+            # followed, leaves it to the calendar
+            if moment.date() == from_ns(now_ns).astimezone(tz).date() and (
+                not self._over(instrument, rules, status)
+            ):
+                detail = f" ({status.detail})" if status.detail else ""
+                why = (
+                    f"the venue reports {instrument} {status.status.value} since "
+                    f"{moment:%H:%M}{detail}; nothing can be sent until it trades again"
+                )
+                return ExitRoom(_ZERO, held, why, None, "error" if halted else "warning")
+        announced = self._announced(instrument, "limit" if at_band else order_type, rules, True)
+        if announced is not None:  # no known end: the executor looks again after a while
+            never = announced.startswith("there is no continuous trading")
+            return ExitRoom(_ZERO, held, announced, None, "error" if never else "warning")
         if at_band:
             price = self._edge(instrument, side, rules)
             if price is None:
@@ -671,13 +729,106 @@ class RiskEngine:
         if self.holds_exits(instrument):
             return None
         try:
-            rules = self._resolve(self._rules_of(instrument))
+            source = self._rules_of(instrument)
+            rules = self._resolve(source)
         except (KeyError, ValueError):
             return None
+        pause = self._suspension(instrument, source)
+        if pause is not None:
+            return pause[1]
         if order_type == "market" and not self.venue_market_orders(instrument):
             order_type = "limit"  # sent as a limit at the band, in any session taking orders
         closed = self._closed_for(rules, order_type)
-        return None if closed is None else closed[1] or self._now() + _DAY_NS
+        if closed is not None:
+            return closed[1] or self._now() + _DAY_NS
+        if self._announced(instrument, order_type, rules) is not None:
+            return self._now() + _RECHECK_NS
+        return None
+
+    def _announced(
+        self, instrument: str, order_type: str, rules: MarketRules, exit: bool = False
+    ) -> str | None:
+        """Why a market-type order waits although the calendar says the book trades: the
+        venue's latest status of ``instrument`` today says a call auction or a pre-open runs
+        (a session moved by the venue), since the status's time.  The status may have missed
+        its end: it holds nothing once continuous trading was seen after it
+        (:meth:`_over`).  A status whose detail says
+        :data:`AUCTIONS_ONLY` (a restricted share) never ends in continuous trading: the reason
+        says so in plain words, for an ``exit`` that it must go as a limit order in the next
+        auction.  ``None`` for any other order, without such a status, or with one of an
+        earlier day: the calendar decides then."""
+        if order_type not in _MARKETABLE:
+            return None
+        status = self._cache.status(instrument)
+        if status is None or status.status not in _CALL_STATES:
+            return None
+        tz = rules.calendar.tz
+        moment = from_ns(status.ts_event).astimezone(tz)
+        if moment.date() != from_ns(self._now()).astimezone(tz).date():
+            return None
+        restricted = AUCTIONS_ONLY in status.detail
+        if not restricted and self._over(instrument, rules, status):
+            return None
+        said = f"{status.status.value}{': ' + status.detail if status.detail else ''}"
+        if restricted:
+            what = (
+                "this close cannot be sent as a market order; close it with a limit order in "
+                "the next auction"
+                if exit
+                else "a market order cannot be sent; use a limit order in the next auction"
+            )
+            return (
+                f"there is no continuous trading for {instrument} (venue status since "
+                f"{moment:%H:%M}: {said}): {what}"
+            )
+        return (
+            f"the venue announced a call auction for {instrument} since {moment:%H:%M} ({said}); "
+            "market orders wait for continuous trading"
+        )
+
+    def _over(self, instrument: str, rules: MarketRules, status: StatusEvent) -> bool:
+        """Whether what the venue said today is over without a later word.  A halt the adapter
+        heard all along never is; one it kept through a reconnect
+        (:data:`KEPT_THROUGH_RECONNECT`) ends with a print of the main order book in continuous
+        trading after it (:meth:`Cache.prints`), of the instrument or, for a halt of the
+        exchange (:data:`EXCHANGE_HALT_KEPT`), of any of its shares.  An auction, a break or a
+        close ends with such a print, or by the calendar (:meth:`_trading_since`)."""
+        halted = status.status is InstrumentStatus.HALTED
+        if halted and KEPT_THROUGH_RECONNECT not in status.detail:
+            return False
+        of = instrument
+        if halted and EXCHANGE_HALT_KEPT in status.detail:
+            of = f"{split_instrument(instrument)[0]}:"
+        calendar = rules.calendar
+        if any(
+            calendar.book_matches_at(from_ns(stamp))
+            for stamp in self._cache.prints(of, status.ts_event)
+        ):
+            return True
+        return not halted and self._trading_since(instrument, calendar, status)
+
+    def _trading_since(
+        self, instrument: str, calendar: TradingCalendar, status: StatusEvent
+    ) -> bool:
+        """Whether a continuous session of the calendar began after ``status`` today and
+        :data:`_OVERRUN` ago, and the exchange has sent market data in it (of any instrument):
+        the calendar alone does not show that the venue opened.  Quotes and book changes move
+        during an auction, so for an auction only a trade or a bar with volume counts."""
+        made = from_ns(status.ts_event).astimezone(calendar.tz)
+        now = from_ns(self._now()).astimezone(calendar.tz)
+        for session in calendar.sessions(now.date()):
+            start = datetime.combine(now.date(), session.start, calendar.tz)
+            if (
+                (session.phase is Phase.CONTINUOUS or session.book_matches)
+                and made < start
+                and start + _OVERRUN <= now
+            ):
+                return self._cache.venue_data_since(
+                    split_instrument(instrument)[0],
+                    to_ns(start),
+                    quotes=status.status is not InstrumentStatus.AUCTION,
+                )
+        return False
 
     def _closed_for(self, rules: MarketRules, order_type: str) -> tuple[str, int | None] | None:
         """``(reason, next start in ns)`` when the calendar phase now takes no ``order_type``
@@ -722,6 +873,12 @@ class RiskEngine:
             rules = self._resolve(source)
         except (KeyError, ValueError) as exc:
             return f"no market rules for {request.instrument}: {exc}"
+        reason = self._halt(request.instrument, source)
+        if reason:
+            return reason
+        pause = self._suspension(request.instrument, source)
+        if pause is not None:  # it ends: nothing is wrong with the order itself
+            return _Waiting(pause[0])
         reason = self._well_formed(request, rules)
         if reason:
             return reason
@@ -749,6 +906,35 @@ class RiskEngine:
             return source
         tz = source.latest.rules.calendar.tz
         return rules_on(source, from_ns(self._now()).astimezone(tz).date())
+
+    def _halt(self, instrument: str, source: MarketRules | Rulebook) -> str | None:
+        """Why no order on ``instrument`` is accepted today: the refusal of a suspended rulebook
+        version in force on the event clock's venue date when the book never trades again
+        (``None`` for plain rules and for a suspension that ends)."""
+        if not isinstance(source, Rulebook):
+            return None
+        day = from_ns(self._now()).astimezone(source.latest.rules.calendar.tz).date()
+        if resumes_on(source, day) is not None:
+            return None
+        return f"{instrument}: {halt_on(source, day)}"
+
+    def _suspension(
+        self, instrument: str, source: MarketRules | Rulebook
+    ) -> tuple[str, int] | None:
+        """``(reason, start of the first session after)`` while a suspension that ends is in
+        force and the venue does not hold orders until then itself (:attr:`holds_exits`), as for
+        a mover's last HNX days before HOSE; ``None`` otherwise."""
+        if not isinstance(source, Rulebook) or self.holds_exits(instrument):
+            return None
+        day = from_ns(self._now()).astimezone(source.latest.rules.calendar.tz).date()
+        back = resumes_on(source, day)
+        if back is None or back == day:
+            return None
+        calendar = source.at(back).rules.calendar
+        first = back if calendar.is_trading_day(back) else calendar.next_trading_day(back)
+        start = datetime.combine(first, calendar.sessions(first)[0].start, calendar.tz)
+        why = f"{instrument}: {halt_on(source, day)}; it trades again from {first:%Y-%m-%d}"
+        return why, to_ns(start)
 
     def _well_formed(self, request: OrderRequest, rules: MarketRules) -> str | None:
         qty = request.quantity
@@ -887,12 +1073,16 @@ class RiskEngine:
         return None if spec is None else spec.trigger_price
 
     def _session(self, request: OrderRequest, rules: MarketRules, status: Any) -> str | None:
-        if status is not None and status.status in (
-            InstrumentStatus.HALTED,
-            InstrumentStatus.CLOSED,
+        now = from_ns(self._now())
+        if (
+            status is not None
+            and status.status in (InstrumentStatus.HALTED, InstrumentStatus.CLOSED)
+            # a status of an earlier day says nothing about today
+            and from_ns(status.ts_event).astimezone(rules.calendar.tz).date()
+            == now.astimezone(rules.calendar.tz).date()
+            and not self._over(request.instrument, rules, status)
         ):
             return f"{request.instrument} is {status.status.value}"
-        now = from_ns(self._now())
         phase = rules.calendar.phase_at(now)
         kind = request.order_type
         if phase in (Phase.CLOSED, Phase.BREAK):
@@ -905,7 +1095,7 @@ class RiskEngine:
             return f"PLO orders are only accepted in the post-close session (now {phase.value})"
         if kind in _MARKETABLE and not rules.calendar.book_matches_at(now):
             return f"market orders need continuous trading (now {phase.value})"
-        return None
+        return self._announced(request.instrument, kind, rules)
 
     def _selling(self, request: OrderRequest, rules: MarketRules) -> str | None:
         if request.side is not Side.SELL or self._exit_like(request):
