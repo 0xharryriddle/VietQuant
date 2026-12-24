@@ -465,7 +465,14 @@ def test_general_qp_holds_dependent_rows_when_multipliers_are_large():
 
 
 @pytest.mark.parametrize(
-    ("seed", "largest", "limit"), [(3, 4, "turnover"), (7, 4, "gross"), (1178, 8, "turnover")]
+    ("seed", "largest", "limit"),
+    [
+        (3, 4, "turnover"),
+        (7, 4, "gross"),
+        (1178, 8, "turnover"),
+        (4463, 8, "turnover"),
+        (11469, 8, "turnover"),
+    ],
 )
 def test_mean_variance_accepts_the_highest_return_the_constraints_allow(seed, largest, limit):
     rng = random.Random(seed)

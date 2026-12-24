@@ -634,7 +634,10 @@ def solve_qp_general(
         )
         size_x = max((abs(v) for v in x), default=0.0)
         flat = residual <= 1e-13 * (max(1.0, size_x) + scale_q)
-        if (on_minimiser and pmax > 0.9 * last) or flat or pmax <= 1e-11 * (1.0 + size_x):
+        # as many active constraints as free variables: a corner, so a step that small is rounding
+        # (blocked, it would add a constraint that the others already imply)
+        corner = k >= nf and pmax <= 1e-6 * last
+        if (on_minimiser and pmax > 0.9 * last) or flat or corner or pmax <= 1e-11 * (1.0 + size_x):
             # stationary on the face: test multiplier signs
             worst, drop = tol, None
             dual = 0.0  # worst stationarity or multiplier sign error
