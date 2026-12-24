@@ -1,0 +1,150 @@
+{
+  "artifacts": [],
+  "card_sha256": "612731a847c272b3b1e7e3e4f8d1eb162f6bc297c4b1ab5c99c67cac86f0eb07",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the mean daily return of cross-sectional momentum (long-short) 126 was 0.059% on low-volatility days and 0.090% on high-volatility days (one-sided p = 0.709), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.838,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.858
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [
+      {
+        "fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.",
+        "id": "crisis_periods",
+        "severity": "low",
+        "title": "The run covers 1 named stress window"
+      }
+    ],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "lookahead_candidates": 755,
+    "lookahead_checked": 7,
+    "lookahead_scope": "sampled",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Days are split by the trailing 20-day volatility against the sample median. Reject unless the one-sided Welch p-value is below 0.05; fewer than 10 observations in a group is inconclusive.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "The mean daily return of cross-sectional momentum (long-short) 126 is higher on low-volatility days than on high-volatility days. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-12d27a929d15",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Days are split at the sample median: descriptive, not a tradable rule.",
+    "p-values use the normal approximation.",
+    "Look-ahead checked at 7/755 candidate times. No conclusion about unchecked times.",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "n = 368",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_low",
+      "label": "Mean, low-vol days",
+      "unit": "pct",
+      "value": 0.000588210739168896
+    },
+    {
+      "context": "n = 367",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_high",
+      "label": "Mean, high-vol days",
+      "unit": "pct",
+      "value": 0.0008998872627846416
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "One-sided p-value",
+      "unit": "number",
+      "value": 0.7085990276106056
+    },
+    {
+      "context": "low",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": -0.5492965643064447
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Observations",
+      "unit": "int",
+      "value": 755
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run momentum-crash --lang en --seed 7",
+    "config": {
+      "account": {
+        "allow_short": true,
+        "initial_cash": "1000000",
+        "max_leverage": 3
+      },
+      "costs": {
+        "commission_bps": 10
+      },
+      "data": {
+        "synthetic": {
+          "periods": 756,
+          "seed": 7,
+          "start": "2019-01-01T00:00:00Z",
+          "symbols": [
+            "AAA",
+            "BBB",
+            "CCC",
+            "DDD",
+            "EEE",
+            "FFF",
+            "GGG",
+            "HHH"
+          ]
+        }
+      },
+      "strategy": {
+        "name": "xs_momentum_ls",
+        "params": {
+          "lookback": 126,
+          "skip": 21
+        }
+      }
+    },
+    "config_hash": "480f48299c727124b1f34750f18aab13242c9e28920255ddd94b95e59a2133df",
+    "data": {
+      "fingerprint": "6a0ef59bf10c273bcf6b4ef857b299b21de477a4a9605a2a28c9a8091b39fa02",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_6a0ef59bf1",
+    "seed": 7
+  },
+  "question": "Does momentum crash in high-volatility markets?",
+  "result_sha256": "12d27a929d1533822aa6af6dc2f50b4cdf27d04b3b03ecc2d10e0755bf850b72",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "regime",
+    "recipe:momentum-crash"
+  ],
+  "title": "[Synthetic data] Momentum crash risk",
+  "verdict": "not_supported"
+}

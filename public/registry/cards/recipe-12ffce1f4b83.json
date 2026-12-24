@@ -1,0 +1,123 @@
+{
+  "artifacts": [],
+  "card_sha256": "062d15de4514cc0748235d4e9b41e0963dcdf1e9aad29e0fdacd58625c1e9b85",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày) với biên độ ±7%, có 324 lần kịch trần trong 215 ngày, 215 ngày trong số đó có mã khác không kịch trần để so sánh; lợi suất 5 phiên sau đó của các mã kịch trần trung bình 1,03% so với 0,18% của các mã khác cùng ngày (p một phía = 0,067), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.168,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.185
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 215,
+    "pbo": null,
+    "rejection_rule": "Kịch biên độ là mức thay đổi giá đóng cửa ít nhất 98% biên độ của sàn. Mỗi ngày sự kiện là một quan sát: lợi suất sau đó của các mã kịch biên độ trừ của các mã khác cùng ngày. Bác bỏ trừ khi p-value một phía của trung bình đó (sai số Bartlett theo số phiên nắm giữ) nhỏ hơn 0,05; dưới 10 ngày sự kiện là chưa đủ bằng chứng.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Sau khi một mã kịch trần (vn.hose), lợi suất 5 phiên kế tiếp cao hơn của các mã khác cùng ngày (xu hướng tiếp diễn). Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-12ffce1f4b83",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Dữ liệu mô phỏng không bị chặn bởi biên độ: kịch biên độ là mức thay đổi đóng cửa đạt ≥98% biên độ.",
+    "Mỗi ngày sự kiện là một quan sát (mã kịch biên độ trừ mã khác cùng ngày); sai số Bartlett tính đến các cửa sổ 5 phiên chồng nhau. Ngày mọi mã cùng kịch biên độ không có so sánh và bị bỏ qua.",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "trần",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_events",
+      "label": "Số lần kịch biên độ",
+      "unit": "int",
+      "value": 324
+    },
+    {
+      "context": "trần",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_hit_days",
+      "label": "Số ngày có mã kịch biên độ",
+      "unit": "int",
+      "value": 215
+    },
+    {
+      "context": "ngưỡng 10",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_event_days",
+      "label": "Số ngày sự kiện",
+      "unit": "int",
+      "value": 215
+    },
+    {
+      "context": "5d",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_after",
+      "label": "TB sau sự kiện",
+      "unit": "pct",
+      "value": 0.010281103879775174
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_other",
+      "label": "TB mã khác cùng ngày",
+      "unit": "pct",
+      "value": 0.0017717048714242757
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value một phía",
+      "unit": "number",
+      "value": 0.06745526871009389
+    },
+    {
+      "context": "vn.hose",
+      "decimals": 0,
+      "headline": false,
+      "key": "band",
+      "label": "Biên độ giá",
+      "unit": "pct",
+      "value": 0.07
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run vn-trend-after-limit-up --lang vi --seed 7",
+    "config_hash": "0440ad9b28a60a4119442876a7079861425cc13b8f30c33c82862b1c80785eb6",
+    "data": {
+      "fingerprint": "5f196d5482957024c466977c6cc0657349574950e038c5c7615cb99753c3bc70",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5f196d5482",
+    "seed": 7
+  },
+  "question": "Sau khi kịch trần HOSE, xu hướng tăng có tiếp diễn trong một tuần không?",
+  "result_sha256": "12ffce1f4b835cbf81db3165b6b79a542168d74f99fd6af9be7b2d28dd673d5d",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "price_band",
+    "recipe:vn-trend-after-limit-up"
+  ],
+  "title": "[Dữ liệu mô phỏng] Xu hướng một tuần sau trần",
+  "verdict": "not_supported"
+}

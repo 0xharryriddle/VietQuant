@@ -1,0 +1,114 @@
+{
+  "artifacts": [],
+  "card_sha256": "f8203a1bfc354dae35a01e7a51629c7219c9452934b232f9c98beb652969472d",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “January” was 0.141% against 0.045% on all other days (p = 0.236 after adjusting for 1 bucket), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.149,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.19
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Reject unless the one-sided Welch p-value (returns inside the bucket versus all other days) is below 0.05. Fewer than 10 observations in the bucket is inconclusive.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Mean daily return in January is higher than on all other days. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-a763728ebdfc",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "p-values use the normal approximation to Welch's t.",
+    "Returns are the equal-weight average of the symbols; synthetic bars are calendar days, so weekdays are labels, not exchange sessions.",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "January",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Mean return in bucket",
+      "unit": "pct",
+      "value": 0.00140825771990269
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Mean return elsewhere",
+      "unit": "pct",
+      "value": 0.00045483777461289437
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "Adjusted p-value",
+      "unit": "number",
+      "value": 0.23633911093245386
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": 0.7181282355838284
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Observations in bucket",
+      "unit": "int",
+      "value": 123
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Total observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run january-effect --lang en --seed 7",
+    "config_hash": "51119286742c6cb9271292ebbf91d15fbb5341c0bd703cf0993c8238d011f720",
+    "data": {
+      "fingerprint": "b412b8c8bc5c5374665f6f935769afea37bf661b38b02265fac5bf4e396d0d60",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_b412b8c8bc",
+    "seed": 7
+  },
+  "question": "Is there a January effect: are January returns higher than other months?",
+  "result_sha256": "a763728ebdfcf21c4a730fa6ab3758c9b1cba2e2d3cd3000714666c6e9c18c00",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:january-effect"
+  ],
+  "title": "[Synthetic data] January effect",
+  "verdict": "not_supported"
+}

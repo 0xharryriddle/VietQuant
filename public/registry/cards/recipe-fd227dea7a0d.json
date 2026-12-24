@@ -1,0 +1,98 @@
+{
+  "artifacts": [],
+  "card_sha256": "5541cd83437b1526c95373fc873ec12b78375ad80ec5a193df0501b10e135fac",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), kiểm tra nhìn trước của giao cắt SMA 20/50 cắt dữ liệu tại 12/755 thời điểm có thể kiểm và cho kết quả “đạt” (0 tín hiệu vào và 0 tín hiệu ra bị lệch), nên giả thuyết được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.315,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.341
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "lookahead_candidates": 755,
+    "lookahead_checked": 12,
+    "lookahead_scope": "sampled",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ nếu có quyết định được kiểm thay đổi. Không suy rộng sang thời điểm chưa kiểm.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Các quyết định được kiểm của giao cắt SMA 20/50 không đổi khi bỏ dữ liệu tương lai. Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-fd227dea7a0d",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Phép kiểm chỉ thay đổi dữ liệu đưa vào chiến lược, không kiểm được nguồn bên ngoài.",
+    "Đã kiểm nhìn trước tại 12/755 thời điểm có thể kiểm. Không kết luận về những thời điểm còn lại.",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "audit",
+      "label": "Kết quả kiểm tra",
+      "unit": "text",
+      "value": "đạt"
+    },
+    {
+      "context": "12/755",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_sampled",
+      "label": "Thời điểm được kiểm",
+      "unit": "int",
+      "value": 12
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_entry",
+      "label": "Tín hiệu vào bị lệch",
+      "unit": "int",
+      "value": 0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_exit",
+      "label": "Tín hiệu ra bị lệch",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run lookahead-sma --lang vi --seed 7",
+    "config_hash": "8daa285b71ad981fa46681e7ea9f32a94fd6bcc84f4396806f61f2259655d76d",
+    "data": {
+      "fingerprint": "9d8addec05467893177332ad5061c16b22b7cf85df3109a054e008c2b0a61914",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_9d8addec05",
+    "seed": 7
+  },
+  "question": "Chiến lược giao cắt SMA 20/50 có nhìn trước dữ liệu tương lai (look-ahead) không?",
+  "result_sha256": "fd227dea7a0d6d55a14efdb321a5193b1e843561dd549c24659d8fad90036c6e",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "lookahead",
+    "recipe:lookahead-sma"
+  ],
+  "title": "[Dữ liệu mô phỏng] Kiểm tra nhìn trước: SMA 20/50",
+  "verdict": "supported"
+}

@@ -1,0 +1,95 @@
+{
+  "artifacts": [],
+  "card_sha256": "c3288ceb714432330bc913c5efee257bd2e9aaa897bf7b37615d8b68b7bd5123",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của lợi suất là −0,019 (p hai phía = 0,591), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.134,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.158
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ trừ khi p-value hai phía của hệ số tự tương quan (xấp xỉ chuẩn) nhỏ hơn 0,05.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Lợi suất có tự tương quan khác 0 ở độ trễ 1 phiên. Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-dc1c32098a2c",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "p-value dùng xấp xỉ chuẩn với sai số chịu được biến động tụ cụm (t = Σxₜxₜ₋ₖ / √Σ(xₜxₜ₋ₖ)²).",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "lag 1",
+      "decimals": 3,
+      "headline": true,
+      "key": "rho",
+      "label": "Hệ số tự tương quan",
+      "unit": "number",
+      "value": -0.018536789929821284
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value hai phía",
+      "unit": "number",
+      "value": 0.5912967915565064
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": -0.5369577602182622
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_obs",
+      "label": "Số quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run return-autocorrelation --lang vi --seed 7",
+    "config_hash": "284b636993c70f87dcc1b61a531295f1d55a9c882f41677722cecda193a41690",
+    "data": {
+      "fingerprint": "b412b8c8bc5c5374665f6f935769afea37bf661b38b02265fac5bf4e396d0d60",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_b412b8c8bc",
+    "seed": 7
+  },
+  "question": "Lợi suất ngày có tự tương quan với lợi suất hôm trước không?",
+  "result_sha256": "dc1c32098a2ca02f40a0bd923fb62c2b48a6cbf5ba1c31077b6a327182cec33b",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "autocorr",
+    "recipe:return-autocorrelation"
+  ],
+  "title": "[Dữ liệu mô phỏng] Tự tương quan của lợi suất",
+  "verdict": "not_supported"
+}

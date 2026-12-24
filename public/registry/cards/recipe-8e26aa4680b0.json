@@ -1,0 +1,104 @@
+{
+  "artifacts": [],
+  "card_sha256": "4b4e3e9abbc548bccd699608473f3bd62a2389322bc32c3a61b4f6402daae720",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), phân số Kelly ước lượng của danh mục tỷ trọng bằng nhau là 1,90; tăng trưởng log hằng năm là 15,0% ở nửa Kelly, 20,0% ở Kelly đầy đủ và −0,4% ở gấp đôi Kelly.",
+  "cost": {
+    "cpu_s": 0.171,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.195
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "periods_per_year": 252,
+    "rejection_rule": "Không kiểm định: tỷ lệ Kelly ước lượng trong mẫu rất nhạy với sai số ước lượng.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Mô tả tỷ lệ Kelly của danh mục tỷ trọng bằng nhau; không có giả thuyết để kiểm định. Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi.",
+  "id": "recipe-8e26aa4680b0",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Phân số Kelly ước lượng trong mẫu rất nhạy với sai số của lợi suất kỳ vọng; thống kê này không phải khuyến nghị tỷ trọng.",
+    "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "f_star",
+      "label": "Phân số Kelly",
+      "unit": "number",
+      "value": 1.9021877344766778
+    },
+    {
+      "context": "252 kỳ/năm",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_half",
+      "label": "Tăng trưởng log, nửa Kelly",
+      "unit": "pct",
+      "value": 0.15024697232920592
+    },
+    {
+      "context": "252 kỳ/năm",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_full",
+      "label": "Tăng trưởng log, Kelly",
+      "unit": "pct",
+      "value": 0.2002683489732159
+    },
+    {
+      "context": "252 kỳ/năm",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_double",
+      "label": "Tăng trưởng log, gấp đôi",
+      "unit": "pct",
+      "value": -0.0043602098258018005
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Số quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run kelly-volatile --lang vi --seed 7",
+    "config_hash": "d4f30f77eb3620b5e53d1e59bb5b0f71ce446970c4c8ab9d22ff3429a98ebe74",
+    "data": {
+      "fingerprint": "7be7fa9a0fdef2bc27028f52a79b1f097023c4beb237500f59eb59d9e6c1205c",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_7be7fa9a0f",
+    "seed": 7
+  },
+  "question": "Kích thước vị thế theo Kelly thay đổi thế nào khi biến động cao?",
+  "result_sha256": "8e26aa4680b080e1a0214b8a17239877d4410eed106718b12aa96f12504fc1e1",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "sizing",
+    "recipe:kelly-volatile"
+  ],
+  "title": "[Dữ liệu mô phỏng] Kelly khi biến động cao",
+  "verdict": "descriptive"
+}

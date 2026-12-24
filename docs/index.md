@@ -39,7 +39,7 @@ support this trading idea.</strong> Two bars were fixed before the run: a deflat
 probability of at least 95% after counting all 3 configurations, and a probability of backtest
 overfitting (PBO) of at most 50%. This run reached 84% and 88%, so it fails both.</p>
 <p class="vq-provenance">vietquant quickstart --lang en · recipe sma-20-50 · seed 7 · 756 days (755 daily returns) · 3 trials ·
-result_sha256 146cc521142b… · <a href="research/cards/recipe-71ca31929d39.html">the published card</a> was made by an earlier version and reports 86%</p>
+result_sha256 0a5e30b9d4dc… · <a href="research/cards/recipe-0a5e30b9d4dc.html">the published card</a></p>
 </div>
 
 The verdict is about the trading idea, not about VietQuant. A Sharpe ratio of 0.72 looks good

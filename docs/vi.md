@@ -38,7 +38,7 @@ Hai ngưỡng được đặt trước khi chạy: xác suất Sharpe giảm ph�
 khi đếm cả 3 cấu hình, và xác suất quá khớp backtest (PBO) tối đa 50%. Lần chạy này đạt 84% và
 88%, nên không qua cả hai ngưỡng.</p>
 <p class="vq-provenance">vietquant quickstart --lang vi · recipe sma-20-50 · seed 7 · 756 ngày (755 lợi suất ngày) ·
-3 lần thử · result_sha256 e97b2c05f204… · <a href="../research/vi/cards/recipe-a46f82a1ebfc.html">thẻ đã công bố</a> do một phiên bản trước tạo và báo 86%</p>
+3 lần thử · result_sha256 d6818d4c1d8f… · <a href="../research/vi/cards/recipe-d6818d4c1d8f.html">thẻ đã công bố</a></p>
 </div>
 
 Kết luận nói về ý tưởng giao dịch, không nói về VietQuant. Tỷ lệ Sharpe 0,72 nhìn riêng thì

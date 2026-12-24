@@ -1,0 +1,100 @@
+{
+  "artifacts": [],
+  "card_sha256": "b20a3761768c5a8ee246138282c373fb0ef3d71be9af8f043718c1f745914370",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the factor “momentum” had a mean rank IC of 0.050 (IC information ratio 0.14); after counting 3 candidates, its deflated probability is 88%, below the 95% bar, so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.318,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.364
+  },
+  "evidence": {
+    "deflated_sharpe": 0.876786589563,
+    "eligibility": "limited",
+    "eligibility_reasons": [
+      "unsealed",
+      "high_pbo"
+    ],
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.717741935484,
+    "rejection_rule": "Reject if the deflated Sharpe probability of the factor, after counting all 3 candidates tried, is below 0.95 or its mean IC is not positive.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "The factor “momentum” has a positive rank IC with the next 5-day return that stays significant after counting every candidate tried. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-52040e007a36",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "IC is measured on the whole research sample; no separate lockbox.",
+    "Canonical expression: Sub(Div($close,Ref($close,126)),1)",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "momentum",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "Mean rank IC",
+      "unit": "number",
+      "value": 0.049522424242424236
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC information ratio",
+      "unit": "number",
+      "value": 0.1410183013355028
+    },
+    {
+      "context": "3 candidates; bar 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Deflated probability",
+      "unit": "pct",
+      "value": 0.8767865895626452
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Candidates",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run factor-momentum --lang en --seed 7",
+    "config_hash": "1acfbbb2ec9d280a5c7698b7c1fa79ecb809e0217270cded863f8af3aa61a9f8",
+    "data": {
+      "fingerprint": "56a1034066d3aec46535a11727e9e42db2fd6758305d1cb1299f191a657dd64d",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_56a1034066",
+    "seed": 7
+  },
+  "question": "Does the 6-month momentum factor predict next-week returns across stocks?",
+  "result_sha256": "52040e007a361c4436c3baa2bf6cf6ad6407178ec9f4f8218dd45547cb0bf7e0",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-momentum"
+  ],
+  "title": "[Synthetic data] Momentum factor",
+  "verdict": "not_supported"
+}

@@ -158,7 +158,7 @@ vietquant evalbench run openai --model default_model --label "Qwen2.5-0.5B-Instr
 
 | Rank | Model | Overall | 95% CI | Quant exercises | Research methods | Backtest traps | VN market rules |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | Qwen2.5-0.5B-Instruct + VietQuant LoRA | 22.8% | 17.4% – 28.8% | 5.9% | 57.4% | 33.3% | 19.7% |
+| 1 | Qwen2.5-0.5B-Instruct + VietQuant LoRA (trained on the bank) | 22.8% | 17.4% – 28.8% | 5.9% | 57.4% | 33.3% | 19.7% |
 | 2 | baseline-first-option | 9.5% | 5.1% – 13.9% | 0.0% | 25.9% | 20.0% | 6.1% |
 | 3 | Qwen2.5-0.5B-Instruct | 0.9% | 0.0% – 2.2% | 0.0% | 0.0% | 5.0% | 0.0% |
 

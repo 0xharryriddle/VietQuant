@@ -439,6 +439,7 @@
     "subset_sha256": "f1c7d24eb1862a3f7911883dafa0e601cc6cc43ae908f1be1331977db5c307cd",
     "version": "v1"
   },
+  "training_relation": "bank",
   "usage": {
     "calls": 316,
     "tokens": 75782

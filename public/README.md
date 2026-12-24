@@ -13,14 +13,15 @@ A [research registry](../docs/registry.md) of 154 sealed [Research Cards](../doc
 - the two Evalbench cards described below.
 
 Added with `vietquant registry add CARD --registry public/registry --by "VietQuant maintainers"
---at 2026-12-04`. Check it with `vietquant registry verify --registry public/registry`, and rerun
-any recipe card with `vietquant registry reproduce ID --registry public/registry --by NAME --at
-DATE`. No reproduction is recorded yet: the `reproduced` badge needs someone other than the
-person who added the card.
+--at DATE`. The recipe cards were made again on 2026-12-24, after the fixes listed in the
+[changelog](../CHANGELOG.md). Check the registry with `vietquant registry verify --registry
+public/registry`, and rerun any recipe card with `vietquant registry reproduce ID --registry
+public/registry --by NAME --at DATE`. No reproduction is recorded yet: the `reproduced` badge
+needs someone other than the person who added the card.
 
 Read the verdicts as a lesson in multiple testing, not as findings. The data is simulated, and
 the simulator builds in volatility clustering and regimes but no calendar effect. Of the 76
-English recipe cards, 49 are `not_supported`, 13 `supported`, 10 `descriptive` and 4
+English recipe cards, 49 are `not_supported`, 11 `supported`, 10 `descriptive` and 6
 `inconclusive`. One `supported` card is the Friday effect (p = 0.015 against a 0.05 rule): with
 nine seasonality questions on data that has no seasonality, about one false positive at that rule
 is what chance gives. Each card's rule is honest for that one test; the registry as a whole is

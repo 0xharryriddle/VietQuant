@@ -1,0 +1,123 @@
+{
+  "artifacts": [],
+  "card_sha256": "b1cb22fcc6b33cc5b86f4e3cf473adb79cfdd9b2daffa1d07687f4615f9fd785",
+  "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±7% band, there were 261 limit-down closes on 190 days, 190 of them with other names that did not hit to compare; on those days the next 1-day return of the names that hit averaged 0.04% against 0.21% for the other names (one-sided p = 0.282), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.174,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.195
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 190,
+    "pbo": null,
+    "rejection_rule": "A hit is a close-to-close move of at least 98% of the venue's price band. Each event day is one observation: the forward return of the names that hit minus that of the other names on the same day. Reject unless the one-sided p-value of its mean (Bartlett error over the horizon) is below 0.05; fewer than 10 event days is inconclusive.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "After a stock closes limit-down (vn.hose), its next 1-day return is lower than that of the other names on the same day (continuation). Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-4ea603ae7740",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Synthetic prices are not clamped by the band: a hit is a close-to-close move of at least 98% of the band.",
+    "Each event day is one observation (names that hit minus the other names that day); a Bartlett error allows for overlapping 1-day windows. Days on which every name hit have no comparison and are left out.",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "limit-down",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_events",
+      "label": "Limit hits",
+      "unit": "int",
+      "value": 261
+    },
+    {
+      "context": "limit-down",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_hit_days",
+      "label": "Days with a hit",
+      "unit": "int",
+      "value": 190
+    },
+    {
+      "context": "bar 10",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_event_days",
+      "label": "Event days",
+      "unit": "int",
+      "value": 190
+    },
+    {
+      "context": "1d",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_after",
+      "label": "Mean after event",
+      "unit": "pct",
+      "value": 0.0003615945344009484
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_other",
+      "label": "Mean, other names same day",
+      "unit": "pct",
+      "value": 0.0020753250434262295
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "One-sided p-value",
+      "unit": "number",
+      "value": 0.28201606625861997
+    },
+    {
+      "context": "vn.hose",
+      "decimals": 0,
+      "headline": false,
+      "key": "band",
+      "label": "Price band",
+      "unit": "pct",
+      "value": 0.07
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run vn-limit-down-continuation --lang en --seed 7",
+    "config_hash": "abe53b50bb962582dc59bdea6eac8fe8a16b7f06d0950b0a826ebc8b97baec8a",
+    "data": {
+      "fingerprint": "5f196d5482957024c466977c6cc0657349574950e038c5c7615cb99753c3bc70",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5f196d5482",
+    "seed": 7
+  },
+  "question": "Does the selling continue the next day after a HOSE limit-down close?",
+  "result_sha256": "4ea603ae7740ca2271a3037b8ab0a30c959d2933e38e1caae0d4e73ddc1ce30e",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "price_band",
+    "recipe:vn-limit-down-continuation"
+  ],
+  "title": "[Synthetic data] HOSE limit-down continuation",
+  "verdict": "not_supported"
+}
