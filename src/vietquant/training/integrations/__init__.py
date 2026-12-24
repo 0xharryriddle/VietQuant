@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vietquant.core.jsonio import _json_lines
 from vietquant.training.records import TrainingDataError
 
 __all__ = [
@@ -78,12 +79,11 @@ def scan_dataset(dataset_dir: Path) -> list[DataFile]:
 
 def read_rows(path: Path) -> list[dict[str, Any]]:
     rows = []
-    for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
-        if line.strip():
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                raise TrainingDataError(f"{path}:{number}: invalid JSON line") from None
+    for number, line in _json_lines(Path(path).read_text(encoding="utf-8")):
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            raise TrainingDataError(f"{path}:{number}: invalid JSON line") from None
     return rows
 
 

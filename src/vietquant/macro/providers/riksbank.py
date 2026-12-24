@@ -169,7 +169,7 @@ class RiksbankProvider:
         if not words or limit < 1:
             return []
         needle = query.strip().lower()
-        hits: list[tuple[tuple[bool, bool, int, str], str, dict[str, Any]]] = []
+        hits: list[tuple[tuple[bool, bool, bool, int, str], str, dict[str, Any]]] = []
         for code, item in self._listing().items():
             text = (
                 f"{code} {item.get('shortDescription', '')} {item.get('midDescription', '')} "

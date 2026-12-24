@@ -76,8 +76,11 @@ def test_sessions_stamped_at_local_midnight_east_of_utc_stay_a_5_day_market() ->
 def test_weekly_monthly_and_intraday_bars() -> None:
     assert va.infer_periods_per_year([i * 7 * DAY for i in range(30)]) == 52
     assert va.infer_periods_per_year([i * 30 * DAY for i in range(24)]) == 12
+    for gap, periods in ((28, 12), (31, 12), (90, 4), (92, 4), (181, 2), (365, 1), (366, 1)):
+        assert va.infer_periods_per_year([i * gap * DAY for i in range(9)]) == periods, gap
     hourly = [i * HOUR for i in range(24 * 30)]
-    assert va.infer_periods_per_year(hourly) == pytest.approx(8766, abs=5)
+    # 24 bars a session, and the weekends prove a 7-day market: 365 sessions a year
+    assert va.infer_periods_per_year(hourly) == 24 * 365
 
 
 @pytest.mark.parametrize("stamps", [[], [5 * DAY], [5 * DAY, 5 * DAY]])
@@ -96,12 +99,17 @@ def test_audit_period_inference_survives_short_series_and_sees_weekends() -> Non
 
 
 def test_study_records_backtests_with_the_inferred_periods(tmp_path: Path) -> None:
+    # A result cannot say whether daily bars on all seven days are real, so record_backtest
+    # follows Study.record: 252 with a warning; an explicit 365 is kept.
     study = Study.open("ppy", path=tmp_path / "s.db")
     stamps = [(MONDAY + i) * DAY for i in range(40)]
     equity = [100.0 * 1.001**i for i in range(40)]
-    trial = study.record_backtest(
-        SimpleNamespace(equity=equity, timestamps=stamps), config={"k": 1}
-    )
+    result = SimpleNamespace(equity=equity, timestamps=stamps)
+    with pytest.warns(UserWarning, match="every day of the week") as caught:
+        trial = study.record_backtest(result, config={"k": 1})
+    assert trial.periods_per_year == 252
+    assert caught[0].filename == __file__  # the warning points at this call
+    trial = study.record_backtest(result, config={"k": 2}, periods_per_year=365)
     assert trial.periods_per_year == 365
 
 
@@ -325,6 +333,19 @@ def test_holdout_with_a_store_survives_a_restart(
     # other data or another start is a different holdout
     assert not Holdout(r, score, ts, start=81, store=store).used
     assert not Holdout(r, score, ts, start=80, store=tmp_path / "other.sqlite").used
+
+
+def test_holdout_identity_excludes_score_and_warmup(monkeypatch, tmp_path):
+    monkeypatch.setattr(validation, "_USED", {})
+    r, score, ts = _holdout_inputs()
+    store = tmp_path / "holdout.sqlite"
+    Holdout(r, score, ts, start=80, store=store).evaluate(sign=1, q=0.5)
+    validation._USED.clear()
+    changed = Holdout(r[20:], [1 - s for s in score[20:]], ts[20:], start=60, store=store)
+    assert changed.used and changed.result is None
+    with pytest.raises(HoldoutUsedError):
+        changed.evaluate(sign=1, q=0.5)
+    assert not Holdout(r, score, [t + 120 for t in ts], start=80, store=store).used
 
 
 def test_holdout_store_may_sit_next_to_a_study_database(

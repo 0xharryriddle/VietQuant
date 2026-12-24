@@ -94,9 +94,12 @@ median_wait_to_fill_ns: 55719143.5
 mean_wait_to_fill_ns: 131053209.59322034
 mean_entry_latency_ns: 1000000.0
 mean_response_latency_ns: 1000000.0
+funding_pnl: 0
+funding_settlements: 0
+negative_latency_events: 0
 ```
 
-(The output also lists Sharpe, Sortino and drawdown; the Sharpe is annualised for continuous trading by default, so ignore it here. See the [HFT guide](../hft.md#statistics).) What to read:
+(The `...` stands for Sharpe, Sortino, drawdown, the sample count and the order counts; the Sharpe is annualised for continuous trading by default, so ignore it here. See the [HFT guide](../hft.md#statistics).) What to read:
 - 590 fills out of 1,208 orders, 1.46 billion VND traded, all as maker. About half of the resting orders filled, after waiting a median of 56 ms, with about 10 lots ahead on average.
 - `pnl` is **negative**: -1.45 million VND, after 2.93 million of fees. Before fees the strategy made 1.475 million. A one-tick half-spread is 20 bps; the placeholder fees cost 15 bps per fill, and the strategy pays tax on every sell. Here the spread does not cover the costs. That is a result of this tape and these placeholder fees, not a statement about the market, but it shows why the fee line matters.
 - `cancel_races_lost: 1`: a cancel arrived after the order had already filled and was rejected. More latency makes this more common.
@@ -116,10 +119,10 @@ front (optimistic)        20ms    815   2,665,000  4,042,942  -1,377,942        
 front (optimistic)       100ms    610   2,615,000  3,032,278    -417,278           471
 prob power(2)              1ms    590   1,475,000  2,928,868  -1,453,868             1
 prob power(2)             20ms    538   1,125,000  2,669,952  -1,544,952            82
-prob power(2)            100ms    407   1,305,000  2,024,022    -719,022           332
+prob power(2)            100ms    407   1,305,000  2,024,022    -719,022           330
 risk averse                1ms    590   1,500,000  2,928,850  -1,428,850             1
 risk averse               20ms    536   1,140,000  2,659,890  -1,519,890            83
-risk averse              100ms    405   1,290,000  2,014,025    -724,025           334
+risk averse              100ms    405   1,290,000  2,014,025    -724,025           332
 strict (pessimistic)       1ms    528   1,075,000  2,620,828  -1,545,828             2
 strict (pessimistic)      20ms    480     800,000  2,381,540  -1,581,540            81
 strict (pessimistic)     100ms    374   1,095,000  1,858,898    -763,898           323
@@ -128,7 +131,7 @@ strict (pessimistic)     100ms    374   1,095,000  1,858,898    -763,898        
 Findings:
 - **The queue assumption moves the fill count a lot.** At 1 ms the optimistic model gives 887 fills and the strict one 528: a 68% spread between the two bounds. The honest range of "how often do I get filled" on this tape is wide.
 - **The probabilistic and risk-averse models land on the same answer here** (590 fills at 1 ms, 538 and 536 at 20 ms), because on this synthetic tape most queue movement comes from trades, which both models treat identically. On a real tape with many cancellations they would differ.
-- **Latency costs fills and creates lost cancel races.** From 1 ms to 100 ms, `prob` goes from 590 to 407 fills and from 1 lost cancel race to 332: with 100 ms between your cancel and the exchange, many quotes you tried to pull had already traded. A stale quote that fills is adverse selection; this tape shows it in the counters, not in a clean PnL.
+- **Latency costs fills and creates lost cancel races.** From 1 ms to 100 ms, `prob` goes from 590 to 407 fills and from 1 lost cancel race to 330: with 100 ms between your cancel and the exchange, many quotes you tried to pull had already traded. A stale quote that fills is adverse selection; this tape shows it in the counters, not in a clean PnL.
 - **Net PnL falls less at 100 ms, but only because the strategy trades less and pays fewer fees.** Gross PnL does not move monotonically with latency (1.475M, 1.125M, 1.305M for `prob`). Do not read 100 ms as better: with one synthetic path and a few hundred fills, differences of a few hundred thousand VND are noise.
 - In every cell net PnL is negative: no queue or latency assumption rescues a one-tick quote against these fees.
 

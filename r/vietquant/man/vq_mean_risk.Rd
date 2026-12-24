@@ -27,7 +27,9 @@ uses the scenario means where the Python function does.}
 \item{constraints}{Named list of weight constraints: \code{long_only}, \code{lower},
 \code{upper}, \code{budget}, \code{max_gross}, \code{current}, \code{turnover_penalty}, \code{groups},
 \code{group_bounds}, \code{net_bounds}, \code{max_assets}, ... (see the \code{Constraints}
-class in docs/portfolio-estimators.md).}
+class in docs/portfolio-estimators.md). A named vector for \code{lower}, \code{upper}
+or \code{current} is matched to the assets by name (an unknown or missing name
+is an error); an unnamed one is in column order.}
 
 \item{...}{Options of \code{mean_risk}: \code{level}, \code{target}, \code{risk_free},
 \code{risk_aversion}, \code{risk_limit}, \code{min_return}, \code{tol}, \code{backend}.}

@@ -220,9 +220,13 @@ def macd(values: Series, fast: int = 12, slow: int = 26, signal: int = 9) -> tup
         raise ValueError("fast must be smaller than slow")
     _finite(values, "values")
     fast_ema, slow_ema = _ema(values, fast), _ema(values, slow)
-    line: Out = [None if s is None else f - s for f, s in zip(fast_ema, slow_ema, strict=True)]
+    line: Out = [
+        None if f is None or s is None else f - s for f, s in zip(fast_ema, slow_ema, strict=True)
+    ]
     signal_line = _ema(line, signal)
-    hist: Out = [None if s is None else m - s for m, s in zip(line, signal_line, strict=True)]  # type: ignore[operator]
+    hist: Out = [
+        None if m is None or s is None else m - s for m, s in zip(line, signal_line, strict=True)
+    ]
     return line, signal_line, hist
 
 

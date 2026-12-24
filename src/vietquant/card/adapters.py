@@ -22,6 +22,7 @@ from typing import Any
 from vietquant.card.meter import Meter
 from vietquant.card.model import CardError, Metric, ResearchCard
 from vietquant.card.render import format_metric
+from vietquant.core.payload import SIMULATION_WARNING
 
 __all__ = [
     "card_from_fund_report",
@@ -110,10 +111,19 @@ def card_from_lab_payload(
     config: Mapping[str, Any],
     command: str,
     data_fingerprint: str = "",
+    inputs: Mapping[str, str] | None = None,
     lang: str = "en",
     meter: Meter | None = None,
 ) -> ResearchCard:
-    """A ``backtest`` card from a lab run (``BacktestRun.payload`` and ``.summary``)."""
+    """A ``backtest`` card from a lab run (``BacktestRun.payload`` and ``.summary``).
+
+    ``inputs`` are the SHA-256 digests of the files the config reads besides its bars (a
+    corporate-actions file, universe files), keyed like ``"corporate_actions.path"``; ``None``
+    when the config also reads a file or store whose content is not identified.  They go to
+    ``provenance.data.inputs``, so two runs on different action files never share provenance; a
+    config that reads no such file has no ``inputs`` entry.
+    The card keeps the first two run warnings after the standing simulation notice, which its
+    first limit already states."""
     perf = summary["performance"]
     name = summary.get("strategy", {}).get("name", "strategy")
     series = payload.get("series", {})
@@ -153,7 +163,7 @@ def card_from_lab_payload(
             "Chỉ một cấu hình được chạy và không có kiểm định chống quá khớp; đừng đọc Sharpe như bằng chứng.",
             "One configuration was run and nothing corrects for overfitting; do not read the Sharpe ratio as evidence.",
         ),
-        *[str(w) for w in summary.get("warnings", [])[:2]],
+        *[str(w) for w in summary.get("warnings", []) if w != SIMULATION_WARNING][:2],
     ]
     artifacts = []
     equity = _series(name, "equity", dates, series.get("equity", []), "backtest")
@@ -189,6 +199,11 @@ def card_from_lab_payload(
                 "source": str(payload.get("subtitle", "")),
                 "fingerprint": data_fingerprint,
                 "period": period,
+                **(
+                    {"inputs": None if inputs is None else dict(sorted(inputs.items()))}
+                    if inputs is None or inputs
+                    else {}
+                ),
             },
             "config": cfg,
             "command": command,
@@ -299,28 +314,28 @@ def card_from_video_bundle(
     meter: Meter | None = None,
 ) -> ResearchCard:
     """A ``video`` card from the ``manifest.json`` of an exported bundle."""
-    lang = lang or manifest.get("lang", "en")
+    language: str = lang or manifest.get("lang", "en")
     video = manifest["video"]
     checks = manifest["checks"]
     title = str(manifest.get("title", "Video bundle"))
     claim = _t(
-        lang,
-        f"Gói video “{title}” có {video['scenes']} cảnh, dài {_f(video['duration'], 'number', 1, lang)} giây; "
+        language,
+        f"Gói video “{title}” có {video['scenes']} cảnh, dài {_f(video['duration'], 'number', 1, language)} giây; "
         f"kiểm tra tự động thấy {checks['errors']} lỗi và {checks['warnings']} cảnh báo.",
-        f"The video bundle “{title}” has {video['scenes']} scenes and runs {_f(video['duration'], 'number', 1, lang)} s; "
+        f"The video bundle “{title}” has {video['scenes']} scenes and runs {_f(video['duration'], 'number', 1, language)} s; "
         f"the automatic audit found {checks['errors']} error(s) and {checks['warnings']} warning(s).",
     )
     metrics = [
-        Metric("scenes", _t(lang, "Số cảnh", "Scenes"), video["scenes"], "int", 0, "", True),
-        Metric("duration", _t(lang, "Thời lượng", "Duration"), video["duration"], "number", 1, "s", True),
-        Metric("errors", _t(lang, "Lỗi kiểm tra", "Audit errors"), checks["errors"], "int", 0, "", True),
-        Metric("warnings", _t(lang, "Cảnh báo kiểm tra", "Audit warnings"), checks["warnings"], "int", 0, "", True),
-        Metric("frames", _t(lang, "Số khung hình tĩnh", "Still frames"), video["frames"], "int", 0, ""),
-        Metric("files", _t(lang, "Số tệp", "Files"), len(manifest.get("files", [])), "int", 0, ""),
+        Metric("scenes", _t(language, "Số cảnh", "Scenes"), video["scenes"], "int", 0, "", True),
+        Metric("duration", _t(language, "Thời lượng", "Duration"), video["duration"], "number", 1, "s", True),
+        Metric("errors", _t(language, "Lỗi kiểm tra", "Audit errors"), checks["errors"], "int", 0, "", True),
+        Metric("warnings", _t(language, "Cảnh báo kiểm tra", "Audit warnings"), checks["warnings"], "int", 0, "", True),
+        Metric("frames", _t(language, "Số khung hình tĩnh", "Still frames"), video["frames"], "int", 0, ""),
+        Metric("files", _t(language, "Số tệp", "Files"), len(manifest.get("files", [])), "int", 0, ""),
     ]  # fmt: skip
     limits = [
         _t(
-            lang,
+            language,
             "Thẻ này mô tả gói xuất ra, không kiểm chứng các số liệu trong video.",
             "This card describes the exported bundle; it does not verify the figures inside the video.",
         ),
@@ -333,7 +348,7 @@ def card_from_video_bundle(
         question=title,
         claim=claim,
         verdict="descriptive",
-        lang=lang,
+        lang=language,
         metrics=tuple(metrics),
         evidence=_evidence(0, 0),
         limits=tuple(limits),

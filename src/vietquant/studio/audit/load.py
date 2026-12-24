@@ -8,6 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from vietquant.data.io import read_table
+from vietquant.studio.panel import check_shares, check_vnd_prices, ungrouped
 from vietquant.tables import Table
 
 TRADE_COLUMNS = (
@@ -58,19 +59,24 @@ def _parse_date(value: object, where: str) -> date:
 
 
 def _parse_float(value: object, where: str, *, percent: bool = False) -> float:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or value is None:
         raise ValueError(f"{where}: invalid number {value!r}")
+    text, scale = value, 1.0
+    if isinstance(value, str):
+        if percent and "," in value:
+            # a return of 1,000 (100,000%) or more is not one: the comma is a decimal comma
+            raise ValueError(
+                f"{where}: {value!r}: a return takes no comma; write decimals with a point "
+                "(0.012, not 0,012)"
+            )
+        try:
+            text = ungrouped(value)
+        except ValueError as error:
+            raise ValueError(f"{where}: {error}") from None
+        if percent and text.endswith("%"):
+            text, scale = text[:-1], 100.0
     try:
-        if isinstance(value, str):
-            text = value.strip().replace(",", "")
-            if percent and text.endswith("%"):
-                number = float(text[:-1]) / 100.0
-            else:
-                number = float(text)
-        elif value is None:
-            raise TypeError
-        else:
-            number = float(value)  # type: ignore[arg-type]
+        number = float(text) / scale  # type: ignore[arg-type]
     except (TypeError, ValueError):
         raise ValueError(f"{where}: invalid number {value!r}") from None
     if not math.isfinite(number):
@@ -127,6 +133,13 @@ def load_trades(path_or_table: Table | str | Path) -> Table:
         )
     if not rows:
         raise ValueError("trades: the table has no rows")
+    for name in ("quantity", "entry_price", "exit_price"):
+        cells, numbers = table[cols[name]], [r[name] for r in rows]
+        if name == "quantity":
+            check_shares(cells, numbers, f"trades {name!r}")  # type: ignore[arg-type]
+        else:
+            advice = "a trade log is in VND: write 25500, not 25.500 or 25.5"
+            check_vnd_prices(cells, numbers, f"trades {name!r}", advice)  # type: ignore[arg-type]
     return Table.from_rows(rows, TRADE_COLUMNS, name="trades")
 
 

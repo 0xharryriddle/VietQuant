@@ -1,9 +1,12 @@
 # MCP server for AI agents
 
 `vietquant mcp` lets an AI agent (Claude Code, Claude Desktop, Codex, Cursor, VS Code, any MCP
-client) do quant research with VietQuant **without being able to fool itself**. The agent can
-also read the data behind every result (datasets, run tables, point-in-time macro series) and
-look at charts of it as PNG images.
+client) do quant research with VietQuant **with every attempt counted**: each backtest is a
+recorded trial, the trial budget and the lockbox are enforced by the server, and the best result
+is reported against the whole search. That makes an honest agent's accounting automatic; it does
+not stop a determined one that edits the study database or reads sealed files (see
+[Limits](#limits)). The agent can also read the data behind every result (datasets, run tables,
+point-in-time macro series) and look at charts of it as PNG images.
 
 ## Why
 
@@ -13,7 +16,7 @@ of attempts behind it. The harness removes the choice:
 
 - every `backtest` call is recorded as a trial (`source="agent"`) in a persistent
   [study](experiments.md) *before* the result is returned, so the deflated Sharpe and PBO in
-  `study_report` account for the whole search; the search, walk-forward, factor and portfolio
+  `study_report` account for the recorded search; the search, walk-forward, factor and portfolio
   tools record one trial per evaluation the same way;
 - `--max-trials N` caps the search; a spent budget refuses further backtests, and a tool that
   would run many trials reserves them first and refuses, running nothing, when they do not fit;
@@ -101,13 +104,13 @@ VS Code uses `"servers"` instead of `"mcpServers"` and takes `"type": "stdio"`, 
 
 | Tool | Purpose |
 | --- | --- |
-| `markets` | list venue profiles or describe one (rulebook versions when available) |
+| `markets` | list venue profiles or describe one (rulebook versions when available); with `on` (YYYY-MM-DD), the rules in force on that date and what their sources do not state |
 | `strategies` | built-in strategy names, descriptions and default parameters |
 | `dataset_synthetic` | seeded synthetic universe (`seed`, `symbols`, `days`, ...) to a dataset handle |
-| `dataset_load_csv` | bars CSV under an allowed `--root` to a dataset handle |
+| `dataset_load_csv` | Bars CSV under an allowed `--root`. For daily bars declare `session` and `market` together, optionally `tz`, `close` and `off_calendar` ([daily labels](data.md)). |
 | `backtest` | run through the lab engine; auto-recorded as a trial; returns metrics, `evidence` and links to the run's tables and charts |
-| `study_report` | `Study.report()`: trial count, deflated Sharpe, PBO, verdict, lockbox, contamination |
-| `lockbox_open` | evaluate one frozen config on the sealed segment, once; `force=true` is recorded and contaminates the study |
+| `study_report` | Read `eligibility` and `eligibility_reasons` first. `verdict` is a DSR diagnostic only. Inspect `cohorts`, trial count, PBO and lockbox. |
+| `lockbox_open` | One final look per study outside the search budget. MCP does not allow forced reopening, even with budget left. Local Python overrides contaminate the study. |
 | `budget` | trials used and remaining, seal state |
 | `optimize` | `research.optimize` over a strategy and a `space`; up to `n_trials` trials reserved first |
 | `walk_forward` | `walk_forward_optimize` with a `splitter`; `folds x n_trials` trials reserved first |
@@ -123,6 +126,12 @@ VS Code uses `"servers"` instead of `"mcpServers"` and takes `"type": "stdio"`, 
 | `chart` | a [chart](#charts-and-images) of a run, a dataset, a macro series or inline data, as PNG image content |
 | `fund_run` | run a simulated hedge fund from a [fund spec](hedge-fund.md#the-fund-spec); one counted trial per pod; returns the report and a Markdown letter |
 | `dashboard` | the interactive run [dashboard](#dashboard-view-mcp-apps) for MCP Apps hosts, with a PNG fallback |
+
+A dataset handle stays bound to the bars it was issued for while the server runs. Loading the
+same bars from the same source again returns that handle; other bars, or the same bars from
+another file, get a new handle, even when their fingerprint shares the existing handle's prefix
+or matches its full fingerprint. Treat handles as opaque names and identify data by the full
+`data_fingerprint`.
 
 `backtest` takes `dataset`, `strategy`, `params`, `market` (every symbol) or `markets`
 (per symbol), `costs`, `slippage`, `account`, `execution`, `benchmark`. Tool failures (budget
@@ -182,7 +191,11 @@ them instead:
   `format` (`json` or `csv`). `every` or `max_points` thin the equity and returns tables.
 - `dataset_bars`: `symbol`, `start`, `end`, `columns`, plus paging.
 - `dataset_stats`: per-symbol bars, period, last close, total return, annualised volatility, max
-  drawdown, mean volume and missing bars, plus a return correlation matrix.
+  drawdown, mean volume and missing bars, plus a return correlation matrix. `ppy` sets the
+  periods per year of the volatility; without it each symbol's value is inferred from the
+  spacing of its own bars, reported per symbol as `periods_per_year` and flagged with
+  `periods_per_year_inferred`. The top-level `periods_per_year` is the value every symbol
+  shares, or `null` when they differ (for example a 5-minute and a daily symbol).
 
 CSV is RFC 4180 with `\n` line endings and `YYYY-MM-DDTHH:MM:SSZ` timestamps, and decimals are
 written as plain strings. Put `%2F` in place of a `/` inside an id.
@@ -278,8 +291,8 @@ transport at a single endpoint, `/mcp`:
 - `GET` is `405`, and `DELETE` ends the session.
 - `initialize` returns an `Mcp-Session-Id`. Later requests must send it: missing is `400`,
   unknown or ended is `404`. A `MCP-Protocol-Version` header naming an unsupported version is `400`.
-- Every session shares one study. Calls are serialised, because the study database has a single
-  writer.
+- Every session shares one study and one set of dataset handles. Calls are serialised, because
+  the study database has a single writer.
 
 Security:
 
@@ -296,13 +309,13 @@ Security:
 - Remote clients that require HTTPS, such as ChatGPT connectors, need a TLS reverse proxy in
   front. The server itself speaks plain HTTP.
 
-Real session (`--seal 2021-01-01 --macro-store ... --allow-network`, driven with Python's
+Recorded session (`--seal 2021-01-01 --macro-store ... --allow-network`, driven with Python's
 `urllib`, output abbreviated):
 
 ```text
 initialize           -> 2025-11-25, capabilities completions logging prompts resources tools
 tools/list           -> 47 tools
-dataset_synthetic    -> ds_3601101225, period end 2020-12-31 (research view)
+dataset_synthetic    -> ds_73b87b1be8, period end 2020-12-31 (research view)
 backtest             -> trial 1; content: text + 4 resource_link
 resources/read vietquant://runs/1/equity.csv -> text/csv, 580 rows
 chart {"source":"run","name":"monthly"} -> image/png; "Monthly returns heatmap, 2019 to 2020,
@@ -321,7 +334,7 @@ The `fund` toolset has one tool, `fund_run`, which runs the simulated multi-stra
 |---|---|
 | `spec` | the fund spec, an object ([reference](hedge-fund.md#the-fund-spec), example [`examples/fund/global_multistrat.json`](../examples/fund/global_multistrat.json)): `universe`, `pods`, `fund`, optional `platform`, `risk`, `analysis`, `title`, `seed` |
 
-Each pod backtest is recorded as one counted trial of the session study, so a fund assembled from many tries is priced into `study_report`; the call is refused if the remaining trial budget is smaller than the number of pods. The result has `structuredContent` with `title`, `disclaimer`, `meta`, `nav` (with a thinned `nav_path`), `fees`, `investors`, `pods`, `performance`, `risk`, `invariants`, `research` and an `evidence` block (config hash, code version, study, trial ids, seed), plus the Markdown letter and risk report as an embedded `vietquant://funds/<hash>/report.md` resource. The tool is not read-only (it records trials), so `--read-only` removes it.
+Each pod backtest is recorded as one counted trial of the session study, so a fund assembled from many tries is priced into `study_report`; the call is refused if the remaining trial budget is smaller than the number of pods. The result has `structuredContent` with `title`, `disclaimer`, `warnings`, `meta`, `nav` (with a thinned `nav_path`), `fees`, `investors`, `transactions`, `monthly`, `pods`, `performance`, `risk`, `invariants`, `research` and an `evidence` block (config hash, code version, study, trial ids, seed), plus the Markdown letter and risk report as an embedded `vietquant://funds/<hash>/report.md` resource. `warnings` lists what the numbers leave out (for example a pod that borrowed without `financing.margin_apr`, or traded FX spot without rollover); the Markdown report prints them under the disclaimer, before the letter. The tool is not read-only (it records trials), so `--read-only` removes it.
 
 Bounds, because an agent owns no machine: at most 8 pods, 2,000 calendar days of history and 50 investors; a spec may not contain `study`, `macro`, `store` or any `*_file` path key.
 
@@ -331,7 +344,7 @@ The `video` toolset turns a brief (series, news items and sources an agent colle
 
 ## Questions, recipes and cards
 
-The `ask` toolset answers a research question with a [Research Card](research-cards.md). `ask_plan` turns a question into a checked plan (hypothesis, data, rejection rule, steps) without running anything; `ask_run` runs a plan; `recipes_list` and `recipe_run` list and run the [recipe library](recipes.md); `card_verify` recomputes a card's hashes. `ask_run` and `recipe_run` run inside the session, so their trials count against the session study, its budget and its sealed lockbox; the other three are read-only. The CLI equivalents are `vietquant ask`, `vietquant recipes` and `vietquant card` ([guide](ask.md)).
+The `ask` toolset answers a research question with a [Research Card](research-cards.md). `ask_plan` turns a question into a checked plan (hypothesis, data, rejection rule, steps) without running anything; `ask_run` runs a plan; `recipes_list` and `recipe_run` list and run the [recipe library](recipes.md); `card_verify` checks the card's hashes and reports the scope of mechanical checks in `assessment` without rerunning commands. For local files, `display` reports the result of comparing selected rendered fields with the embedded card. A matching hash is not independent reproduction. `ask_run` and `recipe_run` run inside the session, so their trials count against the session study, its budget and its sealed lockbox; the other three are read-only. The CLI equivalents are `vietquant ask`, `vietquant recipes` and `vietquant card` ([guide](ask.md)).
 
 ## Eval tools
 
@@ -349,7 +362,7 @@ checked between evaluations, so a single evaluation still runs to completion.
 | `walk_forward` | as `optimize` plus `splitter` (`kind` rolling/expanding/calendar, `train`, `test`, `step`, `purge`, `embargo`) | up to `folds x n_trials` (at most 60 folds) |
 | `factor_eval` | `expressions` (1-50), `metric`, `horizon`, `holdout`, `min_names`, `top` | one per distinct valid expression |
 | `factor_mine` | `proposer` (`grammar_random`/`mutate`), `n_candidates` (1-500), `batch`, `depth`, `seed`, plus the factor options | up to `n_candidates` |
-| `audit_lookahead` | the `backtest` fields, `n_signals` (1-40), `n_quiet`, `seed` | 0 (reports bias, not performance) |
+| `audit_lookahead` | the `backtest` fields, `n_signals` (1-40), `n_quiet` (0-20), `seed`; returns `audit.status`, `scope` and `coverage` by order and quiet times | 0 (reports bias, not performance) |
 | `labels` | `symbol`, `target` or `vol_span`, `pt`, `sl`, `vertical_bars`, `side`, `intrabar`, `entry`, `max_rows` | 0 |
 | `portfolio_optimize` | `method`, `symbols` (2-40), `lookback` (30-1000), method options, `max_weight`, `long_only` | 1 |
 | `analytics` | `trial_id`, `bootstrap`, `montecarlo_sims`, `top_drawdowns`, `risk_free` | 0 (reads an existing trial) |
@@ -364,10 +377,10 @@ at most the reservation, and `evidence.trials_recorded` / `trial_ids` list exact
 call created (`study_report` counts them all). A call that fails midway keeps the trials it had
 already recorded and says so.
 
-Real session (sealed at 2020-06-01, `--max-trials 10`, long lines abbreviated):
+Recorded session (sealed at 2020-06-01, `--max-trials 10`, long lines abbreviated):
 
 ```text
->> {"method":"tools/call","id":3,"params":{"name":"optimize","arguments":{"dataset":"ds_43dcf759d9",
+>> {"method":"tools/call","id":3,"params":{"name":"optimize","arguments":{"dataset":"ds_5462ee083f",
        "strategy":"sma_crossover","space":{"fast":[5,10,15],"slow":[30,40]},"sampler":"grid","n_trials":6}}}
 << ... "best_params":{"fast":10,"slow":40},"best_score":2.94,"trials":{"requested":6,"evaluated":6,
        "cached":0,"invalid":0,"recorded":6},... "evidence":{"trials_reserved":6,"trials_recorded":6,
@@ -382,10 +395,10 @@ A real run with `--seal 2020-06-01 --max-trials 200` (long lines abbreviated wit
 
 ```text
 >> {"method":"tools/call","id":2,"params":{"name":"dataset_synthetic","arguments":{"seed":7,"days":400,"start":"2020-01-01"}}}
-<< ... "dataset":"ds_43dcf759d9","symbols":["AAA","BBB","CCC","DDD"],
+<< ... "dataset":"ds_5462ee083f","symbols":["AAA","BBB","CCC","DDD"],
        "period":{"start":"2020-01-01T00:00:00Z","end":"2020-05-31T00:00:00Z","bars":152},
        "research_view":true,"note":"period shows research-view bars only; the sealed lockbox is hidden"
->> {"method":"tools/call","id":3,"params":{"name":"backtest","arguments":{"dataset":"ds_43dcf759d9",
+>> {"method":"tools/call","id":3,"params":{"name":"backtest","arguments":{"dataset":"ds_5462ee083f",
        "strategy":"sma_crossover","params":{"fast":10,"slow":40},"costs":{"commission_bps":"5"}}}}
 << ... "period":{"end":"2020-05-31T00:00:00Z",...},"metrics":{"performance":{"total_return":0.1916,...}},
        "evidence":{"config_hash":"9c556d18...","study":"demo","trial_id":1,"n_trials":1,"research_view":true,...}
@@ -393,7 +406,7 @@ A real run with `--seal 2020-06-01 --max-trials 200` (long lines abbreviated wit
 << ... "lockbox":{"annualized_sharpe":0.3102,"n_obs":248,"forced":false},"contaminated":false,
        "config_previously_researched":true,...
 >> {"method":"tools/call","id":6,"params":{"name":"lockbox_open","arguments":{... same config ...}}}
-<< {"result":{"content":[{"type":"text","text":"the lockbox of study 'demo' was already opened; a second look is not out-of-sample (force=True records it and contaminates the study)"}],"isError":true}}
+<< {"result":{"content":[{"type":"text","text":"the lockbox was already opened; MCP cannot take a second look"}],"isError":true}}
 ```
 
 The backtest above ended before the seal (2020-06-01) although the dataset has 400 bars; the
@@ -429,6 +442,9 @@ is the gap the harness exists to expose.
   connection. Research-tool timeouts are cooperative (between evaluations), the search tools run
   serially (no worker pool), and `audit_lookahead` aborts when its deadline passes between its
   backtests.
+- `audit_lookahead` runs on the research view. `audit.status` is `biased` on a change, `inconclusive` for insufficient orders or no checked time, or `pass` otherwise. `audit.scope` is `none`, `sampled` or `exhaustive` over candidate times only. Read `audit.coverage.signals`, `.quiet` and `.not_checkable` before interpreting a pass.
+- `backtest` includes the recorded trial's per-period Sharpe, skewness and non-excess kurtosis in `metrics.significance` (`trial_sharpe`, `trial_skew`, `trial_kurtosis`). The annualised Sharpe and excess kurtosis in `performance` are not direct inputs to the DSR formula. Check `warnings` for omitted venue, universe, margin and cost assumptions.
+- Without a `periods_per_year` argument, `backtest`, `lockbox_open`, `optimize`, `walk_forward`, `factor_eval`, `factor_mine` and `portfolio_optimize` infer it from the bar timestamps by the rule in [methodology](methodology.md#annualization) (12 monthly, 52 weekly, 252 for daily bars on weekdays, 365 for real daily bars of a market that trades every day, the mean bars of a session day times those sessions intraday). `metrics.significance` of `backtest`, and the payloads of `optimize`, `walk_forward` and `portfolio_optimize`, report `periods_per_year` and `periods_per_year_inferred`. A `dataset_synthetic` dataset, and its research view, keeps 252 for its daily bars on every calendar day: the generator draws a 252-bar year by construction.
 - `audit_lookahead`, `labels` and `analytics` are not trials: they report bias, labels or
   statistics of existing results and select nothing. Training a model on `labels` and testing
   variants of it is still a search; record those as `backtest` or `factor_*` trials.

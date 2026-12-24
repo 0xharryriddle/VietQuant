@@ -78,7 +78,9 @@ def _meta(
     )
 
 
-#: Curated; each id is listed on the BLS "most requested series" page named in ``source_url``.
+#: Curated headline series; ``source_url`` is the survey's "most requested series" page.  Titles
+#: and base periods of CUUR0000SA0L1E, WPSFD4 and WPUFD4 read from data.bls.gov/timeseries
+#: on 2026-12-23.
 _CURATED: tuple[SeriesMeta, ...] = (
     _meta(
         "CUSR0000SA0",
@@ -105,6 +107,15 @@ _CURATED: tuple[SeriesMeta, ...] = (
         "index 1982-84=100",
         "core_cpi_index",
         "SA",
+        "cu",
+    ),
+    _meta(
+        "CUUR0000SA0L1E",
+        "CPI-U core: all items less food and energy (1982-84=100), not seasonally adjusted",
+        "M",
+        "index 1982-84=100",
+        "core_cpi_index",
+        "NSA",
         "cu",
     ),
     _meta(
@@ -139,9 +150,18 @@ _CURATED: tuple[SeriesMeta, ...] = (
         "WPSFD4",
         "PPI final demand, seasonally adjusted",
         "M",
-        "index (final demand, Apr 2010=100)",
+        "index Nov 2009=100",
         "ppi_index",
         "SA",
+        "wp",
+    ),
+    _meta(
+        "WPUFD4",
+        "PPI final demand, not seasonally adjusted",
+        "M",
+        "index Nov 2009=100",
+        "ppi_index",
+        "NSA",
         "wp",
     ),
     _meta(
@@ -217,10 +237,13 @@ class BlsProvider:
         ),
     )
 
-    #: Days after period end before a value is normally public.  [unverified] conservative:
-    #: BLS releases CPI, employment and PPI within about 3 weeks of month end, JOLTS and ECI
-    #: within about 6 weeks (release calendar https://www.bls.gov/schedule/news_release/ is
-    #: not machine-readable for bots).
+    #: Days after period end before a value is normally public.  The 2026 schedule of principal
+    #: federal economic indicators (OMB, September 2025) puts employment, CPI and PPI within 15
+    #: days of month end, ECI 30 days and productivity 36-37 days after the quarter; JOLTS comes
+    #: about 5 weeks after the month.  The releases moved by the 2025 appropriations lapse
+    #: (https://www.bls.gov/bls/2025-lapse-revised-release-dates.htm, read 2026-12-23) are
+    #: later: employment for September 2025 after 51 days, PPI after 56, ECI for 2025-Q3 after
+    #: 71, productivity for 2025-Q4 after 64.
     publication_lag: ClassVar[Mapping[str, int]] = {"M": 45, "Q": 45, "S": 60, "A": 60}
 
     def search(self, query: str, *, limit: int = 50) -> list[SeriesMeta]:

@@ -43,7 +43,7 @@ vq_expr <- function(expr, data, symbols = NULL, vwap = "typical", label = FALSE,
     stop("expression names must be unique and non-empty", call. = FALSE)
   }
   options <- compact(list(vwap = vwap, label = isTRUE(label), engine = engine))
-  res <- reticulate::py_to_r(vq_try(bridge$expr_eval(
+  res <- py_r(vq_try(bridge$expr_eval(
     df_to_json(data), vq_to_json(as.list(expr)),
     if (is.null(symbols)) NULL else as.list(as.character(symbols)), vq_to_json(options)
   )))
@@ -87,7 +87,7 @@ vq_alpha360 <- function(data, symbols = NULL, window = 60, vwap = "typical", lab
   require_feature("vietquant.features.alpha360", "alpha360", "vq_alpha360()")
   check_bars(data)
   check_number(window, "window", 1)
-  res <- reticulate::py_to_r(vq_try(bridge$alpha360_table(
+  res <- py_r(vq_try(bridge$alpha360_table(
     df_to_json(data), if (is.null(symbols)) NULL else as.list(as.character(symbols)),
     as.integer(window), check_string(vwap, "vwap"), isTRUE(label), check_string(engine, "engine")
   )))
@@ -107,8 +107,9 @@ vq_alpha360 <- function(data, symbols = NULL, window = 60, vwap = "typical", lab
 #' @param seed Integer seed.
 #' @param metric Scoring metric, `"rank_ic"` by default.
 #' @param horizon Forward-return horizon in bars.
-#' @param holdout Fraction of the history, a `POSIXct` time or a bar count kept
-#'   out of the search for the final check; `NULL` for none.
+#' @param holdout Fraction of the history, a `POSIXct`/`Date`/text time (as for
+#'   `start` in [vq_synthetic_bars()]) or a bar count kept out of the search for the final
+#'   check; `NULL` for none.
 #' @param min_names Minimum symbols per date.
 #' @param top Leaderboard size.
 #' @param depth Maximum expression depth (`"grammar_random"`).
@@ -140,7 +141,7 @@ vq_factor_mine <- function(data, rounds = 3, proposer = "grammar_random", seed =
     study_path <- tempfile("vq_study_", fileext = ".db")
     on.exit(unlink(study_path), add = TRUE)
   }
-  if (inherits(holdout, c("POSIXt", "Date"))) {
+  if (!is.numeric(holdout)) {
     holdout <- iso_instant(holdout)
   }
   options <- compact(list(
@@ -149,7 +150,7 @@ vq_factor_mine <- function(data, rounds = 3, proposer = "grammar_random", seed =
     top = as.integer(top), depth = as.integer(depth), batch = as.integer(batch), vwap = vwap,
     engine = engine
   ))
-  res <- reticulate::py_to_r(vq_try(bridge$factor_mine(
+  res <- py_r(vq_try(bridge$factor_mine(
     df_to_json(data), vq_to_json(options), study, path.expand(study_path)
   )))
   s <- res$summary
@@ -183,7 +184,7 @@ vq_ta <- function(name, df, symbol = NULL, ...) {
   require_feature("vietquant.features.ta", "cci", "vq_ta()")
   check_bars(df)
   sb <- symbol_bars(df, symbol)
-  res <- reticulate::py_to_r(vq_try(bridge$indicator(
+  res <- py_r(vq_try(bridge$indicator(
     check_string(name, "name"), df_to_json(sb$data), NULL, obj_json(compact(list(...)))
   )))
   cols_df(res)
@@ -207,14 +208,14 @@ vq_ta <- function(name, df, symbol = NULL, ...) {
 #' \dontrun{
 #' bars <- vq_synthetic_bars("AAA", 300, 1)
 #' p <- vq_patterns(bars, names = c("doji", "engulfing"))
-#' colSums(p[, -1] != 0)
+#' colSums(p[, c("doji", "engulfing")] != 0)
 #' }
 #' @export
 vq_patterns <- function(df, symbol = NULL, names = NULL) {
   require_feature("vietquant.features.patterns", "detect_all", "vq_patterns()")
   check_bars(df)
   sb <- symbol_bars(df, symbol)
-  res <- reticulate::py_to_r(vq_try(bridge$patterns(
+  res <- py_r(vq_try(bridge$patterns(
     df_to_json(sb$data), NULL, if (is.null(names)) NULL else as.list(as.character(names))
   )))
   cols_df(res)

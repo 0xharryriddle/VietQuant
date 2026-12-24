@@ -216,7 +216,7 @@ def _mids(spec: SessionSpec, rest_urls: Mapping[str, str] | None = None) -> dict
 
 def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) -> int:
     from vietquant.adapters import _dns
-    from vietquant.bot.core import Bot
+    from vietquant.bot.core import Bot, BotLockError
     from vietquant.bot.sessions import SessionManager
     from vietquant.bot.telegram import TelegramError, TelegramTransport
     from vietquant.bot.text import t
@@ -254,6 +254,12 @@ def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) ->
                 loop.add_signal_handler(sig, bot.request_stop)
             except (NotImplementedError, RuntimeError):
                 pass
+        usr1 = getattr(signal, "SIGUSR1", None)  # the emergency stop: pause every session
+        if usr1 is not None:
+            try:
+                loop.add_signal_handler(usr1, bot.on_signal_kill)
+            except (NotImplementedError, RuntimeError):
+                pass
         await bot.run()
         return transport.fatal
 
@@ -261,6 +267,8 @@ def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) ->
         fatal = asyncio.run(main())
     except TelegramError as exc:
         return _fail(f"Telegram refused the bot: {exc}")
+    except BotLockError as exc:
+        return _fail(str(exc))
     if fatal:  # a supervisor sees a failure, not a clean stop
         return _fail(fatal)
     return 0

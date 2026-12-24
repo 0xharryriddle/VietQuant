@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import random
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -148,9 +149,12 @@ def implied_vol(
 
     Newton steps on the (monotone in sigma) price are accepted only inside a shrinking
     bracket ``[lo, hi]``; otherwise bisection takes over, so convergence is guaranteed.
-    Raises ``ValueError`` when ``price`` violates the no-arbitrage bounds (below the discounted
-    forward intrinsic value or above the underlying/strike bound) or ``t = 0``.  A price equal
-    to the lower bound returns ``0.0``.
+    Raises ``ValueError`` when ``t = 0`` or ``price`` violates the no-arbitrage bounds: at or
+    above the underlying/strike bound, or below the discounted forward intrinsic value by more
+    than ``1e-14`` of the larger of ``s e^(-qt)`` and ``k e^(-rt)``.  A price at the lower bound
+    (to a few ulp of that larger value) or within the rounding margin below it returns ``0.0``.
+    ``tol`` is relative to the time value ``price - lower bound``, so the result does not
+    depend on the units of the price.
     """
     _check_kind(kind)
     _check_bs(s, k, t, 0.0)
@@ -159,10 +163,16 @@ def implied_vol(
     fwd, disc = s * math.exp(-q * t), k * math.exp(-r * t)
     lower = max(fwd - disc, 0.0) if kind == "call" else max(disc - fwd, 0.0)
     upper = fwd if kind == "call" else disc
-    if not math.isfinite(price) or price < lower - 1e-12 or price >= upper:
+    # an in-the-money bound fwd - disc carries the rounding of the larger term; 0 is exact
+    slack = 4.0 * sys.float_info.epsilon * max(fwd, disc) if lower > 0.0 else 0.0
+    # rounding in a model price (a COS price of -3e-14 for a deep out-of-the-money option)
+    # must not abort; anything further below the bound is an arbitrage violation
+    floor = lower - 1e-14 * max(fwd, disc)
+    if not math.isfinite(price) or price < floor or price >= upper:
         raise ValueError(f"price {price} violates the no-arbitrage bounds [{lower}, {upper})")
-    if price <= lower + 1e-14:
+    if price <= lower + slack:
         return 0.0
+    time_value = price - lower
     lo, hi = 1e-9, 1.0
     while bs_price(s, k, t, r, hi, q, kind) < price:
         hi *= 2.0
@@ -171,14 +181,14 @@ def implied_vol(
     sigma = min(max(math.sqrt(2.0 * abs(math.log(fwd / disc)) / t), 0.2), hi)
     for _ in range(max_iter):
         diff = bs_price(s, k, t, r, sigma, q, kind) - price
-        if abs(diff) < tol:
+        if abs(diff) <= tol * time_value:
             return sigma
         if diff > 0:
             hi = sigma
         else:
             lo = sigma
         vega = bs_vega(s, k, t, r, sigma, q, kind)
-        nxt = sigma - diff / vega if vega > 1e-14 else lo - 1.0
+        nxt = sigma - diff / vega if vega > 0.0 else lo - 1.0
         sigma = nxt if lo < nxt < hi else 0.5 * (lo + hi)
         if hi - lo < 1e-15:
             break
@@ -198,29 +208,56 @@ def _merton_sum(
     jump_std: float,
     q: float,
     kind: Kind,
-    n_terms: int,
 ) -> float:
-    """Merton (1976): ``sum_n Poisson(n; lam' t) * f_BS(r_n, sigma_n)``."""
+    """Merton (1976) as a Poisson-weighted series of Black-Scholes values.
+
+    With ``kappa = E[J] - 1``, ``sigma_n^2 = sigma^2 + n jump_std^2 / t`` and ``lam`` the jump
+    intensity, call prices, deltas and gammas sum ``Poisson(n; lam (1 + kappa) t)`` times the
+    Black-Scholes value at spot ``s`` and rate ``r - lam kappa + n log(1 + kappa) / t``; those
+    terms are bounded by ``s e^(-qt)``, ``e^(-qt)`` and ``e^(-qt) / (s sigma_n sqrt(2 pi t))``.
+    A put price sums ``Poisson(n; lam t)`` times the Black-Scholes put at spot
+    ``s (1 + kappa)^n e^(-lam kappa t)`` and rate ``r``, the same series rearranged so that every
+    term is bounded by ``k e^(-rt)`` (in the first form the put terms grow like
+    ``(1 + kappa)^(-n)``, which moves the mass of the sum from ``lam (1 + kappa) t`` to
+    ``lam t``).  Each sum stops once the Poisson weight is below ``1e-16`` past its mean, so the
+    truncation error does not depend on that mean.  The weights are formed in logs because
+    ``exp(-mean)`` underflows for a mean above 745.
+    """
     _check_kind(kind)
     _check_bs(s, k, t, sigma)
     if jump_intensity < 0 or jump_std < 0:
         raise ValueError("jump_intensity and jump_std must be nonnegative")
-    kappa = math.exp(jump_mean + 0.5 * jump_std**2) - 1.0
-    lam = jump_intensity * (1.0 + kappa)
     func = {"price": bs_price, "delta": bs_delta, "gamma": bs_gamma}[fn]
-    if t == 0.0:
-        return func(s, k, 0.0, r, sigma, q, kind)
-    log_jump = jump_mean + 0.5 * jump_std**2  # log(1 + kappa)
-    weight = math.exp(-lam * t)
+    if t == 0.0 or jump_intensity == 0.0:
+        return func(s, k, t, r, sigma, q, kind)
+    log_jump = jump_mean + 0.5 * jump_std**2  # log(1 + kappa), finite when kappa rounds to -1
+    kappa = math.expm1(log_jump)
+    put_price = fn == "price" and kind == "put"
+    log_mean = math.log(jump_intensity * t) + (0.0 if put_price else log_jump)
+    mean = math.exp(log_mean)
+    log_moneyness = math.log(s) - math.log(k) - jump_intensity * kappa * t
+    disc = math.exp(-r * t)
     total = 0.0
-    for n in range(n_terms + 1):
+    n = 0
+    while True:
+        weight = math.exp(n * log_mean - mean - math.lgamma(n + 1.0))
         sigma_n = math.sqrt(sigma**2 + n * jump_std**2 / t)
-        r_n = r - jump_intensity * kappa + n * log_jump / t
-        total += weight * func(s, k, t, r_n, sigma_n, q, kind)
-        weight *= lam * t / (n + 1)
-        if n > lam * t and weight < 1e-16:
-            break
-    return total
+        if put_price:
+            # The put is homogeneous in (spot, strike); x is log(spot after n jumps / strike).
+            # Below -700, -d2 > sqrt(1400) for every sigma_n: the put is k e^(-rt) to double
+            # precision.  Above 700 the term equals the first-form term, which is below
+            # k e^(-r_n t) < s e^(-rt) e^-700, and is dropped.
+            x = log_moneyness + n * log_jump
+            if x < -700.0:
+                total += weight * k * disc
+            elif x <= 700.0:
+                total += weight * k * bs_price(math.exp(x), 1.0, t, r, sigma_n, q, "put")
+        else:
+            r_n = r - jump_intensity * kappa + n * log_jump / t
+            total += weight * func(s, k, t, r_n, sigma_n, q, kind)
+        if n > mean and weight < 1e-16:
+            return total
+        n += 1
 
 
 def merton_price(
@@ -234,15 +271,16 @@ def merton_price(
     jump_std: float,
     q: float = 0.0,
     kind: Kind = "call",
-    n_terms: int = 80,
 ) -> float:
     """European option price under Merton (1976) jump diffusion with compensated drift.
 
-    The dynamics are those of ``vietquant.synth.merton_paths`` with ``mu = r - q``.
+    The dynamics are those of ``vietquant.synth.merton_paths`` with ``mu = r - q``.  The
+    Poisson-weighted series of Black-Scholes prices runs until the Poisson weight past the
+    series' mean is below ``1e-16``, for any ``jump_intensity * t``; a call sums at Poisson mean
+    ``jump_intensity (1 + kappa) t`` and a put at ``jump_intensity t``, so that every term stays
+    below ``s e^(-qt)`` or ``k e^(-rt)``.
     """
-    return _merton_sum(
-        "price", s, k, t, r, sigma, jump_intensity, jump_mean, jump_std, q, kind, n_terms
-    )
+    return _merton_sum("price", s, k, t, r, sigma, jump_intensity, jump_mean, jump_std, q, kind)
 
 
 def merton_delta(
@@ -256,12 +294,9 @@ def merton_delta(
     jump_std: float,
     q: float = 0.0,
     kind: Kind = "call",
-    n_terms: int = 80,
 ) -> float:
     """``dV/dS`` of :func:`merton_price` (the weighted Black-Scholes deltas)."""
-    return _merton_sum(
-        "delta", s, k, t, r, sigma, jump_intensity, jump_mean, jump_std, q, kind, n_terms
-    )
+    return _merton_sum("delta", s, k, t, r, sigma, jump_intensity, jump_mean, jump_std, q, kind)
 
 
 def merton_gamma(
@@ -275,12 +310,9 @@ def merton_gamma(
     jump_std: float,
     q: float = 0.0,
     kind: Kind = "call",
-    n_terms: int = 80,
 ) -> float:
     """``d2V/dS2`` of :func:`merton_price`."""
-    return _merton_sum(
-        "gamma", s, k, t, r, sigma, jump_intensity, jump_mean, jump_std, q, kind, n_terms
-    )
+    return _merton_sum("gamma", s, k, t, r, sigma, jump_intensity, jump_mean, jump_std, q, kind)
 
 
 # ------------------------------------------------------------------------------ CRR tree

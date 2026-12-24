@@ -6,8 +6,8 @@ import warnings
 
 import pytest
 
-gym = pytest.importorskip("gymnasium", reason="install the optional rl extra")
-np = pytest.importorskip("numpy", reason="install the optional rl extra")
+gym = pytest.importorskip("gymnasium")
+np = pytest.importorskip("numpy")
 
 from gymnasium.utils.env_checker import check_env  # noqa: E402
 
@@ -249,6 +249,33 @@ def test_vector_env_and_make_vec() -> None:
     for bad in (0, True, 2.5):
         with pytest.raises(ValueError, match="num_envs"):
             vqgym.make_vec("vietquant/Trading-v0", bad)  # type: ignore[arg-type]
+
+
+def test_make_vec_without_a_seed_gives_distinct_copies() -> None:
+    vec = vqgym.make_vec("vietquant/Hedging-v0", 3)
+    vec.reset()
+    _, rewards, *_ = vec.step(np.full((3, 1), 0.5, dtype=np.float32))
+    expected = []
+    for i in range(3):  # a first reset without a seed seeds copy i with i
+        single = vqrl.make("vietquant/Hedging-v0")
+        single.reset(seed=i)
+        expected.append(single.step((0.5,))[1])
+    assert rewards.tolist() == pytest.approx(expected, rel=1e-6)
+    assert len(set(rewards.tolist())) == 3
+    vec.close()
+
+
+def test_make_vec_starts_from_the_seed_in_the_config() -> None:
+    vec = vqgym.make_vec("vietquant/Hedging-v0", 3, {"seed": 42})
+    vec.reset()
+    _, rewards, *_ = vec.step(np.full((3, 1), 0.5, dtype=np.float32))
+    expected = []
+    for i in range(3):  # copy i: the config seed + i; copy 0 is the single env of that config
+        single = vqrl.make("vietquant/Hedging-v0", {"seed": 42 + i})
+        single.reset()
+        expected.append(single.step((0.5,))[1])
+    assert rewards.tolist() == pytest.approx(expected, rel=1e-6)
+    vec.close()
 
 
 def test_market_making_adapter_matches_legacy_wrapper_mask_type() -> None:

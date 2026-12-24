@@ -132,6 +132,8 @@ Correlation rises in stress, so the second line is the one to plan around.
 
 The runner builds one `Pod` per spec pod from the pod's backtest returns compounded onto the fund timeline, then calls `simulate_platform` with the spec's `platform` block (see the [spec reference](hedge-fund.md#platform)). `sim.platform` is the `PlatformResult`: `weights`, `multiplier`, `capital`, `leverage`, `pod_pnl`, `payout`, `pass_through`, `events` (ladder events, indexed by return period), and `firm_returns`, which the administrator treats as the fund's gross returns.
 
+The platform measures P&L on its fixed initial capital and does not reinvest it. The administrator applies the resulting firm *return* to the investors' NAV, so the fund holds `NAV / platform capital` times the platform's books: a NAV above or below the platform capital (after subscriptions, redemptions, gains or losses) scales the books up or down, and the dollar P&L of `sim.platform` is not the fund's dollar P&L. Book weights in the risk report are fractions of NAV on that basis.
+
 ## Pitfalls
 
 - Stops flatter: compare `compare_stops` columns, and remember a terminated pod's later returns are not in the statistics.

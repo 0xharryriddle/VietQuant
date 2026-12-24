@@ -71,11 +71,15 @@ def _timestamp(value: object, name: str) -> datetime:
     return moment.astimezone(UTC)
 
 
-def _text(value: object, name: str, default: str = "") -> str:
+# The longest path Linux accepts (``PATH_MAX``); names and labels are far shorter.
+MAX_PATH_CHARS = 4_096
+
+
+def _text(value: object, name: str, default: str = "", *, limit: int = 200) -> str:
     if value is None:
         return default
-    if not isinstance(value, str) or len(value) > 200:
-        raise LabConfigError(f"{name} must be a string of at most 200 characters")
+    if not isinstance(value, str) or len(value) > limit:
+        raise LabConfigError(f"{name} must be a string of at most {limit} characters")
     return value
 
 

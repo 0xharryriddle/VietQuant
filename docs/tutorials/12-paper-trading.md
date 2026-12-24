@@ -67,7 +67,7 @@ Matching totals could hide offsetting differences, so compare the fills one by o
 ```bash
 N='map(if type=="number" then .*1 else . end)'
 jq -c ".fills[] | [.t, .symbol, .side, .qty, .price, .fee] | $N" payload.json | sort > lab_fills.txt
-cat runs/parity/*/fill__*.jsonl | jq -c "[(.ts_init / 1000000 | floor), (.instrument | split(\":\")[1]), .side, (.quantity | tonumber), (.price | tonumber), (.fee | tonumber)] | $N" | sort > node_fills.txt
+cat runs/parity/*/run-*/fill__*.jsonl | jq -c "[(.ts_init / 1000000 | floor), (.instrument | split(\":\")[1]), .side, (.quantity | tonumber), (.price | tonumber), (.fee | tonumber)] | $N" | sort > node_fills.txt
 wc -l lab_fills.txt node_fills.txt
 diff lab_fills.txt node_fills.txt && echo identical
 head -3 node_fills.txt
@@ -241,19 +241,28 @@ python run_ticks.py ticks.json
   "order_states": {
     "filled": 334
   },
-  "fills": 846,
+  "fills": 854,
   "fees": "1878.94042",
-  "cash": "101583.25958",
-  "equity": "101583.25958",
+  "cash": "101572.75958",
+  "equity": "101572.75958",
   "positions": {},
   "warnings": 0,
   "errors": 0,
   "killed": false,
-  "kill_reason": ""
+  "kill_reason": "",
+  "feed_lag": {
+    "SIM:XYZ": {
+      "count": 14400,
+      "negative": 0,
+      "min_ns": 0,
+      "median_ns": 0,
+      "p99_ns": 0
+    }
+  }
 }
 ```
 
-334 orders produced 846 fills: a market order against quotes takes only the displayed top size (`respect_top_size`), so a 50-unit order is often filled across several quotes. Fees ate $1,878.94 of the gross gain; the net result is +$1,583.26 on the planted signal. A backtest is deterministic, so a second run gives byte-identical output:
+334 orders produced 854 fills: a market order against quotes takes only the displayed top size (`respect_top_size`), so a 50-unit order is often filled across several quotes. Fees ate $1,878.94 of the gross gain; the net result is +$1,572.76 on the planted signal. `feed_lag` measures, per instrument, how late each event arrived (`ts_init - ts_event`); the synthetic recording stamps both times alike, so every lag is 0. A backtest is deterministic, so a second run gives byte-identical output:
 
 ```bash
 python run_ticks.py ticks.json | md5sum
@@ -261,8 +270,8 @@ python run_ticks.py ticks.json | md5sum
 ```
 
 ```console
-440b9836b7c91713b5c21f421c84a2e0  -
-440b9836b7c91713b5c21f421c84a2e0  -
+2c0c5a83e6820ebdbb074a83fd4dc9ed  -
+2c0c5a83e6820ebdbb074a83fd4dc9ed  -
 ```
 
 The same recorded ticks can come from a Parquet [data lake](../lake.md) instead of JSONL (needs `vietquant[data]`). `lake_replay.py` copies the JSONL recording into a lake with `ParquetEventSink`, then feeds `lake.events(...)` to the node:
@@ -295,7 +304,7 @@ python lake_replay.py
 ```
 
 ```console
-846 101583.25958
+854 101572.75958
 ```
 
 Same fills, same equity. A live session can record straight into a lake with `"record": {"lake": "lake"}` in place of `"dir"`; see the [live guide](../live.md#replay-and-recording).
@@ -421,8 +430,10 @@ cat a.json
 
 ```console
 identical
-{"cash": "9875.05555826", "equity": "9999.3046782600000", "errors": 0, "events": 13515, "fills": 5, "kill_reason": "", "killed": false, "mode": "backtest", "order_states": {"accepted": 1, "canceled": 32, "filled": 5, "rejected": 7}, "orders": 45, "positions": {"BINANCE:BTCUSDT": "0.00200"}, "warnings": 7}
+{"cash": "9875.05555826", "equity": "9999.3046782600000", "errors": 0, "events": 13515, "feed_lag": {…}, "fees": "0.62162174", "fills": 5, "kill_reason": "", "killed": false, "mode": "backtest", "order_states": {"accepted": 1, "canceled": 32, "filled": 5, "rejected": 7}, "orders": 45, "positions": {"BINANCE:BTCUSDT": "0.00200"}, "warnings": 7}
 ```
+
+(This sample predates the `feed_lag` statistics, so they are left out here; section 2 shows what they hold.)
 
 You can now change the strategy parameters (`half_spread_bps`, `refresh_s`, `queue: "front"`) and re-run the same recorded minute as often as you like, in a fraction of a second, to compare variants on identical market data. One minute is a demonstration, not a study: collect hours or days (`vietquant feed record` records without running a strategy) before drawing conclusions, and treat any result from a simulated venue as optimistic.
 
@@ -451,7 +462,16 @@ python run_ticks.py ticks_cap.json
   "warnings": 4541,
   "errors": 1,
   "killed": true,
-  "kill_reason": "5 consecutive risk rejections"
+  "kill_reason": "5 consecutive risk rejections",
+  "feed_lag": {
+    "SIM:XYZ": {
+      "count": 14400,
+      "negative": 0,
+      "min_ns": 0,
+      "median_ns": 0,
+      "p99_ns": 0
+    }
+  }
 }
 warning order VQ-00000001 rejected: order notional 5000.00 exceeds max_order_notional 3000
 warning order VQ-00000002 rejected: order notional 4999.00 exceeds max_order_notional 3000
@@ -477,24 +497,33 @@ python run_ticks.py ticks_loss.json
     "filled": 272,
     "rejected": 4785
   },
-  "fills": 535,
-  "fees": "1486.47904",
-  "cash": "93891.60096",
-  "equity": "99075.31096",
+  "fills": 537,
+  "fees": "1486.47960",
+  "cash": "93890.96040",
+  "equity": "99074.67040",
   "positions": {
     "SIM:XYZ": "49"
   },
-  "warnings": 4785,
+  "warnings": 4787,
   "errors": 1,
   "killed": true,
-  "kill_reason": "daily loss limit 500 breached (pnl -502.79904)"
+  "kill_reason": "daily loss limit 500 breached (pnl -503.43960)",
+  "feed_lag": {
+    "SIM:XYZ": {
+      "count": 14400,
+      "negative": 0,
+      "min_ns": 0,
+      "median_ns": 0,
+      "p99_ns": 0
+    }
+  }
 }
-error KILL SWITCH: daily loss limit 500 breached (pnl -502.79904)
-warning order VQ-00000274 rejected: kill switch active: daily loss limit 500 breached (pnl -502.79904)
-warning order VQ-00000275 rejected: kill switch active: daily loss limit 500 breached (pnl -502.79904)
+error KILL SWITCH: daily loss limit 500 breached (pnl -503.43960)
+warning order VQ-00000273 is working at the venue while the kill switch is armed: cancelling it
+warning cancel ignored: order is not open at the venue
 ```
 
-The limit compares equity with equity at the start of the day and was breached at -$502.80. The kill switch blocked everything after that and cancelled the one working order (`"canceled": 1`). Read the end of the output carefully: **the position of 49 units stayed open**, and its mark-to-market loss kept growing, so equity finished at $99,075.31, more than $900 below the start. The kill switch stops trading; it does not close positions. `vietquant live run` exits with status 3 when the kill switch is armed, so a supervisor can notice. A feed failure, a handler that raises (`run.on_strategy_error`) and a dead broker stream arm it too. The full rule list is in the [live guide](../live.md#risk-engine-and-kill-switch).
+The limit compares equity with equity at the start of the day and was breached at -$503.44. The kill switch blocked everything after that and cancelled the one working order (`"canceled": 1`), a buy of 50 units of which 49 had filled. The two warnings after the error are about that order: a report that it was still working reached the node after the switch armed, so the node sent a second cancel, and the venue ignored it because the order was already closed. Read the end of the output carefully: **the position of 49 units stayed open**, and its mark-to-market loss kept growing, so equity finished at $99,074.67, more than $900 below the start. The kill switch stops trading; it does not close positions. `vietquant live run` exits with status 3 when the kill switch is armed, so a supervisor can notice. A feed failure, a handler that raises (`run.on_strategy_error`) and a dead broker stream arm it too. The full rule list is in the [live guide](../live.md#risk-engine-and-kill-switch).
 
 ## 5. What changes for live trading
 
@@ -554,7 +583,7 @@ This is as far as this tutorial goes. It does not send a real order, and neither
 - A paper fill is the output of a model of the book (queue position, latency, top-of-book size). It does not model your market impact or hidden liquidity, and a real venue can fill you differently, later or not at all.
 - Fees and sessions come from generic [market profiles](../markets.md), not your broker's schedule.
 - Start with the practice or paper environment of a broker adapter (`oanda-practice`, `alpaca-paper`, `binance-testnet`), keep the `risk` limits tight, and run for days, not minutes.
-- The kill switch cancels orders and blocks new ones, but it does not flatten a position. Decide in advance who does, and how quickly.
+- The kill switch cancels orders and blocks new ones, but by default it does not flatten a position. `killswitch.flatten` makes it close positions with reduce-only orders, and it is safe only on a broker that enforces reduce-only ([crypto perpetuals live](../live-crypto.md#kill-switch)). Decide in advance who closes positions, and how quickly.
 
 ## Where next
 

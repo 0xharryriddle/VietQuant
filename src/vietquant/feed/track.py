@@ -2,11 +2,13 @@
 
 Rules (fixed, so anyone can recompute the numbers from the log and the prices):
 
-* A signal published on calendar date ``D`` (the date as written in its timestamp) is entered at
-  the first close **after** ``D``: it can never trade on information from its own day.
+* A signal published on calendar date ``D`` is entered at the first close **after** ``D``: it can
+  never trade on information from its own day.  ``D`` is the later of the date as written in its
+  timestamp and the UTC date of that instant, so an offset west of the exchange (an evening
+  post from California on a Tokyo instrument) cannot enter at a close that was already printed.
 * It is exited at the first close after ``D + horizon_days``, or, when a ``close`` entry exists,
-  after the date of that entry.  A signal with no bar after its entry or exit date is *pending*
-  and not counted.
+  after the date of that entry (taken the same way).  A signal with no bar after its entry or
+  exit date is *pending* and not counted.
 * Signal return is ``exposure * (exit / entry - 1)``; a hit is a return above zero.  No costs,
   slippage, financing or taxes are deducted.
 * The equity curve compounds, per bar, the mean of ``exposure * bar return`` over the signals
@@ -30,7 +32,7 @@ import json
 import math
 from bisect import bisect_right
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +51,7 @@ __all__ = [
     "track_card",
 ]
 
-RULES_VERSION = "vietquant.feed.track/1"
+RULES_VERSION = "vietquant.feed.track/2"  # /2: the date of a timestamp is never before its UTC date
 _PRICE_TOLERANCE = 0.01  # a recorded close price further than 1% from the CSV close is flagged
 
 
@@ -119,8 +121,10 @@ def load_prices(path: Path | str) -> tuple[dict[str, list[tuple[date, float]]], 
     return series, hashlib.sha256(raw).hexdigest()
 
 
-def _local_date(stamp: str) -> date:
-    return datetime.fromisoformat(stamp).date()
+def _rule_date(stamp: str) -> date:
+    """The date ``D`` of a log timestamp: the later of the date as written and the UTC date."""
+    moment = datetime.fromisoformat(stamp)
+    return max(moment.date(), moment.astimezone(UTC).date())
 
 
 def compute_track(
@@ -138,11 +142,11 @@ def compute_track(
                 f"prices: no column or rows for instrument {sig['instrument']!r} (signal {sid})"
             )
         days = [d for d, _ in bars]
-        published = _local_date(sig["at"])
+        published = _rule_date(sig["at"])
         entry = bisect_right(days, published)
         close = sig["close"]
         out_ref = (
-            _local_date(close["at"]) if close else published + timedelta(days=sig["horizon_days"])
+            _rule_date(close["at"]) if close else published + timedelta(days=sig["horizon_days"])
         )
         exit_ = bisect_right(days, out_ref)
         if entry >= len(bars) or exit_ >= len(bars):
@@ -150,7 +154,8 @@ def compute_track(
             continue
         exit_ = max(exit_, entry)
         if close:
-            ref = min(bisect_right(days, _local_date(close["at"])) - 1, len(bars) - 1)
+            written = datetime.fromisoformat(close["at"]).date()
+            ref = min(bisect_right(days, written) - 1, len(bars) - 1)
             if ref >= 0 and abs(bars[ref][1] / close["price"] - 1) > _PRICE_TOLERANCE:
                 mismatches.append(sid)
         ret = sig["exposure"] * (bars[exit_][1] / bars[entry][1] - 1)

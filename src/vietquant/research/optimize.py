@@ -7,9 +7,12 @@
 sampler only ever sees results in submission order and proposes in batches that do not depend on
 the worker count, so a parallel run returns exactly the trials of the serial run.  Finished
 evaluations are memoised in a content-addressed :class:`ResultCache` (config hash + data
-fingerprint).  Given a :class:`~vietquant.research.study.Study`, every trial (cache hits
+fingerprint + the digest of a corporate-actions file; an evaluation reading any other file is
+never reused).  Given a :class:`~vietquant.research.study.Study`, every trial (cache hits
 included) is recorded, so the deflated Sharpe and PBO use the true number of configurations
-tried.
+tried.  On a sealed study the search runs on the bars before the lockbox only, so it needs an
+evaluator whose bars can be cut there (a lab config or a :class:`FastEvaluator` with market
+timestamps); anything else is refused before it runs.
 
 :func:`walk_forward_optimize` optimises on each train window of a
 :class:`~vietquant.research.splitter.Splitter`, runs the chosen parameters over the train+test
@@ -19,6 +22,7 @@ how the chosen parameters rank among all candidates on the test window and how s
 
 from __future__ import annotations
 
+import bisect
 import contextvars
 import copy
 import hashlib
@@ -32,11 +36,13 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Executor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from vietquant.experiments import canonical_json, config_hash
+from vietquant.data.spec import LoadedData, load_data
+from vietquant.experiments import canonical_json, config_hash, file_sha256
+from vietquant.experiments import fingerprint as data_fingerprint
 from vietquant.research.search import (
     Categorical,
     Objective,
@@ -91,6 +97,7 @@ class Evaluation:
     timestamps: tuple[int, ...] | None = None
     periods_per_year: int = 252
     error: str | None = None
+    risk_free: float | tuple[float, ...] = 0.0
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -98,17 +105,20 @@ class Evaluation:
             "returns": None if self.returns is None else list(self.returns),
             "timestamps": None if self.timestamps is None else list(self.timestamps),
             "ppy": self.periods_per_year,
+            "risk_free": self.risk_free,
             "error": self.error,
         }
 
     @classmethod
     def from_json(cls, raw: Mapping[str, Any]) -> Evaluation:
+        rate = raw.get("risk_free", 0.0)
         return cls(
             dict(raw["metrics"]),
             None if raw["returns"] is None else tuple(raw["returns"]),
             None if raw["timestamps"] is None else tuple(raw["timestamps"]),
             int(raw["ppy"]),
             raw["error"],
+            tuple(rate) if isinstance(rate, list) else rate,
         )
 
 
@@ -123,7 +133,10 @@ def _finite(value: Any) -> float | None:
 
 
 def metrics_from_returns(
-    returns: Sequence[float], periods_per_year: int = 252
+    returns: Sequence[float],
+    periods_per_year: int = 252,
+    *,
+    risk_free: float | Sequence[float] = 0.0,
 ) -> dict[str, float | None]:
     """Headline metrics of a per-period return series (``vietquant.analytics`` formulas):
     ``total_return, cagr, volatility, sharpe, sortino, calmar, max_drawdown, hit_rate,
@@ -136,7 +149,7 @@ def metrics_from_returns(
     for r in returns:
         equity.append(equity[-1] * (1.0 + r))
     summary = va.performance_summary(
-        list(range(len(equity))), equity, periods_per_year=periods_per_year
+        list(range(len(equity))), equity, periods_per_year=periods_per_year, risk_free=risk_free
     )
     keep = (
         "total_return", "cagr", "volatility", "sharpe", "sortino", "calmar", "max_drawdown",
@@ -159,6 +172,8 @@ def apply_params(config: Mapping[str, Any], params: Mapping[str, Any]) -> dict[s
         path = key.split(".") if "." in key else ["strategy", "params", key]
         if path[0] == "data":
             raise OptimizeError(f"parameter {key!r}: the data section cannot be searched")
+        if path[0] == "analysis" and path[1] in {"risk_free", "periods_per_year"}:
+            raise OptimizeError("the Sharpe clock and risk_free must be fixed before searching")
         node: Any = out
         for part in path[:-1]:
             if isinstance(node, list):
@@ -201,6 +216,12 @@ class Evaluator:
         """JSON-able identity of one evaluation (combined with :meth:`fingerprint`)."""
         raise NotImplementedError
 
+    def _input_digests(self, params: Mapping[str, Any]) -> dict[str, str] | None:
+        """Content digests of what one evaluation reads besides the fingerprinted data: ``{}``
+        for nothing, ``None`` when it reads something no digest identifies (its result is then
+        never stored in or served from a :class:`ResultCache`)."""
+        return {}
+
     def __call__(
         self,
         params: Mapping[str, Any],
@@ -226,14 +247,15 @@ class Evaluator:
         return lo, hi
 
 
-_LAB_DATA: dict[str, Any] = {}
 _LAB_LOCK = threading.Lock()
 
 
 class LabEvaluator(Evaluator):
     """Runs a lab backtest config (``vietquant.lab`` bar engine) with parameters applied.
 
-    The data section is loaded once per process.  Metrics are ``lab.summarize`` performance
+    The data section is loaded once per search; without ``analysis.periods_per_year`` the clock
+    is inferred once from its timeline (:func:`vietquant.analytics.resolve_periods_per_year`),
+    so every window and budget shares it.  Metrics are ``lab.summarize`` performance
     (``sharpe, sortino, calmar, cagr, total_return, max_drawdown, ...``) plus, when the
     objective needs them, trade statistics (``trades, win_rate, profit_factor, expectancy,
     fees, turnover``) and ``n_fills``.  Invalid parameters give ``Evaluation.error``.
@@ -257,8 +279,13 @@ class LabEvaluator(Evaluator):
         self.guard = guard
         self.base_dir = None if base_dir is None else Path(base_dir)
         self.trading = trading
+        self._snapshot: LoadedData | None = None
+        # the data's symbols before a research view hid some of them, and the view's seal
+        self._symbols: tuple[str, ...] | None = None
+        self._seal: int | None = None
         self._slices: dict[tuple[int, int], Any] = {}
         self._print: str | None = None
+        self._ppy: int | None = None
 
     def __getstate__(self) -> dict[str, Any]:
         state = dict(self.__dict__)
@@ -268,35 +295,52 @@ class LabEvaluator(Evaluator):
     def configure(self, objective: Objective) -> None:
         self.trading = objective.needs_trading
 
-    def _loaded(self) -> Any:
-        from vietquant.data.spec import load_data
-
-        key = config_hash({"data": self.config["data"], "base": str(self.base_dir)})
-        with _LAB_LOCK:
-            if key not in _LAB_DATA:
-                _LAB_DATA[key] = load_data(self.config["data"], base_dir=self.base_dir)
-            return _LAB_DATA[key]
+    def _loaded(self) -> LoadedData:
+        if self._snapshot is None:
+            self._snapshot = load_data(self.config["data"], base_dir=self.base_dir)
+        return self._snapshot
 
     def timeline(self) -> Sequence[int]:
-        return self._loaded().data.timeline  # type: ignore[no-any-return]
+        return self._loaded().data.timeline
+
+    def _periods_per_year(self) -> int:
+        """The clock when the config gives none, inferred once from the whole timeline so that
+        every window and budget of a search annualizes alike.  The config names its data source,
+        so real daily bars on every day of the week get 365 and synthetic ones 252, as in the
+        lab."""
+        if self._ppy is None:
+            from vietquant import analytics as va
+
+            loaded = self._loaded()
+            self._ppy = va.resolve_periods_per_year(
+                loaded.data.timeline, synthetic=loaded.source == "synthetic"
+            ).periods_per_year
+        return self._ppy
 
     def fingerprint(self) -> str:
         if self._print is None:
-            digest = hashlib.sha256()
-            data = self._loaded().data
-            for symbol in data.symbols:
-                digest.update(symbol.encode())
-                for bar in data.rows(symbol):
-                    digest.update(
-                        f"{bar.ts_ns},{bar.open},{bar.high},{bar.low},{bar.close},{bar.volume};".encode()
-                    )
-            self._print = digest.hexdigest()
+            self._print = data_fingerprint(self._loaded().data)
         return self._print
 
     def cache_key(
         self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
     ) -> Any:
-        return {"spec": apply_params(self.config, params), "budget": budget, "window": window}
+        # trading: whether the trade statistics (profit_factor, trades, ...) are computed
+        return {
+            "spec": apply_params(self.config, params),
+            "budget": budget,
+            "window": window,
+            "trading": self.trading,
+        }
+
+    def _input_digests(self, params: Mapping[str, Any]) -> dict[str, str] | None:
+        spec = apply_params(self.config, params)
+        if self.guard is not None:
+            try:
+                spec = self.guard(spec) or spec  # the paths the evaluation will open
+            except (ValueError, TypeError, KeyError):
+                return None  # the evaluation fails the same way; nothing to reuse
+        return _spec_inputs(spec, self.base_dir)
 
     def _sliced(self, lo: int, hi: int) -> Any:
         from vietquant.data.bars import MarketData
@@ -332,48 +376,101 @@ class LabEvaluator(Evaluator):
     def _evaluate(
         self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
     ) -> Evaluation:
+        from contextlib import ExitStack
+
         from vietquant import lab
+        from vietquant.backtest.config import research_view_config
         from vietquant.backtest.engine import run_backtest
         from vietquant.backtest.strategy import build_strategy
         from vietquant.core.spec import resolve_file_params
-        from vietquant.research.study import equity_returns
+        from vietquant.lab.config import _analysis, _exit_rules, _with_exits
+        from vietquant.lab.macro import _open_macro_feed, _risk_free_rates
+        from vietquant.lab.regime import _regime_config, _run_regime_gated
+        from vietquant.lab.summary import _equity_curve
 
         loaded = self._loaded()
         lo, hi = self.span(len(loaded.data.timeline), budget, window, minimum=10)
         spec = apply_params(self.config, params)
         data = self._sliced(lo, hi)
         try:
-            if self.guard is not None:
-                spec = self.guard(spec) or spec
-            name, strategy_params = lab.strategy_spec(spec["strategy"])
-            strategy_params = resolve_file_params(strategy_params, self.base_dir)
-            config = lab.backtest_config(spec, data.symbols, base_dir=self.base_dir)
-            instruments = loaded.instruments
-            if config.markets:
-                instruments = lab.with_market_instruments(instruments, config.markets)
-            strategy = build_strategy(name, strategy_params)
-            result = run_backtest(data, instruments, strategy, config)
+            # the lab's own steps (run_backtest_config): exits, macro feed, regime gate
+            with ExitStack() as stack:
+                if self.guard is not None:
+                    spec = self.guard(spec) or spec
+                name, strategy_params = lab.strategy_spec(spec["strategy"])
+                strategy_params = resolve_file_params(strategy_params, self.base_dir)
+                # checked against every symbol of the data, run on those of the view or window;
+                # a window that ends before the data (or a sealed view) learns no later listing end
+                full = self._symbols or loaded.data.symbols
+                config = research_view_config(
+                    lab.backtest_config(spec, full, base_dir=self.base_dir),
+                    full,
+                    data,
+                    cut=self._seal is not None or hi < len(loaded.data.timeline),
+                )
+                exits = _exit_rules(spec.get("exits"))
+                instruments = loaded.instruments
+                if config.markets:
+                    instruments = lab.with_market_instruments(instruments, config.markets)
+                if spec.get("macro") is not None:
+                    feed = _open_macro_feed(spec["macro"], self.base_dir, stack)
+                    feed.prepare(data.timeline)
+                    config = replace(config, macro=feed)
+                strategy = _with_exits(build_strategy(name, strategy_params), exits)
+                analysis = _analysis(spec.get("analysis"))
+                if analysis["periods_per_year"] is None:
+                    analysis["periods_per_year"] = self._periods_per_year()
+                ppy = analysis["periods_per_year"]
+                if spec.get("regime") is not None:
+                    regime = _regime_config(spec["regime"], data, config.benchmark)
+                    view = LoadedData(instruments, data, loaded.source)
+                    result, _ = _run_regime_gated(regime, view, strategy, config)
+                else:
+                    result = run_backtest(data, instruments, strategy, config)
+                rate, info = _risk_free_rates(analysis, result.timestamps, self.base_dir)
+            if info is not None and info["missing"]:
+                raise OptimizeError(
+                    "cannot rank candidates on a risk_free series with missing rates"
+                )
         except (lab.LabConfigError, ValueError, TypeError, KeyError) as exc:
             return Evaluation({}, error=f"{type(exc).__name__}: {exc}")
-        analysis = spec.get("analysis") or {}
-        ppy = int(analysis.get("periods_per_year", 252)) if isinstance(analysis, dict) else 252
         if self.trading:
-            summary = lab.summarize(result, instruments, periods_per_year=ppy)
+            summary = lab.summarize(result, instruments, periods_per_year=ppy, risk_free=rate)
             metrics = {**summary["performance"], **summary["trading"], "n_fills": summary["fills"]}
         else:
             from vietquant import analytics as va
 
-            equity = [float(x) for x in result.equity]
             metrics = dict(
-                va.performance_summary(list(result.timestamps), equity, None, periods_per_year=ppy)
+                va.performance_summary(
+                    result.timestamps, _equity_curve(result), periods_per_year=ppy, risk_free=rate
+                )
             )
-        returns, stamps = equity_returns(result.equity, result.timestamps)
         return Evaluation(
             {k: _finite(v) for k, v in metrics.items()},
-            tuple(returns),
-            tuple(stamps),
+            tuple(result.returns()),
+            result.timestamps[1:],
             ppy,
+            risk_free=tuple(rate) if isinstance(rate, list) else rate,
         )
+
+
+class _ResearchViewEvaluator(LabEvaluator):
+    """A lab search on an already loaded, session-scoped research view."""
+
+    def __init__(
+        self,
+        config: dict[str, Any],
+        view: LoadedData,
+        digest: str,
+        guard: Any,
+        symbols: Sequence[str],
+        seal: int | None,
+    ) -> None:
+        super().__init__(config, guard=guard)
+        self._snapshot = view
+        self._symbols = tuple(symbols)
+        self._seal = seal
+        self._print = digest
 
 
 class FastEvaluator(Evaluator):
@@ -381,7 +478,15 @@ class FastEvaluator(Evaluator):
     through :func:`vietquant.fast.backtest`; needs NumPy (``[fast]`` extra).
 
     ``fixed`` params are passed to every call; cost arguments are those of ``fast.backtest``.
-    Metrics are the fast engine's performance summary plus ``annual_turnover``."""
+    Without ``periods_per_year`` the clock is inferred from the panel's market timestamps
+    (:meth:`vietquant.fast.panel.Panel.periods_per_year`, which warns for daily bars on every
+    day of the week); a panel stamped with row numbers has no clock and gets 252.  Metrics are
+    the fast engine's performance summary plus ``annual_turnover``.
+
+    A Python ``signal`` function is not identified by its name: its results enter a
+    :class:`ResultCache` only with ``signal_fingerprint``, a string the caller changes whenever
+    the function's code or captured values change.  Without one a search still evaluates each
+    parameter set once, but stores and reuses nothing across searches."""
 
     def __init__(
         self,
@@ -393,17 +498,23 @@ class FastEvaluator(Evaluator):
         costs_bps: float = 0.0,
         slippage_bps: float = 0.0,
         sell_tax_bps: float = 0.0,
-        periods_per_year: int = 252,
+        periods_per_year: int | None = None,
         stops: Any = None,
         sim_engine: str = "numpy",
+        signal_fingerprint: str | None = None,
     ) -> None:
+        from vietquant import analytics as va
         from vietquant.fast.panel import as_panel
         from vietquant.fast.signals import SIGNALS
 
         self.panel = as_panel(prices)
+        periods_per_year = va.warn_annualization(self.panel._annualization(periods_per_year))
         if isinstance(signal, str) and signal not in SIGNALS:
             raise OptimizeError(f"unknown signal {signal!r}; choose from {sorted(SIGNALS)}")
+        if isinstance(signal, str) and signal_fingerprint is not None:
+            raise OptimizeError("signal_fingerprint is for a Python signal function, not a name")
         self.signal = signal
+        self.signal_fingerprint = signal_fingerprint
         self.fixed = dict(fixed or {})
         if sim_engine not in ("numpy", "numba", "auto"):
             raise OptimizeError("sim_engine must be 'numpy', 'numba' or 'auto'")
@@ -464,8 +575,9 @@ class FastEvaluator(Evaluator):
                     ]
                 ).encode()
             )
-            for arr in (p.ts_ns, p.open, p.close):
-                digest.update(arr.tobytes())
+            for arr in (p.ts_ns, p.open, p.close, p.high, p.low):
+                if arr is not None:
+                    digest.update(arr if arr.flags.c_contiguous else arr.tobytes())
             self._print = digest.hexdigest()
         return self._print
 
@@ -473,6 +585,12 @@ class FastEvaluator(Evaluator):
         self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
     ) -> Any:
         return {"params": dict(params), "budget": budget, "window": window}
+
+    def _input_digests(self, params: Mapping[str, Any]) -> dict[str, str] | None:
+        if isinstance(self.signal, str):
+            return {}
+        # a function is identified only by the fingerprint its caller gives, never by its name
+        return None if self.signal_fingerprint is None else {"signal": self.signal_fingerprint}
 
     def _sliced(self, lo: int, hi: int) -> Any:
         from vietquant.fast.panel import Panel
@@ -547,7 +665,9 @@ class CallableEvaluator(Evaluator):
     ``timestamps`` / ``periods_per_year``).  ``budget``/``window`` are passed only when ``fn``
     declares them.  For walk-forward runs ``fn`` must accept ``window`` and return the
     per-period ``returns`` of bars ``lo+1 .. hi-1``.  ``timestamps`` (the timeline) lets
-    walk-forward align returns; ``fingerprint`` identifies the data for the result cache."""
+    walk-forward align returns; ``fingerprint`` identifies the data and the version of ``fn``
+    for the result cache (a function's name does not identify it: change the fingerprint when
+    the function changes)."""
 
     default_objective = "value"
 
@@ -624,6 +744,11 @@ class CallableEvaluator(Evaluator):
 def _make_evaluator(
     config: Any, base_dir: Any, fingerprint: str | None, timestamps: Sequence[int] | int | None
 ) -> Evaluator:
+    if type(config) is LabEvaluator:
+        # A previous search (or timeline inspection) must not pin a file by its path.
+        evaluator = copy.copy(config)
+        evaluator._snapshot = evaluator._symbols = evaluator._seal = None
+        return evaluator
     if isinstance(config, Evaluator):
         return config
     if isinstance(config, Mapping):
@@ -637,12 +762,69 @@ def _make_evaluator(
 # ----------------------------------------------------------------------- cache
 
 
+def _names_files(node: Any, keys: frozenset[str]) -> bool:
+    """Whether a config fragment names a file or store anywhere (a ``*_file`` key or one of
+    ``keys`` holding a value)."""
+    if isinstance(node, Mapping):
+        return any(
+            (isinstance(k, str) and v is not None and (k in keys or k.endswith("_file")))
+            or _names_files(v, keys)
+            for k, v in node.items()
+        )
+    if isinstance(node, list | tuple):
+        return any(_names_files(v, keys) for v in node)
+    return False
+
+
+def _spec_inputs(spec: Mapping[str, Any], base_dir: Path | None) -> dict[str, str] | None:
+    """Content identity of what a lab spec reads besides its fingerprinted ``data`` bars.
+
+    ``{}`` when it reads nothing else; ``{"corporate_actions.path": sha256}`` for a corporate
+    actions file and ``{"universe.listings_file": sha256, "universe.memberships_file": sha256}``
+    for universe files, resolved as the engine resolves them (against ``base_dir``); ``None``
+    when such a file cannot be read or the spec names any other file or store
+    (``statuses.path``, ``*_file`` parameters, intrabar ``detail`` bars, ...), whose content no
+    key covers.  The top-level ``study`` block is bookkeeping, never read by an evaluation."""
+    from vietquant.backtest.spec import _config_path
+    from vietquant.lab.untrusted import UNTRUSTED_FORBIDDEN_KEYS, UNTRUSTED_PATH_KEYS
+
+    rest = {k: v for k, v in spec.items() if k not in ("data", "study")}
+    out: dict[str, str] = {}
+    for block, keys in (
+        ("corporate_actions", ("path",)),
+        ("universe", ("listings_file", "memberships_file")),
+    ):
+        section = rest.get(block)
+        if not isinstance(section, Mapping):
+            continue
+        read = [k for k in keys if section.get(k) is not None]
+        try:
+            for key in read:
+                name = f"{block}.{key}"
+                out[name] = file_sha256(_config_path(section[key], name, base_dir))
+        except (OSError, ValueError):
+            return None
+        rest[block] = {k: v for k, v in section.items() if k not in read}
+    return None if _names_files(rest, UNTRUSTED_PATH_KEYS | UNTRUSTED_FORBIDDEN_KEYS) else out
+
+
+#: Part of every result-cache key.  Raise it whenever the same config and data would score
+#: differently (a metric formula, the periods-per-year rule, the undefined-Sharpe rule), so a
+#: cache written by older code is never served.  3: periods per year inferred from the bars
+#: when not given; no Sharpe ratio for a practically constant return series.
+SCORING_VERSION = 3
+
+
 class ResultCache:
     """Content-addressed store of :class:`Evaluation` results.
 
-    Keys are the hash of the evaluation identity (applied config, budget, window) and the data
-    fingerprint, so changed data or code-relevant config never hits.  With ``path`` the cache is
-    a JSON-lines file appended on every miss and reloaded on open."""
+    Keys are the hash of the evaluation identity (applied config, budget, window), the data
+    fingerprint, :data:`SCORING_VERSION` and the SHA-256 of each file :func:`_spec_inputs` reads
+    (``corporate_actions.path``, ``universe.listings_file``, ``universe.memberships_file``), so
+    changed data, actions, universe files or code-relevant config never hit.  An evaluation
+    that reads any other file (``statuses``, ``*_file`` parameters, intrabar detail) is neither
+    stored nor served: no key identifies that content.  With ``path`` the cache is a JSON-lines
+    file appended on every miss and reloaded on open."""
 
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = None if path is None else Path(path)
@@ -786,6 +968,7 @@ class _Runner:
             if self.per_eval is None:
                 self._inline(tasks[:1], out)
                 tasks = tasks[1:]
+            assert self.per_eval is not None  # _inline always runs the first task
             if not tasks or not _pool.worth_parallel(self.per_eval * len(tasks), self.workers):
                 self._inline(tasks, out)
                 return out
@@ -922,16 +1105,41 @@ class _Search:
         runner: _Runner,
         cache: ResultCache | None,
         study: Any,
+        limit: int | None = None,
     ) -> None:
         self.evaluator, self.objective, self.runner = evaluator, objective, runner
         self.cache, self.study = cache, study
+        self.limit = limit  # lockbox start (ts_ns) of a sealed study: no evaluation may reach it
         self.memo: dict[str, Evaluation] = {}
         self.fingerprint = evaluator.fingerprint()
+        # A lab evaluator's fingerprint hashes only its bars (vietquant.experiments.fingerprint),
+        # so it is the trials' data provenance; a fast evaluator's also hashes the signal and
+        # costs, and a callable's is whatever string its caller passed.
+        self.data_print = self.fingerprint if isinstance(evaluator, LabEvaluator) else None
+        self._convention: tuple[int, float | str] | None = None
 
-    def key(self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None) -> str:
-        return config_hash(
-            {"id": self.evaluator.cache_key(params, budget, window), "data": self.fingerprint}
-        )
+    def key(
+        self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
+    ) -> tuple[str, dict[str, str] | None]:
+        """Key of one evaluation and the digests of its other inputs (``None``: unidentified, so
+        the result cache is bypassed; the memo of this run still dedupes it)."""
+        inputs = self.evaluator._input_digests(params)
+        identity: dict[str, Any] = {
+            "id": self.evaluator.cache_key(params, budget, window),
+            "data": self.fingerprint,
+            "scoring_version": SCORING_VERSION,
+        }
+        if inputs:
+            identity["inputs"] = inputs
+        return config_hash(identity), inputs
+
+    def _admits(self, ev: Evaluation) -> bool:
+        """Whether ``ev`` may be used on a sealed study: errors carry no returns, anything else
+        must be stamped and end before the lockbox."""
+        if self.limit is None or ev.error is not None:
+            return True
+        stamps = ev.timestamps
+        return stamps is not None and len(stamps) > 0 and max(stamps) < self.limit
 
     def evaluate(
         self,
@@ -941,14 +1149,16 @@ class _Search:
         use_cache: bool = True,
     ) -> list[tuple[Evaluation, bool]]:
         """``(evaluation, cached)`` per suggestion, in order (shorter on timeout)."""
-        keys = [self.key(s.params, s.budget, window) for s in suggestions]
+        keyed = [self.key(s.params, s.budget, window) for s in suggestions]
         todo: dict[str, int] = {}
         found: dict[str, Evaluation] = {}
-        for i, key in enumerate(keys):
+        for i, (key, inputs) in enumerate(keyed):
             if key in found or key in todo:
                 continue
-            hit = self.memo.get(key) or (self.cache.get(key) if self.cache and use_cache else None)
-            if hit is not None:
+            hit = self.memo.get(key)
+            if hit is None and use_cache and inputs is not None and self.cache is not None:
+                hit = self.cache.get(key)
+            if hit is not None and self._admits(hit):
                 found[key] = hit
             else:
                 todo[key] = i
@@ -961,13 +1171,21 @@ class _Search:
         )
         fresh: dict[str, Evaluation] = {}
         for key, evaluation in zip(fresh_keys, results, strict=False):
+            if not self._admits(evaluation):
+                raise OptimizeError(
+                    "the study is sealed but an evaluation returned no timestamps or reached the "
+                    "lockbox; the search stopped before recording it"
+                )
             fresh[key] = evaluation
+            suggestion, inputs = suggestions[todo[key]], keyed[todo[key]][1]
+            if inputs and self.evaluator._input_digests(suggestion.params) != inputs:
+                continue  # an input file changed while it ran: neither the memo nor the cache
             self.memo[key] = evaluation
-            if self.cache is not None and evaluation.error is None:
+            if self.cache is not None and inputs is not None and evaluation.error is None:
                 self.cache.put(key, evaluation)
         out: list[tuple[Evaluation, bool]] = []
         seen_fresh: set[str] = set()
-        for key in keys:
+        for key, _ in keyed:
             if key in found:
                 out.append((found[key], True))
             elif key in fresh:
@@ -975,6 +1193,17 @@ class _Search:
                 seen_fresh.add(key)
             else:
                 break  # timed out before this one ran
+        for ev, _ in out:
+            if ev.error is None and ev.returns is not None:
+                convention = (
+                    ev.periods_per_year,
+                    "series" if isinstance(ev.risk_free, tuple) else ev.risk_free,
+                )
+                if self._convention is not None and self._convention != convention:
+                    raise OptimizeError(
+                        "cannot rank trials with different clocks or risk_free bases"
+                    )
+                self._convention = convention
         return out
 
     def record(
@@ -1003,7 +1232,9 @@ class _Search:
                     "source": source,
                     "label": _label(trial.params),
                     "periods_per_year": ev.periods_per_year,
+                    "risk_free": ev.risk_free,
                     "timestamps": None if ev.timestamps is None else list(ev.timestamps),
+                    "data_fingerprint": self.data_print,
                 }
             )
         return int(self.study.record_batch(rows)) if rows else 0
@@ -1076,6 +1307,51 @@ class _Search:
         return trials, {"recorded": recorded, "timed_out": bool(timed_out)}
 
 
+def _sealed(study: Any, evaluator: Evaluator) -> tuple[int | None, int | None]:
+    """``(lockbox start, bars before it)`` of a search recorded to ``study``.
+
+    ``(None, None)`` when there is no sealed study; the bar count is ``None`` when every bar
+    precedes the seal.  A sealed search runs on the bars before the lockbox only (what
+    :meth:`~vietquant.research.study.Study.research_view` keeps), so its evaluator must run on a
+    timeline of market data that can be cut there: a lab config (:class:`LabEvaluator`) or a
+    :class:`FastEvaluator` whose panel has market timestamps.  A callable or custom evaluator
+    could read anything and row numbers say nothing about the calendar: both are refused
+    before anything is evaluated or read from a cache."""
+    if study is None:
+        return None, None
+    start = study.sealed_start_ns
+    if start is None:
+        return None, None
+    sealed = f"study {study.name!r} is sealed"
+    if type(evaluator) not in (LabEvaluator, FastEvaluator, _ResearchViewEvaluator):
+        raise OptimizeError(
+            f"{sealed}: a search on it needs a lab config or a FastEvaluator, whose bars are cut "
+            "at the seal; a callable or custom evaluator could read the lockbox"
+        )
+    if isinstance(evaluator, FastEvaluator) and evaluator.panel._uses_row_numbers():
+        raise OptimizeError(
+            f"{sealed} but the panel's timestamps are row numbers, not market time; build "
+            "it from MarketData or pass ts_ns"
+        )
+    timeline = evaluator.timeline()
+    assert timeline is not None
+    cut = bisect.bisect_left(timeline, start)
+    if cut == 0:
+        raise OptimizeError(f"{sealed}: no bars before the lockbox start; nothing to research on")
+    if cut == len(timeline):
+        return start, None
+    if isinstance(evaluator, LabEvaluator):
+        loaded = evaluator._loaded()
+        view = study.research_view(loaded.data)
+        evaluator._symbols = tuple(loaded.data.symbols)
+        evaluator._seal = start
+        evaluator._snapshot = replace(
+            loaded, data=view, instruments={s: loaded.instruments[s] for s in view.symbols}
+        )
+        evaluator._print = None
+    return start, cut
+
+
 def _resolve(
     config: Any,
     objective: Any,
@@ -1083,7 +1359,8 @@ def _resolve(
     fingerprint: str | None,
     timestamps: Any,
     min_trades: int | None,
-) -> tuple[Evaluator, Objective]:
+    study: Any,
+) -> tuple[Evaluator, Objective, tuple[int | None, int | None]]:
     evaluator = _make_evaluator(config, base_dir, fingerprint, timestamps)
     if objective is None and isinstance(evaluator, CallableEvaluator):
         # the returned scalar, else the Sharpe ratio of returned per-period returns
@@ -1093,8 +1370,11 @@ def _resolve(
     obj = make_objective(
         evaluator.default_objective if objective is None else objective, min_trades=min_trades
     )
+    sealed = _sealed(study, evaluator)  # before any hook of the evaluator runs
+    if isinstance(evaluator, LabEvaluator):
+        evaluator._loaded()  # freeze the same bars before workers or cache readers can start
     evaluator.configure(obj)
-    return evaluator, obj
+    return evaluator, obj, sealed
 
 
 def _engine(engine: str | None, workers: int) -> str:
@@ -1156,22 +1436,41 @@ def optimize(
     equal the serial run exactly.
     ``study`` records every trial -- cache hits included -- as a ``sweep`` trial, so the study's
     DSR/PBO use the true count; configurations the engine rejects as invalid have no returns and
-    are not recorded.  ``cache`` (``True`` for in-memory, a path for a JSON-lines file, or a
+    are not recorded.  Trials of a lab config carry the :func:`vietquant.experiments.fingerprint`
+    of the bars searched (after the research view); other evaluators leave it empty.
+    ``cache`` (``True`` for in-memory, a path for a JSON-lines file, or a
     :class:`ResultCache`) skips evaluations already done on identical data.  ``timeout``
     (seconds) stops asking for new evaluations once exceeded; the result is flagged
     ``timed_out``.  ``window=(lo, hi)`` restricts the run to timeline bars ``lo..hi-1``.
+
+    A sealed ``study`` limits the search to the bars before its lockbox, as
+    ``lab.run_backtest_config(..., study=)`` does: the default window ends at the seal, a
+    ``window`` reaching it is refused, and only a lab config or a :class:`FastEvaluator` with
+    market timestamps is accepted (a callable or custom evaluator is refused before it runs).
+    A cached result is reused only if it ends before the seal.  A lab config's
+    ``corporate_actions.path`` file is part of the cache key (its SHA-256, the path resolved
+    against ``base_dir``); evaluations reading any other file bypass the cache.
     """
     started = time.monotonic()
     if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 1:
         raise OptimizeError("n_trials must be a positive integer")
     space = Space.from_spec(space)
     engine = _engine(engine, workers)
-    evaluator, obj = _resolve(config, objective, base_dir, fingerprint, None, min_trades)
+    evaluator, obj, (limit, cut) = _resolve(
+        config, objective, base_dir, fingerprint, None, min_trades, study
+    )
+    if cut is not None:
+        if window is None:
+            window = (0, cut)  # the research view: the bars before the lockbox
+        elif window[1] > cut:
+            raise OptimizeError(
+                f"window {tuple(window)} reaches the sealed lockbox, which starts at bar {cut}"
+            )
     sampler_obj = make_sampler(sampler)
     store = _cache(cache, evaluator)
     deadline = None if timeout is None else started + float(timeout)
     with _Runner(evaluator, engine, workers, deadline) as runner:
-        search = _Search(evaluator, obj, runner, store, study)
+        search = _Search(evaluator, obj, runner, store, study, limit)
         trials, info = search.run(space, sampler_obj, n_trials, seed, window)
         evaluated = runner.calls
     best = _pick_best(trials, sampler_obj.multi_fidelity)
@@ -1288,7 +1587,7 @@ class WalkForwardResult:
 
 def _slice_oos(
     ev: Evaluation, fold: Fold, timeline: Sequence[int]
-) -> tuple[list[float], list[int]]:
+) -> tuple[list[float], list[int], float | tuple[float, ...]]:
     """Returns of ``ev`` (a run over the fold's warm window) that fall on test bars."""
     if ev.returns is None:
         raise OptimizeError(
@@ -1300,8 +1599,15 @@ def _slice_oos(
         first = fold.warm[0] + 1
         stamps = tuple(timeline[first : first + len(ev.returns)])
     lo, hi = timeline[fold.test[0]], timeline[fold.test[1] - 1]
-    keep = [(r, t) for r, t in zip(ev.returns, stamps, strict=False) if lo <= t <= hi]
-    return [r for r, _ in keep], [t for _, t in keep]
+    if len(stamps) != len(ev.returns):
+        raise OptimizeError("walk-forward requires one timestamp per return")
+    rate = ev.risk_free
+    if isinstance(rate, tuple):
+        if len(rate) != len(stamps):
+            raise OptimizeError("walk-forward requires one risk-free rate per return")
+        rate = tuple(f for f, t in zip(rate, stamps, strict=True) if lo <= t <= hi)
+    keep = [(r, t) for r, t in zip(ev.returns, stamps, strict=True) if lo <= t <= hi]
+    return [r for r, _ in keep], [t for _, t in keep], rate
 
 
 def _stability(space: Space, chosen: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -1375,18 +1681,21 @@ def walk_forward_optimize(
     ``returns`` (bars ``lo+1..hi-1``); ``timestamps`` (a timeline or a bar count) is then
     required.  Every search trial of every fold is recorded to ``study``; the out-of-sample
     confirmation runs are not (they re-run configurations the study already holds).
-    ``timeout`` bounds the whole run.
+    ``timeout`` bounds the whole run.  On a sealed ``study`` the folds split only the bars
+    before the lockbox and the evaluator rules of :func:`optimize` apply.
     """
     started = time.monotonic()
     space = Space.from_spec(space)
     engine = _engine(engine, workers)
-    evaluator, obj = _resolve(config, objective, base_dir, fingerprint, timestamps, min_trades)
+    evaluator, obj, (limit, cut) = _resolve(
+        config, objective, base_dir, fingerprint, timestamps, min_trades, study
+    )
     if not evaluator.supports_window:
         raise OptimizeError("walk-forward needs an evaluator that accepts a 'window' argument")
     timeline = evaluator.timeline()
     if timeline is None:
         raise OptimizeError("pass timestamps=(timeline or bar count) for a callable evaluator")
-    timeline = list(timeline)
+    timeline = list(timeline if cut is None else timeline[:cut])  # cut: the research view
     folds = splitter.split(timeline)
     test_obj = obj if test_objective is None else make_objective(test_objective)
     store = _cache(cache, evaluator)
@@ -1394,11 +1703,13 @@ def walk_forward_optimize(
     fold_results: list[FoldResult] = []
     stitched_r: list[float] = []
     stitched_t: list[int] = []
+    stitched_rates: list[float] = []
+    rate: float | tuple[float, ...] = 0.0
     total_trials = recorded = 0
     sampler_name = ""
     ppy = 252
     with _Runner(evaluator, engine, workers, deadline) as runner:
-        search = _Search(evaluator, obj, runner, store, study)
+        search = _Search(evaluator, obj, runner, store, study, limit)
         for fold in folds:
             if runner.expired():
                 break
@@ -1427,14 +1738,16 @@ def walk_forward_optimize(
             done = search.evaluate(suggestions, fold.warm, use_cache=False)
             if len(done) < len(suggestions):
                 break  # timeout hit while ranking; drop the incomplete fold
-            scored: list[tuple[float | None, list[float], list[int], Evaluation]] = []
+            scored = []
             for ev, _ in done:
-                r, t = _slice_oos(ev, fold, timeline)
-                score = None
-                if len(r) >= 2 and ev.error is None:
-                    score = test_obj(metrics_from_returns(r, ev.periods_per_year))
-                scored.append((score, r, t, ev))
-            chosen_score, oos_r, oos_t, chosen_ev = scored[0]
+                r, t, rate = _slice_oos(ev, fold, timeline)
+                metrics = (
+                    metrics_from_returns(r, ev.periods_per_year, risk_free=rate)
+                    if len(r) >= 2 and ev.error is None
+                    else {}
+                )
+                scored.append((test_obj(metrics) if metrics else None, r, t, ev, rate, metrics))
+            chosen_score, oos_r, oos_t, chosen_ev, rate, chosen_metrics = scored[0]
             if len(oos_r) < 2:
                 raise OptimizeError(
                     f"fold {fold.index}: the chosen parameters produced no test returns"
@@ -1456,17 +1769,19 @@ def walk_forward_optimize(
                     best.params,
                     float(best.score),  # type: ignore[arg-type]
                     chosen_score,
-                    metrics_from_returns(oos_r, ppy),
+                    chosen_metrics,
                     percentile,
                     len(candidates),
                     len(trials),
                 )
             )
             last = stitched_t[-1] if stitched_t else None
-            for r, t in zip(oos_r, oos_t, strict=True):
-                if last is None or t > last:
-                    stitched_r.append(r)
-                    stitched_t.append(t)
+            for index, (ret, stamp) in enumerate(zip(oos_r, oos_t, strict=True)):
+                if last is None or stamp > last:
+                    stitched_r.append(ret)
+                    stitched_t.append(stamp)
+                    if isinstance(rate, tuple):
+                        stitched_rates.append(rate[index])
     if not fold_results:
         raise OptimizeError("no fold completed (timeout too short?)")
     equity = [float(initial_equity)]
@@ -1478,7 +1793,9 @@ def walk_forward_optimize(
         oos_returns=tuple(stitched_r),
         oos_timestamps=tuple(stitched_t),
         oos_equity=tuple(equity),
-        oos_metrics=metrics_from_returns(stitched_r, ppy),
+        oos_metrics=metrics_from_returns(
+            stitched_r, ppy, risk_free=stitched_rates if isinstance(rate, tuple) else rate
+        ),
         selection_percentile=sum(pcts) / len(pcts) if pcts else None,
         stability=_stability(space, [f.params for f in fold_results]),
         n_trials=total_trials,

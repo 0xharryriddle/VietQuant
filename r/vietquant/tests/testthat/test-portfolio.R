@@ -102,6 +102,46 @@ test_that("mean-based optimisers need mu and respect constraints", {
   expect_error(vq_optimize(r, "max_sharpe", mu = c(0.1, 0.2)), class = "vq_error")
 })
 
+test_that("named per-asset constraints and budgets are matched by name", {
+  skip_without("vietquant.portfolio", "optimize")
+  r <- synthetic_returns()
+  by_column <- vq_optimize(r, "min_variance", constraints = list(upper = c(1, 1, 1, 0.1)))
+  expect_equal(by_column$weight[4], 0.1, tolerance = 1e-9)
+  by_name <- vq_optimize(r, "min_variance",
+                         constraints = list(upper = c(D = 0.1, C = 1, B = 1, A = 1)))
+  expect_equal(by_name$weight, by_column$weight)
+  # risk budgets: each asset's share of the volatility is its budget
+  rp <- vq_optimize(r, "risk_parity", budgets = c(D = 0.1, C = 0.1, B = 0.1, A = 0.7))
+  expect_equal(vq_risk_contributions(r, rp$weight)$contribution, c(0.7, 0.1, 0.1, 0.1),
+               tolerance = 1e-6)
+  sticky <- vq_optimize(r, "min_variance",
+                        constraints = list(current = c(C = 1, A = 0, B = 0, D = 0),
+                                           turnover_penalty = 1))
+  expect_equal(sticky$weight,
+               vq_optimize(r, "min_variance", constraints = list(current = c(0, 0, 1, 0),
+                                                                 turnover_penalty = 1))$weight)
+  expect_error(vq_optimize(r, "min_variance", constraints = list(upper = c(E = 0.1, C = 1, B = 1,
+                                                                           A = 1))),
+               "upper names must match the assets \\(unknown \\['E'\\], missing \\['D'\\]\\)",
+               class = "vq_error")
+  skip_without("vietquant.portfolio", "mean_risk")
+  cvar_name <- vq_mean_risk(r, "cvar", "min_risk", constraints = list(upper = c(D = 0.1, C = 1,
+                                                                                B = 1, A = 1)))
+  cvar_col <- vq_mean_risk(r, "cvar", "min_risk", constraints = list(upper = c(1, 1, 1, 0.1)))
+  expect_equal(cvar_name$weight, cvar_col$weight)
+})
+
+test_that("a named scalar option is a number, a named per-asset value is still matched by name", {
+  skip_without("vietquant.portfolio", "optimize")
+  r <- synthetic_returns()
+  mu <- c(0.1, 0.1, 0.1, 0.2)
+  expect_equal(vq_optimize(r, "mean_variance", mu = mu, risk_aversion = c(ra = 3))$weight,
+               vq_optimize(r, "mean_variance", mu = mu, risk_aversion = 3)$weight)
+  expect_equal(vq_covariance(r, "ewma", lam = c(l = 0.94)), vq_covariance(r, "ewma", lam = 0.94))
+  expect_error(vq_optimize(r, "min_variance", constraints = list(upper = c(cap = 0.4))),
+               "upper names must match the assets \\(unknown \\['cap'\\]", class = "vq_error")
+})
+
 test_that("optimiser arguments are validated", {
   skip_without("vietquant.portfolio", "optimize")
   r <- synthetic_returns(n = 40)

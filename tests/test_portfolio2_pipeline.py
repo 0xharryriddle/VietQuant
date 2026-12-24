@@ -233,6 +233,8 @@ def test_params_roundtrip_and_validation() -> None:
         {"weigh": "magic"},
         {"schedule": {"every": 0}},
         {"schedule": {"every": 5, "time": {"at": "10:00"}}},
+        {"schedule": {"time": 1430}},  # schedule.time is a mapping such as {"at": "14:30"}
+        {"schedule": {"every": "W", "time": "9"}},
         {"schedule": {"banana": 1}},
         {"schedule": {"combine": "or"}},
         {"select": {"by": "momentum"}},

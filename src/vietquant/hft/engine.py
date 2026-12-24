@@ -57,6 +57,7 @@ from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from operator import itemgetter
+from typing import TYPE_CHECKING
 
 from vietquant import diagnostics as diag
 from vietquant.hft import events as ev
@@ -69,6 +70,9 @@ from vietquant.hft.impact import ImpactModel, exp_neg
 from vietquant.hft.latency import ConstantLatency, LatencyModel
 from vietquant.hft.orders import Fill, Order, OrderType, Request, Status, TimeInForce
 from vietquant.hft.queue import L3FifoQueue, QueueModel, make_queue
+
+if TYPE_CHECKING:
+    from vietquant.hft.stats import HftResult
 
 _CLOCKS = itemgetter(1, 2)  # (exch_ts, local_ts) of an event
 A_NEW, A_CANCEL, A_MODIFY = 0, 1, 2
@@ -160,12 +164,18 @@ class HftBacktest:
         elif self.ref_depths:
             python_only = "reference feeds need"
         self._core = None
+        self.native_reason: str | None = "native=False"
+        """Why the replay loop runs in Python (``None`` when it runs in the Rust core): the
+        configuration the core does not implement, a missing, disabled or stale build, or
+        ``native=False``."""
         if native is not False and python_only is None:
-            self._core = hft_native.build_core(
+            self._core, self.native_reason = hft_native.build_core(
                 self, tape, record_interval_ns, required=bool(native)
             )
         elif native and python_only is not None:
             raise ValueError(f"native=True but {python_only} the Python engine")
+        elif python_only is not None:
+            self.native_reason = f"{python_only} the Python engine"
         if self._core is not None:
             moved_x, moved_l = self._core.moved
             if moved_l:
@@ -200,10 +210,7 @@ class HftBacktest:
         self.initial_cash = Decimal(initial_cash)
         self._tlm = asset.tick_size * asset.lot_size * asset.multiplier
 
-        self.feed_ts_ns: int | None = None
-        """Exchange time (ns) of the latest depth event of the traded feed the strategy has been
-        given (its local time when it carries none; ``None`` before the first one; the Python
-        loop only).  ``current_timestamp - feed_ts_ns`` is how old the strategy's touch is."""
+        self._feed_ts_ns: int | None = None
         self.orders: dict[int, Order] = {}  # strategy's view
         self.last_trades: list[tuple[int, int, int, int]] = []  # (local_ts, aggressor, tick, lots)
         self._x_orders: dict[int, Order] = {}  # resting on the exchange
@@ -293,6 +300,15 @@ class HftBacktest:
             return self.ref_depths[name]
         except KeyError:
             raise KeyError(f"no reference feed {name!r}; have {sorted(self.ref_depths)}") from None
+
+    @property
+    def feed_ts_ns(self) -> int | None:
+        """Exchange time (ns) of the latest depth event of the traded feed the strategy has been
+        given (its local time when it carries none; ``None`` before the first one).
+        ``current_timestamp - feed_ts_ns`` is how old the strategy's touch is."""
+        if self._core is not None:
+            return self._core.feed_ts  # type: ignore[no-any-return]
+        return self._feed_ts_ns
 
     def ref_feed_ts_ns(self, name: str) -> int | None:
         """Exchange time (ns) of the latest depth event of reference feed ``name`` the strategy
@@ -497,8 +513,8 @@ class HftBacktest:
             self._last_mid = mid
         return self.x_state.equity(self._last_mid, self.asset)
 
-    def finish(self) -> object:
-        """Close the run and return a :class:`~vietquant.hft.stats.HftResult`."""
+    def finish(self) -> HftResult:
+        """Close the run and summarise it."""
         from vietquant.hft.stats import build_result
 
         result = build_result(self)
@@ -729,14 +745,14 @@ class HftBacktest:
         d = self.l_depth
         if kind == ev.DEPTH or kind == ev.SNAPSHOT:
             d.set_level(side, px, qty)
-            self.feed_ts_ns = tx if tx >= 0 else ts
+            self._feed_ts_ns = tx if tx >= 0 else ts
             if self._vis:
                 self._vis_feed(side, px, tx, qty)
         elif kind == ev.TRADE:
             self.last_trades.append((ts, side, px, qty))
         elif kind == ev.CLEAR:
             d.clear(side)
-            self.feed_ts_ns = tx if tx >= 0 else ts
+            self._feed_ts_ns = tx if tx >= 0 else ts
             if self._vis:
                 self._vis_clear(side, tx)
         else:
@@ -875,7 +891,8 @@ class HftBacktest:
 
     def _x_rest(self, o: Order, ts: int) -> None:
         o.status = Status.PARTIALLY_FILLED if o.exec_qty else Status.NEW
-        o.rest_ts = ts
+        if o.rest_ts < 0:  # a modified order keeps the time it first rested
+            o.rest_ts = ts
         self._x_orders[o.order_id] = o
         (self._x_buys if o.side > 0 else self._x_sells)[o.order_id] = o
         (self._x_bid_px if o.side > 0 else self._x_ask_px).setdefault(o.price, []).append(o)
@@ -997,7 +1014,7 @@ class HftBacktest:
             return price
         s = self._imp_s * exp_neg(float(ts - self._imp_t) / float(imp.decay_ns))
         inst = g * qty
-        shift = math.floor(s + o.side * (inst * 0.5) + 0.5)
+        shift = o.side * math.floor(o.side * s + inst * 0.5 + 0.5)  # a sell mirrors a buy
         px = price + shift
         if o.otype is OrderType.LIMIT:
             px = min(px, o.price) if o.side > 0 else max(px, o.price)

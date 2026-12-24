@@ -13,11 +13,12 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
 from vietquant.adapters.base import AdapterError
+from vietquant.distribution import extra_install_command
 
 RECONNECTED = object()
 _STABLE_S = 30.0  # a connection that lived this long counts as working even when it was quiet
@@ -29,7 +30,7 @@ def _websockets() -> Any:
         import websockets.exceptions  # not loaded by the package's lazy top-level import
     except ImportError:  # pragma: no cover - exercised without the extra
         raise AdapterError(
-            "streaming needs the live extra: pip install 'vietquant[live]'"
+            f"streaming needs the live extra: {extra_install_command('live')}"
         ) from None
     return websockets
 
@@ -60,7 +61,7 @@ async def stream_messages(
     max_reconnects: int | None = None,
     on_connect: Callable[[Any], Any] | None = None,
     label: str | None = None,
-) -> AsyncIterator[Any]:
+) -> AsyncGenerator[Any, None]:
     """Yield decoded messages (and ``RECONNECTED`` markers) until cancelled.
 
     ``on_connect(websocket)`` may be a coroutine that authenticates before subscribing.

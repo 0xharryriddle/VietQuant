@@ -129,7 +129,9 @@ def build_records(
     lags: FilingLags | None = None,
     revision: str = "",
 ) -> list[FundamentalRecord]:
-    """``(symbol, field, period, value)`` rows -> records available at the default deadline."""
+    """``(symbol, field, period, value)`` rows -> records available at the default deadline,
+    marked ``pit="estimated"``: the deadline stands in for an announcement date the feed
+    did not give."""
     return [
         FundamentalRecord(
             symbol,
@@ -138,6 +140,7 @@ def build_records(
             value,
             statement_available_at(period, kind, parent=parent, lags=lags),
             revision,
+            "estimated",
         )
         for symbol, field, period, value in rows
     ]

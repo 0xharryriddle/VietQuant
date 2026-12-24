@@ -89,7 +89,8 @@ nghĩa thì không còn là kiểm định mức 5%.
 
 ## Rút ra điều gì
 
-- Hỏi trước xem mô phỏng có trả lời được câu hỏi không, và tin nó cho các hiệu ứng bậc nhất.
+- Hỏi trước xem mô phỏng có trả lời được câu hỏi không, và tin nó cho các hiệu ứng bậc không như
+  khối lượng.
 - Dùng thử nghiệm trực tiếp cho các hiệu ứng gồm dấu chân của chính bạn, và lên kế hoạch cỡ của
   nó trước khi bắt đầu.
 - Đăng ký trước chỉ số đo, các nhóm và quy tắc dừng; nếu không, một thử nghiệm chỉ là một cách khác

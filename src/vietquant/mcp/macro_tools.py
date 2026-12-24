@@ -145,7 +145,8 @@ def _guard(fn: Callable[..., Any]) -> Callable[..., Any]:
 def _instant(text: str | None) -> datetime:
     from vietquant.cli.macro import _instant as parse
 
-    return datetime.now(UTC) if text is None else parse(text)
+    moment = None if text is None else parse(text)
+    return datetime.now(UTC) if moment is None else moment
 
 
 def _z(moment: datetime) -> str:
@@ -447,6 +448,8 @@ def _world(session: ResearchSession, args: dict[str, Any]) -> dict[str, Any]:
                 prefer=args.get("prefer", "fresh"),
             )
             for r in table.rows():
+                available, period_end = r["available_at"], r["period_end"]
+                assert isinstance(available, datetime) and isinstance(period_end, date)
                 rows.append(
                     {
                         "country": r["area"],
@@ -460,7 +463,7 @@ def _world(session: ResearchSession, args: dict[str, Any]) -> dict[str, Any]:
                         "series": r["series_id"],
                         "frequency": r["frequency"],
                         "pit_kind": r["pit"],
-                        "lag_days": (r["available_at"].date() - r["period_end"]).days,
+                        "lag_days": (available.date() - period_end).days,
                     }
                 )
             missing[cid] = list(table.missing)
@@ -553,7 +556,7 @@ def _fetch(session: ResearchSession, args: dict[str, Any]) -> dict[str, Any]:
                     ingested.append(cli._ingest_one(store, sid, start, end).to_dict())
                 except (AdapterError, MacroError, ValueError, OSError, sqlite3.Error) as exc:
                     errors.append({"series": sid, "error": scrub(str(exc)) or type(exc).__name__})
-            if concept_id:
+            if concept_id and region:  # given together: checked above
                 concepts.concept(concept_id)
                 codes = (
                     ("WLD",)
@@ -568,7 +571,7 @@ def _fetch(session: ResearchSession, args: dict[str, Any]) -> dict[str, Any]:
                 report = concepts.sync(
                     store,
                     [concept_id],
-                    region,
+                    list(codes),
                     start=start,
                     provider_factory=lambda name: cli.make_provider(name),
                 )

@@ -40,7 +40,9 @@ def cusum_events(
     """
     series = finite_series(values, "values", minimum=2)
     n = len(series)
-    if isinstance(threshold, int | float) and not isinstance(threshold, bool):
+    if isinstance(threshold, bool):
+        raise ValueError("threshold must be a positive number or one per bar, not a bool")
+    if isinstance(threshold, int | float):
         h = [float(threshold)] * n
     else:
         h = [float(v) for v in threshold]

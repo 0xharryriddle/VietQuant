@@ -111,6 +111,7 @@ class OnlineIntensity:
     def _refit(self) -> None:
         bins = sorted((i, c) for i, c in self._total.items() if c[1] > 1e-9)
         if sum(max(c[0], 0.0) for _, c in bins) < self.min_fills:
+            self.current = None
             return
         depths = [(i + 0.5) * self.bin_bps for i, _ in bins]
         counts = [max(c[0], 0.0) for _, c in bins]
@@ -119,9 +120,11 @@ class OnlineIntensity:
             fit = fit_intensity(depths, counts, seconds, method="mle")
         except ValueError:
             self.failures += 1
+            self.current = None
             return
         if not (1e-3 <= fit.k <= 20.0 and 1e-6 <= fit.a <= 100.0):
             self.failures += 1
+            self.current = None
             return
         self.current = (fit.a, fit.k)
         self.fits += 1

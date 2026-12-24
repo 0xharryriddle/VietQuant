@@ -11,7 +11,7 @@ import csv
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -63,17 +63,20 @@ def read_table(path: str | Path, *, format: str | None = None) -> Table:
     )
 
 
-def read_bars(path: str | Path, *, format: str | None = None) -> MarketData:
+def read_bars(
+    path: str | Path, *, format: str | None = None, tz: str | tzinfo | None = None
+) -> MarketData:
     """Load bars from CSV or Parquet (format by suffix unless ``format`` is given).
 
     Columns: ``symbol``, ``ts`` or ``timestamp`` (ISO-8601 with offset, the bar close),
     ``open``, ``high``, ``low``, ``close`` and optional ``volume``.  CSV values are parsed
-    exactly as decimals; Parquet floats convert through ``Decimal(repr(x))``.
+    exactly as decimals; Parquet floats convert through ``Decimal(repr(x))``.  ``tz`` (an IANA
+    name or ``tzinfo``) localizes naive timestamps, as in :func:`market_data_from_frame`.
     """
     path = Path(path)
     if _format_of(path, format) == "parquet":
-        return market_data_from_frame(_read_parquet(path))
-    return market_data_from_frame(read_table(path, format="csv"))
+        return market_data_from_frame(_read_parquet(path), tz=tz)
+    return market_data_from_frame(read_table(path, format="csv"), tz=tz)
 
 
 def write_bars(data: MarketData | Table, path: str | Path, *, format: str | None = None) -> Path:

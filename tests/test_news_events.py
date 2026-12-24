@@ -10,7 +10,7 @@ import pytest
 from news_support import bar_day, make_market
 
 from vietquant.card import verify_card
-from vietquant.card.badge import evaluate
+from vietquant.card.badge import LEGACY_POLICY, evaluate
 from vietquant.news.events import (
     Event,
     StudyError,
@@ -256,7 +256,11 @@ def test_cards_in_both_languages_pass_the_compliance_check() -> None:
     vi = event_study_card(study, lang="vi", command="vietquant news event-study")
     assert "sự kiện" in vi.title and "Trùng hợp không phải nhân quả" in vi.limits[0]
     assert vi.claim.startswith("Trên 36 sự kiện")
-    assert evaluate(vi)["verified"].earned, evaluate(vi)["verified"].reasons
+    # every content rule passes; `card reproduce` cannot rerun `news event-study`, so the
+    # current policy does not check the card off, while the legacy one did
+    unmet = [r.split(":")[0] for r in evaluate(vi)["verified"].reasons]
+    assert unmet == ["replay_command"], evaluate(vi)["verified"].reasons
+    assert evaluate(vi, policy=LEGACY_POLICY)["verified"].earned
 
 
 def test_the_pack_hash_enters_provenance_and_the_result_hash() -> None:

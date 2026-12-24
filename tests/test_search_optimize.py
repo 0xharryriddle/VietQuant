@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import time
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
 from vietquant.research.optimize import (
+    Evaluation,
+    Evaluator,
     FastEvaluator,
+    LabEvaluator,
     OptimizeError,
     ResultCache,
     apply_params,
@@ -249,3 +253,274 @@ def test_fast_evaluator_sim_engine_numba_matches_numpy() -> None:
         )
     with pytest.raises(OptimizeError, match="sim_engine"):
         FastEvaluator(panel, "sma_crossover", sim_engine="gpu")
+
+
+# ----------------------------------------------------------------- files beside the data
+
+
+def _bars_csv(path: Path) -> None:
+    rows = ["symbol,timestamp,open,high,low,close,volume"]
+    for i in range(60):
+        price = 100 + i
+        day = date(2026, 1, 5) + timedelta(i)
+        rows.append(f"AAA,{day}T08:00:00+00:00,{price},{price + 1},{price - 1},{price},100000")
+    path.write_text("\n".join(rows) + "\n")
+
+
+ACTIONS = "symbol,ex_date,type,value\nAAA,2026-02-02,{}\n"
+COSTS = Space({"costs.commission_bps": Int(1, 5)})
+ONE = {"n_trials": 1, "seed": 7, "objective": "total_return"}
+
+
+def test_corporate_actions_file_content_is_part_of_the_cache_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P11: same path, bars and seed; actions.csv changes from a dividend to a 2:1 split."""
+    base, cwd = tmp_path / "base", tmp_path / "cwd"
+    base.mkdir()
+    cwd.mkdir()
+    _bars_csv(base / "bars.csv")
+    monkeypatch.chdir(cwd)  # a same-named file here is not the input of base_dir's config
+    (cwd / "actions.csv").write_text(ACTIONS.format("dividend,5"))
+    config = {
+        "data": {"csv": "bars.csv"},
+        "strategy": {"name": "buy_and_hold", "params": {}},
+        "corporate_actions": {"path": "actions.csv"},
+    }
+
+    def run(event: str, cache: Path):
+        (base / "actions.csv").write_text(ACTIONS.format(event))
+        return optimize(config, COSTS, cache=cache, base_dir=base, **ONE)
+
+    dividend = run("dividend,5", tmp_path / "warm.jsonl")
+    warm = run("split,2", tmp_path / "warm.jsonl")
+    cold = run("split,2", tmp_path / "cold.jsonl")
+    assert warm.n_cached == 0 and warm.best_score == cold.best_score
+    assert dividend.best_score != cold.best_score
+    again = run("split,2", tmp_path / "warm.jsonl")  # unchanged content: a hit on its digest
+    assert again.n_cached == 1 and again.best_score == cold.best_score
+    (cwd / "actions.csv").write_text(ACTIONS.format("split,3"))
+    assert run("split,2", tmp_path / "warm.jsonl").n_cached == 1
+
+
+def test_source_replacement_is_visible_to_a_reused_evaluator(tmp_path: Path) -> None:
+    path = tmp_path / "bars.csv"
+    _bars_csv(path)
+    config = {"data": {"csv": path.name}, "strategy": {"name": "buy_and_hold"}}
+    evaluator = LabEvaluator(config, base_dir=tmp_path)
+    cache = ResultCache()
+    first = optimize(evaluator, COSTS, cache=cache, **ONE)
+    path.write_text(path.read_text().replace(",159,160,158,159,", ",139,140,138,139,"))
+    warm = optimize(evaluator, COSTS, cache=cache, **ONE)
+    cold = optimize(config, COSTS, base_dir=tmp_path, **ONE)
+    assert warm.best_score == cold.best_score < first.best_score
+    assert warm.n_cached == 0
+
+
+def test_cached_optimization_retains_hurdle_and_rejects_rate_search(tmp_path: Path) -> None:
+    study = Study.open("monthly", path=tmp_path / "study.db")
+    cfg = {**LAB, "analysis": {"periods_per_year": 12, "risk_free": 0.03}}
+    path = tmp_path / "cached.jsonl"
+    result = optimize(cfg, COSTS, cache=path, n_trials=3, seed=2)
+    warm = optimize(cfg, COSTS, cache=path, n_trials=3, seed=2, study=study)
+    assert warm.n_cached == 3 and warm.best_score == result.best_score
+    assert warm.best_score == pytest.approx(max(t.annualized_sharpe for t in study.trials()))
+    assert all(t.risk_free == 0.03 for t in study.trials())
+    with pytest.raises(OptimizeError, match="fixed"):
+        apply_params(cfg, {"analysis.risk_free": -0.05})
+
+
+def test_files_the_key_cannot_identify_bypass_the_result_cache(tmp_path: Path) -> None:
+    _bars_csv(tmp_path / "bars.csv")
+    (tmp_path / "statuses.csv").write_text("symbol,start,end,status\nAAA,2026-01-05,,normal\n")
+    config = {
+        "data": {"csv": "bars.csv"},
+        "strategy": {"name": "buy_and_hold", "params": {}},
+        "statuses": {"path": "statuses.csv"},
+    }
+    memory, path = ResultCache(), tmp_path / "cache.jsonl"
+    for cache in (path, memory, path, memory):
+        result = optimize(config, COSTS, cache=cache, base_dir=tmp_path, **ONE)
+        assert result.n_cached == 0 and result.n_evaluated == 1
+    assert len(memory) == 0 and not path.exists()
+
+
+# ----------------------------------------------------------------- sealed studies
+
+
+DAY_NS = 86_400 * 10**9
+
+
+def test_sealed_study_runs_fast_evaluators_on_bars_before_the_seal(tmp_path: Path) -> None:
+    from vietquant.fast import Panel
+
+    study = Study.open("sealed-fast", path=tmp_path / "s.db")
+    seal = study.seal("2020-08-01")
+    close = 100 * np.exp(np.cumsum(np.random.default_rng(3).normal(0, 0.01, (300, 2)), axis=0))
+    stamps = seal + np.arange(-200, 100, dtype=np.int64) * DAY_NS
+    changed = close.copy()
+    changed[200:] *= 3.0  # only the lockbox rows differ
+    space = Space({"fast": Int(3, 10), "slow": Int(20, 40)})
+    runs = []
+    for prices in (close, changed):
+        evaluator = FastEvaluator(Panel.from_arrays(prices, prices, ts_ns=stamps), "sma_crossover")
+        runs.append(optimize(evaluator, space, n_trials=4, seed=1, study=study))
+    assert [t.score for t in runs[0].trials] == [t.score for t in runs[1].trials]
+    assert study.n_trials == 8 and all(t.timestamps[-1] < seal for t in study.trials())
+    assert study.report().lockbox["trials_touching_lockbox"] == 0
+
+
+def test_sealed_study_refuses_what_it_cannot_cut_before_anything_runs(tmp_path: Path) -> None:
+    from vietquant.fast import Panel
+
+    study = Study.open("sealed-refuse", path=tmp_path / "s.db")
+    seal = study.seal("2020-08-01")
+    close = 100 * np.exp(np.cumsum(np.random.default_rng(3).normal(0, 0.01, (300, 2)), axis=0))
+    calls: list[dict] = []
+
+    def peek(params: dict) -> dict:
+        calls.append(params)
+        return {"returns": [0.01, -0.01, 0.02]}
+
+    class Opaque(Evaluator):
+        def cache_key(self, params, budget, window):
+            return dict(params)
+
+        def __call__(self, params, budget=1.0, window=None):
+            calls.append(params)
+            return Evaluation({"sharpe": 1.0})
+
+    class IgnoresWindow(LabEvaluator):
+        def __call__(self, params, budget=1.0, window=None):
+            calls.append(params)
+            return super().__call__(params)
+
+    days = np.arange(300, dtype=np.int64) * DAY_NS
+    timed = Panel.from_arrays(close, close, ["A", "B"], ts_ns=seal - 200 * DAY_NS + days)
+    after = Panel.from_arrays(close, close, ["A", "B"], ts_ns=seal + days)
+    space = Space({"fast": Int(3, 10), "slow": Int(20, 40)})
+    refused = [
+        (peek, {}, "callable or custom"),
+        (Opaque(), {}, "callable or custom"),
+        (IgnoresWindow(LAB), {}, "callable or custom"),
+        (FastEvaluator(Panel.from_arrays(close, close), "sma_crossover"), {}, "row numbers"),
+        (FastEvaluator(after, "sma_crossover"), {}, "no bars before"),
+        (FastEvaluator(timed, "sma_crossover"), {"window": (0, 250)}, "reaches the sealed"),
+    ]
+    for config, extra, message in refused:
+        with pytest.raises(OptimizeError, match=message):
+            optimize(config, space, n_trials=2, study=study, cache=True, fingerprint="x", **extra)
+    assert calls == [] and study.n_trials == 0
+
+
+# ----------------------------------------------------------------- the config the lab runs
+
+
+def _macro_store(path: Path) -> None:
+    """Series ``fake:X``: 0 for 20 days, then 2 for 20 days, and so on from the first bar of
+    the synthetic data (2019-01-01), each value public on its own day."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from vietquant.data.provenance import Citation
+    from vietquant.macro.model import FetchResult, MacroPoint, SeriesMeta
+    from vietquant.macro.store import MacroStore
+
+    start = datetime(2019, 1, 1, tzinfo=UTC)
+    days = [start + timedelta(days=i) for i in range(400)]
+    points = tuple(
+        MacroPoint(d.date().isoformat(), Decimal(i // 20 % 2 * 2), d, "vintage")
+        for i, d in enumerate(days)
+    )
+    citation = Citation("fake", "/x", {}, datetime(2026, 1, 1, tzinfo=UTC), "0" * 64)
+    with MacroStore(path) as store:
+        meta = SeriesMeta("fake", "X", "X", "D")  # type: ignore[arg-type]
+        store.ingest(
+            FetchResult(meta, points, citation), fetched_at=datetime(2030, 1, 1, tzinfo=UTC)
+        )
+
+
+def test_the_optimizer_scores_exits_regime_gates_and_macro_feeds_as_the_lab_runs_them(
+    tmp_path: Path,
+) -> None:
+    from vietquant import lab
+
+    _macro_store(tmp_path / "m.sqlite")
+    plain = {**LAB, "costs": {"commission_bps": 5}}
+    exits = {"stop_loss_pct": 0.02, "take_profit_pct": 0.03}
+    regime = {"symbol": "AAA", "allow": ["trend_quiet"], "spec": {"percentile_window": 60}}
+    inner = {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}}
+    configs = {
+        "exits": {**plain, "exits": exits},
+        "regime": {**plain, "regime": regime},
+        "exits and regime": {**plain, "exits": exits, "regime": regime},
+        "macro": {
+            **plain,
+            "strategy": {
+                "name": "macro_filter",
+                "params": {"inner": inner, "condition": {"name": "x", "op": ">", "value": 1}},
+            },
+            "macro": {
+                "store": str(tmp_path / "m.sqlite"),
+                "series": [{"name": "x", "series": "fake:X"}],
+            },
+        },
+    }
+
+    def score(config: dict) -> float:
+        # a grid of the config's own value: the optimizer scores exactly the config itself
+        own = {"costs.commission_bps": [5]}
+        return optimize(config, own, sampler="grid", n_trials=1, objective="sharpe").best_score
+
+    unblocked = score(plain)
+    for name, config in configs.items():
+        sharpe = lab.run_backtest_config(config).summary["performance"]["sharpe"]
+        assert score(config) == sharpe, name
+        assert sharpe != unblocked, name  # the block changes what the lab runs
+
+
+def test_a_trade_statistics_search_does_not_reuse_a_sharpe_search(tmp_path: Path) -> None:
+    cache = ResultCache(tmp_path / "cache.jsonl")
+    grid = {"fast": [8, 12]}
+    optimize(LAB, {"fast": [8]}, sampler="grid", n_trials=1, objective="sharpe", cache=cache)
+    warm = optimize(LAB, grid, sampler="grid", n_trials=2, objective="profit_factor", cache=cache)
+    cold = optimize(LAB, grid, sampler="grid", n_trials=2, objective="profit_factor")
+    assert warm.n_cached == 0 and None not in [t.score for t in cold.trials]
+    assert [t.score for t in warm.trials] == [t.score for t in cold.trials]
+    assert warm.best_params == cold.best_params
+
+
+def test_a_signal_function_is_cached_only_under_a_fingerprint() -> None:
+    from vietquant.fast.panel import Panel
+
+    rng = np.random.default_rng(4)
+    close = 100 * np.exp(np.cumsum(rng.normal(0.0005, 0.01, (200, 2)), axis=0))
+    panel = Panel.from_arrays(close, close, ["A", "B"])
+
+    def holding(sign: int):
+        def signal(p, k):  # one name, two bodies
+            return np.full(p.shape, sign * k / 4)
+
+        return signal
+
+    def search(evaluator: FastEvaluator, cache: ResultCache | None):
+        grid = {"k": [1, 2]}
+        return optimize(
+            evaluator, grid, sampler="grid", n_trials=2, objective="sharpe", cache=cache
+        )
+
+    def scores(result) -> list:
+        return [t.score for t in result.trials]
+
+    cache = ResultCache()
+    search(FastEvaluator(panel, holding(1)), cache)
+    short = search(FastEvaluator(panel, holding(-1)), cache)
+    assert len(cache) == 0 and short.n_cached == 0
+    assert scores(short) == scores(search(FastEvaluator(panel, holding(-1)), None))
+    tagged = search(FastEvaluator(panel, holding(1), signal_fingerprint="long v1"), cache)
+    again = search(FastEvaluator(panel, holding(1), signal_fingerprint="long v1"), cache)
+    other = search(FastEvaluator(panel, holding(-1), signal_fingerprint="short v1"), cache)
+    assert (tagged.n_cached, again.n_cached, other.n_cached) == (0, 2, 0)
+    assert scores(other) == scores(short) != scores(tagged)
+    with pytest.raises(OptimizeError, match="signal_fingerprint"):
+        FastEvaluator(panel, "sma_crossover", signal_fingerprint="v1")

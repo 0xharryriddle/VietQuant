@@ -35,11 +35,19 @@ test_that("named lists are objects, empty lists keep their shape", {
 })
 
 test_that("decimal strings stay strings and whole numbers stay integers", {
-  txt <- vq_to_json(list(fee = "0.0015", periods = 100000, n = 252, f = 0.1 + 0.2))
+  txt <- vq_to_json(list(fee = "0.0015", periods = 100000, n = 252, big = 1e15))
   expect_match(txt, '"fee":"0.0015"', fixed = TRUE)
   expect_match(txt, '"periods":100000', fixed = TRUE)
   expect_match(txt, '"n":252', fixed = TRUE)
-  expect_match(txt, '"f":0.3', fixed = TRUE)
+  expect_match(txt, '"big":1000000000000000', fixed = TRUE)
+})
+
+test_that("doubles keep all their digits", {
+  # 0.1 + 0.2 is the double 0.30000000000000004; 15 significant digits would send 0.3
+  expect_identical(json(list(f = 0.1 + 0.2))$f, 0.1 + 0.2)
+  expect_identical(json(list(f = 1 / 3))$f, 1 / 3)
+  cols <- jsonlite::fromJSON(vietquant:::df_to_json(data.frame(x = c(1 / 3, 2 / 3))))
+  expect_identical(cols$x, c(1 / 3, 2 / 3))
 })
 
 test_that("times, dates and factors become text", {
@@ -48,9 +56,41 @@ test_that("times, dates and factors become text", {
     d = as.Date("2020-01-02"),
     f = factor("a")
   ))
-  expect_equal(x$t, "2020-01-02T03:04:05Z")
-  expect_equal(x$d, "2020-01-02T00:00:00Z")
+  expect_equal(x$t, "2020-01-02T03:04:05.000000Z")
+  expect_equal(x$d, "2020-01-02T00:00:00.000000Z")
   expect_equal(x$f, "a")
+})
+
+test_that("named vectors are objects, except under symbols and values", {
+  x <- json(list(params = list(coefficients = c(value = 0.25, momentum = 0.75)),
+                 data = list(synthetic = list(symbols = c(first = "AAA")))))
+  expect_equal(x$params$coefficients, list(value = 0.25, momentum = 0.75))
+  expect_equal(x$data$synthetic$symbols, list("AAA"))
+})
+
+test_that("a named scalar stays a scalar", {
+  p <- c(fast = 5, slow = 20)
+  x <- json(list(params = list(fast = p["fast"]), bust = stats::quantile(c(-1, 1), 0.5),
+                 account = list(initial_cash = c(cash = "1000000"))))
+  expect_identical(x$params$fast, 5L)
+  expect_identical(x$bust, 0L)
+  expect_identical(x$account$initial_cash, "1000000")
+})
+
+test_that("vq_install gives pip a file URL for a local checkout", {
+  dir <- tempfile("checkout")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  url <- paste0("file://", normalizePath(dir, winslash = "/"))
+  expect_equal(vietquant:::install_requirement("data", dir), paste("vietquant[data] @", url))
+  expect_equal(vietquant:::install_requirement(c("data", "rl"), "git+https://h/r.git@v1"),
+               "vietquant[data,rl] @ git+https://h/r.git@v1")
+  expect_equal(vietquant:::install_requirement(NULL, "git+https://h/r.git@v1"),
+               "vietquant @ git+https://h/r.git@v1")
+  spaced <- file.path(dir, "my checkout")
+  dir.create(spaced)
+  expect_equal(vietquant:::install_requirement(NULL, spaced),
+               paste0("vietquant @ ", url, "/my%20checkout"))
 })
 
 test_that("a non-list config is rejected", {

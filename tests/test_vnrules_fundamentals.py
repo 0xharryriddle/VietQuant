@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -9,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from vietquant.data import vas
-from vietquant.data.fundamentals import FundamentalRecord, FundamentalStore
+from vietquant.data.fundamentals import FundamentalRecord, FundamentalStore, load_fundamentals_csv
 from vietquant.features import fundamental_ratios as fr
 
 D = Decimal
@@ -61,6 +62,24 @@ def test_default_availability_is_the_legal_deadline():
         fr.statement_available_at(date(2026, 3, 31), "weekly")
     with pytest.raises(ValueError):
         fr.FilingLags(quarterly=-1)
+
+
+def test_deadline_dated_records_are_marked_estimated():
+    (built,) = fr.build_records([("AAA", "EPS", date(2024, 3, 31), D("1.3"))])
+    # Circular 96/2020 art. 14: a quarterly statement is due 20 days after the quarter
+    assert built.available_at == datetime(2024, 4, 20, 23, 59, 59, tzinfo=TZ)
+    assert built.pit == "estimated"
+    announced = FundamentalRecord("AAA", "EPS", date(2024, 3, 31), D("1.3"), built.available_at)
+    assert announced.pit == "vintage"
+    with pytest.raises(ValueError, match="pit must be one of"):
+        FundamentalRecord("AAA", "EPS", date(2024, 3, 31), D(1), built.available_at, pit="guess")
+    text = (
+        "symbol,field,period,value,available_at,revision,pit\n"
+        "AAA,EPS,2024-03-31,1.3,2024-04-20T23:59:59+07:00,,estimated\n"
+        "AAA,EPS,2024-06-30,1.4,2024-07-18T09:00:00+07:00,,\n"
+    )
+    loaded = load_fundamentals_csv(io.StringIO(text)).history("AAA", "EPS")
+    assert [r.pit for r in loaded] == ["estimated", "vintage"]
 
 
 def test_nothing_is_visible_before_available_at():

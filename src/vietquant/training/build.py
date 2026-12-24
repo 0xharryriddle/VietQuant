@@ -27,13 +27,26 @@ required)::
       "agentic": {"n": 48, "scenarios": null, "formats": ["openai", "sharegpt_tools"]},
       "pretrain": {"builtin": true, "kinds": null, "ingest": [{"path": "docs",
                    "license": "Apache-2.0"}], "dedup": "near", "shard_chars": 50000000},
-      "decontaminate": {"reference": ["eval.jsonl"], "n": 13}
+      "decontaminate": {"reference": ["eval.jsonl"], "n": 13,
+                        "benchmarks": ["vietquant-evalbench-v1"]}
     }
 
 ``n`` counts problems for ``sft`` and ``rlvr`` (each problem is emitted once per language),
 source problems for ``preference`` and trajectories for ``agentic``.  ``rlvr`` uses seeds
 disjoint from ``sft`` so the RL prompts are not the SFT prompts.  Relative ``ingest`` and
 ``reference`` paths resolve against the recipe's directory.
+
+Bank problems never come from the held-out partition (:func:`vietquant.training.tasks.
+generate_many`), so the held-out benchmarks are disjoint from every build.
+``decontaminate.reference`` drops rows by n-gram overlap with reference texts;
+``decontaminate.benchmarks`` drops bank problems that the named benchmarks pose (structural
+match on generator and inputs, see :mod:`vietquant.training.identity`), for benchmarks built
+before the partition such as ``vietquant-evalbench-v1``.  :func:`recipe_problems` returns the
+bank problems a recipe trains on, which ``vietquant training overlap`` compares with benchmarks.
+
+The manifest records the Python version: equal recipes and code give byte-identical files on the
+same Python minor version (a few answer keys differ in the last bit between 3.11 and 3.12, whose
+``sum`` is more exact).
 """
 
 from __future__ import annotations
@@ -41,13 +54,14 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vietquant.core.jsonio import _load_strict_json
+from vietquant.core.jsonio import _json_lines, _load_strict_json
 from vietquant.training.export import (
     PAIR_FORMATS,
     TRAJECTORY_FORMATS,
@@ -66,7 +80,16 @@ from vietquant.training.records import (
     split_of,
 )
 
-__all__ = ["BuildResult", "Recipe", "build", "example_recipe", "load_recipe", "parse_recipe"]
+__all__ = [
+    "BuildResult",
+    "Recipe",
+    "benchmark_problems",
+    "build",
+    "example_recipe",
+    "load_recipe",
+    "parse_recipe",
+    "recipe_problems",
+]
 
 _RLVR_SEED_OFFSET = 1_000_003
 _PREF_SEED_OFFSET = 2_000_003
@@ -264,11 +287,24 @@ def parse_recipe(obj: Any, *, base_dir: Path = Path(".")) -> Recipe:
             raise TrainingDataError("recipe.pretrain: enable builtin or list files to ingest")
         sections["pretrain"] = pre
     if "decontaminate" in top:
-        dec = _section(top["decontaminate"], "decontaminate", {"reference", "n"})
-        ref = dec.get("reference")
+        dec = _section(top["decontaminate"], "decontaminate", {"reference", "n", "benchmarks"})
+        if "reference" not in dec and "benchmarks" not in dec:
+            raise TrainingDataError(
+                "recipe.decontaminate: give reference files, benchmarks or both"
+            )
+        ref = dec.get("reference", ["(none)"])
         if not isinstance(ref, list) or not ref or not all(isinstance(p, str) for p in ref):
             raise TrainingDataError(
                 "recipe.decontaminate.reference: a non-empty list of JSONL or text files"
+            )
+        benches = dec.get("benchmarks", ["(none)"])
+        if (
+            not isinstance(benches, list)
+            or not benches
+            or not all(isinstance(b, str) and b for b in benches)
+        ):
+            raise TrainingDataError(
+                "recipe.decontaminate.benchmarks: a non-empty list of benchmark ids"
             )
         n = dec.setdefault("n", 13)
         if isinstance(n, bool) or not isinstance(n, int) or not 5 <= n <= 50:
@@ -339,9 +375,59 @@ def _split(recipe: Recipe, group: str) -> str:
     return split_of(group, validation=recipe.validation, test=recipe.test, salt=recipe.name)
 
 
+def benchmark_problems(benchmarks: Sequence[str]) -> set[Any]:
+    """The bank problems (:class:`~vietquant.training.identity.ProblemKey`) the evaluation
+    items of ``benchmarks`` pose; items of no bank problem add nothing."""
+    from vietquant.evals.core import EvalError
+    from vietquant.evals.fetch import load_items
+    from vietquant.training.identity import problem_key
+
+    keys = set()
+    for bench in benchmarks:
+        try:
+            items = load_items(bench, offline=True)
+        except EvalError as exc:
+            raise TrainingDataError(
+                f"decontaminate: cannot load benchmark {bench}: {exc}"
+            ) from None
+        keys.update(k for k in (problem_key(i.meta) for i in items) if k is not None)
+    return keys
+
+
+def recipe_problems(recipe: Recipe) -> dict[str, list[Any]]:
+    """The bank examples each family of ``recipe`` is built from (``sft``, ``rlvr`` and the
+    source problems of ``preference``), after ``decontaminate.benchmarks`` is applied."""
+    return _problems(recipe)[0]
+
+
+def _problems(recipe: Recipe) -> tuple[dict[str, list[Any]], dict[str, int]]:
+    """:func:`recipe_problems` and the number of examples ``decontaminate.benchmarks`` dropped
+    per family."""
+    from vietquant.training import decontam, tasks
+
+    out: dict[str, list[Any]] = {}
+    for family, section, offset in (
+        ("sft", recipe.sft, 0),
+        ("rlvr", recipe.rlvr, _RLVR_SEED_OFFSET),
+        ("preference", recipe.preference, _PREF_SEED_OFFSET),
+    ):
+        if section is not None:
+            out[family] = tasks.generate_many(
+                _select(section), n=section["n"], seed=recipe.seed + offset, langs=recipe.langs
+            )
+    dropped: dict[str, int] = {}
+    benches = (recipe.decontaminate or {}).get("benchmarks")
+    if benches:
+        reference = benchmark_problems(benches)
+        for family, rows in out.items():
+            out[family], removed = decontam.drop_problems(rows, reference)
+            dropped[family] = len(removed)
+    return out, dropped
+
+
 def _reference_texts(recipe: Recipe) -> list[str]:
     texts: list[str] = []
-    for entry in recipe.decontaminate["reference"]:  # type: ignore[index]
+    for entry in recipe.decontaminate.get("reference", ()):  # type: ignore[union-attr]
         path = Path(entry)
         if not path.is_absolute():
             path = recipe.base_dir / path
@@ -350,9 +436,7 @@ def _reference_texts(recipe: Recipe) -> list[str]:
         except OSError:
             raise TrainingDataError(f"decontaminate: cannot read reference file {entry}") from None
         if path.suffix == ".jsonl":
-            for line_no, line in enumerate(content.splitlines(), 1):
-                if not line.strip():
-                    continue
+            for line_no, line in _json_lines(content):
                 try:
                     texts.append(_flatten(json.loads(line)))
                 except json.JSONDecodeError:
@@ -378,7 +462,7 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
     ``out_dir`` must not exist or be empty unless ``force`` (then it is replaced).
     """
     from vietquant.experiments.registry import code_version
-    from vietquant.training import corpus, decontam, preference, tasks, trajectories
+    from vietquant.training import corpus, decontam, identity, preference, trajectories
 
     out_dir = Path(out_dir)
     if out_dir.exists() and any(out_dir.iterdir()):
@@ -393,9 +477,10 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
     stats: dict[str, Any] = {}
     licenses: set[str] = {"Apache-2.0"}
     index = None
-    if recipe.decontaminate is not None:
+    if recipe.decontaminate is not None and "reference" in recipe.decontaminate:
         index = decontam.NgramIndex(_reference_texts(recipe), n=recipe.decontaminate["n"])
     dropped: dict[str, int] = {}
+    bank, dropped_problems = _problems(recipe)
 
     def keep(family: str, records: list[Any], text_of) -> list[Any]:
         if index is None:
@@ -431,10 +516,7 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
         return {a: dict(sorted(Counter(getattr(r, a) for r in records).items())) for a in attrs}
 
     if recipe.sft is not None:
-        examples = tasks.generate_many(
-            _select(recipe.sft), n=recipe.sft["n"], seed=recipe.seed, langs=recipe.langs
-        )
-        examples = keep("sft", examples, lambda e: e.prompt)
+        examples = keep("sft", bank["sft"], lambda e: e.prompt)
         reasoning = recipe.sft["reasoning"]
         emit(
             "sft",
@@ -444,24 +526,12 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
         )
         stats["sft"] = breakdown(examples, "lang", "domain", "task")
     if recipe.rlvr is not None:
-        problems = tasks.generate_many(
-            _select(recipe.rlvr),
-            n=recipe.rlvr["n"],
-            seed=recipe.seed + _RLVR_SEED_OFFSET,
-            langs=recipe.langs,
-        )
-        problems = keep("rlvr", problems, lambda e: e.prompt)
+        problems = keep("rlvr", bank["rlvr"], lambda e: e.prompt)
         emit("rlvr", problems, ["rlvr"], lambda e, fmt: [format_example(e, fmt)])
         stats["rlvr"] = breakdown(problems, "lang", "domain", "task")
     if recipe.preference is not None:
-        source = tasks.generate_many(
-            _select(recipe.preference),
-            n=recipe.preference["n"],
-            seed=recipe.seed + _PREF_SEED_OFFSET,
-            langs=recipe.langs,
-        )
-        pairs = preference.make_pairs(
-            source,
+        pairs, graded_right = preference.make_pairs(
+            bank["preference"],
             seed=recipe.seed,
             defects=recipe.preference.get("defects"),
             per_example=recipe.preference["per_example"],
@@ -469,6 +539,8 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
         pairs = keep("preference", pairs, lambda p: _flatten([dict(m) for m in p.prompt]))
         emit("preference", pairs, recipe.preference["formats"], format_pair)
         stats["preference"] = breakdown(pairs, "lang", "defect", "task")
+        if graded_right:
+            stats["preference"]["dropped_graded_right"] = graded_right
     if recipe.agentic is not None:
         trajs = trajectories.generate_trajectories(
             n=recipe.agentic["n"],
@@ -518,6 +590,8 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
         }
     if dropped:
         stats["decontaminated"] = dropped
+    if dropped_problems:
+        stats["decontaminated_problems"] = dropped_problems
 
     for info in files:
         if info["bytes"] is None:
@@ -549,6 +623,12 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
         "name": recipe.name,
         "recipe_sha256": recipe.sha256(),
         "code_version": version,
+        "python": "{}.{}".format(*sys.version_info[:2]),
+        "task_identity": {
+            "scheme": identity.SCHEME,
+            "heldout_policy": identity.HELDOUT_POLICY,
+            "heldout_share": identity.HELDOUT_SHARE,
+        },
         "files": sorted(files, key=lambda f: f["path"]),
         "counts": counts,
     }

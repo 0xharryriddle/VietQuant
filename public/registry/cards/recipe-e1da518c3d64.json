@@ -1,0 +1,95 @@
+{
+  "artifacts": [],
+  "card_sha256": "12bb85e2d411acabc25bf030f2fb53f70be394eb049711084dd98bce1a626f00",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the lag-1 autocorrelation of the size of returns (volatility) was 0.109 (two-sided p = 0.006), so the hypothesis is supported.",
+  "cost": {
+    "cpu_s": 0.14,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.16
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Reject unless the two-sided p-value of the autocorrelation (normal approximation) is below 0.05.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "The size of returns (volatility) are autocorrelated at lag 1. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-e1da518c3d64",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "p-values use the normal approximation with an error robust to volatility clustering (t = Σxₜxₜ₋ₖ / √Σ(xₜxₜ₋ₖ)²).",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "lag 1",
+      "decimals": 3,
+      "headline": true,
+      "key": "rho",
+      "label": "Autocorrelation",
+      "unit": "number",
+      "value": 0.10927161256526678
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "Two-sided p-value",
+      "unit": "number",
+      "value": 0.006460331660650409
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": 2.7234534627506295
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_obs",
+      "label": "Observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run volatility-clustering --lang en --seed 7",
+    "config_hash": "6593ba9dfc746927bd0a211cf8a9352e65865aa0e474f360494042d05d9f69da",
+    "data": {
+      "fingerprint": "b412b8c8bc5c5374665f6f935769afea37bf661b38b02265fac5bf4e396d0d60",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_b412b8c8bc",
+    "seed": 7
+  },
+  "question": "Does volatility cluster: do large moves follow large moves?",
+  "result_sha256": "e1da518c3d64f01c26fa566cdd2a596c8e92ed19b9f165b657a8035e5347e800",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "autocorr",
+    "recipe:volatility-clustering"
+  ],
+  "title": "[Synthetic data] Volatility clustering",
+  "verdict": "supported"
+}

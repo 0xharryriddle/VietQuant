@@ -14,7 +14,7 @@ vietquant recipes run january-effect --lang vi --card january.html
 vietquant recipes run sma-20-50 --seed 11 --days 1008 --json
 ```
 
-```text
+```console
 $ vietquant recipes list --category vietnam
 vn-t2-reversal              vietnam      Does short-term reversal work under HOSE T+2 settlement and the price band?
 vn-limit-up-continuation    vietnam      Does a HOSE limit-up close continue the next day?
@@ -30,19 +30,25 @@ vn-fee-rules                vietnam      What are the trading fees and taxes on 
 vn-sell-tax                 vietnam      Does the 20/50 SMA crossover survive the sell tax on HOSE?
 ```
 
-```text
+```console
 $ vietquant recipes show vn-limit-up-continuation
 vn-limit-up-continuation (vietnam): HOSE limit-up continuation
 question:   Does a HOSE limit-up close continue the next day?
-hypothesis: After a stock closes limit-up (vn.hose), its next 1-day return is higher than on other days (continuation).
-rule:       A hit is a close-to-close move of at least 98% of the venue's price band. Reject unless the one-sided Welch p-value (after-event versus other days) is below 0.05; fewer than 10 events is inconclusive.
-budget:     1 trial(s)
+hypothesis: After a stock closes limit-up (vn.hose), its next 1-day return is higher than that of the other names on the same day (continuation). Synthetic data only. This does not answer the question for any real security, sector or market named in it.
+rule:       A hit is a close-to-close move of at least 98% of the venue's price band. Each event day is one observation: the forward return of the names that hit minus that of the other names on the same day. Reject unless the one-sided p-value of its mean (Bartlett error over the horizon) is below 0.05; fewer than 10 event days is inconclusive.
+budget:     0 trial(s)
 run:        vietquant recipes run vn-limit-up-continuation --lang en
 ```
 
 `recipes run ID` accepts `--lang vi|en`, `--seed N` (default 7), `--days N`, `--market ID`, `--pack DIR --root DIR` (your own [data pack](data-packs.md) instead of synthetic data), `--max-trials N`, `--card OUT`
 and `--json`. From Python: `vietquant.recipes.RECIPES`, `list_recipes(category)`, `run_recipe(id, lang="en", seed=7)`
 which returns an `AskResult` (`card`, `plan`, `transcript`, `outputs`).
+
+`--market` must be a registered market id (`vietquant markets` lists them). In `recipes run`, only recipes whose
+steps depend on the market take it: backtests, price-band and cost recipes. A calendar, autocorrelation, sizing or
+factor recipe on synthetic bars applies no market rules, so `recipes run` refuses `--market` for it instead of
+recording a market that changed nothing (`Recipe.uses_market()` tells which); the Vietnam rule recipes name their
+market themselves. `vietquant ask`, `run_recipe`, the MCP tools and `card reproduce` keep a valid market as given.
 
 Synthetic data has no seasonality, momentum or limit-hit continuation built in, so most recipes end in `not_supported`.
 That is the point: they show how a rejection rule treats noise, and how a result only counts once every trial is counted.

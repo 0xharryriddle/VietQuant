@@ -16,10 +16,10 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, TypeGuard
 
 from vietquant.viz import svg
-from vietquant.viz.svg import SvgChart
+from vietquant.viz.svg import SvgChart, decimate
 
 __all__ = [
     "DATA_KINDS",
@@ -93,7 +93,7 @@ class RunSeries:
 # --------------------------------------------------------------------------- small helpers
 
 
-def _finite(value: object) -> bool:
+def _finite(value: object) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -160,24 +160,6 @@ def _describe(
         f"{name}: first {fmt(found[0][1])}, last {fmt(found[-1][1])}, "
         f"min {fmt(lo[1])} ({labels[lo[0]]}), max {fmt(hi[1])} ({labels[hi[0]]})."
     )
-
-
-def _decimate(columns: Sequence[Sequence[float | None]], limit: int = _DRAW_POINTS) -> list[int]:
-    """Indices to draw: every point when short, else per-bucket extremes of every column."""
-    n = len(columns[0]) if columns else 0
-    if n <= limit:
-        return list(range(n))
-    size = math.ceil(n / (limit // 2))
-    keep = {0, n - 1}
-    for start in range(0, n, size):
-        stop = min(n, start + size)
-        keep.add(start)
-        for column in columns:
-            window = [(column[i], i) for i in range(start, stop) if column[i] is not None]
-            if window:
-                keep.add(min(window)[1])
-                keep.add(max(window)[1])
-    return sorted(keep)
 
 
 def _pick(values: Sequence[Any], index: Sequence[int]) -> list[Any]:
@@ -325,7 +307,7 @@ def _run_chart(
         columns: dict[str, list[float | None]] = {"strategy": list(s.equity)}
         if s.benchmark is not None and len(s.benchmark) == len(s.t):
             columns["benchmark"] = list(s.benchmark)
-        index = _decimate(list(columns.values()))
+        index = decimate(list(columns.values()), _DRAW_POINTS)
         chart = svg.line_chart(
             {k: _pick(v, index) for k, v in columns.items()},
             [_when(s.t[i]) for i in index],
@@ -345,7 +327,7 @@ def _run_chart(
         from vietquant import analytics
 
         dd = [v * 100.0 for v in analytics.drawdown_series(s.equity)]
-        index = _decimate([dd])
+        index = decimate([dd], _DRAW_POINTS)
         chart = svg.area_chart(
             {"drawdown": _pick(dd, index)},
             [_when(s.t[i]) for i in index],
@@ -410,7 +392,7 @@ def _run_chart(
     if name == "exposure":
         gross = [g / e * 100.0 if e else None for g, e in zip(s.gross, s.equity, strict=True)]
         net = [n / e * 100.0 if e else None for n, e in zip(s.net, s.equity, strict=True)]
-        index = _decimate([gross, net])
+        index = decimate([gross, net], _DRAW_POINTS)
         chart = svg.line_chart(
             {"gross": _pick(gross, index), "net": _pick(net, index)},
             [_when(s.t[i]) for i in index],
@@ -437,7 +419,7 @@ def _run_chart(
     for ms, _sym, side, price in marks:
         if ms in row and side in hits:
             hits[side][row[ms]] = price
-    index = sorted(set(_decimate([closes], 800)) | set(hits["buy"]) | set(hits["sell"]))
+    index = decimate([closes], 800, [*hits["buy"], *hits["sell"]])
     chart = svg.line_chart(
         {
             "close": _pick(closes, index),
@@ -503,7 +485,7 @@ def dataset_chart(
             lookup = dict(zip(stamps, (float(c) for c in closes), strict=True))
             base = float(closes[0])
             columns[symbol] = [lookup[t] / base * 100.0 if t in lookup else None for t in timeline]
-        index = _decimate(list(columns.values()))
+        index = decimate(list(columns.values()), _DRAW_POINTS)
         chart = svg.line_chart(
             {k: _pick(v, index) for k, v in columns.items()},
             [_when(timeline[i] // 1_000_000) for i in index],
@@ -544,10 +526,10 @@ def dataset_chart(
             theme=theme,
         )
         pairs = [
-            (matrix[i][j], shown[i], shown[j])
+            (v, shown[i], shown[j])
             for i in range(len(shown))
             for j in range(i + 1, len(shown))
-            if matrix[i][j] is not None
+            if (v := matrix[i][j]) is not None
         ]
         alt = f"Correlation of per-bar returns between {len(shown)} symbols, {span}."
         if pairs:
@@ -564,7 +546,7 @@ def dataset_chart(
         )
     stamps, closes = view.series(name, "close")
     values = [float(c) for c in closes]
-    index = _decimate([values])
+    index = decimate([values], _DRAW_POINTS)
     chart = svg.line_chart(
         {name: _pick(values, index)},
         [_when(stamps[i] // 1_000_000) for i in index],
@@ -797,14 +779,14 @@ def data_chart(
         return AgentChart(chart, alt)
 
     if kind == "scatter":
-        xs = _numbers(data.get("x"), "x", nulls=False)
-        ys = _numbers(data.get("y"), "y", nulls=False)
+        xs = [v for v in _numbers(data.get("x"), "x", nulls=False) if v is not None]
+        ys = [v for v in _numbers(data.get("y"), "y", nulls=False) if v is not None]
         if len(xs) != len(ys):
             raise ValueError("x and y must have the same length")
         _check_budget(len(xs))
         chart = svg.scatter(
-            [v for v in xs if v is not None],
-            [v for v in ys if v is not None],
+            xs,
+            ys,
             title=heading,
             x_label=x_label,
             y_label=y_label,

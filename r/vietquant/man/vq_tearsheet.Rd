@@ -22,6 +22,10 @@ JavaScript, suitable for reports and PDF export.
 }
 \examples{
 \dontrun{
+bt <- vq_backtest(list(
+  data = list(synthetic = list(symbols = "AAA", periods = 250, seed = 1)),
+  strategy = list(name = "sma_crossover", params = list(fast = 10, slow = 40))
+))
 vq_tearsheet(bt, "tearsheet.html")
 }
 }

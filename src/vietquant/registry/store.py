@@ -7,8 +7,17 @@ Layout (everything is plain JSON, sorted and byte-stable for equal inputs)::
       cards/<id>.json       the sealed card exactly as :meth:`ResearchCard.to_json` writes it
       reproductions.jsonl   append-only: who reran which card, when, and whether the hash matched
 
+The badges in ``index.json`` are computed under one badge policy
+(:data:`vietquant.card.badge.POLICIES`), named by the index's ``badge_policy`` field.  An index
+without the field was written under ``vietquant.badges/1`` and keeps it: its bytes and its badges
+stay as they were sealed, and :func:`verify_registry` checks them under that policy.  A new
+registry is written under the current policy.  :func:`preview_badge_policy` lists what moving an
+index to another policy would change, and :func:`apply_badge_policy` rewrites the index (never a
+card file) only when asked.
+
 Admission is strict.  :func:`add_card` refuses a card that is unsealed or whose hashes do not
-verify, and a card whose title, claim or limits contain advisory or promise wording.  An id never
+verify, a card whose title, claim or limits contain advisory or promise wording, and a ``.md`` or
+``.html`` file whose visible title, claim or verdict differ from its sealed JSON.  An id never
 changes meaning: adding a different card under an id that exists is an error.
 :func:`verify_registry` re-hashes everything and reports every problem it finds.
 
@@ -31,8 +40,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vietquant.card.badge import LEVELS, evaluate
-from vietquant.card.model import CardError, ResearchCard, load_card, verify_card
+from vietquant.card.badge import (
+    LEGACY_POLICY,
+    LEVELS,
+    POLICIES,
+    POLICY,
+    Assessment,
+    assess,
+    evaluate,
+)
+from vietquant.card.model import CardError, ResearchCard, check_display, load_card, verify_card
+from vietquant.core.jsonio import _json_lines
 
 __all__ = [
     "SCHEMA",
@@ -40,9 +58,13 @@ __all__ = [
     "RegistryError",
     "ReproResult",
     "add_card",
+    "apply_badge_policy",
+    "badge_policy",
     "card_badges",
+    "card_report",
     "list_cards",
     "load_registry_card",
+    "preview_badge_policy",
     "read_reproductions",
     "record_reproduction",
     "reproduce_card",
@@ -117,10 +139,13 @@ def _check_when(value: str, field: str, *, required: bool) -> str:
     return value.strip()
 
 
-def _read_index(root: Path) -> dict[str, dict[str, Any]]:
+def _read_index(root: Path) -> tuple[str, dict[str, dict[str, Any]]]:
+    """The index's badge policy and its entries by id.  A registry without an index is new and
+    gets the current policy; an index without ``badge_policy`` predates it and keeps
+    ``vietquant.badges/1``."""
     path = root / "index.json"
     if not path.is_file():
-        return {}
+        return POLICY, {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeError) as exc:
@@ -131,6 +156,9 @@ def _read_index(root: Path) -> dict[str, dict[str, Any]]:
         or not isinstance(raw.get("cards"), list)
     ):
         raise RegistryError(f"{path}: not a {SCHEMA} index")
+    policy = raw.get("badge_policy", LEGACY_POLICY)
+    if policy not in POLICIES:
+        raise RegistryError(f"{path}: badge_policy must be one of {', '.join(POLICIES)}")
     out: dict[str, dict[str, Any]] = {}
     for entry in raw["cards"]:
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
@@ -138,7 +166,12 @@ def _read_index(root: Path) -> dict[str, dict[str, Any]]:
         if entry["id"] in out:
             raise RegistryError(f"{path}: duplicate id {entry['id']}")
         out[entry["id"]] = entry
-    return out
+    return policy, out
+
+
+def badge_policy(root: Path | str) -> str:
+    """The badge policy the registry's index is written under (see the module docstring)."""
+    return _read_index(Path(root))[0]
 
 
 def read_reproductions(root: Path | str, card_id: str | None = None) -> list[dict[str, Any]]:
@@ -147,9 +180,7 @@ def read_reproductions(root: Path | str, card_id: str | None = None) -> list[dic
     if not path.is_file():
         return []
     records: list[dict[str, Any]] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
+    for number, line in _json_lines(path.read_text(encoding="utf-8")):
         try:
             rec = json.loads(line)
         except json.JSONDecodeError:
@@ -170,8 +201,12 @@ def _card_from_file(path: Path) -> ResearchCard:
         raise RegistryError(str(exc)) from None
 
 
-def _entry(card: ResearchCard, text: str, meta: Mapping[str, Any], repros: list[dict]) -> dict:
-    badges = evaluate(card, reproductions=repros, added_by=str(meta.get("added_by", "")))
+def _entry(
+    card: ResearchCard, text: str, meta: Mapping[str, Any], repros: list[dict], policy: str
+) -> dict:
+    badges = evaluate(
+        card, reproductions=repros, added_by=str(meta.get("added_by", "")), policy=policy
+    )
     return {
         "id": card.id,
         "title": card.title,
@@ -193,22 +228,30 @@ def _entry(card: ResearchCard, text: str, meta: Mapping[str, Any], repros: list[
     }
 
 
-def _write_index(root: Path, entries: Mapping[str, dict[str, Any]]) -> None:
-    body = {"schema": SCHEMA, "cards": [entries[k] for k in sorted(entries)]}
+def _write_index(root: Path, entries: Mapping[str, dict[str, Any]], policy: str) -> None:
+    body: dict[str, Any] = {"schema": SCHEMA, "cards": [entries[k] for k in sorted(entries)]}
+    if policy != LEGACY_POLICY:  # an index written under /1 keeps its bytes
+        body["badge_policy"] = policy
     (root / "index.json").write_text(_dump(body), encoding="utf-8")
 
 
-def _refresh(root: Path) -> dict[str, dict[str, Any]]:
-    """Recompute every entry (badges, reproduction counts) from the card files on disk."""
-    old = _read_index(root)
+def _recompute(root: Path, policy: str) -> dict[str, dict[str, Any]]:
+    """Every entry (badges, reproduction counts) recomputed from the card files on disk."""
     repros = read_reproductions(root)
     entries: dict[str, dict[str, Any]] = {}
-    for card_id, entry in old.items():
+    for card_id, entry in _read_index(root)[1].items():
         text = (_cards_dir(root) / f"{_check_id(card_id)}.json").read_text(encoding="utf-8")
         card = _card_from_file(_cards_dir(root) / f"{card_id}.json")
         mine = [r for r in repros if r.get("card_id") == card_id]
-        entries[card_id] = _entry(card, text, entry, mine)
-    _write_index(root, entries)
+        entries[card_id] = _entry(card, text, entry, mine, policy)
+    return entries
+
+
+def _refresh(root: Path) -> dict[str, dict[str, Any]]:
+    """Recompute and rewrite the index under its own badge policy."""
+    policy = _read_index(root)[0]
+    entries = _recompute(root, policy)
+    _write_index(root, entries, policy)
     return entries
 
 
@@ -234,7 +277,8 @@ def add_card(
     """Admit one card and return its index entry.
 
     Refused (``RegistryError``): unsealed or tampered cards, advisory wording in the title,
-    claim or limits, and an id already taken by a different card.  Adding the identical card
+    claim or limits, a ``.md`` or ``.html`` file whose visible title, claim or verdict differ
+    from its sealed JSON, and an id already taken by a different card.  Adding the identical card
     again changes nothing.  ``by`` and ``at`` (an ISO date or time) are stored as given.
     """
     root = Path(root)
@@ -243,6 +287,8 @@ def add_card(
     card = source if isinstance(source, ResearchCard) else _card_from_file(Path(source))
     label = "card" if isinstance(source, ResearchCard) else str(source)
     problems = verify_card(card)
+    if not isinstance(source, ResearchCard):
+        problems += check_display(Path(source), card).problems
     if problems:
         raise RegistryError(f"{label}: refused, {'; '.join(problems)}")
     issues = _advice_issues(card)
@@ -250,7 +296,7 @@ def add_card(
         raise RegistryError(f"{label}: refused, advisory wording: " + "; ".join(issues))
     text = _canonical(card)
     target = _cards_dir(root) / f"{card.id}.json"
-    entries = _read_index(root)
+    policy, entries = _read_index(root)
     if target.is_file():
         stored = _card_from_file(target)
         if stored.card_sha256 != card.card_sha256:
@@ -264,8 +310,8 @@ def add_card(
         raise RegistryError(f"{label}: index lists {card.id} but its file is missing")
     _cards_dir(root).mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
-    entries[card.id] = _entry(card, text, {"added_by": by, "added_at": at}, [])
-    _write_index(root, entries)
+    entries[card.id] = _entry(card, text, {"added_by": by, "added_at": at}, [], policy)
+    _write_index(root, entries, policy)
     return entries[card.id]
 
 
@@ -278,11 +324,19 @@ def list_cards(
     kind: str | None = None,
     verdict: str | None = None,
     badge: str | None = None,
+    policy: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Index entries (sorted by id) matching every given filter."""
+    """Index entries (sorted by id) matching every given filter.  The badges are the ones
+    stored in the index, under its own policy (:func:`badge_policy`); with ``policy`` they are
+    recomputed under that policy instead, and the index is not written."""
     if badge is not None and badge not in LEVELS:
         raise RegistryError(f"badge: one of {', '.join(LEVELS)}")
-    rows = [dict(e) for _, e in sorted(_read_index(Path(root)).items())]
+    if policy is not None and policy not in POLICIES:
+        raise RegistryError(f"badge policy: one of {', '.join(POLICIES)}")
+    own, entries = _read_index(Path(root))
+    if policy is not None and policy != own:
+        entries = _recompute(Path(root), policy)
+    rows = [dict(e) for _, e in sorted(entries.items())]
     return [
         e
         for e in rows
@@ -299,17 +353,70 @@ def load_registry_card(root: Path | str, card_id: str) -> ResearchCard:
     return _card_from_file(path)
 
 
-def card_badges(root: Path | str, card_id: str) -> dict[str, Any]:
-    """Badge outcomes of one registered card (see :func:`vietquant.card.badge.evaluate`)."""
+def card_badges(root: Path | str, card_id: str, *, policy: str | None = None) -> dict[str, Any]:
+    """Badge outcomes of one registered card (see :func:`vietquant.card.badge.evaluate`) under
+    ``policy``, by default the policy the index is written under."""
     root = Path(root)
-    entry = _read_index(root).get(card_id)
+    own, entries = _read_index(root)
+    entry = entries.get(card_id)
     if entry is None:
         raise RegistryError(f"card {card_id}: not in this registry")
     return evaluate(
         load_registry_card(root, card_id),
         reproductions=read_reproductions(root, card_id),
         added_by=str(entry.get("added_by", "")),
+        policy=own if policy is None else policy,
     )
+
+
+def card_report(root: Path | str, card_id: str) -> Assessment:
+    """Every check on one registered card, kept apart, under the current badge policy, with the
+    reproductions on record (see :func:`vietquant.card.badge.assess`).  Runs nothing."""
+    root = Path(root)
+    entry = _read_index(root)[1].get(card_id)
+    if entry is None:
+        raise RegistryError(f"card {card_id}: not in this registry")
+    return assess(
+        load_registry_card(root, card_id),
+        reproductions=read_reproductions(root, card_id),
+        added_by=str(entry.get("added_by", "")),
+    )
+
+
+# ------------------------------------------------------------------------------ badge policy
+
+
+def preview_badge_policy(root: Path | str, policy: str = POLICY) -> list[dict[str, Any]]:
+    """What moving the index to ``policy`` would change, writing nothing: one row per card whose
+    badges differ, ``{"id", "before", "after", "reasons"}``, where ``reasons`` are the unmet
+    rules behind each badge the card would lose."""
+    root = Path(root)
+    if policy not in POLICIES:
+        raise RegistryError(f"badge policy: one of {', '.join(POLICIES)}")
+    problems = verify_registry(root)
+    if problems:
+        raise RegistryError(f"registry does not verify: {problems[0]}")
+    current = _read_index(root)[1]
+    rows = []
+    for card_id, entry in sorted(_recompute(root, policy).items()):
+        before, after = current[card_id]["badges"], entry["badges"]
+        if before == after:
+            continue
+        lost = [lv for lv in before if lv not in after]
+        outcomes = card_badges(root, card_id, policy=policy) if lost else {}
+        reasons = [r for lv in lost for r in outcomes[lv].reasons]
+        rows.append({"id": card_id, "before": before, "after": after, "reasons": reasons})
+    return rows
+
+
+def apply_badge_policy(root: Path | str, policy: str = POLICY) -> list[dict[str, Any]]:
+    """Rewrite ``index.json`` under ``policy`` and return the changes (as
+    :func:`preview_badge_policy`).  Card files and reproductions are not touched; a verified
+    registry is required."""
+    root = Path(root)
+    changes = preview_badge_policy(root, policy)
+    _write_index(root, _recompute(root, policy), policy)
+    return changes
 
 
 # ------------------------------------------------------------------------------------ verify
@@ -322,7 +429,7 @@ def verify_registry(root: Path | str) -> list[str]:
         return [f"{root}: no index.json (not a registry, or empty)"]
     problems: list[str] = []
     try:
-        entries = _read_index(root)
+        policy, entries = _read_index(root)
         repros = read_reproductions(root)
     except RegistryError as exc:
         return [str(exc)]
@@ -359,7 +466,8 @@ def verify_registry(root: Path | str) -> list[str]:
             problems.append(f"{prefix}: not in canonical form")
         if _sha(text) != entry.get("file_sha256"):
             problems.append(f"{prefix}: file_sha256 differs from the index")
-        expected = _entry(card, text, entry, [r for r in repros if r.get("card_id") == card_id])
+        mine = [r for r in repros if r.get("card_id") == card_id]
+        expected = _entry(card, text, entry, mine, policy)
         for key in (*_ENTRY_FROM_CARD, "tags", "badges", "reproductions"):
             if entry.get(key) != expected[key]:
                 problems.append(

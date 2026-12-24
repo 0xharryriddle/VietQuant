@@ -258,10 +258,8 @@ def simulate_scenario(scenario: object) -> dict[str, Any]:
                 unrealized = positions * mark_price - open_cost_basis
                 equity = cash + positions * mark_price
                 economic_pnl = equity - initial_cash
-            if (
-                economic_pnl is not None
-                and economic_pnl != gross_realized + unrealized - total_fees
-            ):
+            # unrealized and economic_pnl are known together: flat, or marked
+            if unrealized is not None and economic_pnl != gross_realized + unrealized - total_fees:
                 raise SimulationError("accounting reconciliation failed")
     except DecimalException:
         raise SimulationError("scenario arithmetic exceeds exact precision") from None

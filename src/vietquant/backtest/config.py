@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from datetime import date
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vietquant.backtest.account import ForeignAccount
 from vietquant.backtest.boards import (
@@ -28,14 +28,19 @@ from vietquant.backtest.margin import (
 from vietquant.backtest.orders import (
     BarPolicy,
 )
+from vietquant.backtest.venue import daily_timeline
+from vietquant.core.domain import from_ns
 from vietquant.data.corporate import (
     RIGHTS_POLICIES,
     CorporateAction,
 )
 from vietquant.data.universe import Universe
 from vietquant.markets.base import MarketRules
-from vietquant.markets.rulebook import Rulebook
+from vietquant.markets.rulebook import Rulebook, latest_rules
 from vietquant.markets.vn_status import StatusTimeline
+
+if TYPE_CHECKING:
+    from vietquant.data.bars import MarketData
 
 _ZERO = Decimal(0)
 
@@ -144,3 +149,82 @@ class BacktestConfig:
                 raise ValueError(
                     f"initial_positions[{symbol!r}] must be (quantity, cost) Decimals, cost > 0"
                 )
+
+
+def research_view_config(
+    config: BacktestConfig,
+    full: Iterable[str],
+    view: MarketData,
+    *,
+    cut: bool = False,
+) -> BacktestConfig:
+    """``config`` for a run on ``view``, a research view of its data: the bars before a sealed
+    lockbox (``Study.research_view``) or a window of them.  What belongs to a symbol of the
+    ``full`` data that has no bar in the ``view`` is dropped: its market rules, corporate
+    actions, status spells, foreign room, borrow, locate and funding terms, futures terms, and
+    the futures rolls naming it.  Such a symbol has nothing to trade in the view.  Its listings
+    stay in the universe, so a position whose ticker changes into it keeps the old ticker (with
+    a warning).  A symbol in neither still stops the run, as do a benchmark or an initial
+    position of a dropped one.
+
+    With ``cut`` (the data goes on after the view, unseen: a lockbox, a later window), the view
+    does not learn what happens after its last bar either: a listing whose end falls after the
+    date of the view's last bar (the run's date of that bar in the venue of the listing's
+    symbol) continues (:meth:`~vietquant.data.universe.Universe.known_before`), so no
+    delisting, payoff or ticker change after the view reaches it, also not at the end of its
+    data.  The rest of the config dated after the view (ex-dates, status spells, rates, futures
+    terms, membership changes, later listings) takes effect only on a bar of its date, which
+    the view does not have, and is kept."""
+    hidden = frozenset(full) - frozenset(view.symbols)
+    changes: dict[str, Any] = {}
+    if cut and config.universe is not None:
+        markets = config.markets
+        timeline = view.timeline
+        last = from_ns(timeline[-1] if daily_timeline(timeline) else timeline[-1] - 1)
+
+        def known(symbol: str, day: date) -> bool:
+            source = markets.get(symbol)
+            tz = UTC if source is None else latest_rules(source).calendar.tz
+            return day <= last.astimezone(tz).date()
+
+        changes["universe"] = config.universe.known_before(known)
+    if not hidden:
+        return replace(config, **changes) if changes else config
+
+    def keep(mapping: Mapping[str, Any]) -> dict[str, Any]:
+        return {s: v for s, v in mapping.items() if s not in hidden}
+
+    changes["markets"] = keep(config.markets)
+    changes["corporate_actions"] = tuple(
+        a for a in config.corporate_actions if a.symbol not in hidden
+    )
+    statuses = config.statuses
+    if statuses is not None:
+        kept = (
+            s
+            for symbol in statuses.symbols
+            if symbol not in hidden
+            for s in statuses.spells(symbol)
+        )
+        changes["statuses"] = StatusTimeline(kept)
+    if config.foreign is not None:
+        changes["foreign"] = replace(config.foreign, rooms=keep(config.foreign.rooms))
+    financing = config.financing
+    if financing is not None:
+        changes["financing"] = replace(
+            financing,
+            borrow=keep(financing.borrow),
+            locate=keep(financing.locate),
+            funding=keep(financing.funding),
+        )
+    futures = config.futures
+    if futures is not None:
+        changes["futures"] = replace(
+            futures,
+            symbols=None if futures.symbols is None else futures.symbols - hidden,
+            settle_prices=keep(futures.settle_prices),
+            expiries=keep(futures.expiries),
+            final_prices=keep(futures.final_prices),
+            roll=tuple(r for r in futures.roll if not {r.from_symbol, r.to_symbol} & hidden),
+        )
+    return replace(config, **changes)

@@ -64,6 +64,7 @@ def run(traps_dir: Path, frameworks: list[str], only: list[str]) -> list[dict]:
                 except Exception:
                     rec["version"] = "unknown"
             rec["seconds"] = round(time.perf_counter() - started, 2)
+            rec["python"] = sys.version.split()[0]
             records.append(rec)
             print(f"{adapter.FRAMEWORK:12s} {trap_id:17s} {rec['verdict']:8s} {rec.get('metric')}")
     return records
@@ -77,14 +78,18 @@ def markdown(doc: dict) -> str:
 
     def fmt(r: dict) -> str:
         v = r["verdict"]
+        if v == "missed" and r.get("direction"):
+            v = f"missed ({r['direction'].replace('_', ' ')})"
         tag = "" if r["mode"] == "measured" else " (doc)"
         m = r.get("metric")
-        if v in ("caught", "missed") and isinstance(m, int | float) and not isinstance(m, bool):
+        numeric = isinstance(m, int | float) and not isinstance(m, bool)
+        if r["verdict"] in ("caught", "missed") and numeric:
             return f"{v}{tag}: {m:.3g}"
         return f"{v}{tag}"
 
     lines = [
-        f"Trap Bench external results, {doc['date']}",
+        f"Trap Bench external results, {doc['date']} (grading 2: a miss says whether it is "
+        "inflated or conservative; a documented cell is n/a)",
         "",
         "| framework | " + " | ".join(f"`{t}`" for t in traps) + " |",
         "|---|" + "---|" * len(traps),
@@ -129,7 +134,7 @@ def main() -> int:
             truth[t] = f"{d['primary']} = {d['truth'][d['primary']]:.3g}"
     doc = {
         "date": today,
-        "python": sys.version.split()[0],
+        "grading": 2,
         "traps": list(args.only or TRAPS),
         "truth": truth,
         "records": prior + records,

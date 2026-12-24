@@ -7,7 +7,9 @@ import json
 import sys
 from pathlib import Path
 
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
 from vietquant.cli.topn import add_topn_parser, run_topn
+from vietquant.distribution import extra_install_command
 
 
 def add_factor_parser(commands: argparse._SubParsersAction) -> None:
@@ -81,12 +83,12 @@ def run_factor(args: argparse.Namespace) -> int:
     except ModuleNotFoundError as exc:
         name = (exc.name or "").split(".")[0]
         if name in {"pandas", "polars", "pyarrow", "duckdb"}:
-            return _fail("this command needs optional packages: install vietquant[data]")
+            return _fail(f"this command needs optional packages: {extra_install_command('data')}")
         if name == "numpy":
-            return _fail("--engine numpy needs numpy: install vietquant[fast]")
+            return _fail(f"--engine numpy needs numpy: {extra_install_command('fast')}")
         raise
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
     except (DataError, ExprError, StudyError, ValueError) as exc:
         return _fail(str(exc))
 
@@ -96,6 +98,9 @@ def _eval(args: argparse.Namespace) -> int:
     from vietquant.features.cache import ExprCache
     from vietquant.features.expr import compile_expr, compile_label
 
+    if args.tail is not None and args.tail < 1:
+        raise ValueError(f"--tail must be at least 1, got {args.tail}")
+    _refuse_input_overwrite(args, ["data"], ["out", "html"])
     expr = (compile_label if args.label else compile_expr)(args.expression)
     data = read_bars(args.data)
     if args.html is not None:
@@ -145,11 +150,14 @@ def _tail(table, n: int):
 
 
 def _mine(args: argparse.Namespace) -> int:
+    from vietquant.analytics import resolve_periods_per_year
     from vietquant.data.io import read_bars
     from vietquant.research.mining import GrammarRandom, Mutator, mine
     from vietquant.research.study import Study
 
+    _refuse_input_overwrite(args, ["data", "store"], ["out", "html"])
     data = read_bars(args.data)
+    clock = resolve_periods_per_year(data.timeline, synthetic=False)  # a bar file is real data
     study = Study.open(args.study, path=args.store)
     if args.proposer == "grammar_random":
         proposer = GrammarRandom(args.seed, depth=args.depth, batch=args.batch)
@@ -170,6 +178,7 @@ def _mine(args: argparse.Namespace) -> int:
         min_names=args.min_names,
         top=args.top,
         engine=args.engine,
+        periods_per_year=clock.periods_per_year,
     )
     if args.out is not None:
         result.leaderboard.to_csv(args.out)
@@ -180,7 +189,7 @@ def _mine(args: argparse.Namespace) -> int:
         rows = list(result.leaderboard.rows())
         if not rows:
             raise ValueError("no expression scored, so there is nothing to put in --html")
-        best = rows[0]["expr"]
+        best = str(rows[0]["expr"])
         quantiles = max(2, min(5, len(data.symbols)))
         page = _factor_page(data, compile_expr(best), best, [args.horizon], quantiles)
         write_dashboard(page, args.html)
@@ -190,7 +199,8 @@ def _mine(args: argparse.Namespace) -> int:
     print(
         f"study {study.name}: {result.n_recorded} candidates recorded "
         f"({result.n_invalid} invalid, {result.n_duplicates} duplicate), "
-        f"{result.n_trials} trials in total, verdict {result.report.verdict}"
+        f"{result.n_trials} trials in total, {result.report.eligibility}, "
+        f"DSR diagnostic {result.report.verdict}"
     )
     for row in result.leaderboard.rows():
         dsr = "n/a" if row["dsr"] is None else f"{row['dsr']:.3f}"

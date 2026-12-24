@@ -8,9 +8,15 @@ import random
 
 import pytest
 
-from vietquant.portfolio import Constraints, mean_variance, minimum_variance, optimize
+from vietquant.portfolio import (
+    Constraints,
+    mean_variance,
+    minimum_variance,
+    optimize,
+    risk_parity,
+)
 from vietquant.portfolio.meanrisk import SCENARIO_OPTIMIZERS, mean_risk, risk_budgeting
-from vietquant.portfolio.riskmeasures import euler_contributions, portfolio_risk
+from vietquant.portfolio.riskmeasures import euler_contributions, portfolio_risk, risk_gradient
 
 
 def scen(t=40, n=3, seed=2):
@@ -51,6 +57,109 @@ def test_cutting_plane_measures_reach_the_grid_optimum_and_are_labelled_approxim
     assert got <= best * (1 + 1e-3) + 1e-12
     assert any("approximate" in n for n in alloc.notes)
     assert alloc.info["kelley_gap"] <= 1e-4
+
+
+def factor_scen(seed, t=120, n=8):
+    rng = random.Random(seed)
+    vols = [0.01 + 0.02 * rng.random() for _ in range(n)]
+    out = []
+    for _ in range(t):
+        f = rng.gauss(0, 1)
+        out.append([0.0004 + v * (0.6 * f + 0.8 * rng.gauss(0, 1)) for v in vols])
+    return out
+
+
+def test_return_floor_lp_that_loses_feasibility_to_rounding_is_repaired():
+    # the floor is the return of the minimum-semi-variance portfolio itself, so it is attainable
+    rng = random.Random(20)
+    n = rng.randint(3, 8)
+    rows = [[rng.gauss(0.0004 * (i % 3), 0.008 + 0.002 * i) for i in range(n)] for _ in range(80)]
+    mu = [sum(col) / 80 for col in zip(*rows, strict=True)]
+    constraints = Constraints(upper=0.6, benchmark=[1 / n] * n,
+                              tracking_error=rng.choice([0.001, 0.002, 0.004]))  # fmt: skip
+    base = mean_risk(rows, "semi_variance", mu=mu, constraints=constraints)
+    floor = sum(w * m for w, m in zip(base.weights, mu, strict=True))
+    alloc = mean_risk(rows, "semi_variance", mu=mu, min_return=floor, constraints=constraints)
+    assert alloc.converged
+    assert portfolio_risk("semi_variance", alloc.weights, rows) == pytest.approx(
+        portfolio_risk("semi_variance", base.weights, rows), rel=1e-4
+    )
+
+
+def test_minimum_evar_is_nothing_where_a_dollar_neutral_book_cannot_gain_in_the_tail():
+    constraints = Constraints(long_only=False, lower=-0.4, upper=0.4, net_bounds=(0.0, 0.0))
+    alloc = mean_risk(factor_scen(1, 120, 5), "evar", constraints=constraints)
+    assert alloc.converged
+    assert alloc.weights == (0.0,) * 5  # EVaR ≥ CVaR ≥ 0 for every such book here
+    assert alloc.info["risk"] == 0.0
+
+
+# minimum of the measure over long-only fully invested portfolios on factor_scen(seed), from
+# cvxpy 1.10 with Clarabel: SOCP for std / slpm / ulcer, exponential cone for evar (level 0.95),
+# all pairwise |r_s − r_u| for gmd
+CVXPY_MIN_RISK = {
+    ("std", 0): 0.011463776109122407,
+    ("slpm", 0): 0.007968590460550406,
+    ("slpm", 5): 0.005829185884774068,
+    ("evar", 0): 0.02029234719104583,
+    ("gmd", 0): 0.012910808858635358,
+    ("ulcer", 0): 0.017785896754785775,
+}
+
+
+@pytest.mark.parametrize(("measure", "seed"), sorted(CVXPY_MIN_RISK))
+def test_cutting_plane_measures_solve_ordinary_long_only_problems(measure, seed):
+    rows = factor_scen(seed)
+    alloc = mean_risk(rows, measure, "min_risk")
+    assert sum(alloc.weights) == pytest.approx(1.0, abs=1e-9) and min(alloc.weights) >= 0.0
+    got = portfolio_risk(measure, alloc.weights, rows)
+    assert got == pytest.approx(CVXPY_MIN_RISK[measure, seed], rel=1e-5)
+    assert alloc.converged
+
+
+@pytest.mark.parametrize(("measure", "degree"), [("slpm", 1), ("semi_variance", 2)])
+@pytest.mark.parametrize("scale", [1e-3, 1e3])
+def test_cutting_plane_result_does_not_depend_on_the_units_of_the_returns(measure, degree, scale):
+    # every measure here is positively homogeneous in the returns
+    rows = factor_scen(3, t=90, n=6)
+    ref = mean_risk(rows, measure, "min_risk")
+    out = mean_risk([[v * scale for v in r] for r in rows], measure, "min_risk")
+    assert out.weights == pytest.approx(ref.weights, abs=1e-4)
+    assert out.info["risk"] == pytest.approx(ref.info["risk"] * scale**degree, rel=1e-6)
+
+
+def test_long_short_cutting_planes_converge_within_the_cut_limit():
+    # plain cutting planes are still 2e-4 from the optimum here; the minimum is HiGHS's solution
+    # of the linear programme over all 7875 scenario pairs
+    constraints = Constraints(long_only=False, lower=-0.4, upper=0.4, budget=0.95, max_gross=1.6)
+    alloc = mean_risk(factor_scen(0, 126, 20), "gmd", constraints=constraints, max_cuts=340)
+    assert alloc.converged and alloc.info["kelley_gap"] <= 5e-6
+    assert alloc.info["risk"] == pytest.approx(0.010540826133762586, rel=1e-5)
+
+
+def test_degenerate_cvar_programme_does_not_crawl_under_blands_rule():
+    alloc = mean_risk(factor_scen(1, 300, 30), "cvar")
+    assert alloc.info["risk"] == pytest.approx(0.015326122328382909, rel=1e-8)  # HiGHS
+    assert alloc.iterations < 1000  # over 2000 pivots when a short stall switched to Bland's rule
+
+
+def test_evar_of_a_money_market_fund_is_negative_and_is_the_minimum():
+    rng = random.Random(4)
+    rows = []
+    for _ in range(120):
+        f = rng.gauss(0, 1)
+        risky = [0.0004 + v * (0.6 * f + 0.8 * rng.gauss(0, 1)) for v in (0.012, 0.02, 0.015)]
+        rows.append([*risky, 2e-4 + 1e-5 * rng.gauss(0, 1)])
+    alloc = mean_risk(rows, "evar")
+    assert alloc.converged
+    # cvxpy (Clarabel, exponential cone): the minimum is a gain
+    assert alloc.info["risk"] == pytest.approx(-0.00017911335, rel=1e-4)
+
+
+def test_risk_budgeting_refuses_a_deposit_whose_marginal_risk_is_rounding_noise():
+    rows = [[*r, 0.05 / 252] for r in factor_scen(1, 120, 4)]
+    with pytest.raises(ValueError, match="not positive"):
+        risk_budgeting(rows, "gmd")
 
 
 def test_tiny_cvar_lp_closed_form():
@@ -152,6 +261,66 @@ def test_risk_budgeting_hits_the_budgets():
     assert eq.weights == pytest.approx(rp.weights, abs=1e-6)
     with pytest.raises(ValueError, match="budgets"):
         risk_budgeting(rows, "std", [1, 2])
+
+
+def test_risk_budgeting_accepts_a_hedge_asset():
+    # two equity-like assets and one negatively correlated to them: at equal weights the hedge
+    # lowers the portfolio volatility (negative marginal risk), yet the equal-risk portfolio exists
+    rng = random.Random(0)
+    rows = []
+    for _ in range(250):
+        m = rng.gauss(0, 1)
+        rows.append([
+            0.02 * (0.9 * m + 0.44 * rng.gauss(0, 1)),
+            0.02 * (0.9 * m + 0.44 * rng.gauss(0, 1)),
+            0.01 * (-0.6 * m + 0.8 * rng.gauss(0, 1)),
+        ])  # fmt: skip
+    assert risk_gradient("std", [1 / 3] * 3, rows)[2] < 0
+    a = risk_budgeting(rows, "std")
+    means = [sum(r[i] for r in rows) / 250 for i in range(3)]
+    cov = [
+        [sum((r[i] - means[i]) * (r[j] - means[j]) for r in rows) / 249 for j in range(3)]
+        for i in range(3)
+    ]
+    rc = [a.weights[i] * sum(cov[i][j] * a.weights[j] for j in range(3)) for i in range(3)]
+    assert [x / sum(rc) for x in rc] == pytest.approx([1 / 3] * 3, abs=1e-9)
+    # cvxpy minimum of sqrt(y'Σy) − Σ ln(y_i)/3 over y > 0, rescaled to sum 1
+    assert a.weights == pytest.approx([0.201601, 0.193551, 0.604848], abs=5e-5)
+    assert a.converged
+
+
+# cvxpy 1.10 (Clarabel, tolerance 1e-11): min cdar(y) − Σ b ln y over y > 0, rescaled to sum 1
+@pytest.mark.parametrize(
+    ("seed", "optimum"),
+    [(7, [0.401441, 0.234700, 0.065802, 0.298058]), (11, [0.503872, 0.326598, 0.082868, 0.086662])],
+)
+def test_risk_budgeting_reaches_the_optimum_of_a_kinked_measure(seed, optimum):
+    a = risk_budgeting(factor_scen(seed, n=4), "cdar", [0.4, 0.3, 0.2, 0.1])
+    assert a.converged and a.weights == pytest.approx(optimum, abs=5e-6)
+    assert a.info["gap"] <= 1e-8
+
+
+@pytest.mark.parametrize("method", ["risk_budget", "risk_parity"])
+def test_optimize_refuses_an_allocation_that_did_not_converge(method):
+    rows = factor_scen(1, n=4)
+    cov = [[sum(r[i] * r[j] for r in rows) / len(rows) for j in range(4)] for i in range(4)]
+    if method == "risk_budget":
+        direct = risk_budgeting(rows, "cvar", max_iter=1)
+        options = {"returns": rows, "max_iter": 1}
+    else:
+        direct = risk_parity(cov, max_iter=1)
+        options = {"cov": cov, "max_iter": 1}
+    assert not direct.converged and sum(direct.weights) == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="did not converge"):
+        optimize(method, **options)
+
+
+def test_risk_budgeting_refuses_a_measure_that_can_be_negative():
+    # every scenario is a gain, so the worst-realisation loss is negative on every portfolio and
+    # f(y) − Σ b ln y has no minimiser
+    rows = [[0.01 + 0.001 * (t % 5), 0.02 + 0.001 * (t % 3)] for t in range(30)]
+    with pytest.raises(ValueError, match="not positive"):
+        risk_budgeting(rows, "worst")
 
 
 def test_group_constraints_are_satisfied_to_1e9_in_every_solver():

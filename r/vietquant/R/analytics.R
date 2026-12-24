@@ -7,7 +7,9 @@
 #' events (`vietquant.research.event_study.event_study`). Offset 0 is the first
 #' bar at or after the event time; stamp an after-close announcement with the
 #' next session. Events that cannot be measured are returned in `skipped`, never
-#' dropped silently.
+#' dropped silently; when none can be measured the error names the first five
+#' reasons. Prices and benchmark may come in any row order: each series is sorted
+#' by time first.
 #'
 #' @param events Data frame with `symbol` and `ts` (`POSIXct`), and optionally
 #'   a numeric column to split events by (`by_quantile`).
@@ -57,7 +59,7 @@ vq_event_study <- function(events, prices, benchmark = NULL, window = c(-5, 20),
     quantiles = as.integer(quantiles), n_boot = as.integer(n_boot), alpha = alpha,
     seed = as.integer(seed)
   ))
-  res <- reticulate::py_to_r(vq_try(bridge$event_study(
+  res <- py_r(vq_try(bridge$event_study(
     df_to_json(events), df_to_json(prices[, c("symbol", "ts", "close")]),
     if (is.null(benchmark)) NULL else df_to_json(benchmark[, c("ts", "close")]),
     vq_to_json(options)
@@ -117,7 +119,7 @@ vq_montecarlo <- function(returns, sims = 1000, bust = -0.2, goal = 0.5, method 
     compact(list(block = if (is.null(block)) NULL else as.integer(block),
                  horizon = if (is.null(horizon)) NULL else as.integer(horizon)))
   )
-  reticulate::py_to_r(vq_try(bridge$montecarlo(vec_json(returns), vq_to_json(options))))
+  py_r(vq_try(bridge$montecarlo(vec_json(returns), vq_to_json(options))))
 }
 
 #' High-frequency tick and order-book backtest
@@ -130,8 +132,12 @@ vq_montecarlo <- function(returns, sims = 1000, bust = -0.2, goal = 0.5, method 
 #'
 #' @param config Named list; see the docs for the sections.
 #' @return A list with `stats` (named list of run statistics), `equity` (data
-#'   frame `ts`, `position`, `equity`) and `fills` (`ts`, `order_id`, `side`,
-#'   `price_ticks`, `qty_lots`, `maker`, `fee`).
+#'   frame `ts`, `ts_ns`, `position`, `equity`) and `fills` (`ts`, `ts_ns`,
+#'   `order_id`, `side`, `price_ticks`, `qty_lots`, `maker`, `fee`). `ts` is
+#'   `POSIXct` and can differ from the nanosecond stamp by up to 0.25
+#'   microseconds; `ts_ns` is the exact stamp in nanoseconds since 1970 as text.
+#'   The nanosecond values in `stats` (`start_ts`, `end_ts`) are doubles, exact to
+#'   within 128 ns.
 #' @examples
 #' \dontrun{
 #' res <- vq_hft_run(list(
@@ -149,12 +155,12 @@ vq_hft_run <- function(config) {
   if (!is.list(config)) {
     stop("`config` must be a named list", call. = FALSE)
   }
-  res <- reticulate::py_to_r(vq_try(bridge$hft_run(vq_to_json(config))))
+  res <- py_r(vq_try(bridge$hft_run(vq_to_json(config))))
   equity <- cols_df(res$equity)
   fills <- cols_df(res$fills)
-  equity <- as_df(data.frame(ts = as_posix_ns(equity$ts_ns), position = equity$position,
-                             equity = equity$equity))
-  fills <- as_df(data.frame(ts = as_posix_ns(fills$exch_ts), fills[setdiff(names(fills), "exch_ts")]))
+  equity <- as_df(data.frame(ts = as_posix_ns(equity$ts_ns), ts_ns = equity$ts_ns,
+                             position = equity$position, equity = equity$equity))
+  fills <- as_df(data.frame(ts = as_posix_ns(fills$ts_ns), fills))
   list(stats = res$stats, equity = equity, fills = fills)
 }
 
@@ -204,7 +210,7 @@ vq_audit_lookahead <- function(config, base_dir = NULL, data = NULL, n_signals =
     n_signals = as.integer(n_signals), n_quiet = if (is.null(n_quiet)) NULL else as.integer(n_quiet),
     min_signals = as.integer(min_signals), seed = as.integer(seed), tolerance = tolerance
   ))
-  res <- reticulate::py_to_r(vq_try(bridge$audit_lookahead(
+  res <- py_r(vq_try(bridge$audit_lookahead(
     vq_to_json(config), if (is.null(base_dir)) NULL else normalizePath(base_dir),
     vq_to_json(options)
   )))
@@ -238,7 +244,9 @@ print.vq_lookahead_audit <- function(x, ...) {
 #' @param contracts Data frame with `symbol`, `day` (`Date`), `open`, `high`,
 #'   `low`, `close`, and optionally `volume`, `open_interest` and `expiry`
 #'   (`Date`, one per contract). Without `expiry` the symbols must be VN30F
-#'   codes (such as `"VN30F2612"`) whose expiry is derived.
+#'   codes (such as `"VN30F2612"`) whose expiry is derived. `day` and `expiry`
+#'   may also be ISO text or `POSIXct`; a `POSIXct` gives the calendar day in its
+#'   own time zone.
 #' @param roll `"expiry"` (roll `days_before` sessions before expiry),
 #'   `"volume"` or `"oi"` (roll when the next contract's volume or open
 #'   interest exceeds the current one's).
@@ -266,13 +274,13 @@ vq_continuous_futures <- function(contracts, roll = "expiry", days_before = 1,
       !all(c("symbol", "day", "open", "high", "low", "close") %in% names(contracts))) {
     stop("`contracts` must have symbol, day, open, high, low and close", call. = FALSE)
   }
-  contracts$day <- format(as.Date(contracts$day), "%Y-%m-%d")
+  contracts$day <- format(local_date(contracts$day), "%Y-%m-%d")
   if ("expiry" %in% names(contracts)) {
-    contracts$expiry <- format(as.Date(contracts$expiry), "%Y-%m-%d")
+    contracts$expiry <- format(local_date(contracts$expiry), "%Y-%m-%d")
   }
   options <- list(roll = check_string(roll, "roll"), days_before = as.integer(days_before),
                   adjust = check_string(adjust, "adjust"))
-  res <- reticulate::py_to_r(vq_try(bridge$continuous_futures(
+  res <- py_r(vq_try(bridge$continuous_futures(
     df_to_json(contracts), vq_to_json(options)
   )))
   series <- cols_df(res$series)
@@ -323,7 +331,7 @@ vq_vn30f_settlement <- function(data, kind = "daily", ...) {
   if (inherits(opts$day, "Date")) {
     opts$day <- format(opts$day, "%Y-%m-%d")
   }
-  txt <- reticulate::py_to_r(vq_try(bridge$vn30f_settlement(
+  txt <- py_r(vq_try(bridge$vn30f_settlement(
     kind, df_to_json(data), obj_json(compact(opts))
   )))
   structure(as.numeric(txt), exact = txt)

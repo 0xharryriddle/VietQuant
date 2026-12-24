@@ -55,6 +55,9 @@ class BisProvider(SdmxProvider):
         wildcard="*",
         per_second=1.0,
     )
-    # [unverified] conservative: BIS release calendar https://www.bis.org/statistics/relcal.htm
-    # (policy rates monthly, credit and property prices about 3-5 months after quarter end).
-    publication_lag = {"D": 45, "M": 60, "Q": 150, "A": 400}
+    # BIS release calendar https://www.bis.org/statistics/relcal.htm (read 2026-12-23, releases
+    # 2023-2027): quarterly credit, debt service and credit gaps come 156-171 days after quarter
+    # end (2023-Q1 on 2023-09-18); monthly property prices up to 61 days (May 2026 on
+    # 2026-07-31), cross-border claims 59, policy rates, exchange rates and CPI within 32.
+    # Daily policy and exchange rates are updated weekly; D is [unverified].
+    publication_lag = {"D": 45, "M": 65, "Q": 175, "A": 400}

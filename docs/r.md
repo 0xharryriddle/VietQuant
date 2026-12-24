@@ -26,7 +26,7 @@ To use an existing Python ≥ 3.11 that already has `vietquant`, set `Sys.setenv
 | Market regimes | `vq_acf(df_or_returns, nlags, absolute)`, `vq_regimes(df, symbol, spec)`, `vq_hmm_regimes(df, symbol, n_states, features, train_end, probabilities)`, `vq_regime_persistence(labels)`, `vq_regime_performance(returns, labels)`; `plot` and `autoplot` for ACF, regimes and HMM probabilities |
 | Trades and filter validation | `vq_trade_analysis(bt, risk, indicators)`, `vq_binned(table, x, y, bins)`, `vq_random_filter_benchmark(returns, mask, n, preserve)` |
 | Regime study | `vq_regime_study(config, base_dir)` → `$summary`, `$tables`, `$payload`; works with `vq_dashboard()` ([guide](regimes.md)) |
-| Reinforcement learning | `vq_rl_envs()`, `vq_rl_agents()` (name, family, installed), `vq_rl_compare(env_id, config, policies, episodes, seed)`, `vq_rl_experiment(config, base_dir)` → `$summary`, `$tables`, `$payload`, `$agent`; `plot`, `autoplot` and `vq_dashboard()` ([guide](rl.md)) |
+| Reinforcement learning | `vq_rl_envs()`, `vq_rl_agents()` (name, family, installed), `vq_rl_compare(env_id, config, policies, episodes, seed)`, `vq_rl_experiment(config, base_dir)` → `$summary`, `$tables`, `$payload`, `$agent`; `plot`, `autoplot` and `vq_dashboard()`. Both count `distinct_episodes`; a policy whose episodes all replay one path gets `NA` for its interval (and two such policies `NA` for the p-value of their difference), and `print` says why ([guide](rl.md)) |
 | RL validation and search | `vq_rl_walk_forward(config, base_dir)` → `$folds`, `$comparison`, `$stitched` (`plot`, `autoplot`); `vq_rl_tune(config)` → `$trials`, `$best`, `$selection`; `vq_rl_marl(config)` → `$summary`, `$tables` |
 | Venue rules | `vq_markets()`, `vq_market(id)`, `vq_price_limits(id, reference)`, `vq_trading_days(id, start, end)` ([guide](markets.md)) |
 | Portfolio construction and risk | `vq_covariance(returns, method, ...)`, `vq_optimize(returns, method, mu, covariance, cov_options, constraints, ...)`, `vq_risk_contributions(returns, weights, covariance, cov_options)` ([guide](portfolio.md)) |
@@ -52,8 +52,10 @@ Bars data frames use the columns `symbol`, `ts` (POSIXct UTC), `open`, `high`, `
 A config is a named list that converts to the JSON described in [configuration](configuration.md):
 
 - A length-1 vector becomes a scalar, and a longer vector becomes an array.
+- A named vector longer than one becomes an object: `c(value = 0.3, momentum = 0.7)` is `{"value": 0.3, "momentum": 0.7}`. A named scalar such as `quantile(x, 0.01)` or `p["fast"]` stays a number.
 - Wrap a value in `I()` or `list()` to force an array. `symbols` and `values` are always arrays.
-- Write decimals as strings (`initial_cash = "1000000"`) to keep them exact.
+- Write decimals as strings (`initial_cash = "1000000"`) to keep them exact. Numbers are written with 17 significant digits, so Python reads the same double as R holds.
+- `POSIXct`, `POSIXlt` and `Date` values become ISO-8601 UTC text, rounded to the microsecond. Where a function takes a time as text, it accepts ISO-8601 or any date `as.POSIXct()` reads (`"2021/06/30"`, `"2021-6-30 09:00"`); text without an offset is UTC.
 
 ```r
 bt <- vq_backtest(list(
@@ -67,25 +69,26 @@ ggplot2::autoplot(bt, "drawdown")
 
 ## Venue rules
 
-`vq_markets()` lists the venue profiles of [markets](markets.md) as a data frame. Decimal quantities arrive as doubles; `vq_market(id)` keeps them as exact strings.
+`vq_markets()` lists the venue profiles of [markets](markets.md) as a data frame, with `suspended`, `suspended_from` and `halt_reason` for a market that ended (`vn.hnx`, whose shares moved to HOSE after 2026-12-23). Decimal quantities arrive as doubles; `vq_market(id)` keeps them as exact strings.
 
 ```r
-vq_markets()[, c("id", "lot_size", "band_pct", "settlement_days", "commission_bps")]
+vq_markets()[, c("id", "lot_size", "band_pct", "settlement_days", "commission_bps", "suspended_from")]
 ```
 
 ```text
-# A tibble: 9 × 5
-  id           lot_size band_pct settlement_days commission_bps
-  <chr>           <dbl>    <dbl>           <dbl>          <dbl>
-1 crypto.perp   0.001      NA                  0           5   
-2 crypto.spot   0.00001    NA                  0          10   
-3 futures.cme   1          NA                  0           0   
-4 fx.spot       1          NA                  2           0   
-5 us.equity     1          NA                  1           0   
-6 vn.hnx      100           0.1                2          15   
-7 vn.hose     100           0.07               2          15   
-8 vn.upcom    100           0.15               2          15   
-9 vn.vn30f      1           0.07               1           0.85
+# A tibble: 10 × 6
+   id           lot_size band_pct settlement_days commission_bps suspended_from
+   <chr>           <dbl>    <dbl>           <dbl>          <dbl> <chr>         
+ 1 crypto.perp   0.001      NA                  0           5    <NA>          
+ 2 crypto.spot   0.00001    NA                  0          10    <NA>          
+ 3 futures.cme   1          NA                  0           0    <NA>          
+ 4 fx.spot       1          NA                  2           0    <NA>          
+ 5 us.equity     1          NA                  1           0    <NA>          
+ 6 vn.hnx      100           0.1                2          15    2026-12-24    
+ 7 vn.hose     100           0.07               2          15    <NA>          
+ 8 vn.hose.etf 100           0.07               2          15    <NA>          
+ 9 vn.upcom    100           0.15               2          15    <NA>          
+10 vn.vn30f      1           0.07               1           0.85 <NA>          
 ```
 
 The price limits are rounded inward to the tick grid, and the calendar knows the exchange holidays (the Tet closure of 2025-01-27 to 2025-01-31 is missing below). A market without a daily band, such as `crypto.spot`, raises `vq_error`.
@@ -122,9 +125,9 @@ round(vq_covariance(rets, "ledoit_wolf") * 1e4, 3)
 
 ```text
        EQ1    EQ2    EQ3    EQ4
-EQ1  0.990  0.632  0.018 -0.123
-EQ2  0.632  1.585 -0.010 -0.056
-EQ3  0.018 -0.010  1.515 -0.052
+EQ1  0.992  0.633  0.018 -0.123
+EQ2  0.633  1.588 -0.010 -0.056
+EQ3  0.018 -0.010  1.518 -0.052
 EQ4 -0.123 -0.056 -0.052  0.270
 ```
 
@@ -153,7 +156,7 @@ vq_risk_contributions(rets, w$weight)
 4 EQ4    0.489  0.00214   0.00105        0.250
 ```
 
-`"mean_variance"` and `"max_sharpe"` need expected returns (`mu`, one value per asset, named or in column order); no historical mean is substituted. Constraints are a named list (`long_only`, `lower`, `upper`, `budget`, `cash`, `max_gross`, `current`, `turnover_penalty`); other arguments go to the optimiser (`risk_aversion`, `target_return`, `risk_free`, `budgets`, `linkage`).
+`"mean_variance"` and `"max_sharpe"` need expected returns (`mu`, one value per asset, named or in column order); no historical mean is substituted. Constraints are a named list (`long_only`, `lower`, `upper`, `budget`, `cash`, `max_gross`, `current`, `turnover_penalty`); other arguments go to the optimiser (`risk_aversion`, `target_return`, `risk_free`, `budgets`, `linkage`). Per-asset values (`mu`, `lower`, `upper`, `current`, `budgets`) are matched by name when the vector is named, even with one element, and an unknown or missing name is an error; an unnamed vector is in column order.
 
 ```r
 vq_optimize(rets, "max_sharpe",
@@ -264,6 +267,8 @@ attr(f, "expressions")$lookback
 
 Search, walk-forward and mining wrappers take seeds, so a run is repeatable. Pass `study` (and `study_path`) to record every trial so the deflated Sharpe ratio counts them. `vq_search_optimize()`, `vq_walk_forward_optimize()` and `vq_audit_lookahead()` accept `data =` (a bars data frame), like `vq_backtest()`. The model wrappers `vq_cpcv()` and `vq_feature_importance()` need the `[ml]` extra (numpy, scikit-learn) in the Python environment and say so when it is missing. `vq_hft_run()` needs a Python `vietquant` whose `vietquant.hft` imports. Indicator and pattern outputs, expression values and fractional differences use `NA` for warm-up bars.
 
+Numbers from Python that do not fit an R integer (epoch milliseconds or nanoseconds, such as the drawdown dates in `bt$summary$drawdowns`) arrive as doubles. A double holds a nanosecond count of today to within 128 ns, and `POSIXct` (seconds in a double) holds a time to within about 0.12 µs, so the `ts` columns of `vq_hft_run()` can differ from the exchange stamp by up to 0.25 µs; `vq_hft_run()` therefore also returns each stamp exactly, as text, in the column `ts_ns`. Positions and counters in results are numbered as in Python, from 0 (`trade_id`, `bin`, the `t` of the conformal tables, the `path` of `vq_cpcv()` and `vq_rough_bergomi()`, HMM and jump-model states); bar positions passed to or returned by `vq_cusum_events()` and `vq_triple_barrier(events = )` are 1-based.
+
 ## Errors
 
 Errors from Python arrive as R conditions:
@@ -272,6 +277,6 @@ Errors from Python arrive as R conditions:
 |---|---|
 | `vq_config_error` | Invalid configs. |
 | `vq_data_error` | Invalid bars. |
-| `vq_error` | Everything else. Also the parent class of the other two. |
+| `vq_error` | Every other Python exception. Also the parent class of the other two. |
 
-Use `tryCatch(..., vq_config_error = function(e) ...)` to handle a specific class.
+Use `tryCatch(..., vq_config_error = function(e) ...)` to handle a specific class. The condition keeps the Python class name in `e$python_class` (for example `"LabConfigError"` or `"KeyError"`); the message starts with that name unless the exception is a VietQuant error, a `ValueError` or an `OSError`.

@@ -34,9 +34,10 @@ the problem is a non-stationary contextual bandit.
 
 **Baselines** (``baseline_policies(env)``): ``cheapest_fee`` (lowest fee, the naive rule),
 ``round_robin``, ``greedy`` (uses only the observation: lowest ``est_fill * est_cost +
-(1 - est_fill) * miss``), ``oracle`` (reads the true parameters; the best single venue, or an
-approximate 200-step greedy water-filling split which is also compared with each single venue)
-and ``uniform`` in split mode.  The oracle's ``regret`` is zero by construction in venue mode.
+(1 - est_fill) * miss``), ``oracle`` (reads the true parameters; the best single venue, or in
+split mode the cheapest of each single venue, sending nothing and an approximate 200-step
+greedy water-filling of the whole child) and ``uniform`` in split mode.  The oracle plays the
+action it scores, so its ``regret`` is zero by construction.
 
 Config keys (``OrderRoutingEnv.from_config``): ``venues`` (list of mappings with ``name``,
 ``fee_bps``, ``latency_ms``, ``fill_prob``, ``adverse_bps``, ``depth``, ``impact_bps``),
@@ -278,34 +279,31 @@ class OrderRoutingEnv(Env):
         return total / self.child_size
 
     def oracle_sizes(self) -> list[float]:
-        """Best split under the true current parameters (single venue or 200-step water-filling)."""
-        best: list[float] | None = None
-        best_cost = math.inf
+        """Best action under the true current parameters, as the sizes it sends.
+
+        Venue mode: the best single venue.  Split mode, whose weights are normalised so that an
+        action sends the whole child or nothing: the cheapest of each single venue, sending
+        nothing and a 200-step greedy water-filling of the whole child.
+        """
+        candidates = []
         for i in range(self.k):
             sizes = [0.0] * self.k
             sizes[i] = self.child_size
-            cost = self.expected_cost_bps(sizes)
-            if cost < best_cost:
-                best, best_cost = sizes, cost
-        if self.actions == "venue":
-            assert best is not None
-            return best
-        chunk = self.child_size / _WATERFILL_STEPS
-        sizes = [0.0] * self.k
-        for _ in range(_WATERFILL_STEPS):
-            marginal = [
-                self.expected_slice_cost(i, sizes[i] + chunk)
-                - self.expected_slice_cost(i, sizes[i])
-                for i in range(self.k)
-            ]
-            i = min(range(self.k), key=marginal.__getitem__)
-            if marginal[i] >= self.miss_penalty * chunk:
-                break  # leaving the rest unsent is cheaper than any slice
-            sizes[i] += chunk
-        if self.expected_cost_bps(sizes) < best_cost:
-            return sizes
-        assert best is not None
-        return best
+            candidates.append(sizes)
+        if self.actions == "split":
+            candidates.append([0.0] * self.k)
+            chunk = self.child_size / _WATERFILL_STEPS
+            filled = [0.0] * self.k
+
+            def marginal(i: int) -> float:
+                return self.expected_slice_cost(i, filled[i] + chunk) - self.expected_slice_cost(
+                    i, filled[i]
+                )
+
+            for _ in range(_WATERFILL_STEPS):
+                filled[min(range(self.k), key=marginal)] += chunk
+            candidates.append(filled)
+        return min(candidates, key=self.expected_cost_bps)
 
     # -- Env API ----------------------------------------------------------------------
     def _observe(self) -> Observation:

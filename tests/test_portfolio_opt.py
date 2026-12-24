@@ -219,6 +219,12 @@ def test_covariance_rejects_bad_input():
         sample_covariance([[0.1, 0.2], [0.3]])
     with pytest.raises(ValueError, match="positive variance"):
         ledoit_wolf([[0.0, 0.1], [0.0, 0.2], [0.0, 0.1]], "constant_correlation")
+    # a cash asset: daily returns of a 5% deposit index, constant up to rounding; its noise
+    # correlations used to move the average correlation of the target
+    deposit = [(1 + 0.05 / 252) ** (i + 1) / (1 + 0.05 / 252) ** i - 1 for i in range(10)]
+    stock = [0.01, -0.02, 0.005, 0.03, -0.01, 0.02, -0.015, 0.0, 0.012, -0.004]
+    with pytest.raises(ValueError, match="positive variance"):
+        ledoit_wolf([[d, r] for d, r in zip(deposit, stock, strict=True)], "constant_correlation")
     with pytest.raises(ValueError, match="target"):
         ledoit_wolf([[0.1, 0.2], [0.2, 0.1]], "nope")
     with pytest.raises(ValueError, match="unknown covariance"):
@@ -298,7 +304,7 @@ def test_max_sharpe_unconstrained_is_tangency_and_transform_matches_frontier():
     assert min(expected) > 0, "test premise: interior long-only tangency"
     cone = max_sharpe(cov, mu, risk_free=rf)
     assert cone.weights == pytest.approx(expected, abs=1e-8)
-    # a never-binding max_gross forces the general (frontier) path: same optimum
+    # a never-binding max_gross forces the general (Charnes–Cooper) path: same optimum
     general = max_sharpe(cov, mu, risk_free=rf, constraints=Constraints(max_gross=1.0))
     assert general.weights == pytest.approx(expected, abs=1e-5)
     rng = random.Random(0)
@@ -333,6 +339,258 @@ def test_max_sharpe_with_position_cap_beats_random_feasible_portfolios():
             w = [v + (1 - sum(w)) / 10 for v in w]
         if max(w) <= cap + 1e-12 and min(w) >= 0:
             assert sharpe(w) <= sharpe(res.weights) + 1e-9
+
+
+# optimum of min y'Σy s.t. (μ−rf)'y = 1, 0 ≤ y ≤ 0.6κ, Σy = κ, 0.3κ ≤ y_0+…+y_3 ≤ 0.7κ (the
+# homogenised maximum-Sharpe problem), from cvxpy 1.10 with Clarabel at tolerance 1e-12
+@pytest.mark.parametrize(("seed", "best"), [(28, 0.0763367953132978), (35, 0.01618016967924532)])
+def test_max_sharpe_with_a_group_bound_reaches_the_optimum(seed, best):
+    n, rf = 7, 2e-4
+    cov = sample_covariance(factor_returns(n, 4 * n + 20, seed))
+    rng = random.Random(100 + seed)
+    mu = [rng.gauss(0.0005, 0.0008) for _ in range(n)]
+    names = [f"a{i}" for i in range(n)]
+    c = Constraints(groups={"g": names[:4]}, group_bounds={"g": (0.3, 0.7)}, upper=0.6)
+    a = max_sharpe(cov, mu, risk_free=rf, constraints=c, names=names)
+    w = a.weights
+    var = sum(w[i] * cov[i][j] * w[j] for i in range(n) for j in range(n))
+    sharpe = sum((m - rf) * x for m, x in zip(mu, w, strict=True)) / math.sqrt(var)
+    assert sum(w) == pytest.approx(1.0, abs=1e-12)
+    assert 0.3 - 1e-12 <= sum(w[:4]) <= 0.7 + 1e-12
+    assert max(w) <= 0.6 + 1e-12 and min(w) >= -1e-12
+    assert sharpe == pytest.approx(best, rel=1e-9)
+    assert a.converged and a.info["sharpe"] == pytest.approx(sharpe, rel=1e-12)
+
+
+def test_unattainable_tracking_error_limit_raises_instead_of_breaking_a_group_bound():
+    # the benchmark is all in asset 0 but the group caps asset 0 at 0.5: every allowed portfolio
+    # is at least 0.5·(volatility of asset 0 against the rest) away, far above 1e-6
+    rng = random.Random(0)
+    cov = sample_covariance([[rng.gauss(0, 0.01) for _ in range(5)] for _ in range(60)])
+    c = Constraints(benchmark=[1, 0, 0, 0, 0], tracking_error=1e-6, groups={"g": [0]},
+                    group_bounds={"g": (None, 0.5)})  # fmt: skip
+    mu = [0.001 * (i + 1) for i in range(5)]
+    with pytest.raises(ValueError, match="not attainable"):
+        minimum_variance(cov, c)
+    with pytest.raises(ValueError, match="not attainable"):
+        mean_variance(cov, mu, risk_aversion=2.0, constraints=c)
+    with pytest.raises(ValueError, match="not attainable"):
+        max_sharpe(cov, mu, constraints=c)
+
+
+def test_tracking_error_with_a_group_on_a_singular_covariance_converges():
+    # 5 assets, 3 observations: the covariance has rank 2, so the tracking-error penalty and the
+    # active-set steps meet a flat Hessian (this cycled to the iteration limit before)
+    rng = random.Random(29)
+    n = rng.randint(5, 8)
+    vols = [0.005 + 0.025 * rng.random() for _ in range(n)]
+    load = [0.5 + rng.random() for _ in range(n)]
+    rows = []
+    for _ in range(n - 2):
+        f = rng.gauss(0, 0.01)
+        rows.append([vols[i] * rng.gauss(0, 1) + load[i] * f for i in range(n)])
+    cov = sample_covariance(rows)
+    cur = [rng.random() for _ in range(n)]
+    bench = [v / sum(cur) for v in cur]
+    names = [f"a{i}" for i in range(n)]
+    c = Constraints(benchmark=bench, tracking_error=0.002, groups={"a": names[: n // 2]},
+                    group_bounds={"a": (0.1, 0.6)})  # fmt: skip
+    a = minimum_variance(cov, c, names)
+    w = a.weights
+    d = [x - y for x, y in zip(w, bench, strict=True)]
+    te = math.sqrt(sum(d[i] * cov[i][j] * d[j] for i in range(n) for j in range(n)))
+    assert n == 5 and a.converged and a.kkt < 1e-9
+    assert te <= 0.002 * (1 + 1e-9) and 0.1 - 1e-12 <= sum(w[:2]) <= 0.6 + 1e-12
+    assert sum(w) == pytest.approx(1.0, abs=1e-12) and min(w) >= -1e-12
+    # cvxpy 1.10 (Clarabel) minimum of ½w'Σw under the same constraints
+    half_var = 0.5 * sum(w[i] * cov[i][j] * w[j] for i in range(n) for j in range(n))
+    assert half_var == pytest.approx(7.707403106902772e-05, rel=1e-6)
+
+
+def test_group_bound_with_nearly_identical_assets_converges():
+    # eight assets that differ by 1e-5 of noise around one factor: the covariance is badly
+    # conditioned and the optimum is a large long-short book
+    rng = random.Random(2)
+    rows = []
+    for _ in range(250):
+        f = rng.gauss(0, 0.01)
+        rows.append([f * (1 + 0.1 * i / 8) + rng.gauss(0, 0.00001) for i in range(8)])
+    cov = sample_covariance(rows)
+    names = [f"a{i}" for i in range(8)]
+    c = Constraints(long_only=False, lower=-100.0, upper=100.0, groups={"g": names[:4]},
+                    group_bounds={"g": (0.1, 0.9)})  # fmt: skip
+    a = minimum_variance(cov, c, names)
+    w = a.weights
+    assert a.converged and sum(w) == pytest.approx(1.0, abs=1e-9)
+    assert sum(w[:4]) == pytest.approx(0.9, abs=1e-9)  # the upper group bound binds
+    var = sum(w[i] * cov[i][j] * w[j] for i in range(8) for j in range(8))
+    # the KKT system of the binding face solved with numpy.linalg.solve
+    assert var == pytest.approx(6.850851844711295e-08, rel=1e-8)
+
+
+def test_general_qp_kkt_includes_stationarity():
+    # a loose multiplier tolerance (0.05) stops the active-set method at a point where a
+    # variable at its lower bound still has a negative gradient: kkt must show that error
+    from vietquant.portfolio._qp import solve_qp_general
+
+    rng = random.Random(20)
+    a = [[rng.uniform(-1, 1) for _ in range(3)] for _ in range(3)]
+    h = [[sum(a[k][i] * a[k][j] for k in range(3)) + (0.1 if i == j else 0.0) for j in range(3)]
+         for i in range(3)]  # fmt: skip
+    q = [rng.uniform(-1, 1) * 0.2 for _ in range(3)]
+    res = solve_qp_general(h, q, lower=[0.0] * 3, upper=[1.0] * 3, tol=0.05)
+    x = res.x
+    g = [sum(h[i][j] * x[j] for j in range(3)) + q[i] for i in range(3)]
+    # projected-gradient residual of a box-constrained QP (every |g_i| < 1, so unscaled)
+    residual = max(
+        -gi if xi <= 0.0 else gi if xi >= 1.0 else abs(gi) for xi, gi in zip(x, g, strict=True)
+    )
+    assert res.converged and residual > 1e-3
+    assert res.kkt == pytest.approx(residual, rel=1e-9)
+
+
+def test_general_qp_holds_dependent_rows_when_multipliers_are_large():
+    # the budget row twice, and a linear term of a million: the multiplier is as large, and a
+    # regularised solve leaves the rows by its 1e-12.  min ½|x|² + q'x on sum x = 1 has
+    # x = 1/3 + mean(q) − q
+    from vietquant.portfolio._qp import solve_qp_general
+
+    identity = [[float(i == j) for j in range(3)] for i in range(3)]
+    res = solve_qp_general(
+        identity, [-1e6, -1e6 + 1, -1e6 + 2], lower=[-10.0] * 3, upper=[10.0] * 3,
+        a_eq=[[1.0] * 3] * 2, b_eq=[1.0, 1.0],
+    )  # fmt: skip
+    assert sum(res.x) == pytest.approx(1.0, abs=1e-12)
+    assert res.x == pytest.approx([4 / 3, 1 / 3, -2 / 3], abs=1e-8)
+
+
+@pytest.mark.parametrize(
+    ("seed", "largest", "limit"),
+    [
+        (3, 4, "turnover"),
+        (7, 4, "gross"),
+        (1178, 8, "turnover"),
+        (4463, 8, "turnover"),
+        (11469, 8, "turnover"),
+    ],
+)
+def test_mean_variance_accepts_the_highest_return_the_constraints_allow(seed, largest, limit):
+    rng = random.Random(seed)
+    n = rng.randint(3, largest)
+    rows = [[rng.gauss(0.0004 * (i % 3 - 1), 0.01 + 0.002 * i) for i in range(n)]
+            for _ in range(60)]  # fmt: skip
+    mu = [sum(col) / 60 for col in zip(*rows, strict=True)]
+    order = sorted(range(n), key=mu.__getitem__, reverse=True)
+    if limit == "turnover":  # from equal weights, 0.4 of turnover: 0.2 from the worst to the best
+        constraints = Constraints(long_only=False, lower=-0.4, upper=0.6,
+                                  current=[1 / n] * n, max_turnover=0.4)  # fmt: skip
+        best = [1 / n] * n
+        best[order[0]] += 0.2
+        best[order[-1]] -= 0.2
+    else:  # gross 1.6 at budget 1: 1.3 long in order of return, 0.3 short in the worst
+        constraints = Constraints(long_only=False, lower=-0.4, upper=0.6, max_gross=1.6)
+        best = [0.0] * n
+        best[order[0]] = best[order[1]] = 0.6
+        best[order[2]], best[order[-1]] = 0.1, -0.3
+    top = sum(w * m for w, m in zip(best, mu, strict=True))
+    alloc = mean_variance(sample_covariance(rows), mu, target_return=top, constraints=constraints)
+    assert alloc.converged
+    assert alloc.weights == pytest.approx(best, abs=1e-7)
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_capped_max_sharpe_with_near_twins_and_a_tiny_excess_return_converges(seed):
+    # two nearly identical assets and a best capped excess return barely above zero: the
+    # multipliers are huge; the expected ratios are cvxpy's (Clarabel)
+    rng = random.Random(seed)
+    n = rng.choice([8, 12, 16])
+    f = [rng.gauss(0, 1) for _ in range(40)]
+    rows = [[0.02 * (0.7 * f[t] + 0.7 * rng.gauss(0, 1)) for _ in range(n)] for t in range(40)]
+    for row in rows:
+        row[1] = row[0] * (1 + 1e-4 * rng.gauss(0, 1))
+    mean = [sum(col) / 40 for col in zip(*rows, strict=True)]
+    cap, left, best = 1.5 / n, 0.95, 0.0
+    for value in sorted(mean, reverse=True):
+        best, left = best + min(cap, left) * value, left - min(cap, left)
+    mu = [v - best / 0.95 + 2e-6 for v in mean]
+    alloc = max_sharpe(sample_covariance(rows), mu, constraints=Constraints(upper=cap, budget=0.95))
+    expected = {1: 1.3185602e-4, 2: 1.1445842e-4}[seed]
+    assert alloc.info["sharpe"] == pytest.approx(expected, rel=1e-5)
+
+
+@pytest.mark.parametrize(("seed", "best"), [(1, 3.52100385), (295, 6.02057004), (376, 1.13747501)])
+def test_net_bounded_max_sharpe_goes_on_along_a_nearly_flat_direction(seed, best):
+    # two share classes and a money-market fund: moving between them hardly changes the variance,
+    # so each solve goes only a part of the way; the expected ratios are cvxpy's (Clarabel)
+    rng = random.Random(seed)
+    n = 5
+    load = [[rng.gauss(0, 0.01) for _ in range(2)] for _ in range(n)]
+    cov = [[sum(a * b for a, b in zip(x, y, strict=True)) for y in load] for x in load]
+    for i in range(n):
+        cov[i][i] += rng.uniform(2e-5, 3e-4)
+    mu = [rng.uniform(-2e-4, 1e-3) for _ in range(n)]
+    for j in range(n):
+        cov[1][j] = cov[j][1] = cov[0][j]
+        cov[4][j] = cov[j][4] = 0.0
+    cov[1][1], mu[1] = cov[0][0] + 1e-10, mu[0] + 1e-6
+    cov[4][4], mu[4] = 1e-12, rng.uniform(1e-6, 1e-4)
+    alloc = max_sharpe(cov, mu, constraints=Constraints(net_bounds=(0.2, 0.5), upper=0.3))
+    assert alloc.converged and alloc.info["sharpe"] == pytest.approx(best, rel=1e-6)
+
+
+def test_mean_variance_fills_the_rest_with_a_riskless_asset_under_a_cap():
+    # 5e-4 - 5 * 1e-4 * w = 1e-4 at w = 0.8: the cap binds and the deposit takes what is left
+    alloc = mean_variance(
+        [[1e-4, 0.0], [0.0, 0.0]],
+        [5e-4, 1e-4],
+        risk_aversion=5.0,
+        constraints=Constraints(upper=0.6),
+    )
+    assert alloc.converged and alloc.weights == pytest.approx((0.6, 0.4), abs=1e-9)
+
+
+@pytest.mark.parametrize("size", [0.3, 0.0645])  # 0.5 % daily volatility and 1-minute bars
+def test_constrained_optimisers_do_not_depend_on_the_size_of_the_variance(size):
+    cov = sample_covariance(factor_returns(6, 120, 5))
+    mu = [0.001 * (i + 1) for i in range(6)]
+
+    def solve_all(c, m):
+        turnover = Constraints(current=[1 / 6] * 6, max_turnover=0.3)
+        shorts = Constraints(long_only=False, max_long=1.3, max_short=0.3)
+        three = Constraints(long_only=False, max_gross=1.6, max_assets=3)
+        return (
+            minimum_variance(c, turnover),
+            max_sharpe(c, m, constraints=shorts),
+            max_sharpe(c, m, constraints=three),
+        )
+
+    small = solve_all([[v * size * size for v in r] for r in cov], [m * size for m in mu])
+    for got, ref in zip(small, solve_all(cov, mu), strict=True):
+        assert got.converged
+        assert got.weights == pytest.approx(ref.weights, abs=1e-8)
+
+
+def test_a_cardinality_node_that_fails_is_not_taken_for_an_empty_one():
+    from vietquant.portfolio._cardinality import solve_cardinality
+
+    def relaxation(lower, upper):
+        if upper == [1.0, 1.0, 1.0]:
+            return 0.0, [1 / 3] * 3, None
+        raise ValueError("the solver did not converge")
+
+    with pytest.raises(ValueError, match="did not converge"):
+        solve_cardinality(relaxation, [0.0] * 3, [1.0] * 3, max_assets=1, min_weight=None)
+
+
+def test_a_return_target_beyond_the_caps_is_reported_as_unattainable():
+    rng = random.Random(0)
+    rows = [[rng.gauss(0.0004 * i, 0.01 + 0.002 * i) for i in range(4)] for _ in range(60)]
+    mu = [sum(col) / 60 for col in zip(*rows, strict=True)]
+    first, second = sorted(mu, reverse=True)[:2]
+    top = 0.6 * first + 0.4 * second  # the most a 60 % cap reaches
+    with pytest.raises(ValueError, match="target_return is not attainable"):
+        mean_variance(sample_covariance(rows), mu, target_return=top + 0.1 * abs(top),
+                      constraints=Constraints(upper=0.6))  # fmt: skip
 
 
 # --- KKT / constraints ---------------------------------------------------------------
@@ -648,6 +906,14 @@ def test_black_litterman_rejects_bad_input():
 # --- API validation ------------------------------------------------------------------
 
 
+def test_dynamic_policy_rejects_a_boolean_cost():
+    from vietquant.portfolio.dynamic import gp_policy
+
+    with pytest.raises(ValueError, match="number or a matrix"):
+        gp_policy([[0.04, 0.01], [0.01, 0.09]], [[0.02, 0.01], [0.015, 0.03]], [0.05, 0.5],
+                  risk_aversion=2.0, cost=True, rho=0.02)  # fmt: skip
+
+
 def test_rejected_inputs():
     cov = spd(3, 1)
     with pytest.raises(ValueError, match="not symmetric"):
@@ -756,6 +1022,42 @@ def test_optimized_portfolio_is_causal(params):
     assert base.equity != altered.equity
 
 
+TRUNCATION_CASES = [
+    *({"optimizer": "min_variance", "covariance": c} for c in COVARIANCE_METHODS_EXT),
+    *({"optimizer": o} for o in (*OPTIMIZERS, *SCENARIO_OPTIMIZERS)),
+]
+
+
+@pytest.mark.parametrize("params", TRUNCATION_CASES, ids=lambda p: "-".join(p.values()))
+def test_optimized_portfolio_does_not_depend_on_later_bars(params):
+    # every estimator and optimiser: the run on bars cut off at a date is the full run up to it
+    instruments, bars = universe(periods=140)
+    cutoff = MarketData.from_bars(bars).timeline[100]
+    config = BacktestConfig(initial_cash=D(1_000_000))
+    full, cut = (
+        run_backtest(
+            MarketData.from_bars(data),
+            instruments,
+            OptimizedPortfolio(lookback=40, rebalance_every=9, **params),
+            config,
+        )
+        for data in (bars, [b for b in bars if b.ts_ns <= cutoff])
+    )
+    assert cut.fills and list(cut.fills) == [f for f in full.fills if f.ts_ns <= cutoff]
+    assert list(cut.equity) == list(full.equity[: len(cut.equity)])
+
+
+def test_risk_parity_converges_when_the_last_decrease_is_below_rounding():
+    rng = random.Random(7)
+    rows = [[rng.gauss(0, 0.01 * (i + 1)) for i in range(4)] for _ in range(30)]
+    cov = sample_covariance(rows)
+    a = risk_parity(cov)
+    rc = [w * sum(c * v for c, v in zip(row, a.weights, strict=True))
+          for w, row in zip(a.weights, cov, strict=True)]  # fmt: skip
+    assert a.converged
+    assert [v / sum(rc) for v in rc] == pytest.approx([0.25] * 4, abs=1e-12)
+
+
 def test_optimized_portfolio_schedule_weights_and_json_params():
     instruments, bars = universe(periods=120)
 
@@ -813,6 +1115,144 @@ def test_optimized_portfolio_long_short_and_rejections():
     with pytest.raises(ValueError, match="unknown symbols"):
         run_backtest(MarketData.from_bars(bars), instruments,
                      OptimizedPortfolio(symbols=["ZZZ"]), BacktestConfig())  # fmt: skip
+
+
+class _Targets(OptimizedPortfolio):
+    """Records (previous targets, new targets) of every rebalance."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.calls = []
+
+    def _target(self, ctx):
+        before = dict(self._last)
+        out = super()._target(ctx)
+        if out is not None:
+            self.calls.append((before, out))
+        return out
+
+
+@pytest.mark.parametrize("optimizer", ["min_variance", "inverse_volatility", "hrp", "min_cvar"])
+def test_late_listing_under_max_weight_keeps_the_rest_in_cash(optimizer):
+    instruments, bars = universe(periods=170)
+    listed = sorted({b.ts_ns for b in bars})[100]
+    late = [b for b in bars if b.symbol != "S4" or b.ts_ns >= listed]
+    strat = _Targets(optimizer=optimizer, lookback=30, rebalance_every=10, max_weight=0.22,
+                     gross=0.95)  # fmt: skip
+    result = run_backtest(MarketData.from_bars(late), instruments, strat,
+                          BacktestConfig(initial_cash=D(1_000_000)))  # fmt: skip
+    early = [w for _, w in strat.calls if "S4" not in w]
+    later = [w for _, w in strat.calls if "S4" in w]
+    assert early and later
+    for w in early:  # four symbols at most 0.22 each: 0.88 invested, 0.07 kept in cash
+        assert sum(w.values()) == pytest.approx(0.88, abs=1e-9)
+        assert max(w.values()) <= 0.22 + 1e-9
+    assert all(sum(w.values()) == pytest.approx(0.95, abs=1e-9) for w in later)
+    cash = [v for _, v in result.records["cash_from_caps"]]
+    assert cash == pytest.approx([0.07] * len(early), abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("params", "early_total"),
+    [
+        ({"long_only": False, "max_weight": 0.22, "max_gross": 1.6}, 0.88),
+        (
+            {
+                "groups": {"a": ["S0", "S1", "S2", "S3"], "b": ["S4"]},
+                "group_bounds": {"a": [None, 0.6], "b": [None, 0.4]},
+            },
+            0.6,
+        ),
+    ],
+    ids=["long-short", "group-caps"],
+)
+def test_late_listing_keeps_what_the_caps_cannot_hold_in_cash(params, early_total):
+    instruments, bars = universe(periods=170)
+    listed = sorted({b.ts_ns for b in bars})[100]
+    late = [b for b in bars if b.symbol != "S4" or b.ts_ns >= listed]
+    strat = _Targets(lookback=30, rebalance_every=10, gross=0.95, **params)
+    result = run_backtest(MarketData.from_bars(late), instruments, strat,
+                          BacktestConfig(initial_cash=D(1_000_000)))  # fmt: skip
+    early = [w for _, w in strat.calls if "S4" not in w]
+    later = [w for _, w in strat.calls if "S4" in w]
+    assert early and later
+    assert all(sum(w.values()) == pytest.approx(early_total, abs=1e-8) for w in early)
+    assert all(sum(w.values()) == pytest.approx(0.95, abs=1e-8) for w in later)
+    cash = [v for _, v in result.records["cash_from_caps"]]
+    assert cash == pytest.approx([0.95 - early_total] * len(early), abs=1e-9)
+
+
+def test_caps_that_hold_gross_only_to_rounding_record_no_cash():
+    instruments, bars = universe(periods=80, symbols=3)  # 3 * 0.3 < 0.9 in floating point
+    result = run_backtest(MarketData.from_bars(bars), instruments,
+                          OptimizedPortfolio(lookback=30, max_weight=0.3, gross=0.9),
+                          BacktestConfig(initial_cash=D(1_000_000)))  # fmt: skip
+    assert "cash_from_caps" not in result.records
+
+
+def test_group_caps_that_can_never_hold_gross_are_refused_at_the_start():
+    instruments, bars = universe(periods=80)
+    strat = OptimizedPortfolio(
+        lookback=30, groups={"all": [f"S{i}" for i in range(5)]},
+        group_bounds={"all": [None, 0.5]},
+    )  # fmt: skip
+    with pytest.raises(ValueError, match="position caps allow 0.5 of the gross target 0.95"):
+        run_backtest(MarketData.from_bars(bars), instruments, strat, BacktestConfig())
+
+
+def test_risk_budget_strategy_uses_the_risk_measure_it_is_given():
+    # equal contributions to the standard deviation are risk parity on the sample covariance
+    instruments, bars = universe(periods=80)
+    data = MarketData.from_bars(bars)
+    targets = []
+    for params in (
+        {"optimizer": "risk_budget", "risk_measure": "std"},
+        {"optimizer": "risk_parity", "covariance": "sample"},
+    ):
+        strat = _Targets(lookback=30, rebalance_every=100, **params)
+        run_backtest(data, instruments, strat, BacktestConfig(initial_cash=D(1_000_000)))
+        targets.append(strat.calls[0][1])
+    assert targets[0] == pytest.approx(targets[1], abs=1e-9)
+
+
+def test_max_turnover_allows_selling_a_symbol_that_left():
+    from dataclasses import replace
+
+    instruments, bars = universe(periods=170)
+    stamps = sorted({b.ts_ns for b in bars})
+    frozen = {}
+    halted = []
+    for b in bars:  # S3 trades at one price for 60 bars: no returns, left out of the rebalance
+        if b.symbol == "S3" and stamps[60] <= b.ts_ns <= stamps[120]:
+            px = frozen.setdefault("S3", b.close)
+            b = replace(b, open=px, high=px, low=px, close=px, volume=Decimal(0))
+        halted.append(b)
+    strat = _Targets(optimizer="min_variance", lookback=30, rebalance_every=10, max_turnover=0.05)
+    run_backtest(MarketData.from_bars(halted), instruments, strat,
+                 BacktestConfig(initial_cash=D(1_000_000)))  # fmt: skip
+    dropped = [(prev, w) for prev, w in strat.calls if prev and "S3" in prev and "S3" not in w]
+    assert dropped
+    for prev, w in strat.calls[1:]:
+        assert sum(w.values()) == pytest.approx(0.95, abs=1e-9)
+        forced = abs(0.95 - sum(prev.get(s, 0.0) for s in w))  # weight of symbols that left
+        traded = sum(abs(w[s] - prev.get(s, 0.0)) for s in w)
+        assert traded <= 0.05 + forced + 1e-9
+
+
+def test_failed_optimisation_stops_the_run_with_its_date():
+    instruments, bars = universe(periods=100)
+    strat = OptimizedPortfolio(
+        optimizer="min_variance",
+        lookback=30,
+        max_weight=0.3,
+        groups={"big": ["S0"]},
+        group_bounds={"big": [0.5, 0.6]},
+    )
+    with pytest.raises(
+        ValueError, match=r"no target weights at 2020-\d\d-\d\d \d\d:\d\d UTC: infeasible"
+    ):
+        run_backtest(MarketData.from_bars(bars), instruments, strat,
+                     BacktestConfig(initial_cash=D(1_000_000)))  # fmt: skip
 
 
 # ----------------------------------------------------------------------------------------

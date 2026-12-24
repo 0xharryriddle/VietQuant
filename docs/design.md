@@ -126,6 +126,10 @@ The theme follows the system. The sidebar's theme switch stores `system`, `light
 - Errors say what failed and how to fix it, and never apologise.
 - No hype words, no welcome copy, no emoji, no `→` decoration.
 - Simulated and paper results always carry their caveat.
+- Generated data says so, with its seed, in the provenance line and as the first note, on screen and in every export. A seed that the run did not record is never shown.
+- A study's numerical verdict is never shown without its eligibility (blocked, limited, or eligible within the recorded study).
+- A form never asks for more than the server needs: a field the server fills in is optional and shows the server's default.
+- A run moves keyboard focus only on purpose: the run button keeps it while the run works, and in the one-column layout the results come into view and take focus.
 
 ## Never
 

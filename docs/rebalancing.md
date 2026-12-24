@@ -9,7 +9,10 @@ are in [portfolio-estimators.md](portfolio-estimators.md).
 
 A `DateRule` picks trading days from a `TradingCalendar`, so on `vn.hose` Tet and the national holidays
 are real closures. `resolve_calendar(spec)` accepts `None`/`"weekdays"` (Monday-Friday, UTC), `"always"`,
-a market id such as `"vn.hose"` or a calendar object.
+a market id such as `"vn.hose"` or a calendar object (anything with `is_trading_day` and `trading_days`).
+The days are the calendar's trade dates (`trade_dates`, the days of its daily bars) when it has them: a CME
+Globex Sunday evening or holiday session belongs to the next business day, so `month_end()` of April 2023
+is Friday the 28th, not Sunday the 30th. A calendar object without trade dates uses its trading days.
 
 | Factory | Selects |
 |---|---|
@@ -27,7 +30,10 @@ a market id such as `"vn.hose"` or a calendar object.
 Time rules: `at("14:00")`, `after_open(minutes)`, `before_close(minutes)`, `every(minutes)`; open and
 close are the first start and last end of the continuous sessions (HOSE 09:15-11:30, 13:00-14:30; the call
 auctions are excluded unless `phases=` says otherwise). `every` runs on a grid anchored at the open and
-skips the lunch break.
+skips the lunch break. Events are instants: minutes are elapsed time, so on a clock change `every(60)`
+gives one event an hour and `after_open(m)` comes `m` minutes after the open; `at("01:30")` fires once on
+the autumn day (at the first 01:30), and a time the spring change skips (02:30 in Chicago) fires at the
+change (03:00 summer time).
 
 `Schedule(date_rule, time_rule=None, calendar=None, tz=None)`: `dates(start, end)`, `events(start, end)`,
 `fires(prev_ns, now_ns)` and `bar_indices(timestamps_ns)`. An event is due on the first bar whose local
@@ -55,7 +61,9 @@ lists, ex-rights days); half-day closes only through the calendar's `special` se
   count is below the total.
 * `limit_deltas(target, current, max_change=None, *, max_turnover=None)`: per-name and total `Σ|Δ|` limits.
 * `scale_to_vol(weights, rows, target, *, names=None, periods_per_year=252, max_leverage=None) ->
-  (scaled, factor)`: the in-sample annualised volatility of the scaled series equals `target`.
+  (scaled, factor)`: the in-sample annualised volatility of the scaled series equals `target`. The
+  columns of `rows` follow `names` when given, else the order of the weights as given (a mapping's
+  own order, never a sorted one); a mapping that does not name every column needs `names`.
 * `rebalance_over(current, target, n_bars)`, `RebalanceOver(n)`: linear glide; the last step is the target.
 * `drift(current, target, metric)`, `drifted_weights(weights, returns)`, `DriftTrigger(threshold,
   metric="max_abs"|"l1")`, `drift_rebalance_bars(target, returns, trigger)`.
@@ -164,7 +172,8 @@ GP rate      fills 114  traded    2,172,865
   timeline plus a `trades` list with a `strategy` key (`to_table()`, `trades_table()`).
 * `apply_weights(multi, weights, *, schedule=None, drift=None, costs_bps=0, initial_cash=1,
   lookback=60, covariance="sample", options=None, calendar=None, execution="same_close",
-  periods_per_year=252) -> ComposedResult`: strategies are assets priced by their equity curves.
+  periods_per_year=None) -> ComposedResult`: strategies are assets priced by their equity curves.
+  `periods_per_year=None` infers the annualization of `stats` from the timeline's bar spacing.
   `weights` is a mapping, `"equal"`, `"inverse_vol"`, an optimiser name (incl. `herc`, `nco`, `schur`)
   or a callable `(rows, names) -> weights`. `schedule` is `None` (allocate once), an int (bars), a
   `Schedule`, a rule name or a rule spec. A rebalance moves the dollar amounts to `w_i V'` where
@@ -192,7 +201,10 @@ multi = stack({
     "hold": run_backtest(data, instruments, BuyAndHold(), config),
     "sma": run_backtest(data, instruments, SmaCrossover(fast=5, slow=20), config),
 })
-combined = apply_weights(multi, "inverse_vol", schedule="M", lookback=30, costs_bps=10)
+# synthetic bars fall on every calendar day but model a 252-day year
+combined = apply_weights(
+    multi, "inverse_vol", schedule="M", lookback=30, costs_bps=10, periods_per_year=252
+)
 print(strategy_correlation(multi)[0], round(combined.stats["total_fees"], 6) >= 0)
 ```
 

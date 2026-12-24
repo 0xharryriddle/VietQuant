@@ -82,6 +82,18 @@ def test_out_writes_csv_and_a_citation_sidecar(
     assert "not verifiable" in captured.err
 
 
+def test_out_honours_the_json_format(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ("reference", "ssi-vn", "price_limits", "--on", "2026-10-12", "--symbols", "HPG")
+    assert run(*args, "--format", "json") == 0
+    printed = json.loads(capsys.readouterr().out)
+    out = tmp_path / "limits.json"
+    assert run(*args, "--format", "json", "--out", str(out)) == 0
+    assert json.loads(out.read_text()) == printed  # the file holds what stdout would show
+    assert printed[0]["ceiling"] == 27500.0
+    assert run(*args, "--format", "json", "--out", str(tmp_path / "limits.parquet")) == 2
+    assert "--format json cannot write a .parquet file" in capsys.readouterr().err
+
+
 def test_cite_verifies_a_parquet_file_and_detects_changes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

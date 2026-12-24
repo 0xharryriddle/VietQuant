@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
@@ -170,6 +171,150 @@ def test_tearsheet_is_standalone_printable_html(run: lab.BacktestRun) -> None:
         ET.fromstring("<svg" + block.split("</svg>")[0] + "</svg>")
     for label in ("Equity", "Drawdown", "Monthly returns", "Annual returns", "Worst drawdowns"):
         assert label in page
+
+
+def _contrast(a: str, b: str) -> float:
+    def lum(color: str) -> float:
+        s = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        s = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in s]
+        return 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2]
+
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_heatmap_cell_labels_read_at_the_contrast_text_needs(theme: str) -> None:
+    """docs/design.md asks 4.5:1 of text; the strongest red month (-9%) drew 3.6:1 before."""
+    values = [[v / 100 for v in range(-9, 10)]]
+    cols = [str(v) for v in range(19)]
+    root = parse(svg.heatmap(values, ["2024"], cols, width=1600, theme=theme))
+    nodes = list(root)
+    pairs = [
+        (rect.get("fill"), label.get("fill"))
+        for rect, label in zip(nodes, nodes[1:], strict=False)
+        if rect.tag.endswith("rect") and rect.find("{*}title") is not None
+        if label.tag.endswith("text")
+    ]
+    assert len(pairs) == 19
+    low = [(fill, ink) for fill, ink in pairs if _contrast(fill, ink) < 4.5]
+    assert not low, low
+
+
+@pytest.mark.parametrize(
+    ("kind", "name"),
+    [
+        ("line", "Line chart of a, b over time"),
+        ("area", "Area chart of values over time"),
+        ("bar", "Bar chart of s, t for x, y, z"),
+        ("hist", "Histogram of values, 8 in 5 bins"),
+        ("heat", "Heatmap of r1, r2 by c1, c2"),
+        ("scatter", "Scatter plot of y against x, 3 points"),
+    ],
+)
+def test_untitled_charts_have_a_name_unless_decorative(kind: str, name: str) -> None:
+    root = parse(CHARTS[kind]())
+    assert root.get("role") == "img" and root[0].tag.endswith("title") and root[0].text == name
+    assert parse(CHARTS[kind](title="Mine"))[0].text == "Mine"
+    assert parse(CHARTS[kind](label="Read this"))[0].text == "Read this"
+    hidden = parse(CHARTS[kind](decorative=True))
+    assert hidden.get("aria-hidden") == "true" and hidden.get("role") is None
+    assert not any(node.tag.endswith("title") for node in hidden)
+
+
+def test_tearsheet_names_every_chart_for_screen_readers(run: lab.BacktestRun) -> None:
+    page = svg.tearsheet(run)
+    charts = re.findall(r'<svg[^>]*role="img">\n?(<title>[^<]*</title>)?', page)
+    assert len(charts) >= 4 and all(charts), charts
+    assert "<title>Equity</title>" in page and "<title>Monthly returns</title>" in page
+
+
+def _long_payload(money: float) -> dict:
+    """2000 daily bars rising 0.02% a day with one one-bar 30% drawdown at bar 1001."""
+    n, t0 = 2000, 1_600_000_000_000
+    ts = [t0 + i * 86_400_000 for i in range(n)]
+    equity = [100_000.0 * (1 + 0.0002 * i) for i in range(n)]
+    equity[1001] = equity[1000] * 0.70
+    peak, drawdown = equity[0], []
+    for value in equity:
+        peak = max(peak, value)
+        drawdown.append(value / peak - 1)
+    return {
+        "kind": "backtest",
+        "title": "t",
+        "metrics": [{"key": "fees", "label": "Fees paid", "value": money, "format": "money"}],
+        "warnings": [],
+        "series": {
+            "t": ts,
+            "equity": equity,
+            "benchmark": None,
+            "drawdown": drawdown,
+            "rolling_sharpe": [None] * n,
+            "rolling_vol": [None] * n,
+            "gross_exposure": [1.0] * n,
+            "net_exposure": [1.0] * n,
+        },
+        "returns": [equity[i] / equity[i - 1] - 1 for i in range(1, n)],
+        "monthly_returns": [],
+        "prices": {},
+        "fills": [],
+        "weights": {"t": ts, "symbols": [], "values": [[] for _ in ts]},
+        "correlation": {"symbols": [], "matrix": []},
+        "factor": None,
+        "sweep": None,
+    }
+
+
+def test_tearsheet_draws_the_deepest_drawdown_of_a_long_run() -> None:
+    import re
+
+    page = svg.tearsheet(_long_payload(2_437_318.8))
+    drawdown_svg = re.findall(r"<svg.*?</svg>", page, re.S)[1]
+    grid = dict(
+        (label, float(y))
+        for y, label in re.findall(
+            r'<line x1="[\d.]+" x2="[\d.]+" y1="([\d.]+)" y2="[\d.]+" stroke="[^"]+"/>\n'
+            r'<text [^>]*text-anchor="end"[^>]*>([^<]+)</text>',
+            drawdown_svg,
+        )
+    )
+    polygon = re.search(r'<polygon points="([^"]+)"', drawdown_svg).group(1)
+    lowest = max(float(p.split(",")[1]) for p in polygon.split())
+    assert lowest == pytest.approx(grid["-30%"], abs=0.02)  # the -30% bar is drawn
+
+
+def test_money_metrics_carry_no_currency_symbol() -> None:
+    page = svg.tearsheet(_long_payload(2_437_318.8))  # VND fees of a HOSE backtest
+    assert "$" not in page and "2.44M" in page
+
+
+def test_axis_labels_have_the_decimals_their_step_needs() -> None:
+    import math
+    import re
+
+    days = [datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=i) for i in range(30)]
+    drawdown = [-0.008 * abs(math.sin(i / 5)) for i in range(30)]  # 0 to -0.8%
+    chart = svg.area_chart({"dd": drawdown}, days, y_format="{:.0%}")
+    labels = re.findall(r'text-anchor="end"[^>]*>([^<]+)<', chart.svg)
+    assert labels == ["-0.8%", "-0.6%", "-0.4%", "-0.2%", "0.0%"]  # not -1%, -1%, -0%, -0%, 0%
+    level = svg.line_chart([1_225_000.0 + 1000 * i for i in range(30)], days)
+    labels = re.findall(r'text-anchor="end"[^>]*>([^<]+)<', level.svg)
+    assert len(set(labels)) == len(labels) and labels[0] == "1.225M"
+
+
+def test_decimate_keeps_every_column_extreme() -> None:
+    import random
+
+    rng = random.Random(0)
+    columns = [[rng.gauss(0, 1) for _ in range(5000)] for _ in range(3)]
+    columns[2][1234] = None
+    picked = svg.decimate(columns, 300, keep=[17])
+    assert len(picked) <= 301 and picked == sorted(set(picked))
+    assert {0, 4999, 17} <= set(picked)
+    for column in columns:
+        present = [(v, i) for i, v in enumerate(column) if v is not None]
+        assert min(present)[1] in picked and max(present)[1] in picked
+    assert svg.decimate(columns, 5000) == list(range(5000))
 
 
 def test_tearsheet_rejects_invalid_or_wrong_kind(run: lab.BacktestRun) -> None:

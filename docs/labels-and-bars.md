@@ -130,7 +130,7 @@ vertical_label="sign", incomplete="drop", symbol=None) -> Table`.
 
 An event at bar `i` (observed at its close) with entry price `p` and target `h` gets a take-profit
 at `p(1 + pt*h)` and a stop at `p(1 - sl*h)` (mirrored for `side=-1`), and an optional vertical
-barrier after `vertical_bars` bars or `vertical_sessions` trading sessions (the earlier applies).
+barrier after `vertical_bars` bars or `vertical_sessions` sessions, trade dates of the rules' calendar (the earlier applies).
 The label is the first barrier touched, with the contract shared by the execution engines:
 
 * scanning starts at the bar **after** the event; `entry="close"` enters at the event close,

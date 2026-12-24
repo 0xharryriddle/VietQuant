@@ -485,7 +485,9 @@ def gerber_covariance(
     psd: bool = True,
     backend: str = "python",
 ) -> Matrix:
-    """Gerber statistic covariance (Gerber, Markowitz, Ernst, Miao 2022, the original variant).
+    """Gerber statistic covariance (Gerber, Markowitz, Ernst, Miao 2022): the paper's initial
+    statistic ``(U - D)/(U + D)``, here on demeaned returns.  The paper's experiments use its
+    second variant, ``(U - D)/(T - n_NN)``, on raw returns, so numbers differ from theirs.
 
     Thresholds are ``±threshold · σ_i`` on the demeaned returns.  Per pair, ``U`` counts periods
     where both assets exceed their threshold in the same direction and ``D`` periods where they do
@@ -539,7 +541,8 @@ def graphical_lasso(
     Returns ``(W, Θ)``: at the optimum ``W = Θ⁻¹``, ``|W_ij - S_ij| ≤ α`` off the diagonal and
     equality with sign ``Θ_ij`` where ``Θ_ij ≠ 0``.  ``alpha = 0`` gives ``(S, S⁻¹)``; a large
     ``alpha`` gives a diagonal ``Θ``.  Cost is ``O(max_iter · N⁴)``: intended for small ``N``
-    (tens).  Converges when the largest entry change of ``W`` in a sweep is at most ``tol``.
+    (tens).  Converges when the largest entry change of ``W`` in a sweep is at most ``tol``
+    times the largest variance (so the stop does not depend on the units of the returns).
     """
     n = check_square(cov, "cov")
     if not (math.isfinite(alpha) and alpha >= 0):
@@ -551,6 +554,7 @@ def graphical_lasso(
         return [[s[0][0]]], [[1.0 / s[0][0]]]
     w = [row[:] for row in s]
     betas = [[0.0] * (n - 1) for _ in range(n)]
+    stop = tol * max(s[i][i] for i in range(n))
     for _ in range(max_iter):
         change = 0.0
         for j in range(n):
@@ -571,7 +575,7 @@ def graphical_lasso(
             for pos, a in enumerate(idx):
                 change = max(change, abs(w[a][j] - w12[pos]))
                 w[a][j] = w[j][a] = w12[pos]
-        if change <= tol:
+        if change <= stop:
             break
     theta = [[0.0] * n for _ in range(n)]
     for j in range(n):

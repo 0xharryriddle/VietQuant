@@ -12,11 +12,15 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import io
 import json
 import os
 import random
+import re
 import sys
+import threading
 import types
+import urllib.error
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
@@ -31,6 +35,7 @@ from vietquant.adapters import (
     AdapterError,
     MissingCredentials,
     OrderRequest,
+    _http,
     dnse,
     list_providers,
     provider_info,
@@ -38,6 +43,7 @@ from vietquant.adapters import (
     vnstock_bridge,
 )
 from vietquant.adapters._ws import RECONNECTED
+from vietquant.adapters.base import ProviderInfo, RestoredOrder, UnknownOutcome
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
     BarEvent,
@@ -302,7 +308,8 @@ def test_dnse_closed_bars_only_and_close_stamped() -> None:
         "1d",
         Decimal("1686.31"),
     )
-    assert index.ts_event == (1757988000 + 86400) * 1_000_000_000
+    # a daily bar opened 2025-09-16 09:00 ICT closes at that day's 15:00 ICT (08:00 UTC)
+    assert index.ts_event == int(datetime(2025, 9, 16, 8, tzinfo=UTC).timestamp()) * 10**9
     assert dnse.data_events(ws["ohlc_forming"], venues=venues, ts_init=NOW) == []
 
 
@@ -395,8 +402,11 @@ def test_dnse_subscription_plan() -> None:
         "expected_price.G1.msgpack",
         "ohlc_closed.1.msgpack",
         "ohlc_closed.1H.msgpack",
+        "session.FIO.G1.msgpack",  # session.{productGroupId}.{boardId}: no symbol filter
+        "session.STO.G1.msgpack",
     ]
-    assert all(c["symbols"] == ["HPG", "VN30F1M"] for c in message["channels"])
+    assert all(c["symbols"] == ["HPG", "VN30F1M"] for c in message["channels"][:-2])
+    assert all(c["symbols"] == [] for c in message["channels"][-2:])
     assert message["action"] == "subscribe"
     assert venues == {"HPG": "HOSE", "VN30F1M": "HNXDS"}
     assert wanted == {"trades", "quotes", "book", "bars", "status"}
@@ -551,6 +561,7 @@ def test_dnse_data_stream_end_to_end(dnse_env: None, monkeypatch: pytest.MonkeyP
             yield item
 
     monkeypatch.setattr(dnse, "messages", fake_messages)
+    monkeypatch.setattr(dnse, "request", Http({("GET", "/market/trading-session"): {}}))
     feed = dnse.DnseData(encoding="msgpack")
     events = run(take(feed.stream(["HOSE:HPG"], ["trades", "status", "bars"])))
     kinds = [type(e).__name__ for e in events]
@@ -709,7 +720,7 @@ def test_dnse_limit_order_body_matches_the_documented_example() -> None:
         ("HNX:SHS", "ATC", None, "ATC"),
         ("HNX:SHS", "MOK", None, "MOK"),
         ("HNX:SHS", "MAK", None, "MAK"),
-        ("HNX:SHS", "PLO", "12500", "PLO"),
+        ("HNX:SHS", "PLO", None, "PLO"),
         ("HNX:SHS", "market", None, "MTL"),
         ("UPCOM:BSR", "limit", "18800", "LO"),
     ],
@@ -719,8 +730,8 @@ def test_dnse_order_types_accepted_per_exchange(
 ) -> None:
     _, body = dnse.build_order(order(instrument, kind, price), loan_package_id=1)
     assert body["orderType"] == wire
-    if wire not in ("LO", "PLO"):
-        assert body["price"] == 0  # DNSE: price is always 0 for non-limit types
+    if wire != "LO":
+        assert body["price"] == 0  # "Nếu orderType ≠ LO, giá đặt truyền lên luôn = 0", PLO too
 
 
 @pytest.mark.parametrize(
@@ -736,6 +747,7 @@ def test_dnse_order_types_accepted_per_exchange(
         ("HOSE:HPG", "limit", None, "positive price"),
         ("HOSE:HPG", "limit", "0", "positive price"),
         ("HOSE:HPG", "ATO", "25950", "take no price"),
+        ("HNX:SHS", "PLO", "12500", "PLO orders take no price"),
         ("HOSE:HPG", "limit", "24.35", "whole VND"),  # a thousands-of-VND price is refused
         ("NASDAQ:AAPL", "limit", "100", "not a DNSE venue"),
         ("HNXDS:41I1G4000", "limit", "1881.2", "DERIVATIVE but the broker trades STOCK"),
@@ -847,6 +859,24 @@ def test_dnse_rejection_unknown_status_and_fill_without_average() -> None:
     broken = dict(ev["order_partial"], averagePrice=0)
     with pytest.raises(AdapterError, match="averagePrice"):
         dnse.order_events(broken, **kwargs)
+
+
+def test_dnse_a_fill_under_an_unmapped_status_is_kept_and_the_status_named_once() -> None:
+    ev = fixture("dnse_trading_ws")
+    logged: set[str] = set()
+    kwargs = {"instrument": "HNXDS:41I1G5000", "client_order_id": "c",
+              "fills": dnse._FillTracker(), "ts_init": NOW, "logged": logged}  # fmt: skip
+    suspended = dict(ev["order_partial"], orderStatus="Suspended")  # 2 filled at 1,921
+    fill, warn = dnse.order_events(suspended, **kwargs)
+    assert isinstance(fill, FillEvent) and (fill.quantity, fill.price) == (2, 1921)
+    assert isinstance(warn, LogEvent) and "'Suspended'" in warn.message
+    # 5 at an average of 1,921.6: 3 more at (9,608 - 3,842) / 3 = 1,922; the status is named once
+    [more] = dnse.order_events(dict(suspended, fillQuantity=5, averagePrice=1921.6), **kwargs)
+    assert isinstance(more, FillEvent) and (more.quantity, more.price) == (3, 1922)
+    [done] = dnse.order_events(
+        dict(suspended, orderStatus="Filled", fillQuantity=5, averagePrice=1921.6), **kwargs
+    )
+    assert isinstance(done, OrderEvent) and done.state is OrderState.FILLED
 
 
 def test_dnse_position_events() -> None:
@@ -1003,6 +1033,16 @@ def test_dnse_http_refusal_becomes_rejected_event_other_errors_raise(
     ]
     with pytest.raises(AdapterError, match="429"):
         run(broker.submit(order("HOSE:HPG", cid="r3")))
+
+
+@pytest.mark.parametrize("reply", [http_error("POST", 503, {}), b"{", {}])
+def test_dnse_lost_order_response_is_not_retried(dnse_env, monkeypatch, reply):
+    route = ("POST", "/accounts/0001000115/orders")
+    broker, http = dnse_broker(monkeypatch, {route: reply})
+    monkeypatch.setenv("DNSE_TRADING_TOKEN", "t")
+    with pytest.raises(UnknownOutcome):
+        run(broker.submit(order("HOSE:HPG", cid="lost")))
+    assert len(http.to(*route)) == 1
 
 
 def test_dnse_cancel_and_amend(dnse_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1215,6 +1255,967 @@ def test_dnse_constructor_and_loan_package_listing(
     monkeypatch.setattr(dnse, "request", Http({("POST", "/registration/trading-token"): {}}))
     with pytest.raises(AdapterError, match="tradingToken"):
         run(broker.create_trading_token("smart_otp", "666666"))
+
+
+def test_dnse_trading_declares_paper_trading_only_for_the_sandbox(capsys) -> None:
+    from vietquant.cli.main import main
+
+    assert not dnse.DnseBroker.info.paper_trading  # production hosts: real orders
+    assert not dnse.DnseBroker().info.paper_trading
+    assert dnse.DnseBroker(sandbox=True).info.paper_trading
+    assert not dnse.DnseBroker.info.paper_trading  # the sandbox instance changed only itself
+    assert main(["providers"]) == 0
+    rows = {line.split()[0]: line.split() for line in capsys.readouterr().out.splitlines()}
+    # columns: name markets data stream trading key verified
+    assert rows["dnse-trading"][4] == "yes" and rows["ssi-trading"][4] == "yes"
+    assert rows["hyperliquid-testnet"][4] == "paper"
+
+
+class QuietFeed:
+    info = ProviderInfo(
+        name="quiet", title="quiet", markets=("vn.hose",), data=True, streaming=True,
+        trading=False, paper_trading=False, requires_key=False, free_tier="", terms_url="",
+        docs_url="",
+    )  # fmt: skip
+
+    async def stream(self, symbols: Any, channels: Any) -> Any:
+        await asyncio.Event().wait()
+        yield  # pragma: no cover
+
+    async def close(self) -> None:
+        return None
+
+
+def dnse_node(tmp_path: Path, mode: str, options: dict[str, Any]) -> Any:
+    from vietquant.adapters import get_provider
+    from vietquant.runtime.node import TradingNode
+
+    config = {
+        "mode": mode, "market": "vn.hose", "account": {"currency": "VND"},
+        "venue": {"type": "broker", "provider": "dnse-trading", "options": options},
+        "feeds": [{"provider": "quiet", "symbols": ["FPT"], "channels": ["quotes"]}],
+        "strategies": [], "risk": {"check_sessions": False}, "run": {"duration_s": 1},
+    }  # fmt: skip
+    return TradingNode(
+        config,
+        base_dir=tmp_path,
+        provider_factory=lambda name, **o: (
+            get_provider(name, **o) if name == "dnse-trading" else QuietFeed()
+        ),
+    )
+
+
+@pytest.mark.parametrize("mode", ["paper", "testnet"])
+def test_a_paper_or_testnet_node_refuses_dnse_on_its_production_hosts(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    from vietquant.runtime.nodeconfig import NodeConfigError
+
+    http = Http({("GET", "/accounts"): AdapterError("stop: the sandbox was reached")})
+    monkeypatch.setattr(dnse, "request", http)
+    node = dnse_node(tmp_path / "prod", mode, {})
+    with pytest.raises(NodeConfigError, match="sends real orders"):
+        run(node.run_live(install_signal_handlers=False))
+    assert http.calls == []  # refused before anything reached DNSE
+    sandbox = dnse_node(tmp_path / "sandbox", mode, {"sandbox": True})
+    with pytest.raises(AdapterError, match="sandbox was reached"):
+        run(sandbox.run_live(install_signal_handlers=False))
+    assert http.calls[0]["url"].startswith(dnse.SANDBOX_REST_URL)
+
+
+def dnse_order_event(status: str, filled: int, average: int, vid: int = 77) -> dict[str, Any]:
+    return {
+        "T": "do",
+        "order": {"id": vid, "symbol": "FPT", "side": "NB", "orderStatus": status,
+                  "quantity": 100, "fillQuantity": filled, "averagePrice": average,
+                  "price": 101000, "orderType": "LO"},
+    }  # fmt: skip
+
+
+def test_dnse_a_fill_streamed_before_the_post_reply_is_booked_on_the_order(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    gate = threading.Event()  # holds the POST reply back
+
+    def placed(_: Any) -> dict[str, Any]:
+        gate.wait(5)
+        return {"id": 77}
+
+    broker, _ = dnse_broker(
+        monkeypatch,
+        {
+            ("POST", "/accounts/0001000115/orders"): placed,
+            ("GET", "/price/FPT/secdef"): dict(fixture("dnse_rest")["secdef"], symbol="FPT"),
+        },
+    )
+    monkeypatch.setenv("DNSE_TRADING_TOKEN", "t")
+    stream: asyncio.Queue[Any] = asyncio.Queue()
+
+    async def messages(*_: Any, **__: Any) -> Any:
+        while (item := await stream.get()) is not None:
+            yield item
+
+    monkeypatch.setattr(dnse, "messages", messages)
+
+    async def go() -> list[Any]:
+        consumer = asyncio.create_task(take(broker.events(), 3))
+        submit = asyncio.create_task(broker.submit(order("HOSE:FPT", price="101000", cid="mine")))
+        await asyncio.sleep(0.05)  # the POST is in flight
+        stream.put_nowait(dnse_order_event("Filled", 100, 101000))  # the stream wins the race
+        await asyncio.sleep(0.05)
+        gate.set()
+        await submit
+        events = await asyncio.wait_for(consumer, 2)
+        await broker.close()
+        return events
+
+    submitted, fill, filled = run(go())
+    assert (submitted.state, submitted.client_order_id) == (OrderState.SUBMITTED, "mine")
+    assert isinstance(fill, FillEvent) and fill.client_order_id == "mine"
+    assert (fill.quantity, fill.price) == (100, 101000)
+    assert filled.state is OrderState.FILLED and filled.client_order_id == "mine"
+
+
+def restart_node(config: dict[str, Any], base: Path) -> Any:
+    """A node of ``config`` on the state directory ``base``: its broker is the real adapter of
+    ``venue.provider`` (over the test's fake HTTP and stream), its feed never quotes, and it
+    leaves its orders at the broker when it stops, as a crash would.  Reconciliation is off
+    unless ``config`` has a ``reconcile`` section."""
+    from vietquant.adapters import get_provider
+    from vietquant.runtime.node import TradingNode
+
+    trading = config["venue"]["provider"]
+    config = {
+        **config, "market": "vn.hose", "account": {"currency": "VND"}, "strategies": [],
+        "feeds": [{"provider": "quiet", "symbols": ["FPT"], "channels": ["quotes"]}],
+        "risk": {"check_sessions": False, **config.get("risk", {})},
+        "reconcile": config.get("reconcile", {"enabled": False}),
+        "killswitch": {"poll_s": 0.05, "stale_data_ms": 600000},
+        "run": {"duration_s": 20, "cancel_on_shutdown": False},
+    }  # fmt: skip
+    return TradingNode(
+        config,
+        base_dir=base,
+        allow_live=config["mode"] == "live",
+        provider_factory=lambda name, **o: (
+            get_provider(name, **o) if name == trading else QuietFeed()
+        ),
+    )
+
+
+def crash_after_the_placement_reply(
+    runner: asyncio.Runner, config: dict[str, Any], base: Path, instrument: str, venue_id: str
+) -> tuple[str, Path]:
+    """Run a node on ``base / "live"`` that buys 100 ``instrument`` at a limit; the broker's
+    reply names the order ``venue_id`` and its stream never reports it.  The state directory is
+    copied right then (what the disk holds if the process dies) to ``base / "crashed"``.
+    Returns the client order id and the copy."""
+    import shutil
+
+    from test_runtime_reconcile import drive, until
+
+    live, crashed = base / "live", base / "crashed"
+    live.mkdir()
+    first = restart_node(config, live)
+    sent: list[str] = []
+
+    async def place_then_crash() -> None:
+        rt = first.runtime
+        cid = rt.submit_order("s", instrument, Side.BUY, Decimal(100), "limit", Decimal(72000))
+        sent.append(cid)
+        await until(lambda: rt.oms.get(cid).venue_order_id == venue_id)
+        shutil.copytree(live, crashed)
+
+    runner.run(drive(first, place_then_crash))
+    return sent[0], crashed
+
+
+def queued_stream() -> tuple[asyncio.Queue[Any], Callable[..., Any]]:
+    """A broker stream fed by the test through a queue that outlives the nodes using it."""
+    stream: asyncio.Queue[Any] = asyncio.Queue()
+
+    async def messages(*_: Any, **__: Any) -> Any:
+        while (item := await stream.get()) is not None:
+            yield item
+
+    return stream, messages
+
+
+def test_dnse_order_named_only_by_its_placement_reply_is_recognised_after_a_crash(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from test_runtime_reconcile import drive, until
+
+    from vietquant.runtime.recovery import RECOVERED_OWNER
+
+    monkeypatch.setenv("DNSE_TRADING_TOKEN", "t")
+    cash = {"availableCash": 10**9, "totalCash": 10**9, "totalDebt": 0}
+    http = Http(
+        {
+            ("GET", "/accounts"): {"accounts": [{"id": "0001000115"}]},
+            ("GET", "/accounts/0001000115/balances"): {"stock": cash},
+            ("GET", "/accounts/0001000115/positions"): {"positions": []},
+            ("POST", "/accounts/0001000115/orders"): {"id": 77},  # the reply names the order
+            ("DELETE", "/accounts/0001000115/orders/77"): {"id": 77},
+            ("GET", "/accounts/0001000115/executions/77"): dnse_executions(
+                [dnse_update("New", 0, 0, datetime.now(UTC))]
+            ),
+        }
+    )
+    monkeypatch.setattr(dnse, "request", http)
+    stream, messages = queued_stream()
+    monkeypatch.setattr(dnse, "messages", messages)
+
+    with asyncio.Runner() as runner:  # the venue's stream outlives the first node
+        cid, crashed = crash_after_the_placement_reply(
+            runner, DNSE_SANDBOX, tmp_path, "HOSE:FPT", "77"
+        )
+        second = restart_node(DNSE_SANDBOX, crashed)
+        rt = second.runtime
+        restored = rt.oms.get(cid)  # DNSE reports carry no client id: only "77" can match them
+        assert restored.strategy_id == RECOVERED_OWNER and restored.venue_order_id == "77"
+
+        async def fill_then_cancel() -> None:
+            stream.put_nowait(dnse_order_event("PartiallyFilled", 40, 72000))
+            await until(lambda: rt.oms.get(cid).filled == 40)
+            assert rt.accounting.quantity("HOSE:FPT") == 40
+            assert rt.cancel_all() == 1
+            await until(lambda: http.to("DELETE", "/accounts/0001000115/orders/77"))
+
+        result = runner.run(drive(second, fill_then_cancel))
+    assert [(f.client_order_id, f.quantity, f.price) for f in result.fills] == [(cid, 40, 72000)]
+    assert len(http.to("POST", "/accounts/0001000115/orders")) == 1  # never sent again
+
+
+DNSE_SANDBOX = {
+    "mode": "testnet",
+    "venue": {"type": "broker", "provider": "dnse-trading",
+              "options": {"sandbox": True, "account_no": "0001000115", "loan_package_id": 1}},
+}  # fmt: skip
+
+
+def dnse_update(status: str, filled: int, average: int, when: datetime) -> dict[str, Any]:
+    """One update of order 77 (buy 100 HOSE:FPT at 72,000 VND) as DNSE records it."""
+    return {
+        "id": 77, "symbol": "FPT", "side": "NB", "orderType": "LO", "price": 72000,
+        "quantity": 100, "orderStatus": status, "fillQuantity": filled, "averagePrice": average,
+        "modifiedDate": when.isoformat(),
+    }  # fmt: skip
+
+
+def dnse_executions(updates: list[dict[str, Any]]) -> dict[str, Any]:
+    """``GET /accounts/{no}/executions/77``: the order as it stands and one report per update."""
+    return {**updates[-1], "reports": list(updates)}
+
+
+def test_dnse_fills_made_while_the_node_was_down_are_booked_once(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Order 77 buys 100 FPT.  While the node is down 50 fill at 71,000; while the second node
+    connects 20 more fill at 71,700 (before it reads the positions; the stream says nothing);
+    right after it reads the positions 10 fill at 72,000; later 20 more at 71,700.  DNSE
+    reports cumulative averages: 71,000 for 50, 71,200 for 70 (4,984,000 VND), 71,300 for 80
+    (5,704,000) and 71,380 for 100 (7,138,000).  The ledger must follow the broker: 80 shares
+    and 10^9 - 5,704,000 VND after the restart, 100 and 10^9 - 7,138,000 after the last fill,
+    with no reconciliation kill."""
+    from test_runtime_reconcile import drive, until
+
+    monkeypatch.setenv("DNSE_TRADING_TOKEN", "t")
+    venue: dict[str, Any] = {"filled": 0, "notional": 0, "updates": [], "connects": 0}
+
+    def fill(quantity: int, price: int, status: str = "PartiallyFilled") -> None:
+        """The exchange fills ``quantity`` of order 77 at ``price`` now."""
+        venue["filled"] += quantity
+        venue["notional"] += quantity * price
+        average = venue["notional"] // venue["filled"]
+        assert average * venue["filled"] == venue["notional"]  # the averages above are exact
+        venue["updates"].append(dnse_update(status, venue["filled"], average, datetime.now(UTC)))
+
+    def connect(_: Any) -> dict[str, Any]:
+        venue["connects"] += 1
+        if venue["connects"] == 2:  # the second node is connecting
+            fill(20, 71700)
+        return {"accounts": [{"id": "0001000115"}]}
+
+    def positions(_: Any) -> dict[str, Any]:
+        held = venue["filled"]
+        row = {"symbol": "FPT", "side": "NB", "openQuantity": held, "tradeQuantity": 0,
+               "costPrice": venue["notional"] // held if held else 0, "status": "OPEN"}  # fmt: skip
+        if venue["connects"] == 2 and held == 70:
+            fill(10, 72000)  # right after the snapshot was taken
+        return {"positions": [row] if held else []}
+
+    def cash(_: Any) -> dict[str, Any]:
+        left = 10**9 - venue["notional"]
+        return {"stock": {"availableCash": left, "totalCash": left, "totalDebt": 0}}
+
+    http = Http(
+        {
+            ("GET", "/accounts"): connect,
+            ("GET", "/accounts/0001000115/balances"): cash,
+            ("GET", "/accounts/0001000115/positions"): positions,
+            ("GET", "/price/FPT/secdef"): dict(fixture("dnse_rest")["secdef"], symbol="FPT"),
+            ("POST", "/accounts/0001000115/orders"): {"id": 77},
+            ("GET", "/accounts/0001000115/executions/77"): lambda _: dnse_executions(
+                venue["updates"]
+            ),
+        }
+    )
+    monkeypatch.setattr(dnse, "request", http)
+    stream, messages = queued_stream()
+    monkeypatch.setattr(dnse, "messages", messages)
+    config = {**DNSE_SANDBOX, "reconcile": {"interval_s": 0.1, "recheck_s": 0.05}}
+
+    with asyncio.Runner() as runner:
+        venue["updates"].append(dnse_update("New", 0, 0, datetime.now(UTC)))
+        cid, crashed = crash_after_the_placement_reply(runner, config, tmp_path, "HOSE:FPT", "77")
+        fill(50, 71000)  # the node is down
+        rt = (second := restart_node(config, crashed)).runtime
+
+        async def restart_then_fill() -> None:
+            await until(lambda: rt.oms.get(cid).filled == 80)
+            assert rt.accounting.quantity("HOSE:FPT") == 80
+            assert rt.accounting.cash == 10**9 - 5_704_000
+            fill(20, 71700, "Filled")
+            stream.put_nowait({"T": "do", "order": venue["updates"][-1]})
+            await until(lambda: rt.oms.get(cid).filled == 100)
+            assert rt.accounting.quantity("HOSE:FPT") == 100
+            assert rt.accounting.cash == 10**9 - 7_138_000
+            checks = rt.reconciler.checks
+            await until(lambda: rt.reconciler.checks >= checks + 3)  # the broker agrees
+            assert not rt.risk.killed, rt.risk.kill_reason
+
+        runner.run(drive(second, restart_then_fill))
+    assert len(http.to("GET", "/accounts/0001000115/executions/77")) == 1
+
+
+def test_dnse_a_node_does_not_start_when_a_restored_orders_history_cannot_be_read(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("DNSE_TRADING_TOKEN", "t")
+    cash = {"availableCash": 10**9, "totalCash": 10**9, "totalDebt": 0}
+    http = Http(
+        {
+            ("GET", "/accounts"): {"accounts": [{"id": "0001000115"}]},
+            ("GET", "/accounts/0001000115/balances"): {"stock": cash},
+            ("GET", "/accounts/0001000115/positions"): {"positions": []},
+            ("POST", "/accounts/0001000115/orders"): {"id": 77},
+            ("GET", "/accounts/0001000115/executions/77"): http_error("GET", 503, {}),
+        }
+    )
+    monkeypatch.setattr(dnse, "request", http)
+    monkeypatch.setattr(dnse, "messages", queued_stream()[1])
+
+    with asyncio.Runner() as runner:
+        cid, crashed = crash_after_the_placement_reply(
+            runner, DNSE_SANDBOX, tmp_path, "HOSE:FPT", "77"
+        )
+        second = restart_node(DNSE_SANDBOX, crashed)
+        with pytest.raises(AdapterError, match=f"cannot read DNSE order 77 \\({cid}\\).*503"):
+            runner.run(second.run_live(install_signal_handlers=False))
+
+
+def test_ssi_order_named_only_by_its_placement_reply_keeps_its_venue_id_after_a_crash(
+    ssi_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from test_runtime_reconcile import drive, until
+
+    from vietquant.runtime.recovery import RECOVERED_OWNER
+
+    monkeypatch.setenv("SSI_OTP", "123456")
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")  # SSI has no paper environment
+    rest = fixture("ssi_rest")
+    http = Http(
+        {
+            ("POST", "/api/v3/auth/token"): rest["token_far"],
+            ("GET", "/api/v3/account/info"): [rest["account_info"]],
+            ("GET", "/api/v3/trading/accountBalance"): rest["account_balance"],
+            ("GET", "/api/v3/trading/ppmmrAccount"): rest["ppmmr"],
+            ("GET", "/api/v3/trading/position"): {"data": {"equity": []}},
+            ("GET", "/api/v3/data/securitiesByBoard"): [rest["securities_by_board"]],
+            ("POST", "/api/v3/trading/order"): {"orderId": "ORD123456", "orderStatus": "PD"},
+            ("DELETE", "/api/v3/trading/order"): {"status": 200},
+        }
+    )
+    monkeypatch.setattr(ssi, "request", http)
+    stream, frames = queued_stream()
+    monkeypatch.setattr(ssi, "frames", frames)
+    limits = {
+        "max_order_notional": "10000000",
+        "max_gross_exposure": "100000000",
+        "daily_loss_limit": "5000000",
+        "max_position_by_instrument": {"HOSE:VNM": "1000"},
+    }
+    config = {
+        "mode": "live", "i_understand_this_sends_real_orders": True, "risk": limits,
+        "venue": {"type": "broker", "provider": "ssi-trading", "options": {"max_reconnects": 0}},
+    }  # fmt: skip
+
+    with asyncio.Runner() as runner:
+        cid, crashed = crash_after_the_placement_reply(
+            runner, config, tmp_path, "HOSE:VNM", "ORD123456"
+        )
+        second = restart_node(config, crashed)
+        rt = second.runtime
+        restored = rt.oms.get(cid)
+        assert restored.strategy_id == RECOVERED_OWNER and restored.venue_order_id == "ORD123456"
+        match = {
+            "eventType": "orderMatchEvent", "notifyId": 1, "clientRequestId": cid,
+            "orderId": "ORD123456", "symbol": "VNM", "side": "B", "accountNo": "0901351",
+            "matchPrice": "72000", "matchQty": 40,
+            # SSI stamps whole seconds; a match stamped no later than the start counts as already
+            # in the positions the node read then, so this one is stamped after it
+            "matchTime": (datetime.now(ICT) + timedelta(seconds=2)).strftime("%Y/%m/%d %H:%M:%S"),
+        }  # fmt: skip
+
+        async def fill_then_cancel() -> None:
+            stream.put_nowait({"channel": "TRADING", "data": match})
+            await until(lambda: rt.oms.get(cid).filled == 40)
+            assert rt.accounting.quantity("HOSE:VNM") == 40
+            assert rt.cancel_all() == 1
+            await until(lambda: http.to("DELETE", "/api/v3/trading/order"))
+
+        result = runner.run(drive(second, fill_then_cancel))
+    assert [(f.client_order_id, f.quantity, f.price) for f in result.fills] == [(cid, 40, 72000)]
+    [cancel] = http.to("DELETE", "/api/v3/trading/order")
+    assert json.loads(cancel["body"])["clientRequestId"] == cid  # SSI cancels by client id
+    assert len(http.to("POST", "/api/v3/trading/order")) == 1  # never sent again
+
+
+def test_dnse_restored_order_books_the_rest_of_its_fills_and_can_be_cancelled(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booked, rest = (
+        datetime(2026, 12, 18, 2, 0, tzinfo=UTC),
+        datetime(2026, 12, 18, 2, 5, tzinfo=UTC),
+    )
+    updates = [  # DNSE's record of order 77: 40 filled (booked last run), then 70
+        {**dnse_update("PartiallyFilled", 40, 100000, booked), "price": 101000},
+        {**dnse_update("PartiallyFilled", 70, 100300, rest), "price": 101000},
+    ]
+    broker, http = dnse_broker(
+        monkeypatch,
+        {
+            ("DELETE", "/accounts/0001000115/orders/77"): {
+                "id": "77",
+                "orderStatus": "PendingCancel",
+            },
+            ("GET", "/accounts/0001000115/executions/77"): dnse_executions(updates),
+        },
+    )
+    monkeypatch.setenv("DNSE_TRADING_TOKEN", "t")
+    # an earlier run booked 40 of 100 at 100,000 VND (notional 4,000,000)
+    broker.restore_orders(
+        [
+            RestoredOrder(
+                "OLD-1", "HOSE:FPT", Side.BUY, Decimal(100), "limit", Decimal(101000),
+                venue_order_id="77", filled=Decimal(40), filled_notional=Decimal(4_000_000),
+            )
+        ]
+    )  # fmt: skip
+    with pytest.raises(ValueError, match="not a DNSE STOCK instrument"):
+        broker.restore_orders(
+            [RestoredOrder("D-1", "HNXDS:41I1G4000", Side.BUY, Decimal(1), "limit", None)]
+        )
+    # cumulative 70 at an average of 100,300: 30 more at (7,021,000 - 4,000,000) / 30 = 100,700
+    monkeypatch.setattr(dnse, "messages", Eager([dnse_order_event("PartiallyFilled", 70, 100300)]))
+
+    async def go() -> list[Any]:
+        events = await take(broker.events())
+        await broker.cancel("OLD-1")
+        await broker.close()
+        return events
+
+    # the first report of the order reads its history first: the fill keeps DNSE's time
+    fill, state, report = run(go())
+    assert isinstance(fill, FillEvent) and fill.client_order_id == "OLD-1"
+    assert (fill.quantity, fill.price, fill.trade_id) == (30, 100700, "77:70")
+    assert fill.ts_event == int(rest.timestamp()) * 10**9
+    assert state.state is OrderState.PARTIALLY_FILLED and state.filled == 70
+    assert report.state is OrderState.PARTIALLY_FILLED and report.client_order_id == "OLD-1"
+    [delete] = http.to("DELETE", "/accounts/0001000115/orders/77")
+    assert delete["headers"]["trading-token"] == "t"
+
+
+def test_dnse_a_history_report_under_an_unmapped_status_keeps_its_fill(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    placed, down, later = (datetime(2026, 12, 18, 2, m, tzinfo=UTC) for m in (0, 5, 9))
+    updates = [  # 60 filled at 71,000 while no run listened, under a status DNSE added later
+        dnse_update("New", 0, 0, placed),
+        dnse_update("Suspended", 60, 71000, down),
+        dnse_update("Filled", 100, 71400, later),  # then 40 at (7,140,000 - 4,260,000) / 40
+    ]
+    broker, _ = dnse_broker(
+        monkeypatch,
+        {("GET", "/accounts/0001000115/executions/77"): dnse_executions(updates)},
+    )
+    broker.restore_orders(
+        [RestoredOrder("OLD-1", "HOSE:FPT", Side.BUY, Decimal(100), "limit", Decimal(72000),
+                       venue_order_id="77")]
+    )  # fmt: skip
+    monkeypatch.setattr(dnse, "messages", Eager([{"T": "do", "order": updates[-1]}]))
+
+    async def go() -> list[Any]:
+        events = await take(broker.events())
+        await broker.close()
+        return events
+
+    events = run(go())
+    fills = [(e.quantity, e.price, e.ts_event) for e in events if isinstance(e, FillEvent)]
+    assert fills == [
+        (60, 71000, int(down.timestamp()) * 10**9),  # held by the start snapshot
+        (40, 72000, int(later.timestamp()) * 10**9),  # booked
+    ]
+    warnings = [e.message for e in events if isinstance(e, LogEvent)]
+    assert len(warnings) == 1 and "'Suspended'" in warnings[0]
+
+
+def test_dnse_history_reports_without_an_order_id_are_that_orders(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    down = datetime(2026, 12, 18, 2, 5, tzinfo=UTC)
+    report = {k: v for k, v in dnse_update("PartiallyFilled", 60, 71000, down).items() if k != "id"}
+    history = {**dnse_update("PartiallyFilled", 60, 71000, down), "reports": [report]}
+    route = ("GET", "/accounts/0001000115/executions/77")
+    broker, http = dnse_broker(monkeypatch, {route: history})
+    restored = RestoredOrder(
+        "OLD-1", "HOSE:FPT", Side.BUY, Decimal(100), "limit", Decimal(72000), venue_order_id="77"
+    )
+    broker.restore_orders([restored])
+    monkeypatch.setattr(dnse, "messages", Eager([{"T": "do", "order": history}]))
+
+    async def go() -> list[Any]:
+        events = await take(broker.events())
+        await broker.close()
+        return events
+
+    fill = next(e for e in run(go()) if isinstance(e, FillEvent))
+    assert (fill.quantity, fill.price, fill.ts_event) == (60, 71000, int(down.timestamp()) * 10**9)
+    other = dict(report, id=78)  # a report of another order is refused, not skipped
+    http.routes[route] = {**history, "reports": [other]}
+    broker, _ = dnse_broker(monkeypatch, http.routes)
+    broker.restore_orders([restored])
+    with pytest.raises(AdapterError, match="report 0 belongs to order 78"):
+        run(take(broker.events()))
+
+
+# ================================================================== DNSE: forms checked 2026-12-23
+
+
+def dnse_stop(order_id: str, status: str = "Activated", category: str = "STOP") -> dict[str, Any]:
+    """A conditional order on the order channel, shaped like the Trading Data WebSocket sample."""
+    return {
+        "id": order_id, "side": "NB", "accountNo": "0001000115", "symbol": "LPB", "price": 34000.0,
+        "priceSecure": 0.0, "averagePrice": 0.0, "quantity": 100, "fillQuantity": 0,
+        "canceledQuantity": 0, "leaveQuantity": 0, "orderType": "LO", "orderStatus": status,
+        "loanPackageId": 5757, "marketType": "STOCK", "transDate": "",
+        "createdDate": "2026-11-26T03:55:11.980342Z", "modifiedDate": "2026-11-26T03:55:11.980342Z",
+        "orderCategory": category, "stopPrice": 40000, "stopOrderPrice": None,
+        "conditionOperator": "<=", "durationType": "GTD", "errorMessage": "",
+        "externalOrderId": 391,
+    }  # fmt: skip
+
+
+def broker_events(broker: Any, monkeypatch: pytest.MonkeyPatch, items: list[Any]) -> list[Any]:
+    monkeypatch.setattr(dnse, "messages", Eager(items))
+
+    async def go() -> list[Any]:
+        events = await take(broker.events())
+        await broker.close()
+        return events
+
+    return run(go())
+
+
+def test_dnse_conditional_order_events_are_logged_once_and_never_become_orders(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broker, http = dnse_broker(monkeypatch, {})
+    oco = dnse_stop("dc74bnjotm5c7389fn30", "New", "OCO")
+    unknown = dnse_stop("zz1", "New", "TRAILING")  # a category DNSE may add later
+    items = [
+        {"T": "eo", "order": dnse_stop("dc3qr7q3l9js73f7o500", "New")},
+        {"T": "eo", "order": dnse_stop("dc3qr7q3l9js73f7o500")},  # the same STOP, activated
+        {"T": "eo", "order": oco},
+        {"T": "eo", "order": unknown},
+    ]
+    events = broker_events(broker, monkeypatch, items)
+    assert [type(e) for e in events] == [LogEvent, LogEvent, LogEvent]
+    assert "STOP order dc3qr7q3l9js73f7o500" in events[0].message
+    assert "OCO" in events[1].message and "TRAILING" in events[2].message
+    assert http.calls == []  # no venue lookup: no foreign order dnse:<id> was made
+    normal, _ = dnse_broker(monkeypatch, {}, market_type="DERIVATIVE")
+    tagged = dict(fixture("dnse_trading_ws")["order_new"], orderCategory="NORMAL")
+    [event] = broker_events(normal, monkeypatch, [tagged])
+    assert isinstance(event, OrderEvent) and event.client_order_id == "dnse:596"
+
+
+def session_msg(event_id: str, when: str, group: str = "STO", **extra: Any) -> dict[str, Any]:
+    """A ``session.{group}.G1`` message shaped like the Market Data WebSocket sample."""
+    return {"T": "s", "marketId": "STO", "boardId": "G1", "eventId": event_id,
+            "tradingSessionId": "40", "tscProdGrpId": group, "time": when, **extra}  # fmt: skip
+
+
+def statuses(events: list[Any]) -> dict[str, InstrumentStatus]:
+    return {e.instrument: e.status for e in events if isinstance(e, StatusEvent)}
+
+
+def test_dnse_session_events_set_the_trading_state_of_their_product_group() -> None:
+    venues = {"HPG": "HOSE", "SHS": "HOSE", "41I1GC000": "HNXDS"}
+    book = dnse._StatusBook(venues)
+    restricted = dict(fixture("dnse_ws")["secdef_stock"], symbol="SHS", symbolAdminStatusCode="RES")
+
+    def feed(msg: dict[str, Any]) -> list[Any]:
+        return dnse.data_events(msg, venues=venues, ts_init=NOW, book=book)
+
+    # no session known yet: a restricted share never trades continuously
+    assert feed(restricted)[0].status is InstrumentStatus.AUCTION
+    opening = feed(session_msg("AA1", "2026-12-24T02:00:00Z"))
+    assert statuses(opening) == {
+        "HOSE:HPG": InstrumentStatus.AUCTION,
+        "HOSE:SHS": InstrumentStatus.AUCTION,
+    }  # the futures group FIO is not concerned
+    assert opening[0].ts_event == int(datetime(2026, 12, 24, 2, tzinfo=UTC).timestamp()) * 10**9
+    assert "AA1" in opening[0].detail and "tradingSessionId=40" in opening[0].detail
+    # continuous trading: a restricted share trades only in auctions (PCA) under the KRX rules
+    assert statuses(feed(session_msg("AB1", "2026-12-24T02:15:00Z"))) == {
+        "HOSE:HPG": InstrumentStatus.TRADING
+    }
+    assert feed(session_msg("CD1", "2026-12-24T02:15:01Z")) == []  # SHS: still in an auction
+    assert feed(session_msg("AD2", "2026-12-24T02:30:00Z")) == []  # matched: nothing changes
+    lunch = feed(session_msg("AW8", "2026-12-24T04:30:00Z"))
+    assert set(statuses(lunch).values()) == {InstrumentStatus.PRE_OPEN}  # not CLOSED
+    pca = {k: v for k, v in session_msg("CD1", "").items() if k != "time"}
+    pca["sendingTime"] = "2026-12-24T05:59:59Z"  # the time field the SDK reads
+    assert statuses(feed(pca)) == {"HOSE:SHS": InstrumentStatus.AUCTION}
+    resumed = feed(session_msg("AW9", "2026-12-24T06:00:00Z"))
+    assert statuses(resumed) == {"HOSE:HPG": InstrumentStatus.TRADING}
+    assert feed(session_msg("AA1", "2026-12-24T05:00:00Z")) == []  # older than one applied
+    closing = feed(session_msg("AB2", "2026-12-24T08:00:00Z"))
+    assert set(statuses(closing).values()) == {InstrumentStatus.CLOSED}
+    future = feed(session_msg("AA1", "2026-12-24T08:00:00Z", "FIO", marketId="DVX"))
+    assert statuses(future) == {"HNXDS:41I1GC000": InstrumentStatus.AUCTION}
+
+
+def test_dnse_unknown_session_forms_change_nothing_and_are_logged_once() -> None:
+    venues = {"HPG": "HOSE"}
+    book = dnse._StatusBook(venues)
+
+    def feed(msg: dict[str, Any]) -> list[Any]:
+        return dnse.data_events(msg, venues=venues, ts_init=NOW, book=book)
+
+    feed(session_msg("AB1", "2026-12-24T02:15:00Z"))
+    for msg in (
+        session_msg("ZZ9", "2026-12-24T02:20:00Z"),  # an eventId the enum does not list
+        session_msg("AB2", "2026-12-24T02:21:00Z", "HCX"),  # a product group not followed
+        {**session_msg("AB2", "2026-12-24T02:22:00Z"), "boardId": "G4"},  # another board
+        session_msg("AB2", "yesterday"),  # an unreadable time
+    ):
+        [warning] = feed(msg)
+        assert isinstance(warning, LogEvent) and "unchanged" in warning.message
+        assert feed(msg) == []  # once per raw kind
+    later = feed(session_msg("AW8", "2026-12-24T04:30:00Z"))
+    assert statuses(later) == {"HOSE:HPG": InstrumentStatus.PRE_OPEN}  # the stream goes on
+
+
+def test_dnse_halt_is_never_replaced_by_a_session_or_an_indicative_price() -> None:
+    venues = {"SHS": "HNX", "HPG": "HOSE"}
+    book = dnse._StatusBook(venues)
+    ws = fixture("dnse_ws")
+    today = {"time": "2026-12-24T02:20:00Z"}
+    ws["expected_price"] = dict(ws["expected_price"], **today)
+    ws["secdef_halted"] = dict(ws["secdef_halted"], **today)
+
+    def feed(msg: dict[str, Any]) -> list[Any]:
+        return dnse.data_events(msg, venues=venues, ts_init=NOW, book=book)
+
+    [halted] = feed(ws["secdef_halted"])  # HNX:SHS, sanction SUS
+    assert halted.status is InstrumentStatus.HALTED
+    expected = dict(ws["expected_price"], marketId="STX", symbol="SHS")
+    [indicative] = feed(expected)
+    assert indicative.status is InstrumentStatus.HALTED and "expected_price=" in indicative.detail
+    assert feed(session_msg("AB1", "2026-12-24T02:15:00Z", "STX")) == []  # still halted
+    [auction] = feed(ws["expected_price"])  # HOSE:HPG: no session of STO known, so AUCTION
+    assert auction.status is InstrumentStatus.AUCTION
+    feed(session_msg("AB1", "2026-12-24T02:15:00Z"))
+    [late] = feed(ws["expected_price"])  # once a session is known it says the state
+    assert late.status is InstrumentStatus.TRADING
+    lift = {"symbolTradingSanctionStatusCode": "NRM", "symbolAdminStatusCode": "NRM"}
+    [lifted] = feed(dict(ws["secdef_halted"], **lift))
+    assert lifted.status is InstrumentStatus.TRADING  # the session of STX: continuous
+
+
+def session_rows(event_id: str, when: str) -> dict[str, Any]:
+    """``GET /market/trading-session`` for the group STO."""
+    row = {"marketId": "STO", "boardId": "G1", "tscProdGrpId": "STO", "tradingSessionId": "40",
+           "eventId": event_id, "time": when}  # fmt: skip
+    other = dict(row, boardId="T1", eventId="AB2")  # another board: not used
+    return {"tradingSessions": [row, other]}
+
+
+def test_dnse_reads_the_session_after_a_reconnect_without_stopping_the_stream(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticked = threading.Event()
+
+    def slow(call: dict[str, Any]) -> dict[str, Any]:
+        ticked.wait(5)  # the reply comes only once the next tick is through
+        return session_rows("AB1", "2026-12-24 09:15:00.200")
+
+    now = session_rows("AA1", "2026-12-24 09:00:00.100 (GMT+7)")
+    http = Http({("GET", "/market/trading-session"): [now, slow]})
+    monkeypatch.setattr(dnse, "request", http)
+    feed = Eager([RECONNECTED, fixture("dnse_ws")["tick_stock"]])
+    monkeypatch.setattr(dnse, "messages", feed)
+
+    async def go() -> list[Any]:
+        out = []
+        async for event in dnse.DnseData().stream(["HOSE:HPG"], ["status", "trades"]):
+            out.append(event)
+            if isinstance(event, TradeTick):
+                ticked.set()
+        return out
+
+    first, reconnected, tick, continuous = run(go())
+    assert (first.instrument, first.status) == ("HOSE:HPG", InstrumentStatus.AUCTION)
+    assert "reconnected" in reconnected.message and isinstance(tick, TradeTick)
+    assert continuous.status is InstrumentStatus.TRADING
+    assert http.calls[0]["params"] == {"boardId": "G1", "tscProdGrpId": "STO"}
+    assert "session.STO.G1.json" in [c["name"] for c in feed.args[1][0]["channels"]]
+
+
+@pytest.mark.parametrize("reply", [http_error("GET", 503, {}), {"tradingSessions": []}])
+@pytest.mark.parametrize(("event_id", "kept"), [("AA1", None), ("AW8", InstrumentStatus.PRE_OPEN)])
+def test_dnse_a_reconnect_without_a_session_reply_lifts_only_the_auction(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch, reply: Any, event_id: str, kept: Any
+) -> None:
+    """A break or close stays until data ends it (the risk engine's rule)."""
+    said = session_rows(event_id, "2026-12-24 11:30:00")
+    http = Http({("GET", "/market/trading-session"): [said, reply]})
+    monkeypatch.setattr(dnse, "request", http)
+    monkeypatch.setattr(dnse, "messages", Eager([RECONNECTED]))
+    events = run(take(dnse.DnseData().stream(["HOSE:HPG"], ["status"])))
+    last = [e for e in events if isinstance(e, StatusEvent)][-1]
+    assert last.status is (kept or InstrumentStatus.TRADING)
+
+
+def test_dnse_a_print_ends_a_kept_halt_so_the_next_word_is_heard() -> None:
+    venues = {"HPG": "HOSE"}
+    book = dnse._StatusBook(venues)
+
+    def feed(msg: dict[str, Any]) -> list[Any]:
+        return dnse.data_events(msg, venues=venues, ts_init=NOW, book=book)
+
+    secdef = dict(fixture("dnse_ws")["secdef_stock"], securityStatus="HALT")
+    feed(dict(secdef, time="2026-12-24T03:00:00Z"))
+    book.drop(int(datetime(2026, 12, 24, 3, 10, tzinfo=UTC).timestamp()) * 10**9)
+    tick = dict(fixture("dnse_ws")["tick_stock"], symbol="HPG", marketId="STO", boardId="G1")
+    feed(dict(tick, time="2026-12-24T03:20:00Z"))
+    [auction] = feed(session_msg("AA1", "2026-12-24T03:30:00Z"))
+    assert auction.status is InstrumentStatus.AUCTION
+
+
+def test_dnse_yesterdays_session_says_nothing_today() -> None:
+    venues = {"HPG": "HOSE"}
+    book = dnse._StatusBook(venues)
+
+    def feed(msg: dict[str, Any]) -> list[Any]:
+        return dnse.data_events(msg, venues=venues, ts_init=NOW, book=book)
+
+    feed(session_msg("AB2", "2026-12-24T08:00:00Z"))
+    secdef = dict(fixture("dnse_ws")["secdef_stock"], time="2026-12-25T01:00:00Z")
+    assert feed(secdef)[0].status is InstrumentStatus.TRADING  # not closed
+    feed(session_msg("AA1", "2026-12-24T09:00:00Z"))
+    [again] = feed(session_msg("AA1", "2026-12-25T02:00:00Z"))  # said again each day
+    assert again.status is InstrumentStatus.AUCTION
+
+
+def test_a_message_that_cannot_be_read_is_skipped_and_the_stream_goes_on(
+    dnse_env: None, ssi_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good = fixture("dnse_ws")["top_price_stock"]
+    bad = dict(good, offer={"price": 24.6, "quantity": 1})
+    empty = [dict(good, offer=value) for value in ({}, "", 0, None)]
+    huge = dict(good, time={"Seconds": "Infinity", "Nanos": 0})  # OverflowError
+    number = dict(good, time=float("nan"))  # decimal.InvalidOperation or ValueError
+    monkeypatch.setattr(dnse, "messages", Eager([huge, number, *empty]))
+    events = run(take(dnse.DnseData().stream(["HOSE:HPG"], ["quotes"])))
+    assert [type(e).__name__ for e in events][-4:] == ["QuoteTick"] * 4
+    monkeypatch.setattr(dnse, "messages", Eager([bad, bad, *empty]))
+    warning, *quotes = run(take(dnse.DnseData().stream(["HOSE:HPG"], ["quotes"])))
+    assert isinstance(warning, LogEvent) and "'offer' is not a list" in warning.message
+    assert [(q.ask, q.ask_size) for q in quotes] == [(None, 0)] * 4
+    sq = fixture("ssi_stream")["quote"]
+    wrong = dict(sq, data=dict(sq["data"], bids=7))
+    monkeypatch.setattr(ssi, "frames", Eager([wrong, wrong, sq]))
+    warning, tick = run(take(ssi.SsiData().stream(["HOSE:SSI"], ["quotes"])))
+    assert "'bids' is not a list" in warning.message and isinstance(tick, QuoteTick)
+
+
+def test_an_account_number_in_a_request_path_is_not_in_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "https://openapi.dnse.com.vn/accounts/0001000115/orders"
+
+    def refuse(*args: Any, **kwargs: Any) -> bytes:
+        raise urllib.error.HTTPError(url, 401, "no", {}, io.BytesIO(b"no"))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(_http, "_pooled_request", refuse)
+    monkeypatch.setattr(_http, "_urllib_request", refuse)
+    with pytest.raises(AdapterError, match=r"/accounts/\*\*\*/orders failed with HTTP 401") as info:
+        _http.request("POST", url)
+    assert "0001000115" not in str(info.value)
+
+
+def test_dnse_marks_prints_off_the_main_board() -> None:
+    msg = fixture("dnse_ws")["tick_stock"]
+    [main] = dnse.data_events(dict(msg, boardId="G1"), ts_init=NOW)
+    [put_through] = dnse.data_events(dict(msg, boardId="T1"), ts_init=NOW)
+    assert (main.off_book, put_through.off_book) == (False, True)
+
+
+def test_dnse_quote_levels_accept_the_guide_and_the_sdk_size_key() -> None:
+    msg = fixture("dnse_ws")["top_price_stock"]
+    sdk = dict(msg, bid=[{"price": 24.55, "qtty": 60590}], offer=[{"price": 24.6, "qtty": 10450}])
+    quote_tick, _ = dnse.data_events(sdk, ts_init=NOW)
+    assert (quote_tick.bid_size, quote_tick.ask_size) == (Decimal(60590), Decimal(10450))
+    with pytest.raises(AdapterError, match="'quantity' \\(or 'qtty'\\)"):
+        dnse.data_events(dict(msg, bid=[{"price": 24.55, "size": 1}]), ts_init=NOW)
+    # a side that is not a list of levels is named, not a TypeError that ends the stream
+    with pytest.raises(AdapterError, match="quote field 'offer' is not a list"):
+        dnse.data_events(dict(msg, offer={"price": 24.6, "quantity": 1}), ts_init=NOW)
+    sx = fixture("ssi_stream")["quote"]
+    with pytest.raises(AdapterError, match="quote field 'bids' is not a list"):
+        mapper().map(dict(sx, data=dict(sx["data"], bids=7)), NOW)
+
+
+def test_dnse_trading_token_from_the_spec_or_the_sandbox_key(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broker, _ = dnse_broker(
+        monkeypatch, {("POST", "/registration/trading-token"): {"trading-token": "sandbox-tok"}}
+    )
+    run(broker.create_trading_token("email_otp", "666666"))
+    assert broker._trading_token() == "sandbox-tok"
+
+
+def test_dnse_reject_reason_reads_error_then_error_message() -> None:
+    rejected = fixture("dnse_trading_ws")["order_rejected"]
+    kwargs = {"instrument": "HNXDS:41I1G5000", "client_order_id": "c", "ts_init": NOW}
+    cases = [
+        ({"error": "OA-221", "errorMessage": "other"}, "OA-221"),
+        ({"error": "<no value>", "errorMessage": "Không đủ sức mua"}, "Không đủ sức mua"),
+        ({"error": "<no value>"}, ""),  # the spec's sample placeholder is no reason
+        ({"rejectReason": "not a DNSE field"}, ""),
+    ]
+    for fields, reason in cases:
+        [event] = dnse.order_events(dict(rejected, **fields), fills=dnse._FillTracker(), **kwargs)
+        assert event.state is OrderState.REJECTED and event.reason == reason
+
+
+def test_dnse_fill_price_is_the_last_price_when_the_last_quantity_is_the_increase() -> None:
+    tracker = dnse._FillTracker()
+    kwargs = {"instrument": "HOSE:FPT", "client_order_id": "c", "fills": tracker, "ts_init": NOW}
+    base = {"id": 9, "symbol": "FPT", "side": "NB", "orderType": "LO", "price": 1755,
+            "quantity": 600, "modifiedDate": "2026-12-23T03:00:00Z"}  # fmt: skip
+
+    def fill(status: str, **fields: Any) -> FillEvent:
+        return dnse.order_events({**base, "orderStatus": status, **fields}, **kwargs)[0]
+
+    first = fill("PartiallyFilled", fillQuantity=100, lastQuantity=100, lastPrice=1750,
+                 averagePrice=1750)  # fmt: skip
+    assert (first.quantity, first.price) == (100, 1750)
+    # 200 more at 1,751.4: the average rounds to 1,750.93, whose change would give 1,751.395
+    second = fill("PartiallyFilled", fillQuantity=300, lastQuantity=200, lastPrice=1751.4,
+                  averagePrice=1750.93)  # fmt: skip
+    assert (second.quantity, second.price) == (200, Decimal("1751.4"))
+    # two fills in one report (the last one 100 of 300 new): the average change prices them
+    third = fill("PartiallyFilled", fillQuantity=600, lastQuantity=100, lastPrice=1754,
+                 averagePrice="1752.465")  # fmt: skip
+    assert third.quantity == 300
+    assert third.price == (Decimal("1752.465") * 600 - Decimal("1750.93") * 300) / 300
+
+
+def test_dnse_amend_that_names_a_new_order_id_keeps_its_reports_on_the_order(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rest = fixture("dnse_rest")
+    route = ("PUT", "/accounts/0001000115/orders/1631")
+    broker, http = dnse_broker(
+        monkeypatch,
+        {
+            ("POST", "/accounts/0001000115/orders"): rest["order_placed"],
+            route: {"id": 1700, "orderStatus": "PendingNew", "fillQuantity": 0},
+        },
+    )
+    monkeypatch.setenv("DNSE_TRADING_TOKEN", "t")
+    run(broker.submit(order("HOSE:MBS", price="18600", quantity="300", cid="k1")))
+    run(broker.amend("k1", price=Decimal(18700)))  # stock amend: cancel and a new order
+    placed = rest["order_placed"]
+    old = {**placed, "orderStatus": "Canceled", "fillQuantity": 0, "averagePrice": 0}
+    new = {**placed, "id": "1700", "orderStatus": "New", "price": 18700, "fillQuantity": 0}
+    filled = {**new, "orderStatus": "PartiallyFilled", "fillQuantity": 100, "averagePrice": 18700}
+    events = broker_events(
+        broker, monkeypatch, [{"T": "do", "order": m} for m in (old, new, filled)]
+    )
+    orders = [e for e in events if isinstance(e, OrderEvent)]
+    fills = [e for e in events if isinstance(e, FillEvent)]
+    assert [(o.client_order_id, o.state) for o in orders] == [
+        ("k1", OrderState.SUBMITTED),  # the placement reply
+        ("k1", OrderState.ACCEPTED),  # 1700 is k1's; 1631's CANCELED does not end k1
+        ("k1", OrderState.PARTIALLY_FILLED),
+    ]
+    assert [(f.client_order_id, f.quantity, f.trade_id) for f in fills] == [("k1", 100, "1700:100")]
+    assert any(
+        "replaced order 1631 by 1700" in e.message for e in events if isinstance(e, LogEvent)
+    )
+    http.routes[("DELETE", "/accounts/0001000115/orders/1700")] = {"id": 1700}
+    run(broker.cancel("k1"))  # addresses the order that works now
+    assert len(http.to("DELETE", "/accounts/0001000115/orders/1700")) == 1
+    # a new order that carries the old one's 100 filled over books only what fills after it
+    broker, _ = dnse_broker(
+        monkeypatch,
+        {
+            ("POST", "/accounts/0001000115/orders"): rest["order_placed"],
+            route: {"id": "1701", "fillQuantity": 100, "averagePrice": 18600},
+        },
+    )
+    run(broker.submit(order("HOSE:MBS", price="18600", quantity="300", cid="k2")))
+    early = {**placed, "orderStatus": "PartiallyFilled", "fillQuantity": 100, "averagePrice": 18600}
+    run(broker.amend("k2", quantity=Decimal(400)))
+    carried = {**new, "id": "1701", "fillQuantity": 100, "averagePrice": 18600}
+    more = {**carried, "fillQuantity": 150, "averagePrice": 18620}
+    events = broker_events(
+        broker, monkeypatch, [{"T": "do", "order": m} for m in (early, carried, more)]
+    )
+    fills = [e for e in events if isinstance(e, FillEvent)]
+    assert [(f.quantity, f.trade_id) for f in fills] == [(100, "1631:100"), (50, "1701:150")]
+
+
+def test_dnse_dtl_ends_the_listing_on_its_market_only(
+    dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hnx = dict(fixture("dnse_ws")["secdef_halted"], symbol="XYZ",
+               symbolTradingSanctionStatusCode="DTL", symbolAdminStatusCode="NRM")  # fmt: skip
+    hose = dict(fixture("dnse_ws")["secdef_stock"], symbol="XYZ")
+    [moved] = dnse.data_events(hnx, ts_init=NOW)
+    [listed] = dnse.data_events(hose, ts_init=NOW)
+    assert (moved.instrument, moved.status) == ("HNX:XYZ", InstrumentStatus.HALTED)
+    assert (listed.instrument, listed.status) == ("HOSE:XYZ", InstrumentStatus.TRADING)
+    route = ("GET", "/price/XYZ/secdef")
+    broker, http = dnse_broker(monkeypatch, {route: [[hnx, hose]]})  # both, during the move
+    assert broker._venue_of_symbol("XYZ") == "HOSE"
+    http.routes[route] = [[hnx]]  # only the ended listing is known: its market answers
+    assert dnse_broker(monkeypatch, http.routes)[0]._venue_of_symbol("XYZ") == "HNX"
+    http.routes[route] = [[dict(hnx, symbolTradingSanctionStatusCode="NRM"), hose]]
+    monkeypatch.setattr(dnse.g, "now_ns", lambda: ict_ns(2026, 12, 23, 10))  # both take orders
+    with pytest.raises(AdapterError, match="cannot tell where it trades"):
+        dnse_broker(monkeypatch, http.routes)[0]._venue_of_symbol("XYZ")
+    monkeypatch.setattr(dnse.g, "now_ns", lambda: ict_ns(2026, 12, 24, 10))  # HNX shares ended
+    assert dnse_broker(monkeypatch, http.routes)[0]._venue_of_symbol("XYZ") == "HOSE"
 
 
 # ================================================================== SSI: signing
@@ -1492,9 +2493,9 @@ def test_ssi_daily_bars_are_vnd_and_close_stamped_in_utc(
     start, end = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 10, tzinfo=UTC)
     table = feed.bars("HOSE:ssi", "1d", start, end)
     assert list(table["symbol"]) == ["HOSE:ssi"] * 2
-    assert [t.isoformat() for t in table["ts"]] == [
-        "2026-01-02T17:00:00+00:00",
-        "2026-01-05T17:00:00+00:00",
+    assert [t.isoformat() for t in table["ts"]] == [  # 15:00 ICT of each trading date
+        "2026-01-02T08:00:00+00:00",
+        "2026-01-05T08:00:00+00:00",
     ]
     assert list(table["open"]) == [42000, 43200] and list(table["close"]) == [43200, 43750]
     assert list(table["volume"]) == [980000, 1120000]
@@ -1679,6 +2680,73 @@ def test_ssi_market_message_gives_limits_and_session_flags_fan_out() -> None:
     assert mapper().map(sx["room"], NOW) == []
 
 
+def ssi_flag(flag: str, when: str, board: str = "HOSE") -> dict[str, Any]:
+    return {"channel": "DATA", "topic": "market.FLAG", "data": {"b": board, "t": when, "f": flag}}
+
+
+@pytest.mark.parametrize("flag", ["BREAK", "C"])
+def test_ssi_a_reconnect_does_not_call_a_break_or_a_close_trading(flag: str) -> None:
+    m = mapper()
+    [said] = m.map(ssi_flag(flag, "2026/07/29 11:30:00"), NOW)
+    assert said.status is not InstrumentStatus.TRADING
+    assert m.reconnected(NOW + 1) == []
+
+
+def test_ssi_halt_close_and_break_flags_and_a_halt_outlives_same_day_master_data() -> None:
+    sx = fixture("ssi_stream")
+    m = mapper()
+    [halt] = m.map(ssi_flag("HALT", "2026/07/29 10:00:00"), NOW)
+    assert (halt.instrument, halt.status) == ("HOSE:SSI", InstrumentStatus.HALTED)
+    [master] = m.map(sx["market"], NOW)  # master data of the same day: limits, still halted
+    assert master.status is InstrumentStatus.HALTED and master.reference == Decimal(45300)
+    [lunch] = m.map(ssi_flag("BREAK", "2026/07/29 11:30:00"), NOW)
+    assert lunch.status is InstrumentStatus.PRE_OPEN  # no matching, day orders stay
+    [close] = m.map(ssi_flag("C", "2026/07/29 15:00:00"), NOW)
+    assert close.status is InstrumentStatus.CLOSED
+    next_day = dict(sx["market"], data=dict(sx["market"]["data"], t="2026/07/30"))
+    [fresh] = m.map(next_day, NOW)  # a flag of an earlier day says nothing about today
+    assert fresh.status is InstrumentStatus.TRADING
+    [put_through] = m.map(ssi_flag("PT", "2026/07/30 14:45:00"), NOW)
+    assert isinstance(put_through, LogEvent) and "'PT'" in put_through.message
+    assert m.map(ssi_flag("PT", "2026/07/30 14:46:00"), NOW) == []  # once per flag
+
+
+def test_ssi_reconnect_drops_the_session_flags(
+    ssi_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ato = ssi_flag("ATO", "2026/07/29 09:00:00")
+    monkeypatch.setattr(ssi, "frames", Eager([ato, RECONNECTED]))
+    auction, _, neutral = run(take(ssi.SsiData().stream(["HOSE:SSI"], ["status"])))
+    assert auction.status is InstrumentStatus.AUCTION
+    assert neutral.status is InstrumentStatus.TRADING and "reconnected" in neutral.detail
+    halt = ssi_flag("HALT", "2026/07/29 10:00:00")
+    monkeypatch.setattr(ssi, "frames", Eager([halt, RECONNECTED]))
+    halted, _, kept = run(take(ssi.SsiData().stream(["HOSE:SSI"], ["status"])))  # a halt stays
+    assert halted.status is kept.status is InstrumentStatus.HALTED
+    assert "kept through a reconnect" in kept.detail
+
+
+def test_ssi_master_data_keeps_the_time_of_the_standing_flag() -> None:
+    m = mapper()
+    [auction] = m.map(ssi_flag("ATO", "2026/07/29 09:00:00"), NOW)
+    [master] = m.map(fixture("ssi_stream")["market"], NOW)  # dated by the day only
+    assert (master.status, master.ts_event) == (InstrumentStatus.AUCTION, auction.ts_event)
+
+
+def test_ssi_futures_old_and_krx_codes_map_to_the_subscribed_contract() -> None:
+    future = fixture("ssi_stream")["trade_future"]
+
+    def coded(symbol: str) -> dict[str, Any]:
+        return dict(future, topic=f"trade.{symbol}", data=dict(future["data"], s=symbol))
+
+    [tick] = mapper().map(coded("41I1GC000"), NOW)  # subscribed as VN30F2612
+    assert tick.instrument == "HNXDS:VN30F2612" and tick.price == Decimal("1881.2")
+    [krx] = mapper(venues={"41I1GC000": "HNXDS"}).map(coded("VN30F2612"), NOW)
+    assert krx.instrument == "HNXDS:41I1GC000"
+    [other] = mapper().map(coded("41I1G5000"), NOW)  # May 2026: another contract
+    assert isinstance(other, LogEvent) and "unsubscribed symbol 41I1G5000" in other.message
+
+
 def test_ssi_one_minute_bar_closes_when_the_next_candle_starts() -> None:
     sx = fixture("ssi_stream")
     m = mapper()
@@ -1812,6 +2880,32 @@ def test_ssi_frames_raise_on_refusals_without_echoing_account_texts(
     assert "expired" not in str(info.value)
 
 
+def test_ssi_frames_raise_when_an_ok_acknowledgement_refuses_topics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = {"method": "SUBSCRIBE", "channel": "DATA", "status": "ok",
+            "message": "Subscribed to 1 topic(s). Invalid: trade.ZZZ"}  # fmt: skip
+    patch_open(monkeypatch, [FakeWs([data])])
+    with pytest.raises(AdapterError, match="topics of SUBSCRIBE on DATA: .*Invalid: trade.ZZZ"):
+        run(take(ssi.frames(ssi.STREAM_URL, counting_token(), [], max_reconnects=0)))
+    trading = {"method": "SUBSCRIBE", "channel": "TRADING", "status": "ok",
+               "message": "Subscribed to 0 topic(s). Denied (scope): order.9999999. "
+                          "Rejected (subscription limit reached): 1 topic(s)"}  # fmt: skip
+    patch_open(monkeypatch, [FakeWs([trading])])
+    with pytest.raises(AdapterError, match="on TRADING: Denied, Rejected$") as info:
+        run(take(ssi.frames(ssi.STREAM_URL, counting_token(), [], max_reconnects=0)))
+    assert "9999999" not in str(info.value)
+
+
+def test_ssi_frames_yield_the_conditional_order_frame_that_has_no_topic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fco = {"type": "fcoEvent", "data": {"fcoId": "f-1", "notifyID": 5, "processStatus": "W",
+                                        "instrumentID": "VN30F2612"}}  # fmt: skip
+    patch_open(monkeypatch, [FakeWs([fco])])
+    assert run(take(ssi.frames(ssi.STREAM_URL, counting_token(), [], max_reconnects=0), 1)) == [fco]
+
+
 def test_ssi_frames_reconnect_with_a_fresh_token_and_give_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1876,16 +2970,17 @@ def test_ssi_limit_order_body() -> None:
         ("HOSE:VNM", "MTL", None, "MTL"),
         ("HOSE:VNM", "MP", None, "MP"),
         ("HOSE:VNM", "market", None, "MTL"),
-        ("HNX:SHS", "market", None, "MP"),
+        ("HNX:SHS", "market", None, "MTL"),
+        ("HNX:SHS", "MP", None, "MP"),
         ("HNX:SHS", "MOK", None, "MOK"),
-        ("HNX:SHS", "PLO", "12500", "PLO"),
+        ("HNX:SHS", "PLO", None, "PLO"),
         ("UPCOM:BSR", "LO", "18800", "LO"),
     ],
 )
 def test_ssi_order_types_accepted(instrument: str, kind: str, price: str | None, wire: str) -> None:
     _, body = ssi.build_order(ssi_order(instrument, kind, price), account_no="a", device_id="d")
     assert body["orderType"] == wire
-    assert body["price"] == (price if wire in ("LO", "PLO") else "0")
+    assert body["price"] == (price if wire == "LO" else "0")  # 400116: PLO price must be 0
 
 
 @pytest.mark.parametrize(
@@ -1898,6 +2993,7 @@ def test_ssi_order_types_accepted(instrument: str, kind: str, price: str | None,
         ("HNX:SHS", "ATO", None, "not supported on HNX"),
         ("HOSE:VNM", "limit", None, "positive price"),
         ("HOSE:VNM", "ATO", "72000", "take no price"),
+        ("HNX:SHS", "PLO", "12500", "PLO orders take no price"),
         ("HOSE:VNM", "limit", "72.5", "whole VND"),
         ("NASDAQ:AAPL", "limit", "100", "not an SSI venue"),
         ("HNXDS:VN30F2612", "limit", "1881.2", "cannot be traded on this equity account"),
@@ -1906,6 +3002,14 @@ def test_ssi_order_types_accepted(instrument: str, kind: str, price: str | None,
 def test_ssi_order_rejections(instrument: str, kind: str, price: str | None, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         ssi.build_order(ssi_order(instrument, kind, price), account_no="a", device_id="d")
+
+
+def test_ssi_futures_take_mtl_and_a_market_order_is_mtl() -> None:
+    # V2 order types: "MTL - only applied for HNX, UPCOM, Derivatives"
+    kwargs: dict[str, Any] = {"account_no": "a", "device_id": "d", "derivative": True}
+    for kind in ("MTL", "market"):
+        _, body = ssi.build_order(ssi_order("HNXDS:VN30F2612", kind, None), **kwargs)
+        assert (body["orderType"], body["price"]) == ("MTL", "0")
 
 
 def test_ssi_order_other_validation() -> None:
@@ -1965,6 +3069,12 @@ def test_ssi_fill_and_portfolio_events() -> None:
     fill = ssi.fill_event(sx["match"]["data"], instrument="HOSE:VNM", ts_init=NOW)
     assert (fill.price, fill.quantity, fill.side) == (Decimal(71900), Decimal(400), Side.BUY)
     assert fill.client_order_id == "req-20240226-001" and fill.trade_id == "ORD123456:1061597"
+    # without a notifyId two matches of the order could not be told from a repeat: no trade id,
+    # so the runtime quarantines them instead of booking one and dropping the other
+    bare = {k: v for k, v in sx["match"]["data"].items() if k != "notifyId"}
+    # 0 too: the SDK accepts it and V2 restarts the serial every day
+    for match in (bare, *(dict(bare, notifyId=n) for n in ("", None, 0, "0"))):
+        assert ssi.fill_event(match, instrument="HOSE:VNM", ts_init=NOW).trade_id == ""
     assert fill.ts_event == ict_ns(2026, 3, 1, 14, 21, 10)
     position = ssi.portfolio_event(
         sx["portfolio"]["data"], instrument="HNXDS:VN30F2612", ts_init=NOW
@@ -2073,11 +3183,125 @@ def test_ssi_refusals_and_failures(ssi_env: None, monkeypatch: pytest.MonkeyPatc
     assert event.state is OrderState.REJECTED and event.client_order_id == "bad-1"
     assert "Invalid price tick" in event.reason
     http.routes[route] = [http_error("POST", 409, {"message": "duplicate clientRequestId"})]
-    with pytest.raises(AdapterError, match="409"):  # never resend under a new id
+    with pytest.raises(UnknownOutcome, match="409"):  # never resend under a new id
         run(broker.submit(ssi_order(cid="dup")))
     http.routes[route] = [http_error("POST", 500, {})]
-    with pytest.raises(AdapterError, match="500"):
+    with pytest.raises(UnknownOutcome, match="500"):
         run(broker.submit(ssi_order(cid="boom")))
+    assert broker._known["boom"] == ssi_order().instrument
+    http.routes[route] = [{}]
+    with pytest.raises(UnknownOutcome, match="order id"):
+        run(broker.submit(ssi_order(cid="empty")))
+
+
+def test_ssi_insufficient_funds_are_refusals_and_a_duplicate_stays_unknown(
+    ssi_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # error codes: 409102 "Insufficient Buying Power", 409103 "Insufficient Account Balance",
+    # 409100 "Duplicate request — already submitted earlier with the same RequestId"
+    route = ("POST", "/api/v3/trading/order")
+    broker, http = ssi_broker(monkeypatch, {})
+    monkeypatch.setattr(ssi, "frames", Eager([]))
+    replies = {
+        "power": http_error("POST", 409, {"code": 409102, "msg": "Insufficient Buying Power"}),
+        "cash": http_error("POST", 409, {"code": "409103", "msg": "Insufficient Account Balance"}),
+        "ok-body": {"code": 409102, "msg": "Insufficient Buying Power"},
+        "tick-body": {"code": 400116, "msg": "The order price must be = 0"},
+    }
+    for cid, reply in replies.items():
+        http.routes[route] = reply
+        run(broker.submit(ssi_order(cid=cid)))
+    for reply in (
+        http_error("POST", 409, {"code": 409100, "msg": "Duplicate request"}),
+        {"code": 409100, "msg": "Duplicate request"},
+    ):
+        http.routes[route] = reply
+        with pytest.raises(UnknownOutcome):  # an order may exist: never a rejection
+            run(broker.submit(ssi_order(cid="dup")))
+    events = run(take(broker.events()))
+    assert [(e.client_order_id, e.state, e.reason) for e in events] == [
+        ("power", OrderState.REJECTED, "Insufficient Buying Power"),
+        ("cash", OrderState.REJECTED, "Insufficient Account Balance"),
+        ("ok-body", OrderState.REJECTED, "Insufficient Buying Power"),
+        ("tick-body", OrderState.REJECTED, "The order price must be = 0"),
+    ]
+
+
+def test_ssi_order_status_reads_todays_order_book(
+    ssi_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    route = ("GET", "/api/v3/trading/orderBook")
+    row = {"clientRequestId": "lost-1", "orderId": "ORD7", "instrumentId": "VNM", "buySell": "S",
+           "orderType": "LO", "price": "72000", "quantity": 100, "filledQty": 0,
+           "orderStatus": "QU", "inputTime": "2026/12/23 09:30:00"}  # fmt: skip
+    theirs = dict(row, clientRequestId="someone", orderId="ORD8")
+
+    def page(*rows: dict[str, Any]) -> dict[str, Any]:
+        return {"data": {"orderList": list(rows)}}
+
+    broker, http = ssi_broker(monkeypatch, {route: [page(theirs), page(row), page()]})
+    event = run(broker.order_status(ssi_order(cid="lost-1")))
+    assert isinstance(event, OrderEvent)
+    assert (event.state, event.side, event.venue_order_id) == (
+        OrderState.ACCEPTED,
+        Side.SELL,
+        "ORD7",
+    )
+    calls = http.to(*route)
+    assert [c["params"]["pageIndex"] for c in calls] == [1, 2]
+    first = calls[0]["params"]
+    assert first["accountNo"] == "0901351" and first["from"] == first["to"]
+    assert re.fullmatch(r"\d{4}/\d{2}/\d{2}", first["from"])
+    http.routes[route] = [page(theirs), page()]  # read to the first empty page: not listed
+    assert run(broker.order_status(ssi_order(cid="lost-1"))) is None
+    http.routes[route] = page(dict(row, orderStatus="ZZ"))
+    with pytest.raises(AdapterError, match="unmapped status 'ZZ'"):
+        run(broker.order_status(ssi_order(cid="lost-1")))
+
+
+def test_ssi_conditional_order_events_of_both_forms_are_logged_once(
+    ssi_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    portal = {"type": "fcoEvent", "data": {"fcoId": "f-1", "notifyID": 5, "processStatus": "W",
+                                           "instrumentID": "VN30F2612"}}  # fmt: skip
+    sdk = fixture("ssi_stream")["fco"]  # eventType fcoEvent inside an order.<account> frame
+    unknown = {"channel": "TRADING", "topic": "order.0901351", "data": {"eventType": "newEvent"}}
+    broker, http = ssi_broker(monkeypatch, {})
+    monkeypatch.setattr(ssi, "frames", Eager([portal, portal, sdk, unknown, unknown]))
+    events = run(take(broker.events()))
+    assert [type(e) for e in events] == [LogEvent, LogEvent, LogEvent]
+    assert "f-1 (VN30F2612" in events[0].message and "7528ac20" in events[1].message
+    assert "'newEvent'" in events[2].message
+    assert http.to("GET", "/api/v3/data/securitiesByBoard") == []
+
+
+def test_ssi_reports_under_the_other_futures_code_stay_on_the_traded_instrument(
+    ssi_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sx, rest = fixture("ssi_stream"), fixture("ssi_rest")
+    monkeypatch.setenv("SSI_ACCOUNT", "1231998")
+    route = ("POST", "/api/v3/trading/order")
+    broker, _ = ssi_broker(monkeypatch, {route: rest["order_placed_derivative"]}, "1231998")
+    run(broker.submit(ssi_order("HNXDS:VN30F2612", "limit", "1881.2", cid="der-1")))
+    portfolio = dict(sx["portfolio"], data=dict(sx["portfolio"]["data"], symbol="41I1GC000"))
+    match = dict(sx["match"], data=dict(sx["match"]["data"], clientRequestId="other-app",
+                                        symbol="41I1GC000"))  # fmt: skip
+    monkeypatch.setattr(ssi, "frames", Eager([portfolio, match]))
+    _, position, fill = run(take(broker.events()))
+    assert position.instrument == fill.instrument == "HNXDS:VN30F2612"
+
+
+def test_ssi_positions_take_the_futures_code_the_node_trades(
+    ssi_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SSI_ACCOUNT", "1231998")
+    row = dict(fixture("ssi_stream")["portfolio"]["data"], symbol="41I1GC000")
+    reply = {"data": {"derivative": {"derOpenPositions": [row]}}}
+    route = ("GET", "/api/v3/trading/position")
+    broker, _ = ssi_broker(monkeypatch, {route: reply}, "1231998")
+    broker.expect_instruments(["HNXDS:VN30F2612", "HOSE:HPG"])
+    [position] = run(broker.positions())
+    assert position.instrument == "HNXDS:VN30F2612"
 
 
 def test_ssi_derivative_account_routes(ssi_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2211,6 +3435,42 @@ def test_ssi_positions_equity_and_derivative(
     assert len(http.to("GET", "/api/v3/data/securitiesByBoard")) == 1  # board lookups are cached
 
 
+def test_a_share_that_left_hnx_is_named_by_the_market_that_still_trades(
+    ssi_env: None, dnse_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HNX shares had their last session on 2026-12-23 and trade on HOSE from 2026-12-28; a
+    broker object that lives across the move must not keep the old market."""
+
+    def on(day: int) -> None:
+        moment = datetime(2026, 12, day, 10, tzinfo=ICT)
+        monkeypatch.setattr(ssi.g, "now_ns", lambda: int(moment.timestamp()) * 10**9)
+
+    hnx, hose = {"symbol": "SHS", "board": "HNX"}, {"symbol": "SHS", "board": "HOSE"}
+    route = ("GET", "/api/v3/data/securitiesByBoard")
+    broker, http = ssi_broker(monkeypatch, {route: [[hnx], [hnx], [hnx, hose]]})
+    on(23)
+    assert [broker._venue_of_symbol("SHS") for _ in range(2)] == ["HNX", "HNX"]
+    assert len(http.to(*route)) == 1  # remembered while the market trades
+    on(28)
+    assert broker._venue_of_symbol("SHS") == "HNX"  # SSI has not moved the listing yet
+    assert broker._venue_of_symbol("SHS") == "HOSE"  # both rows: only HOSE takes orders
+    assert broker._venue_of_symbol("SHS") == "HOSE"
+    assert len(http.to(*route)) == 3
+    on(23)
+    with pytest.raises(AdapterError, match="cannot tell where it trades"):
+        ssi_broker(monkeypatch, {route: [[hnx, hose]]})[0]._venue_of_symbol("SHS")
+
+    old = dict(fixture("dnse_ws")["secdef_halted"], symbol="SHS",
+               symbolTradingSanctionStatusCode="NRM", symbolAdminStatusCode="NRM")  # fmt: skip
+    new = dict(fixture("dnse_ws")["secdef_stock"], symbol="SHS")
+    gone = dict(old, symbolTradingSanctionStatusCode="DTL")
+    dnse_side, _ = dnse_broker(monkeypatch, {("GET", "/price/SHS/secdef"): [[old], [gone, new]]})
+    on(23)
+    assert dnse_side._venue_of_symbol("SHS") == "HNX"
+    on(28)
+    assert dnse_side._venue_of_symbol("SHS") == "HOSE"
+
+
 def test_ssi_trading_stream_end_to_end(ssi_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
     sx = fixture("ssi_stream")
     broker, _ = ssi_broker(
@@ -2246,16 +3506,17 @@ def test_ssi_trading_stream_end_to_end(ssi_env: None, monkeypatch: pytest.Monkey
         "OrderEvent",
         "FillEvent",
         "LogEvent",
+        "LogEvent",  # the conditional order is named, never an order
         "OrderEvent",
         "LogEvent",
         "PositionEvent",
     ]
     assert events[1].state is OrderState.ACCEPTED and events[2].price == Decimal(71900)
-    assert "reconcile" in events[3].message
+    assert "reconcile" in events[3].message and "conditional order" in events[4].message
     assert (
-        events[4].state is OrderState.REJECTED and events[4].instrument == "HOSE:VNM"
+        events[5].state is OrderState.REJECTED and events[5].instrument == "HOSE:VNM"
     )  # venue looked up
-    assert events[6].instrument == "HNXDS:VN30F2612"
+    assert events[7].instrument == "HNXDS:VN30F2612"
     assert feed.args[0] == ssi.STREAM_URL
     assert feed.args[2] == [
         {"method": "SUBSCRIBE", "channel": "TRADING", "topics": ["order.0901351"]}
@@ -2325,9 +3586,9 @@ def test_vnstock_daily_bars_are_dated_by_calendar_day_and_scaled(
     table = vnstock_bridge.VnstockData("SSI").bars(
         "HOSE:FPT", "1d", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 10, tzinfo=UTC)
     )
-    assert [t.isoformat() for t in table["ts"]] == [
-        "2026-01-02T17:00:00+00:00",
-        "2026-01-05T17:00:00+00:00",
+    assert [t.isoformat() for t in table["ts"]] == [  # 15:00 ICT of each trading date
+        "2026-01-02T08:00:00+00:00",
+        "2026-01-05T08:00:00+00:00",
     ]
     assert list(table["open"]) == [42000, 43200] and list(table["close"]) == [43200, 43750]
     assert log == [("source", "ssi"), ("equity", "FPT", "2025-12-31", "2026-01-10", "1D")]

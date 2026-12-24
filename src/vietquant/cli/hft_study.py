@@ -16,7 +16,9 @@ import math
 import shlex
 import struct
 import sys
+from collections.abc import Iterable
 from contextlib import AbstractContextManager, nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -91,6 +93,7 @@ def add_study_parser(actions: argparse._SubParsersAction) -> None:
     study.add_argument("--instrument", help="VENUE:SYMBOL to keep (required for a lake)")
     study.add_argument("--tick-size", help="price tick of the instrument (required for a tape)")
     study.add_argument("--lot-size", default="1", help="size lot of the instrument (default 1)")
+    add_multiplier_argument(study)
     study.add_argument(
         "--synthetic",
         choices=_SYNTHETIC,
@@ -243,7 +246,49 @@ def _asset(args: argparse.Namespace) -> HftAsset:
         raise ValueError("--tick-size and --lot-size must be decimal numbers") from None
     if not (tick.is_finite() and lot.is_finite() and tick > 0 and lot > 0):
         raise ValueError("--tick-size and --lot-size must be positive")
-    return HftAsset(symbol=(args.instrument or "TAPE").split(":")[-1], tick_size=tick, lot_size=lot)
+    symbol = (args.instrument or "TAPE").split(":")[-1]
+    return HftAsset(symbol, tick, lot, multiplier=contract_multiplier(args))
+
+
+def add_multiplier_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--multiplier",
+        help="contract multiplier (default: the known market's, 100000 for a VN30 future, else 1)",
+    )
+
+
+def contract_multiplier(
+    args: argparse.Namespace, instruments: Iterable[str | None] = ()
+) -> Decimal:
+    """``--multiplier``, else that of the market the instrument is known to belong to (a VN30
+    future: ``vn.vn30f``), else 1.  Without ``--instrument`` the ``instruments`` of the recording
+    say which."""
+    if args.multiplier is not None:
+        try:
+            value = Decimal(args.multiplier)
+        except InvalidOperation:
+            raise ValueError("--multiplier must be a decimal number") from None
+        if not (value.is_finite() and value > 0):
+            raise ValueError("--multiplier must be positive")
+        return value
+    names = {args.instrument} if args.instrument else {n for n in instruments if n}
+    found = {_known_multiplier(n) for n in names}
+    if len(found) > 1:
+        raise ValueError(
+            f"{', '.join(sorted(names))} have different contract multipliers; "
+            "pass --instrument or --multiplier"
+        )
+    return found.pop() if found else Decimal(1)
+
+
+def _known_multiplier(instrument: str) -> Decimal:
+    symbol = instrument.rsplit(":", 1)[-1].upper()
+    # VN30 futures: symbol types and contracts (VN30F1M, VN30F2612), KRX codes (41I1G4000)
+    if symbol.startswith("VN30F") or (symbol.startswith("41I1") and len(symbol) == 9):
+        from vietquant.markets import get_market
+
+        return get_market("vn.vn30f").multiplier
+    return Decimal(1)
 
 
 def _detect_format(path: Path, requested: str) -> str:
@@ -518,9 +563,13 @@ def _fill_markouts(
     args: argparse.Namespace, asset: HftAsset, path: Any, horizons: list[int]
 ) -> MarkoutReport:
     from vietquant.hft.markout import executions_from_runtime, markouts
+    from vietquant.runtime.events import FillEvent
     from vietquant.runtime.replay import read_jsonl
 
-    fills = executions_from_runtime(read_jsonl(args.fills), asset, instrument=args.instrument)
+    events = list(read_jsonl(args.fills))
+    names = (e.instrument for e in events if isinstance(e, FillEvent))
+    asset = replace(asset, multiplier=contract_multiplier(args, names))
+    fills = executions_from_runtime(events, asset, instrument=args.instrument)
     if not fills:
         raise ValueError(f"{args.fills} holds no FillEvent for this instrument")
     return markouts(fills, path, horizons)

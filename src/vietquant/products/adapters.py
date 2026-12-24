@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import re
 from collections.abc import Callable
@@ -483,9 +484,9 @@ def _series_from_file(item: dict[str, Any], base_dir: Path | None) -> list[list[
         if path.suffix.lower() == ".json":
             points = json.loads(text)
             if isinstance(points, dict):
-                points = points.get("points")
+                points = points["points"]
             return [list(p) for p in points]
-        rows = list(csv.DictReader(text.splitlines()))
+        rows = list(csv.DictReader(io.StringIO(text, newline=None)))
         return [[r["date"], float(r["value"])] for r in rows]
     except (ValueError, KeyError, TypeError) as exc:
         raise ProductError(
@@ -628,8 +629,8 @@ def runtime_config_from_card(
         "name": name if name.startswith("bar:") else f"bar:{name}",
         "params": dict(params),
     }
-    account = lab.get("account") if isinstance(lab.get("account"), dict) else {}
-    costs = lab.get("costs") if isinstance(lab.get("costs"), dict) else {}
+    account = found if isinstance(found := lab.get("account"), dict) else {}
+    costs = found if isinstance(found := lab.get("costs"), dict) else {}
     venue: dict[str, Any] = {"type": "paper" if provider else "sim"}
     for key in ("commission_bps", "sell_tax_bps"):
         if key in costs:

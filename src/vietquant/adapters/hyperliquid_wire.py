@@ -44,6 +44,9 @@ from vietquant.adapters import eth_sign
 from vietquant.adapters._crypto import dec
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
+    NO_MATCH,
+    SELF_TRADE,
+    WOULD_TAKE,
     AccountEvent,
     BookDelta,
     BookLevel,
@@ -1083,6 +1086,24 @@ _CANCEL_STATUSES = frozenset(
         "liquidatedCanceled", "scheduledCancel",
     }
 )  # fmt: skip
+#: Statuses (info endpoint, order status by oid) of orders ended by their own conditions:
+#: ``OrderEvent.reason_code``.  ``iocCancelRejected`` is left out: an ``Ioc`` order may be a
+#: market order, which this adapter sends as an IOC limit.
+_ANSWER_STATUSES = {"badAloPxRejected": WOULD_TAKE, "selfTradeCanceled": SELF_TRADE}
+#: Per-order errors (exchange endpoint, "Error responses"): ``BadAloPx`` and ``IocCancel``.
+_BAD_ALO_PX = "Post only order would have immediately matched"
+_IOC_CANCEL = "Order could not immediately match against any resting orders"
+
+
+def error_answer(error: str, tif: str, order_type: str) -> str:
+    """``OrderEvent.reason_code`` of the per-order ``error`` of an order sent with ``tif``
+    (``Alo``, ``Ioc``, ``Gtc``): a post-only order that would have matched, or an IOC limit order
+    with nothing to match at its price.  ``""`` for every other error."""
+    if tif == "Alo" and error.startswith(_BAD_ALO_PX):
+        return WOULD_TAKE
+    if tif == "Ioc" and order_type == "limit" and error.startswith(_IOC_CANCEL):
+        return NO_MATCH
+    return ""
 
 
 def order_state(status: str, size: Decimal, original: Decimal) -> OrderState | None:
@@ -1137,6 +1158,7 @@ def decode_order_update(
             filled=original - size,
             venue_order_id=str(oid),
             reason=status if state in (OrderState.CANCELED, OrderState.REJECTED) else "",
+            reason_code=_ANSWER_STATUSES.get(status, ""),
         )
     except (KeyError, TypeError, AttributeError) as exc:
         raise WireError(f"order update: unexpected shape ({exc!r})") from None

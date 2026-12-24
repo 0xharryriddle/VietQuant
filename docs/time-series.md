@@ -272,7 +272,7 @@ The third series is stationary around a level that shifts at index 150. KPSS rej
 - Phillips-Perron against arch 9.0.0 `PhillipsPerron`: `Z_tau`, `Z_alpha`, default lags, the `Z_alpha` p-value and critical values agree to 2e-13 for all three regressions; the `Z_tau` p-value equals statsmodels `mackinnonp`.
 - Zivot-Andrews against statsmodels 0.15.0 `zivot_andrews` for the three regressions with automatic, fixed and default lags and two trims: statistic, p-value, lag and break index agree to 4e-13.
 - `newey_west_variance` against arch `cov_nw`: 1e-15.
-- Units and level: all three tests return the same statistic to 1e-11 for a series multiplied by 1e-200, 1e-8, 1e8 or 1e200, and to 1e-8 for a series shifted by 1e7 (regressions with a constant). The reference values are arch 9.0.0 and statsmodels 0.15.0 output on the unscaled series.
+- Units and level: all three tests return the same statistic to 1e-11 for a series multiplied by 1e-200, 1e-8, 1e8 or 1e200, and to 1e-8 for a series shifted by 1e7 (regressions with a constant). `adf_test` centres and rescales the series in the same way: shifted by 1e7 or 1e8, or multiplied by 1e-160, 1e-150 or 1e150, a random walk gives the statsmodels statistic of the unchanged walk to 1e-9. The reference values are arch 9.0.0 and statsmodels 0.15.0 output on the unscaled series.
 
 ## Related modules
 

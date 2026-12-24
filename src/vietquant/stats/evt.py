@@ -53,7 +53,7 @@ from typing import Literal
 
 from vietquant.numerics import brentq, inv, normal_ppf
 from vietquant.numerics.optimize import nelder_mead
-from vietquant.stats._validate import finite_series, int_at_least, open_unit
+from vietquant.stats._validate import finite_series, int_at_least, is_flat, open_unit
 from vietquant.stats.volatility import GarchModel, fit_garch
 
 _EULER_GAMMA = 0.5772156649015329
@@ -497,7 +497,7 @@ def fit_gev(block_maxima_values: Sequence[float]) -> GEVFit:
     n = len(x)
     m = sum(x) / n
     s = math.sqrt(sum((v - m) ** 2 for v in x) / (n - 1))
-    if s <= 0.0:
+    if s <= 0.0 or is_flat(x):
         raise ValueError("block maxima are constant")
     z = [(v - m) / s for v in x]
     mu0, sg0, xi0 = _gev_lmoment_start(z)

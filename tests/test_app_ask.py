@@ -52,12 +52,34 @@ def test_run_returns_a_sealed_card_and_exports_in_the_question_language(server):
     assert status == 200
     card = body["card"]
     assert card["lang"] == "vi" and card["card_sha256"] and card["question"] == QUESTION
+    report = body["assessment"]
+    assert report["integrity"] == "sealed" and report["replay_supported"]
+    assert report["reproductions"] == 0 and report["prose_unchecked"]
+    assert "assessment" not in card
     assert set(body["exports"]) == {"json", "html", "md"}
     assert json.loads(body["exports"]["json"])["card_sha256"] == card["card_sha256"]
     assert "<html" in body["exports"]["html"] and QUESTION in body["exports"]["md"]
     # the same question gives the same card: the page can re-run it and compare hashes
     again = post(server, "/api/ask/run", {"question": QUESTION})[1]["card"]
     assert again["card_sha256"] == card["card_sha256"]
+
+
+def test_vietnamese_audit_findings_are_displayed_without_translating_the_sealed_data(server):
+    status, body = post(
+        server,
+        "/api/ask/run",
+        {"question": "Chiến lược giao cắt SMA 20/50 có hiệu quả không?", "seed": 7},
+    )
+    assert status == 200
+    assert any("giao dịch lớn nhất" in title for _, title, _ in body["findings"])
+    assert all(title in body["exports"]["html"] for _, title, _ in body["findings"])
+    raw = json.loads(body["exports"]["json"])
+    assert raw == body["card"]
+    assert raw["evidence"]["trials"] == {"n": 3, "budget": 3}
+    for fmt in ("md", "html"):
+        assert "Chưa niêm phong tập giữ lại." in body["exports"][fmt]
+        assert "PBO vượt 50%." in body["exports"][fmt]
+    assert any("top 3 trades" in f["title"] for f in raw["evidence"]["findings"])
 
 
 def test_run_ignores_a_client_supplied_plan(server):
@@ -82,6 +104,20 @@ def test_invalid_requests_name_the_field(server, body, field):
         assert status == 400, (path, body)
         if field:
             assert payload["error"]["field"] == field
+
+
+@pytest.mark.parametrize("options", [{}, {"seed": 0, "max_trials": 1}])
+def test_run_uses_the_budget_and_seed_shown_before_execution(server, options):
+    data = {"question": "Does the 20/50 SMA crossover work?", **options}
+    plan = post(server, "/api/ask/plan", data)[1]["plan"]
+    status, body = post(server, "/api/ask/run", data)
+    assert status == 200
+    card = body["card"]
+    assert card["provenance"]["seed"] == plan["seed"] == options.get("seed", 7)
+    n = options.get("max_trials", 3)
+    assert plan["budget"] == n and card["evidence"]["trials"] == {"n": n, "budget": n}
+    assert "Eligibility" in body["exports"]["md"]
+    assert "Eligibility" in body["exports"]["html"]
 
 
 def test_the_trial_budget_is_capped(server):

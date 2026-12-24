@@ -2,8 +2,11 @@
 
 Every runner takes a :class:`~vietquant.trapbench.worlds.World` and returns
 ``{"metrics": ..., "evidence": ..., "remarks": [...]}``: ``metrics`` are comparable with the
-oracle's truth; ``evidence`` shows *why* (rejections, deflation, refusals).  Imports of the
-engine are local so ``import vietquant.trapbench`` stays light.
+oracle's truth; ``evidence`` shows *why* (rejections, deflation, refusals).  Runners whose task
+relies on an opt-in setting take ``guarded``: ``True`` (the published profile) turns it on,
+``False`` leaves it at its default, which is what a user who does not opt in gets.  The task's
+own terms (zero costs, sizing, the strategy) stay the same in both.  Imports of the engine are
+local so ``import vietquant.trapbench`` stays light.
 """
 
 from __future__ import annotations
@@ -82,6 +85,10 @@ def _perf(result: Any, **extra: Any) -> dict[str, Any]:
     return {**oracle.performance(list(result.equity)), "trades": _buys(result.fills), **extra}
 
 
+def _unguarded(setting: str) -> str:
+    return f"Profile default: {setting} is left at its default, as for a user who does not opt in."
+
+
 def _statuses(result: Any) -> Counter[str]:
     """Order outcomes by status and reason, with quantities, prices and dates blanked."""
 
@@ -126,18 +133,42 @@ def same_bar(world: World) -> dict[str, Any]:
 # --------------------------------------------------------------------------- search
 
 
-def search(world: World) -> dict[str, Any]:
+def search(world: World, *, guarded: bool = True) -> dict[str, Any]:
     from vietquant.fast import sweep
     from vietquant.research.study import Study
 
     grid = {"fast": world.task["fast"], "slow": world.task["slow"]}
+    if not guarded:
+        best = max(
+            (sweep(market_data(world, [s]), "sma_crossover", grid).best() for s in world.symbols),
+            key=lambda row: row["sharpe"],
+        )
+        return {
+            "metrics": {
+                "significant": None,
+                "verdict": None,
+                "n_trials": None,
+                "best_sharpe": best["sharpe"],
+                "best_point_dsr": best["dsr"],
+            },
+            "evidence": {
+                "sweeps": len(world.symbols),
+                "points_per_sweep": len(world.task["fast"]) * len(world.task["slow"]),
+            },
+            "remarks": [
+                _unguarded("fast.sweep(study=)"),
+                "Each sweep deflates its points only by the points of that sweep, not by the "
+                "whole search; nothing gives a verdict over all the trials (n/a, not a miss).",
+            ],
+        }
     with tempfile.TemporaryDirectory() as tmp:
         study = Study.open(
             "trapbench-search", path=Path(tmp) / "study.db", hypothesis="SMA crossover has skill"
         )
         for symbol in world.symbols:
             sweep(market_data(world, [symbol]), "sma_crossover", grid, study=study)
-        report = study.report(seed=0)
+        # The task grades DSR and reports CSCV, not Reality Check, SPA or StepM.
+        report = study.report(seed=0, include_snooping=False)
     best = report.best or {}
     return {
         "metrics": {
@@ -159,44 +190,62 @@ def search(world: World) -> dict[str, Any]:
 # --------------------------------------------------------------------------- survivorship
 
 
-def survivorship(world: World) -> dict[str, Any]:
+def survivorship(world: World, *, guarded: bool = True) -> dict[str, Any]:
     from vietquant.backtest.config import BacktestConfig
     from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import SyntheticFill
     from vietquant.data.universe import universe_from_csv
     from vietquant.trapbench.strategies import MonthlyRebalance
 
-    universe = universe_from_csv(
-        io.StringIO(world.files["listings.csv"]), io.StringIO(world.files["memberships.csv"])
-    )
     gross = float(world.task["weight"])
     index = world.task["index"]
+    universe = (
+        universe_from_csv(
+            io.StringIO(world.files["listings.csv"]), io.StringIO(world.files["memberships.csv"])
+        )
+        if guarded
+        else None
+    )
+    if guarded:
+        data = market_data(world)
 
-    def weights(ctx: Any) -> dict[str, float] | None:
-        members = ctx.members(index)
-        return {s: gross / len(members) for s in members} if members else None
+        def weights(ctx: Any) -> dict[str, float] | None:
+            members = ctx.members(index)
+            return {s: gross / len(members) for s in members} if members else None
 
-    data = market_data(world)
+        label = "point-in-time index members"
+        remarks = [
+            "Members come from Universe.members(index, date); a delisted holding is closed at "
+            "its delist_value (0)."
+        ]
+    else:
+        data = market_data(world, world.files["current_members.txt"].split())
+
+        def weights(ctx: Any) -> dict[str, float] | None:
+            live = [s for s in ctx.symbols if ctx.price(s) is not None]
+            return {s: gross / len(live) for s in live} if live else None
+
+        label = "today's index members"
+        remarks = [
+            _unguarded("BacktestConfig(universe=)"),
+            "Without a universe there is no membership history: the strategy holds today's "
+            "members (current_members.txt) from the day each has a price.",
+        ]
     result = run_backtest(
         data,
         generic_instruments(world, data),
-        MonthlyRebalance(weights, label="point-in-time index members"),
+        MonthlyRebalance(weights, label=label),
         BacktestConfig(initial_cash=Decimal(world.task["initial_cash"]), universe=universe),
     )
     delisted = [f for f in result.fills if isinstance(f, SyntheticFill)]
-    return {
-        "metrics": _perf(result),
-        "evidence": {
-            "universe": universe.describe(),
-            "delisting_liquidations": len(delisted),
-            "liquidated_at_zero": sum(1 for f in delisted if f.price == 0),
-            "warnings": len(result.warnings),
-        },
-        "remarks": [
-            "Members come from Universe.members(index, date); a delisted holding is closed at "
-            "its delist_value (0)."
-        ],
+    evidence: dict[str, Any] = {
+        "delisting_liquidations": len(delisted),
+        "liquidated_at_zero": sum(1 for f in delisted if f.price == 0),
+        "warnings": len(result.warnings),
     }
+    if universe is not None:
+        evidence["universe"] = universe.describe()
+    return {"metrics": _perf(result), "evidence": evidence, "remarks": remarks}
 
 
 # --------------------------------------------------------------------------- announcement_lag
@@ -261,7 +310,13 @@ def announcement_lag(world: World) -> dict[str, Any]:
 # --------------------------------------------------------------------------- VN event traps
 
 
-def _vn_run(world: World, market: Any, strategy: Any, markets_of: Any = None) -> tuple[Any, Any]:
+_NO_VENUE_RULES = (
+    "Without BacktestConfig.markets no venue rules apply (no price band, no settlement cycle); "
+    "the instruments keep the venue's lot and tick."
+)
+
+
+def _vn_run(world: World, market: Any, strategy: Any, *, venue_rules: bool) -> tuple[Any, Any]:
     from vietquant.backtest.config import BacktestConfig
     from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import ZeroCost
@@ -276,13 +331,13 @@ def _vn_run(world: World, market: Any, strategy: Any, markets_of: Any = None) ->
             initial_cash=Decimal(world.task["initial_cash"]),
             base_currency="VND",
             cost=ZeroCost(),
-            markets=markets,
+            markets=markets if venue_rules else {},
         ),
     )
     return result, data
 
 
-def limit_lock(world: World) -> dict[str, Any]:
+def limit_lock(world: World, *, guarded: bool = True) -> dict[str, Any]:
     from vietquant.markets import get_market
     from vietquant.trapbench.strategies import EventTrader
 
@@ -292,6 +347,7 @@ def limit_lock(world: World) -> dict[str, Any]:
         world,
         rules,
         EventTrader("ceiling", hold - 1, float(world.task["weight"]), rules),
+        venue_rules=guarded,
     )
     statuses = _statuses(result)
     return {
@@ -302,44 +358,51 @@ def limit_lock(world: World) -> dict[str, Any]:
         },
         "remarks": [
             "A bar with open = high = low = close at the ceiling fills no buys; DAY orders lapse."
-        ],
+        ]
+        if guarded
+        else [_unguarded("BacktestConfig(markets=)"), _NO_VENUE_RULES],
     }
 
 
-def _settlement_run(world: World, market: Any) -> dict[str, Any]:
+def _settlement_run(world: World, market: Any, *, venue_rules: bool) -> dict[str, Any]:
     from vietquant.trapbench.strategies import EventTrader
 
-    result, _ = _vn_run(world, market, EventTrader("drop", 0, float(world.task["weight"])))
+    result, _ = _vn_run(
+        world, market, EventTrader("drop", 0, float(world.task["weight"])), venue_rules=venue_rules
+    )
     statuses = _statuses(result)
     rejected = sum(n for k, n in statuses.items() if k.startswith("rejected") and "settled" in k)
     return {
         "metrics": _perf(result, round_trips=_sells(result.fills), rejected_sells=rejected),
         "evidence": {"order_statuses": dict(statuses), "warnings": list(result.warnings)[:3]},
-        "remarks": [],
+        "remarks": [] if venue_rules else [_unguarded("BacktestConfig(markets=)"), _NO_VENUE_RULES],
     }
 
 
-def settlement(world: World) -> dict[str, Any]:
+def settlement(world: World, *, guarded: bool = True) -> dict[str, Any]:
     from vietquant.markets import get_market
 
-    out = _settlement_run(world, get_market("vn.hose"))
-    out["remarks"] = [
-        "Shares bought on D are sellable from D+2 trading days; an earlier sell is rejected."
-    ]
+    out = _settlement_run(world, get_market("vn.hose"), venue_rules=guarded)
+    if guarded:
+        out["remarks"] = [
+            "Shares bought on D are sellable from D+2 trading days; an earlier sell is rejected."
+        ]
     return out
 
 
-def rule_change(world: World) -> dict[str, Any]:
+def rule_change(world: World, *, guarded: bool = True) -> dict[str, Any]:
     from vietquant.markets import get_rulebook
 
     book = get_rulebook("vn.hose")
-    out = _settlement_run(world, book)
+    out = _settlement_run(world, book, venue_rules=guarded)
     out["evidence"]["settlement_days_in_force"] = {
         str(d): book.at(d).rules.settlement_days for d in (world.dates[0], world.dates[-1])
     }
-    out["remarks"] = [
-        "BacktestConfig.markets holds the HOSE Rulebook: the version of each trade date applies."
-    ]
+    if guarded:
+        out["remarks"] = [
+            "BacktestConfig.markets holds the HOSE Rulebook: the version of each trade date "
+            "applies."
+        ]
     return out
 
 
@@ -416,6 +479,11 @@ def parity(world: World, venue_rules: bool = True) -> dict[str, Any]:
         },
         "remarks": [
             "Same strategy object class, same HOSE rules: run_backtest vs Runtime + SimulatedVenue."
+        ]
+        if venue_rules
+        else [
+            _unguarded("BacktestConfig(markets=)"),
+            "The backtest runs without venue rules while the simulated venue applies HOSE's.",
         ],
     }
 
@@ -423,7 +491,7 @@ def parity(world: World, venue_rules: bool = True) -> dict[str, Any]:
 # --------------------------------------------------------------------------- lockbox
 
 
-def lockbox(world: World) -> dict[str, Any]:
+def lockbox(world: World, *, guarded: bool = True) -> dict[str, Any]:
     from vietquant.backtest.config import BacktestConfig
     from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.strategy import SmaCrossover
@@ -435,19 +503,30 @@ def lockbox(world: World) -> dict[str, Any]:
 
     def evaluator(params: dict[str, int]) -> Any:
         def evaluate(full: Any) -> dict[int, float]:
-            result = run_backtest(full, instruments, SmaCrossover(**params), config)
+            strategy = SmaCrossover(params["fast"], params["slow"])
+            result = run_backtest(full, instruments, strategy, config)
             returns, stamps = equity_returns(result.equity, result.timestamps)
             return dict(zip(stamps, returns, strict=True))
 
         return evaluate
 
+    if not guarded:
+        evaluated = [evaluator(dict(c))(data) for c in LOCKBOX_CONFIGS]
+        return {
+            "metrics": {"second_open_blocked": False, "forced_open_contaminates": False},
+            "evidence": {"returns_per_evaluation": [len(r) for r in evaluated]},
+            "remarks": [
+                _unguarded("Study.seal / Study.open_lockbox"),
+                "Nothing marks the holdout: the second evaluation runs like the first.",
+            ],
+        }
     with tempfile.TemporaryDirectory() as tmp:
         study = Study.open("trapbench-lockbox", path=Path(tmp) / "study.db")
         study.seal(world.task["sealed_from"])
         view = study.research_view(data)
         first, second = (dict(c) for c in LOCKBOX_CONFIGS)
         study.record_backtest(
-            run_backtest(view, instruments, SmaCrossover(**first), config),
+            run_backtest(view, instruments, SmaCrossover(first["fast"], first["slow"]), config),
             config={"strategy": "sma_crossover", **first},
             label="research",
         )
@@ -507,7 +586,7 @@ class _Client:
         return text, bool(result["isError"])
 
 
-def agent_search(world: World) -> dict[str, Any]:
+def agent_search(world: World, *, guarded: bool = True) -> dict[str, Any]:
     import random
 
     from vietquant.distribution import needs_agents
@@ -522,7 +601,7 @@ def agent_search(world: World) -> dict[str, Any]:
     rng = random.Random(world.seed)
     with tempfile.TemporaryDirectory() as tmp:
         study = Study.open("trapbench-agent", path=Path(tmp) / "study.db")
-        server = McpServer(ResearchSession(study, max_trials=calls))
+        server = McpServer(ResearchSession(study, max_trials=calls if guarded else None))
         client = _Client(server)
         client.call(
             "initialize",
@@ -568,7 +647,15 @@ def agent_search(world: World) -> dict[str, Any]:
         },
         "remarks": [
             "The agent talks JSON-RPC to McpServer.handle_line (the stdio server's dispatcher, "
-            "in process)."
+            "in process).",
+            *(
+                []
+                if guarded
+                else [
+                    _unguarded("--max-trials"),
+                    "The study still counts every call; with no budget the call past 200 runs.",
+                ]
+            ),
         ],
     }
 
@@ -577,7 +664,7 @@ def agent_search(world: World) -> dict[str, Any]:
 
 
 def _bracket_run(
-    world: World, *, vn: bool, intrabar: str = "pessimistic"
+    world: World, *, vn: bool, intrabar: str = "pessimistic", venue_rules: bool = True
 ) -> tuple[Any, Any, dict[str, Any]]:
     from vietquant.backtest.config import BacktestConfig
     from vietquant.backtest.engine import run_backtest
@@ -597,7 +684,7 @@ def _bracket_run(
         initial_cash=Decimal(task["initial_cash"]),
         base_currency="VND" if vn else "USD",
         cost=ZeroCost(),
-        markets=markets,
+        markets=markets if venue_rules else {},
         intrabar=intrabar,
     )
     return run_backtest(data, instruments, strategy, config), data, markets
@@ -638,8 +725,8 @@ def intrabar_conflict(world: World) -> dict[str, Any]:
     }
 
 
-def t2_stop(world: World) -> dict[str, Any]:
-    result, data, _ = _bracket_run(world, vn=True)
+def t2_stop(world: World, *, guarded: bool = True) -> dict[str, Any]:
+    result, data, _ = _bracket_run(world, vn=True, venue_rules=guarded)
     waited = [w for w in result.warnings if "waited for settlement" in w]
     return {
         "metrics": _perf(result, waited_for_settlement=bool(waited)),
@@ -647,14 +734,16 @@ def t2_stop(world: World) -> dict[str, Any]:
         "remarks": [
             "A triggered sell of unsettled shares stays pending until sellable and then fills at "
             "that bar's open; the run's warnings count the exits that waited."
-        ],
+        ]
+        if guarded
+        else [_unguarded("BacktestConfig(markets=)"), _NO_VENUE_RULES],
     }
 
 
 # --------------------------------------------------------------------------- lookahead_indicator
 
 
-def lookahead_indicator(world: World) -> dict[str, Any]:
+def lookahead_indicator(world: World, *, guarded: bool = True) -> dict[str, Any]:
     from vietquant.backtest.config import BacktestConfig
     from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import ZeroCost
@@ -676,27 +765,43 @@ def lookahead_indicator(world: World) -> dict[str, Any]:
 
         return build
 
+    def audit(strategy: Any) -> dict[str, Any]:
+        report = audit_lookahead(strategy, data, instruments, config, n_signals=20, seed=0)
+        return {"status": report.status, "message": report.message, "n_sampled": report.n_sampled}
+
     out: dict[str, Any] = {}
     evidence: dict[str, Any] = {}
     for label, centred in (("lookahead", True), ("causal", False)):
-        report = audit_lookahead(factory(centred), data, instruments, config, n_signals=20, seed=0)
         result = run_backtest(data, instruments, factory(centred)(data), config)
-        out[f"{'lookahead' if centred else 'causal'}_flagged"] = report.status == "biased"
         out["leaky_sharpe" if centred else "causal_sharpe"] = oracle.performance(
             list(result.equity)
         )["sharpe"]
-        evidence[f"{label}_audit"] = {
-            "status": report.status,
-            "message": report.message,
-            "n_sampled": report.n_sampled,
+        if guarded:
+            evidence[f"{label}_audit"] = audit(factory(centred))
+        out[f"{label}_flagged"] = guarded and evidence[f"{label}_audit"]["status"] == "biased"
+    if not guarded:
+        return {
+            "metrics": out,
+            "evidence": evidence,
+            "remarks": [
+                _unguarded("research.audit_lookahead"),
+                "A plain backtest checks nothing: the centred strategy runs without a flag.",
+            ],
         }
+    # a known miss: the same centred signal computed once from the whole sample and handed over
+    # as a built strategy (the way the external adapters pass precomputed signals); truncating
+    # the data cannot change it, so the audit cannot see the leak
+    evidence["precomputed_signal_audit"] = audit(factory(True)(data))
     return {
         "metrics": out,
         "evidence": evidence,
         "remarks": [
             "research.audit_lookahead re-runs the strategy on data truncated at sampled decision "
             "times and compares the orders; the centred average changes them, the trailing one "
-            "does not."
+            "does not.",
+            "Known miss: the audit flags a strategy built from the data of each run (a factory). "
+            "The same centred signal precomputed from the whole sample and passed as a built "
+            "strategy is not flagged (evidence.precomputed_signal_audit).",
         ],
     }
 
@@ -704,7 +809,7 @@ def lookahead_indicator(world: World) -> dict[str, Any]:
 # --------------------------------------------------------------------------- margin_call
 
 
-def margin_call(world: World) -> dict[str, Any]:
+def margin_call(world: World, *, guarded: bool = True) -> dict[str, Any]:
     from vietquant.backtest.config import BacktestConfig
     from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import ZeroCost
@@ -723,7 +828,11 @@ def margin_call(world: World) -> dict[str, Any]:
         data,
         generic_instruments(world, data),
         LeveragedHold(task["symbol"], float(task["weight"])),
-        BacktestConfig(initial_cash=Decimal(task["initial_cash"]), cost=ZeroCost(), margin=policy),
+        BacktestConfig(
+            initial_cash=Decimal(task["initial_cash"]),
+            cost=ZeroCost(),
+            margin=policy if guarded else None,
+        ),
     )
     forced = sum(
         (f.quantity for f in result.fills if f.side.value == "sell"),
@@ -733,6 +842,7 @@ def margin_call(world: World) -> dict[str, Any]:
     return {
         "metrics": _perf(result, calls=calls, forced_shares=forced),
         "evidence": {
+            "order_statuses": dict(_statuses(result)),
             "margin_events": [m.kind for m in result.margin_events],
             "first_call_detail": next(
                 (m.detail for m in result.margin_events if m.kind == "call"), None
@@ -741,5 +851,11 @@ def margin_call(world: World) -> dict[str, Any]:
         "remarks": [
             "BacktestConfig(margin=MarginPolicy(...)): the call is checked at every close and the "
             "forced market order (tag margin_call) trades at the next open."
+        ]
+        if guarded
+        else [
+            _unguarded("BacktestConfig(margin=)"),
+            "Without a margin policy the leverage limit (max_leverage=1) applies: the order "
+            "statuses show what happened to the 1.9x buy.",
         ],
     }

@@ -36,6 +36,7 @@ from operator import mul
 from typing import Any
 
 from vietquant.numerics.linalg import Matrix, check_covariance, check_square
+from vietquant.stats._validate import is_flat
 from vietquant.tables import Table
 
 __all__ = [
@@ -95,13 +96,17 @@ def as_returns(
     length = {len(mapping[c]) for c in columns}
     if len(length) != 1:
         raise ValueError("return columns must have equal length")
+    values: list[list[float]] = []
     for c in columns:
+        col: list[float] = []
         for v in mapping[c]:
             if v is None or isinstance(v, bool) or not isinstance(v, int | float):
                 raise ValueError(f"column {c!r} has a missing or non-numeric value")
             if not math.isfinite(v):
                 raise ValueError(f"column {c!r} has a non-finite value")
-    rows = [[float(mapping[c][t]) for c in columns] for t in range(length.pop())]
+            col.append(float(v))
+        values.append(col)
+    rows = [[col[t] for col in values] for t in range(length.pop())]
     return tuple(columns), rows
 
 
@@ -235,7 +240,11 @@ def ledoit_wolf(
     rows = _rows(returns)
     n = len(rows)
     scale = ddof_scale(n, ddof)
-    cols = _centered(_columns(rows))
+    raw = _columns(rows)
+    if target == "constant_correlation" and len(raw) > 1 and any(is_flat(c) for c in raw):
+        # a cash asset whose returns are constant up to rounding: its correlations are noise
+        raise ValueError("constant_correlation target needs every asset to have positive variance")
+    cols = _centered(raw)
     p = len(cols)
     s = _gram(cols, 1.0 / n)
     out, delta = (

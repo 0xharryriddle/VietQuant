@@ -28,6 +28,7 @@ _SUBPACKAGES = frozenset(
         "app",
         "ask",
         "backtest",
+        "bot",
         "card",
         "cli",
         "core",
@@ -36,6 +37,7 @@ _SUBPACKAGES = frozenset(
         "distribution",
         "data",
         "derivatives",
+        "devtools",
         "evalbench",
         "evals",
         "experiments",
@@ -48,6 +50,8 @@ _SUBPACKAGES = frozenset(
         "lake",
         "layers",
         "learn",
+        "localtool",
+        "macro",
         "market",
         "marketplace",
         "markets",
@@ -77,6 +81,7 @@ _SUBPACKAGES = frozenset(
         "synth",
         "tables",
         "training",
+        "trapbench",
         "video",
         "viz",
     }
@@ -388,9 +393,12 @@ def __getattr__(name: str) -> Any:
         with needs_agents(f"{__name__}.{name}"):
             value = import_module(f"{__name__}.{name}")
     elif name == "__version__":
-        from importlib.metadata import version
+        from importlib.metadata import PackageNotFoundError, version
 
-        value = version("vietquant")
+        try:
+            value = version("vietquant")
+        except PackageNotFoundError:  # a source tree on sys.path, never installed
+            value = "0+source"
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     globals()[name] = value

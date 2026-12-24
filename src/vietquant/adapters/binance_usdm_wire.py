@@ -34,9 +34,12 @@ from typing import Any
 
 from vietquant import diagnostics as diag
 from vietquant.adapters._crypto import LocalBook, dec, deltas
-from vietquant.adapters.base import AdapterError, OrderRequest, is_reduce_only
+from vietquant.adapters.base import AdapterError, OrderRequest, is_post_only, is_reduce_only
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
+    NO_MATCH,
+    SELF_TRADE,
+    WOULD_TAKE,
     AccountEvent,
     BookDelta,
     BookSnapshot,
@@ -442,7 +445,8 @@ def order_params(order: OrderRequest) -> dict[str, str]:
     """``POST /fapi/v1/order`` parameters for ``order``; ``ValueError`` if unsupported.
 
     ``market`` and ``limit`` only; ``time_in_force`` ``gtc``/``ioc``/``fok`` or ``post_only``
-    (``GTX``); a reduce-only order (``base.is_reduce_only``: tag ``reduce_only`` 1/true/yes/on) sets
+    (``GTX``, also for a ``gtc`` limit tagged post-only: ``base.is_post_only``); a reduce-only
+    order (``base.is_reduce_only``: tag ``reduce_only`` 1/true/yes/on) sets
     ``reduceOnly=true`` (One-way Mode only, as the docs
     say).  ``client_order_id`` is ``newClientOrderId`` (``^[.A-Z:/a-z0-9_-]{1,36}$``).
     """
@@ -461,6 +465,9 @@ def order_params(order: OrderRequest) -> dict[str, str]:
         "newOrderRespType": "ACK",
     }
     kind = order.order_type.lower()
+    post_only = is_post_only(order)
+    if post_only and kind != "limit":
+        raise ValueError(f"a post-only order must be a limit order, got {order.order_type!r}")
     if kind == "market":
         params["type"] = "MARKET"
     elif kind == "limit":
@@ -472,6 +479,10 @@ def order_params(order: OrderRequest) -> dict[str, str]:
                 f"time_in_force {order.time_in_force!r}: use gtc, ioc, fok or post_only "
                 "(Binance has no 'day' orders)"
             )
+        if post_only:
+            if tif not in ("GTC", "GTX"):
+                raise ValueError(f"a post-only order rests: time_in_force {order.time_in_force!r}")
+            tif = "GTX"
         params.update({"type": "LIMIT", "price": _plain(order.price), "timeInForce": tif})
     else:
         raise ValueError(f"order_type {order.order_type!r}: use 'market' or 'limit'")
@@ -494,6 +505,8 @@ _STATE = {
     "EXPIRED": OrderState.EXPIRED,
     "EXPIRED_IN_MATCH": OrderState.EXPIRED,
 }
+#: A status that changes no order state here: a cancel the exchange has not confirmed yet.
+_TRANSIENT = frozenset({"PENDING_CANCEL"})
 #: ``er`` expiry reasons of ``ORDER_TRADE_UPDATE`` (User Data Streams page, "Expiry Reason").
 _EXPIRY = {
     "1": "expired to prevent a self trade",
@@ -530,25 +543,34 @@ def _fee(symbol: str, asset: str | None, commission: Decimal, price: Decimal) ->
     return None
 
 
-def decode_order_trade_update(event: Mapping[str, Any], ts_init: int) -> list[Event]:
+def decode_order_trade_update(
+    event: Mapping[str, Any], ts_init: int, logged: set[str] | None = None
+) -> list[Event]:
     """``ORDER_TRADE_UPDATE`` -> ``OrderEvent`` (+ ``FillEvent`` for a ``TRADE``).
 
-    ``x`` execution type ``AMENDMENT`` (a modified order) and statuses outside the order life
-    cycle give ``[]``.  ``FillEvent.fee`` is the venue's commission ``n`` converted to the quote
+    ``x`` execution type ``AMENDMENT`` (a modified order) gives ``[]``.  A trade's fill is read
+    whatever the order status.  ``PENDING_CANCEL`` changes nothing; any other status this
+    adapter does not map leaves the order's state as it is and gives a warning ``LogEvent`` with
+    the raw value instead of the ``OrderEvent``, once per value when ``logged`` holds the
+    statuses already named (it is updated).
+    ``FillEvent.fee`` is the venue's commission ``n`` converted to the quote
     currency when it is paid in the quote (or base) asset; an unconvertible commission asset (for
     example BNB) gives fee ``0`` and a warning ``LogEvent`` with the raw asset and amount.
     ``liquidity`` is ``maker`` when ``m`` is true.
     """
     try:
         o = event["o"]
-        state = _STATE.get(str(o["X"]))
+        status = str(o["X"])
+        state = _STATE.get(status)
         exec_type = str(o["x"])
-        if state is None or exec_type == "AMENDMENT":
+        if exec_type == "AMENDMENT":
             return []
+        ts_event = int(o.get("T") or event["T"]) * NS_PER_MS
+        if state is None and exec_type != "TRADE":
+            return _unmapped(status, o["c"], ts_event, logged)
         symbol = str(o["s"])
         instrument = instrument_id(VENUE, symbol)
         side = Side.BUY if o["S"] == "BUY" else Side.SELL
-        ts_event = int(o.get("T") or event["T"]) * NS_PER_MS
         client_id = str(o["c"])
         kind = str(o["o"]).lower()
         price = dec(o["p"], "p")
@@ -596,7 +618,10 @@ def decode_order_trade_update(event: Mapping[str, Any], ts_init: int) -> list[Ev
                     client_order_id=client_id,
                 )
             )
-        reason = _EXPIRY.get(str(o.get("er", "0")), "") if state is OrderState.EXPIRED else ""
+        if state is None:
+            return out + _unmapped(status, client_id, ts_event, logged)
+        expiry = str(o.get("er") or "0")
+        reason = _EXPIRY.get(expiry, "") if state is OrderState.EXPIRED else ""
         out.append(
             OrderEvent(
                 ts_event=ts_event,
@@ -611,11 +636,42 @@ def decode_order_trade_update(event: Mapping[str, Any], ts_init: int) -> list[Ev
                 filled=dec(o["z"], "z"),
                 venue_order_id=str(o["i"]),
                 reason=reason,
+                reason_code=(
+                    _ended_as_asked(status, expiry, kind, str(o.get("f", "")))
+                    if state is OrderState.EXPIRED
+                    else ""
+                ),
             )
         )
         return out
     except (KeyError, TypeError, ValueError) as exc:
         raise AdapterError(f"binance-usdm ORDER_TRADE_UPDATE malformed ({exc!r})") from None
+
+
+def _ended_as_asked(status: str, expiry: str, kind: str, time_in_force: str) -> str:
+    """``OrderEvent.reason_code`` of an expired order (expiry reason ``er``): self-trade
+    prevention (``EXPIRED_IN_MATCH``, ``er`` 1 or 3), a ``GTX`` (post-only) limit order that
+    would have taken liquidity, or an ``IOC``/``FOK`` limit order that ended as its time in force
+    asks (``er`` 2, or none).  Other expiries (liquidation, delisting, a reduce-only knock-out,
+    a market order's unfilled rest) are not marked."""
+    if status == "EXPIRED_IN_MATCH" or expiry in ("1", "3"):
+        return SELF_TRADE
+    if kind != "limit" or expiry not in ("0", "2"):
+        return ""
+    if time_in_force == "GTX" and expiry == "0":
+        return WOULD_TAKE
+    return NO_MATCH if time_in_force in ("IOC", "FOK") else ""
+
+
+def _unmapped(status: str, client_id: object, ts: int, logged: set[str] | None) -> list[Event]:
+    """The warning for an order status :data:`_STATE` lacks (none for ``PENDING_CANCEL``, nor
+    for a status already in ``logged``)."""
+    if status in _TRANSIENT or (logged is not None and status in logged):
+        return []
+    if logged is not None:
+        logged.add(status)
+    message = f"unmapped order status {status!r} (order {client_id}): its state is unchanged"
+    return [_log(ts, "warning", message, "binance-usdm", status=status)]
 
 
 def decode_account_update(event: Mapping[str, Any], ts_init: int) -> list[Event]:
@@ -674,10 +730,13 @@ def decode_account_update(event: Mapping[str, Any], ts_init: int) -> list[Event]
         raise AdapterError(f"binance-usdm ACCOUNT_UPDATE malformed ({exc!r})") from None
 
 
-def decode_user_event(message: Any, ts_init: int) -> tuple[list[Event], bool]:
+def decode_user_event(
+    message: Any, ts_init: int, logged: set[str] | None = None
+) -> tuple[list[Event], bool]:
     """One user-data message -> ``(events, listen_key_expired)``.
 
-    Handles ``ORDER_TRADE_UPDATE``, ``ACCOUNT_UPDATE``, ``MARGIN_CALL`` (warning ``LogEvent``)
+    Handles ``ORDER_TRADE_UPDATE`` (``logged``: see :func:`decode_order_trade_update`),
+    ``ACCOUNT_UPDATE``, ``MARGIN_CALL`` (warning ``LogEvent``)
     and ``listenKeyExpired`` (error ``LogEvent``, flag true).  Other events (``TRADE_LITE``,
     ``ACCOUNT_CONFIG_UPDATE``, algo and strategy updates) give ``[]``.  A combined-stream wrapper
     ``{"stream":..,"data":..}`` is unwrapped.
@@ -689,7 +748,7 @@ def decode_user_event(message: Any, ts_init: int) -> tuple[list[Event], bool]:
     kind = message.get("e")
     with _DECODE_USER:
         if kind == "ORDER_TRADE_UPDATE":
-            return decode_order_trade_update(message, ts_init), False
+            return decode_order_trade_update(message, ts_init, logged), False
         if kind == "ACCOUNT_UPDATE":
             return decode_account_update(message, ts_init), False
         if kind == "MARGIN_CALL":
@@ -945,10 +1004,12 @@ def selftest() -> list[str]:
     }  # fmt: skip
     events = decode_order_trade_update(order, ts)
     check(
-        [type(e).__name__ for e in events] == ["FillEvent", "OrderEvent"]
-        and events[0].liquidity == "maker"
-        and events[0].fee == Decimal("0.0002")
-        and events[1].state is OrderState.PARTIALLY_FILLED,
+        len(events) == 2
+        and isinstance(fill := events[0], FillEvent)
+        and isinstance(update := events[1], OrderEvent)
+        and fill.liquidity == "maker"
+        and fill.fee == Decimal("0.0002")
+        and update.state is OrderState.PARTIALLY_FILLED,
         "ORDER_TRADE_UPDATE decoding",
     )
     account = {
@@ -963,8 +1024,10 @@ def selftest() -> list[str]:
     }  # fmt: skip
     events = decode_account_update(account, ts)
     check(
-        [type(e).__name__ for e in events] == ["AccountEvent", "PositionEvent"]
-        and events[1].quantity == Decimal("-0.5"),
+        len(events) == 2
+        and isinstance(events[0], AccountEvent)
+        and isinstance(position := events[1], PositionEvent)
+        and position.quantity == Decimal("-0.5"),
         "ACCOUNT_UPDATE decoding",
     )
     _, expired = decode_user_event({"e": "listenKeyExpired", "E": 1}, ts)

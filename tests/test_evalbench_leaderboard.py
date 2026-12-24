@@ -22,7 +22,7 @@ def make(model: str, correct: int, *, date: str = "2026-12-01", run=None, select
     responses = {
         i.id: (oracle_reply(i) if k < correct else "") for k, i in enumerate(selection.items)
     }
-    graded = score.grade(selection.items, responses)
+    graded = score.grade(selection.items, responses, policy=FULL.policy)
     return score.make_result(
         selection, graded, model=model, runner="answers", run=run or {}, run_date=date, full=FULL
     )
@@ -50,6 +50,21 @@ def test_ranking_does_not_depend_on_input_order() -> None:
     a, b, c = make("a", 5), make("b", 30), make("c", 17)
     assert board_of(a, b, c) == board_of(c, a, b)
     assert leaderboard.to_json(board_of(a, b, c)) == leaderboard.to_json(board_of(b, c, a))
+
+
+def test_a_stated_training_relation_is_marked_beside_the_model() -> None:
+    tuned = {**make("tuned", 30), "training_relation": "bank"}
+    base = {**make("base", 10), "training_relation": "none"}
+    board = board_of(tuned, base, make("unstated", 5))
+    assert [r.get("training_relation") for r in board["rows"]] == ["bank", "none", None]
+    md = leaderboard.to_markdown(board)
+    assert "| tuned (trained on the bank) |" in md and "| base (not trained on the bank) |" in md
+    assert "| unstated |" in md
+    page = leaderboard.to_html(board, lang="vi")
+    assert '<span class="flag">đã huấn luyện trên ngân hàng bài tập</span>' in page
+    # a board of results that state nothing is the same as before the field existed
+    plain = board_of(make("a", 5), make("b", 30))
+    assert all("training_relation" not in row for row in plain["rows"])
 
 
 def test_runs_of_other_task_sets_or_subsets_are_refused() -> None:
@@ -253,3 +268,18 @@ def test_interval_bar_positions_follow_the_numbers() -> None:
     assert left == pytest.approx(o["ci_low"] * 100, abs=0.01)
     assert left + width == pytest.approx(max(o["ci_high"] * 100, left + 0.5), abs=0.02)
     assert mean == pytest.approx(o["mean"] * 100, abs=0.01)
+
+
+def test_runs_graded_under_different_policies_are_refused() -> None:
+    a, b = make("a", 10), make("b", 5)
+    b["scorer_policy"] = "answer/2"
+    with pytest.raises(BenchError, match="scorer policy"):
+        leaderboard.build_board([a, b])
+    mixed = leaderboard.build_board([a, b], allow_mixed=True)
+    assert mixed["task_set"]["scorer_policy"] == "mixed"
+    legacy = copy.deepcopy(a)
+    del legacy["scorer_policy"]  # published v1 result files predate the field
+    board = leaderboard.build_board([legacy, make("c", 3)])
+    assert board["task_set"]["scorer_policy"] == "answer/1"
+    assert "scorer answer/1" in leaderboard.to_markdown(board)
+    assert "scorer answer/1" in leaderboard.to_html(board)

@@ -20,7 +20,7 @@ Qlib's own answer is `TopkDropoutStrategy` (its strategy documentation): hold K 
 ## The study
 
 ```bash
-pip install "vietquant[ml]"      # numpy, scikit-learn, LightGBM
+pip install "vietquant[ml] @ git+https://github.com/0xharryriddle/VietQuant.git@main"   # numpy, scikit-learn, LightGBM
 
 vietquant factor topn --synthetic --model ridge          # offline, seeded, in seconds
 vietquant factor topn --bars bars.csv --benchmark qqq.csv --top 20 \
@@ -32,7 +32,7 @@ vietquant factor topn --bars bars.csv --benchmark qqq.csv --top 20 \
 What it does:
 
 1. Computes [Alpha158](alpha158.md) features and the label for the traded symbols (the benchmark is never traded).
-2. Trains the model on the label's cross-sectional rank among the symbols of the same bar (`--label-norm cs_rank`, Qlib's `CSRankNorm`; `none` uses the raw two-bar return) and predicts walk-forward: an expanding window, refit every `--test-size` bars (63), training rows purged of labels that reach into the test block and embargoed by `--embargo` bars (5). The first test block starts at `--start`; everything before it only trains. This is `fit_predict_walk_forward`, once.
+2. Trains the model on the label's cross-sectional rank among the symbols of the same bar (`--label-norm cs_rank`, Qlib's `CSRankNorm`; `none` uses the raw two-bar return) and predicts walk-forward: an expanding window, refit every `--test-size` bars (63), training rows purged of labels that reach into the test block (counting the bars of each label's own symbol, so a halted name's label is purged up to the bar it really ends on) and embargoed by `--embargo` bars (5). The first test block starts at `--start`; everything before it only trains. This is `fit_predict_walk_forward`, once.
 3. Trades the same predictions in the bar engine, with orders at a bar's close that fill at the next open, and the same costs for every variant:
 
 | Variant | Rule |

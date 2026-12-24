@@ -5,7 +5,8 @@ computation here, so a live signal is exactly the backtested one:
 
 * :class:`RollingPlan` fixes the schedule: models are trained on the last ``train_window``
   timeline bars before a block, predict the next ``step`` bars, and training labels must have
-  ended ``embargo`` bars before the block (``horizon`` is the label length in bars).  Blocks
+  ended ``embargo`` bars before the block (``horizon`` is the label length in bars, and a
+  ``label_end_<h>`` column of the panel gives each label's real per-symbol end).  Blocks
   start at timeline ordinal ``train_window``, ``train_window + step`` ...: the grid is anchored
   at the first timestamp of the data, so a live provider must return the history from the same
   origin.
@@ -25,8 +26,10 @@ computation here, so a live signal is exactly the backtested one:
   a tuned strategy replayed on the same signals) is a cache hit.  On disk the model is a pickle;
   its SHA-256 is verified before loading, but only point a registry at a directory you trust.
 
-Limits: ``available_at`` is the time a row's features became known (default ``ts``); labels are
-purged by ``horizon`` bars, not timed individually.  The timeline of ``routine`` is the distinct
+Limits: ``available_at`` is the time a row's features became known (default ``ts``).  Labels are
+purged by their ``label_end_<h>`` column when the panel has one (``horizon`` is a floor), else by
+``horizon`` timeline bars, which a panel with a halted symbol refuses (see
+:func:`vietquant.ml.cv.sample_windows`).  The timeline of ``routine`` is the distinct
 timestamps visible at ``now``, which equals the full-history timeline unless rows arrive late
 for a timestamp no other row has.  Publishing signals on the runtime bus is left to the caller.
 """
@@ -201,7 +204,7 @@ class OnlineManager:
         }
         self._avail = available_at
         if isinstance(panel, Table):
-            self._run(panel)  # fail on a bad panel/recipe now, not at the first call
+            _ = self._run(panel).windows  # fail on a bad panel/recipe now, not at the first call
         self._reset()
 
     def _reset(self) -> None:
@@ -268,7 +271,6 @@ class OnlineManager:
             return before or after
 
         result = _walk_forward(
-            full,
             run,
             min_train=self.plan.train_window,
             test_size=self.plan.step,

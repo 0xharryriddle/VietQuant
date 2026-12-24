@@ -199,6 +199,7 @@ class _Clock(Protocol):
     rules: MarketRules | None
     wide: bool
     listing_day: bool
+    matching_only: bool
     day_close: Decimal | None
     day_locked_up: bool
     day_locked_down: bool
@@ -292,6 +293,8 @@ class BoardRuntime:
         """First-check reasons of a negotiated order (size, listing day, step, band)."""
         board = self.boards.negotiated
         assert board is not None
+        if clock.matching_only:
+            return "negotiated orders are not allowed in a matching-only session"
         if clock.listing_day or clock.wide:
             return (
                 "negotiated orders are not allowed on a first listing day or the first day "

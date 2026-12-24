@@ -158,7 +158,7 @@ vq.write_dashboard(run.payload, "zscore.html")
 
 ```console
 $ python run_config.py
-['strategy', 'performance', 'significance', 'trading', 'drawdowns', 'annual_returns', 'fills', 'orders', 'warnings']
+['strategy', 'performance', 'significance', 'trading', 'drawdowns', 'annual_returns', 'fills', 'orders', 'warnings', 'diagnostics']
 total_return=-0.0301  sharpe=-0.101  max_drawdown=-0.1752  trades=29
 ```
 
@@ -170,7 +170,7 @@ Registration lasts only for the process. `vietquant lab backtest zscore.json` in
 
 ```console
 $ vietquant lab backtest zscore.json
-vietquant: error: strategy.name must be one of ['buy_and_hold', 'inverse_volatility', 'sma_crossover', 'xs_momentum', 'zscore_reversion']
+vietquant: error: strategy.name must be one of ['buy_and_hold', 'carry', 'executor_controller', 'framework', 'inverse_volatility', 'macro_filter', 'ml_signal', 'multi_factor_blend', 'nested', 'optimized_portfolio', 'pairs_trading', 'pipeline', 'residual_momentum_ls', 'risk_parity_vol_target', 'sma_crossover', 'stat_arb_pca', 'trend_following', 'tsmom', 'value_momentum_ls', 'xs_momentum', 'xs_momentum_ls', 'zscore_reversion']
 ```
 
 The next step fixes that.
@@ -221,6 +221,8 @@ Check that VietQuant sees it. `vietquant plugins` lists every extension name and
 
 ```console
 $ vietquant plugins
+strategy        buy_and_hold             builtin
+…
 strategy        zscore_reversion         builtin
 strategy        zscore_dip               vq-zscore
 …

@@ -326,6 +326,13 @@ def test_estimators_separate_random_from_periodic_messages() -> None:
     assert kontoyiannis_entropy(rnd[:1000], window=100) > 0.7
 
 
+def test_windowed_kontoyiannis_uses_the_afml_log_term() -> None:
+    # 0101010101 with window 2 (AFML snippet 18.4 by hand): positions 2..8, each matches the
+    # two symbols before it, so L_i = 3 and every term is log2(2 + 1) / 3.
+    msg = [0, 1] * 5
+    assert kontoyiannis_entropy(msg, window=2) == pytest.approx(math.log2(3) / 3, rel=1e-12)
+
+
 def test_lempel_ziv_phrase_count_matches_hand_parsing() -> None:
     # 1 | 0 | 11 | 01 | 010 | 00 | 10 -> LZ78 phrases of 1011010100010
     assert lempel_ziv_complexity([int(c) for c in "1011010100010"]) == 7

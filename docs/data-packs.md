@@ -1,6 +1,6 @@
 # Data packs
 
-A data pack is a reproducible, shareable *description* of a dataset, identified by content hash. One `pack.json` lists the files that make the dataset (SHA-256, rows, columns, period, symbols), the licence each file was obtained under, whether that licence lets the file be redistributed, and how the values are dated. The data itself is not in the pack.
+A data pack is a reproducible, shareable *description* of a dataset, identified by content hash. One `pack.json` lists the files that make the dataset (SHA-256, rows, columns, period, symbols), the licence each file was obtained under, whether that licence lets the file be redistributed and on what basis, and how the values are dated. The data itself is not in the pack.
 
 Why: two researchers who hold the same files can check that they do, and a [Research Card](research-cards.md) records the pack hash (`provenance.pack`), so a reader knows exactly which data the number came from, without VietQuant ever redistributing licensed data.
 
@@ -8,7 +8,8 @@ Why: two researchers who hold the same files can check that they do, and a [Rese
 vietquant data pack build demo-vn bars/ --out pack.json --licence "Synthetic" --redistribution allowed
 vietquant data pack show pack.json
 vietquant data pack verify pack.json --root /path/to/my/copy     # exit 1 on mismatch
-vietquant data pack export pack.json --out share/                # only files marked allowed
+vietquant data pack export pack.json --out share/ --dry-run      # what would be copied, and why not
+vietquant data pack export pack.json --out share/                # only files that may be redistributed
 ```
 
 ## Building
@@ -28,22 +29,43 @@ Paths in the pack are relative to `--root` (default: the common parent of the in
 
 ### Licence per file
 
+Every file carries `licence` (text), `redistribution` (`allowed`, `not allowed` or `check terms`), `source` (the [catalog](data-catalog.md) key or keys the data came from, when known) and `basis`, which says where the verdict comes from:
+
+| `basis` | Meaning |
+|---|---|
+| `default` | Nothing records the terms: `check terms`. |
+| `catalog` | The verdict of the catalog entry in `source`. Only entries whose official terms a maintainer read are `allowed`; vendors such as `adapter:ssi` are `check terms`. |
+| `asserted` | The builder stated the verdict, with the licence text in `licence`. |
+| `derived` | The file was computed from the files in `derived_from` and took the strictest of their verdicts. |
+
 | Option | Effect |
 |---|---|
-| (none) | `redistribution` is `check terms`, `licence` is `unspecified` |
-| `--source NAME` | licence text, terms URL and redistribution verdict come from the [catalog](data-catalog.md) entry (`macro:bls`, `adapter:ssi`) and the entry's point-in-time note is added to the pack |
+| (none) | `redistribution` is `check terms`, `licence` is `unspecified`, basis `default` |
+| `--source NAME` | licence text, terms URL and redistribution verdict come from the catalog entry (`macro:bls`, `adapter:ssi`); the entry's point-in-time note is added to the pack |
 | `--licence TEXT` | licence text for every file |
-| `--redistribution allowed|not allowed|check terms` | default for every file. If it differs from the catalog's verdict for `--source`, you must also pass `--licence` with the terms that justify it |
-| `--file-redistribution PATH=VALUE` | override one file (repeatable) |
+| `--redistribution allowed|not allowed|check terms` | verdict for every file |
+| `--file-redistribution PATH=VALUE` | verdict for one file (repeatable) |
+| `--file-licence PATH=TEXT` | licence text for one file (repeatable): the basis of its verdict |
+| `--derived-from PATH=INPUT` | `PATH` was computed from the packed file `INPUT` (repeat for several inputs) |
 | `--note TEXT` | add a point-in-time note (repeatable) |
 
-VietQuant cannot verify a licence: these values are what the builder asserted. The default is conservative on purpose.
+A verdict *looser* than the evidence (the catalog's verdict, the default `check terms`, or what a derived file's inputs allow) needs licence text that you supply: `--licence`, or `--file-licence` for that file. Without it the build fails and names the file. This holds for a single file too, so `--source adapter:ssi --file-redistribution bars.csv=allowed` is refused until you add the terms that allow it, for example `--file-licence "bars.csv=Written permission from SSI, ref. 42"`. A stricter verdict needs no text.
+
+A derived file, such as a feature table computed from vendor bars, takes the strictest verdict of its inputs, so `--redistribution allowed` for the whole pack does not make it shareable while its input is not. Only its own `--file-redistribution` with licence text (a clause of the vendor's licence that allows derived output, say) lifts that, and the file's basis is then `asserted`.
+
+A lake file takes its `source` from the providers recorded in its rows (the `source` column written by `vietquant lake ingest`): rows from `ssi` become `adapter:ssi` with the catalog's `check terms`. Rows from a provider the catalog does not list stay `check terms`. A `--source` that contradicts the rows fails the build.
+
+VietQuant cannot verify a licence: these values are what the builder asserted, and the basis records who asserted them. The default is conservative on purpose.
 
 ## The hash
 
-`pack_sha256` is the SHA-256 of the canonical JSON (sorted keys, compact, UTF-8) of the manifest *minus volatile fields*: `created_from` (the command and the local input paths of the machine that built it) and the hash itself are left out. The schema, name, description, every per-file record and the point-in-time notes are covered. Nothing in the manifest depends on the clock, so building the same files with the same options gives the same hash on any machine, and rewriting a manifest gives byte-identical output.
+`pack_sha256` is the SHA-256 of the canonical JSON (sorted keys, compact, UTF-8) of the manifest *minus volatile fields*: `created_from` (the command and the local input paths of the machine that built it) and the hash itself are left out. The schema, name, description, every per-file record (including `basis` and `derived_from`) and the point-in-time notes are covered. Nothing in the manifest depends on the clock, so building the same files with the same options gives the same hash on any machine, and rewriting a manifest gives byte-identical output.
 
 `read_pack` recomputes the hash and rejects a manifest that was edited by hand. Manifest paths must be normalised relative paths inside the pack root (`..`, absolute and backslash paths are rejected).
+
+### Schema versions
+
+New packs are written as `vietquant.pack/2`, which adds `basis` and `derived_from` to every file. Manifests written as `vietquant.pack/1` are still read, hashed, verified and loaded exactly as before, and keep their hash; their files have no basis. Because a `vietquant.pack/1` manifest cannot tell a catalog verdict from a per-file override, `export` refuses any of its files marked `allowed` over a catalog source that the catalog does not list as `allowed` (rebuild the pack with `--licence` to export it). Older VietQuant versions refuse to read a `vietquant.pack/2` manifest with a schema error. The same files built with this version get a different `pack_sha256` than they did under `vietquant.pack/1`, because the hashed record now includes the basis.
 
 Lake packs hash the physical Parquet files, whose names are random. Compaction or a rewrite changes them and therefore the pack hash even when the logical rows are equal; use `Lake.content_hash` when you need a hash of the rows.
 
@@ -53,7 +75,11 @@ Lake packs hash the physical Parquet files, whose names are random. Compaction o
 
 ## Export
 
-`export` copies the files whose `redistribution` is `allowed`, plus `pack.json`, into a new directory. If any file is not `allowed` the export **refuses** and names the files and their licences; share `pack.json` alone, or pass `--skip-restricted` to copy only the allowed ones. The exported manifest still lists the restricted files, so a receiver can fetch them from the original source and `verify` them. Every copied file is re-hashed while it is copied, and existing files are never overwritten.
+`export` copies the files that may be redistributed, plus `pack.json`, into a new directory. A file may be copied when its `redistribution` is `allowed` and it carries licence text (not the `unspecified` placeholder). If any other file is in the pack, the export **refuses** and names each file with the reason (its verdict and licence, the inputs it was derived from, or the missing licence text); share `pack.json` alone, or pass `--skip-restricted` to copy only the files that may be copied. The exported manifest still lists the restricted files, so a receiver can fetch them from the original source and `verify` them. Every copied file is re-hashed while it is copied, and existing files are never overwritten.
+
+`--dry-run` is the release review: it prints `leave out PATH: reason` for every file that would stay behind and `copy PATH` for the rest, makes every check the real export makes (refusal, missing sources, existing targets) and writes nothing. In Python, `export_pack(..., dry_run=True)` returns the paths that would be copied and `export_refusals(read_pack(path))` maps every refused path to its reason.
+
+The same rule guards [publishing](publishing.md): `vietquant publish hf-dataset` and `hf-model` read every `pack.json` in the folder and stop, before any plan, on a described file that `export` would refuse or whose bytes no longer match, and on lake partitions that no pack describes.
 
 ## Loading as MarketData
 
@@ -70,4 +96,4 @@ card_provenance = {"pack": pack_sha256("pack.json")}   # or pack_provenance(...)
 
 ## Honest limits
 
-A pack proves that two copies are byte-identical; it does not prove the data is correct, complete or lawfully obtained. A matching hash says nothing about survivorship or adjustment choices inside the files. Licence and redistribution fields are assertions.
+A pack proves that two copies are byte-identical; it does not prove the data is correct, complete or lawfully obtained. A matching hash says nothing about survivorship or adjustment choices inside the files. Licence and redistribution fields are assertions: the basis records whether a verdict came from the catalog or from the builder, not whether the builder was right. `derived_from` is what the builder declared; VietQuant does not trace which files a computation read. Nothing here is legal advice; check the vendor's terms and, when in doubt, share `pack.json` alone.

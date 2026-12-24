@@ -77,12 +77,32 @@ def test_implied_vol_round_trip(kind: str, sigma: float, k: float) -> None:
     assert got == pytest.approx(sigma, rel=1e-6, abs=1e-6)
 
 
+def test_implied_vol_does_not_depend_on_the_units_of_the_price() -> None:
+    # Black-Scholes is homogeneous of degree one in (s, k): scaling both scales the price and
+    # leaves the volatility that produced it, 0.3, unchanged.
+    for scale in (1.0, 1e-6, 1e-10):
+        price = bs_price(100 * scale, 110 * scale, 0.25, 0.02, 0.3)
+        got = implied_vol(price, 100 * scale, 110 * scale, 0.25, 0.02)
+        assert got == pytest.approx(0.3, abs=1e-12)
+    # a deep out-of-the-money put worth 8.2e-15 is above its lower bound 0, so it has a volatility
+    price = bs_price(100, 60, 0.05, 0.01, 0.3, 0.0, "put")
+    assert implied_vol(price, 100, 60, 0.05, 0.01, 0.0, "put") == pytest.approx(0.3, abs=1e-9)
+
+
 def test_implied_vol_rejects_arbitrage_prices() -> None:
     with pytest.raises(ValueError, match="no-arbitrage"):
         implied_vol(0.5, 100, 80, 1.0, 0.0, 0.0, "call")  # below intrinsic 20
     with pytest.raises(ValueError, match="no-arbitrage"):
         implied_vol(101.0, 100, 80, 1.0, 0.0, 0.0, "call")  # above the spot
     assert implied_vol(20.0, 100, 80, 1.0, 0.0, 0.0, "call") == 0.0
+
+
+def test_implied_vol_returns_zero_for_a_price_a_rounding_error_below_a_zero_bound() -> None:
+    # a model price can come out a rounding error below a lower bound of 0 (a COS price of
+    # -2.8e-14 for a call 30% out of the money over 18 days): that is a price at the bound
+    assert implied_vol(-2.8e-14, 100, 130, 0.05, 0.02, 0.0, "call") == 0.0
+    with pytest.raises(ValueError, match="no-arbitrage"):
+        implied_vol(-1e-11, 100, 130, 0.05, 0.02, 0.0, "call")
 
 
 def test_binomial_european_converges_to_black_scholes() -> None:
@@ -173,6 +193,58 @@ def test_merton_greeks_match_finite_differences() -> None:
     assert merton_gamma(100, 100, 0.5, 0.02, 0.2, 1.5, -0.08, 0.15, 0.0, "put") == pytest.approx(
         fd_gamma, abs=1e-5
     )
+
+
+def test_merton_series_is_not_truncated_when_many_jumps_are_expected() -> None:
+    # References: the Lewis (2001) integral of the Merton characteristic function in mpmath
+    # (30 digits), an evaluation that does not use the Poisson series.  Ten jumps a year over
+    # ten years puts the Poisson mean near 100, beyond the former 80-term cap.
+    args = (100.0, 100.0, 10.0, 0.03, 0.15, 10.0, -0.02, 0.05, 0.0)
+    put = merton_price(*args, "put")
+    assert put == pytest.approx(13.327747835895580, abs=1e-9)
+    assert merton_price(*args, "call") - put == pytest.approx(
+        100.0 - 100.0 * math.exp(-0.3), abs=1e-9
+    )
+    assert merton_delta(*args, "put") == pytest.approx(-0.21648814507328516, abs=1e-9)
+    # a Poisson mean near 800: exp(-mean) underflows, so the weights must be formed in logs
+    assert merton_price(100.0, 100.0, 1.0, 0.03, 0.15, 800.0, -0.01, 0.02) == pytest.approx(
+        26.466992104878072, abs=1e-8
+    )
+
+
+@pytest.mark.parametrize("jump_mean", [-2.0, -1.0, -0.5, -0.02, 0.3, 1.0])
+@pytest.mark.parametrize(("lam", "t"), [(10.0, 1.0), (20.0, 1.0), (5.0, 10.0), (1.0, 10.0)])
+def test_merton_put_call_parity_for_any_jump_size(jump_mean: float, lam: float, t: float) -> None:
+    # calls and puts are summed in different forms, so parity checks one against the other
+    args = (100.0, 100.0, t, 0.03, 0.15, lam, jump_mean, 0.2, 0.01)
+    parity = 100.0 * math.exp(-0.01 * t) - 100.0 * math.exp(-0.03 * t)
+    assert merton_price(*args, "call") - merton_price(*args, "put") == pytest.approx(
+        parity, abs=1e-10
+    )
+
+
+def test_merton_with_large_downward_jumps_matches_an_independent_expectation() -> None:
+    # References: 40-digit mpmath sum over the jump count n ~ Poisson(lam t) of the discounted
+    # payoff expectation given n, with ln S_T ~ N(ln s + (r - q - lam kappa - sigma^2/2) t
+    # + n jump_mean, sigma^2 t + n jump_std^2); derivatives in s by mpmath.diff.
+    for lam, t, jm, js, want in (
+        (5.0, 10.0, -1.0, 0.2, 73.668323665823511),
+        (10.0, 10.0, -0.5, 0.1, 72.003444845339252),
+        (20.0, 1.0, -1.0, 0.2, 89.587363839673186),
+    ):
+        got = merton_price(100.0, 100.0, t, 0.03, 0.15, lam, jm, js, 0.0, "put")
+        assert got == pytest.approx(want, abs=1e-9)
+    for lam, t, jm, js, delta, gamma in (
+        (5.0, 10.0, -1.0, 0.2, -0.0016567658278503729, 1.0164284971619613e-5),
+        (1.0, 10.0, -2.0, 0.1, -0.011671090435402888, 4.252949431191121e-5),
+    ):
+        args = (100.0, 90.0, t, 0.03, 0.15, lam, jm, js, 0.01, "put")
+        assert merton_delta(*args) == pytest.approx(delta, abs=1e-12)
+        assert merton_gamma(*args) == pytest.approx(gamma, abs=1e-14)
+    # a jump to almost zero: 1 + kappa = e^-50 rounds kappa to -1
+    args = (100.0, 100.0, 1.0, 0.03, 0.2, 1.0, -50.0, 0.0, 0.0)
+    assert merton_price(*args, "call") == pytest.approx(64.299304224588161, abs=1e-9)
+    assert merton_price(*args, "put") == pytest.approx(61.343857579438979, abs=1e-9)
 
 
 def test_merton_series_matches_monte_carlo_of_synth_paths() -> None:

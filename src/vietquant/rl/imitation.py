@@ -36,6 +36,7 @@ from typing import Any
 
 from vietquant.rl.agents import _int, _num
 from vietquant.rl.core import Env
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.rl.offline import BehaviourCloningAgent, TransitionDataset, collect
 from vietquant.rl.spaces import Discrete
 from vietquant.tables import Table
@@ -82,6 +83,7 @@ def _run(
 ) -> tuple[float, int, int]:
     """One mixture episode; appends expert labels.  Returns ``(return, agree, visited)``."""
     observation, info = env.reset(seed=seed)
+    reset_policy_state(expert)
     total, agree, visited = 0.0, 0, 0
     discrete = isinstance(env.action_space, Discrete)
     while True:

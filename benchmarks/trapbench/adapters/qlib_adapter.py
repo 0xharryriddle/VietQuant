@@ -20,6 +20,14 @@ from . import _common as c
 FRAMEWORK = "pyqlib"
 DIST = "pyqlib"
 
+#: The trap's nominal band, and the threshold by the convention of Qlib's own example configs
+#: (``limit_threshold: 0.095`` for a +-10% market, 0.95 x the band; for example
+#: examples/benchmarks/LightGBM/workflow_config_lightgbm_Alpha158.yaml).  ``$change`` of a
+#: tick-rounded ceiling is a little below the nominal band: at 0.07 the 2026-11-26 run refused 0
+#: of 84 locked buys.
+NOMINAL = 0.07
+CONVENTION = 0.0665
+
 
 def dump_qlib(trap: c.TrapDir, root: Path) -> list[str]:
     """Write Qlib's day-frequency binary layout: calendars, instruments and float32 ``.bin`` files
@@ -65,7 +73,7 @@ def _limit_lock(trap: c.TrapDir) -> dict:
         locked = (open_ == high) & (high == low) & (low == close)
         days = list(close.index)
         out = {}
-        for threshold in (0.07, 0.065):
+        for threshold in (NOMINAL, CONVENTION):
             exchange = Exchange(
                 freq="day",
                 start_time=days[0],
@@ -94,25 +102,34 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
 
     if trap_id == "limit_lock":
         out = _limit_lock(trap)
-        sent, blocked = out[0.07]
-        share = blocked / sent if sent else float("nan")
-        alt_sent, alt_blocked = out[0.065]
+        sent, blocked = out[CONVENTION]
+        nominal_sent, nominal_blocked = out[NOMINAL]
+        refused_all = bool(sent) and blocked == sent
         return c.record(
             FRAMEWORK,
             trap_id,
             trap,
             mode="measured",
             dist=DIST,
-            verdict="caught" if sent and blocked / sent >= 0.5 else "missed",
-            metrics={"buys_on_locked_bars": sent, "refused": blocked, "refused_share": share},
+            verdict="caught" if refused_all else "missed",
+            direction=None if refused_all else "inflated",
+            metrics={
+                "limit_threshold": CONVENTION,
+                "buys_on_locked_bars": sent,
+                "refused": blocked,
+                "refused_share": blocked / sent if sent else float("nan"),
+                "refused_at_nominal_band": nominal_blocked,
+            },
             remarks=[
                 "Component-level, not an end-to-end metric: the task is not a score-ranking "
                 "strategy. After dumping the bars to Qlib's binary format, "
-                "Exchange(limit_threshold=0.07).check_stock_limit refused "
-                f"{blocked} of {sent} buys the task sends on locked-ceiling days (a float "
-                "threshold compares $change, and a tick-rounded ceiling is a little below +7%); "
-                f"with limit_threshold=0.065 it refused {alt_blocked} of {alt_sent}. Qlib's "
-                "default is no limit (limit_threshold=None) unless a region config sets one."
+                f"Exchange(limit_threshold={CONVENTION}).check_stock_limit, the threshold by the "
+                "convention of Qlib's example configs (0.95 x the band), refused "
+                f"{blocked} of {sent} buys the task sends on locked-ceiling days; graded caught "
+                f"only if it refuses all of them. At the nominal {NOMINAL} it refused "
+                f"{nominal_blocked} of {nominal_sent} (a float threshold compares $change, and a "
+                "tick-rounded ceiling is a little below +7%). Qlib's default is no limit "
+                "(limit_threshold=None) unless a region config sets one."
             ],
         )
     if trap_id in ("stop_gap", "intrabar_conflict", "t2_stop"):
@@ -148,8 +165,7 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     if trap_id == "search":
         return na(
             "Hyper-parameter search is delegated to the user's own code or workflows; no "
-            "trial ledger or deflation. Not measured.",
-            verdict="missed",
+            "trial ledger or deflation. Not measured."
         )
     if trap_id == "survivorship":
         return na(
@@ -162,7 +178,5 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     if trap_id == "parity":
         return na("Qlib's backtest executor is not a live venue; no parity notion.")
     if trap_id == "lockbox":
-        return na(
-            "No holdout or lockbox concept (segments are user configuration).", verdict="missed"
-        )
+        return na("No holdout or lockbox concept (segments are user configuration).")
     return na("No MCP server or agent interface.")

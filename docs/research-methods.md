@@ -60,7 +60,23 @@ var = adaptive_conformal_var(returns, level=0.95, gamma=0.01)
 print(round(var.exceed_rate, 3), round(var.kupiec_pvalue, 3))
 ```
 
-`adaptive_conformal_var` is a one-sided version for Value-at-Risk (positive losses, as in `historical_var`), reported with Kupiec's proportion-of-failures test (`kupiec_test`). For walk-forward predictions, `vietquant.ml.conformal_prediction_intervals(predictions, label)` calibrates each timestamp on residuals of labels already realised, so an `h`-bar label enters the calibration set `h` bars later. The guarantee is on the average miss rate; it says nothing about coverage conditional on a regime, and it does not make intervals narrow.
+`adaptive_conformal_var` is a one-sided version for Value-at-Risk (positive losses, as in `historical_var`), reported with Kupiec's proportion-of-failures test (`kupiec_test`). For walk-forward predictions, `vietquant.ml.conformal_prediction_intervals(predictions, label)` calibrates each timestamp on residuals of labels already realised, so an `h`-bar label enters the calibration set `h` bars later.
+
+A label counts bars of its own symbol, so a halted symbol's label is realised more than `h` timestamps later. When the predictions table carries the label's end time (`label_end=` names the column; otherwise `label_end_<h>` is used), each residual enters at the first timestamp at or after that end, and never earlier than `h` timestamps after the row. Without that column, the function counts `h` timestamps of the table. That is exact only when every symbol has a prediction at each timestamp between its first and last. If one does not, because of a halt or a skipped prediction, the function reads a generic `label_end` column or raises `ValueError`. It also raises on such a table when a realised label has no end. Walk-forward predictions do not carry the end, so copy it from the panel:
+
+```python
+from vietquant.ml import conformal_prediction_intervals
+from vietquant.tables import Table
+
+# panel from compute_features, result from fit_predict_walk_forward(panel, ..., "fwd_ret_5", ...)
+ends = dict(zip(zip(panel["symbol"], panel["ts"]), panel["label_end_5"]))
+preds = result.predictions
+keys = zip(preds["symbol"], preds["ts"])
+with_end = Table({**preds.to_dict(), "label_end_5": [ends[k] for k in keys]})
+conformal_prediction_intervals(with_end, "fwd_ret_5")
+```
+
+The guarantee is on the average miss rate; it says nothing about coverage conditional on a regime, and it does not make intervals narrow.
 
 ## Forecast evaluation
 
@@ -83,7 +99,7 @@ result = double_selection(test_assets, {"new": new_factor}, controls)   # FGX as
 print(result.table.to_dict())   # risk_price, naive_risk_price, se, pvalue, selected controls
 ```
 
-The LASSO penalties are cross-validated over test assets (`vietquant.stats.lasso_cv`), or fixed with `penalty_returns` and `penalty_factor`. Every `LassoFit` (from `lasso`, `lasso_path` and `lasso_cv`) has a `converged` flag: `False` means coordinate descent used all `max_iter` sweeps with the largest coefficient change still at or above `tol`. The coefficients agree with scikit-learn 1.10.0 `Lasso` (same objective, standardised columns) to 1e-7 in `tests/test_stats_lasso.py`. Standard errors follow the paper's Theorem 2 by default (`inference="asymptotic"`): a time-series LASSO of the candidate on the controls (penalty `penalty_series`, cross-validated over periods) isolates the part `ẑ_t` the controls do not span, and a Newey–West window of `lags` periods (default `⌊4 (T/100)^{2/9}⌋`) handles autocorrelation; intervals and p-values are normal. `inference="bootstrap"` swaps in a moving-block bootstrap over periods (`n_boot`, `block`) that reruns both selections with the penalties fixed; on the synthetic zoo in the test suite the two standard errors agree within a few percent. `naive_risk_price` (no controls) is reported for contrast. No factor data ships with VietQuant; bring your own test-asset and factor returns.
+The LASSO penalties are cross-validated over test assets (`vietquant.stats.lasso_cv`), or fixed with `penalty_returns` and `penalty_factor`. Every `LassoFit` (from `lasso`, `lasso_path` and `lasso_cv`) has a `converged` flag: `False` means coordinate descent used all `max_iter` sweeps with the largest coefficient change still at or above `tol`. The solver works on standardised columns and a target divided by its standard deviation, so the stopping rule does not depend on the units of the returns: a target of order 1e-7, such as covariances of daily returns, is solved as accurately as one of order 1. The coefficients agree with scikit-learn 1.10.0 `Lasso` (same objective, standardised columns) to 1e-7 in `tests/test_stats_lasso.py`, also with the target scaled by 1e-7 and 1e7, and they select the same controls as scikit-learn 1.9.1 on strongly correlated columns with a target of order 1e-6. Standard errors follow the paper's Theorem 2 by default (`inference="asymptotic"`): a time-series LASSO of the candidate on the controls (penalty `penalty_series`, cross-validated over contiguous blocks of periods, because shuffled folds let serially dependent factors favour a small penalty) isolates the part `ẑ_t` the controls do not span, and a Newey–West window of `lags` periods (default `⌊4 (T/100)^{2/9}⌋`) handles autocorrelation; intervals and p-values are normal. `inference="bootstrap"` swaps in a moving-block bootstrap over periods (`n_boot`, `block`) that reruns both selections with the penalties fixed; on the synthetic zoo in the test suite the two standard errors agree within a few percent. `naive_risk_price` (no controls) is reported for contrast. No factor data ships with VietQuant; bring your own test-asset and factor returns.
 
 ## Cost-aware learned portfolios
 

@@ -114,12 +114,17 @@ def test_study_rejects_invalid_config(
 def test_study_rejects_missing_and_malformed_files(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    code, _, err = run(capsys, "study", str(tmp_path / "missing.json"))
-    assert code == 2 and err == "vietquant: error: unable to read or write a local file\n"
+    missing = tmp_path / "missing.json"
+    code, _, err = run(capsys, "study", str(missing))
+    assert code == 2
+    assert err == f"vietquant: error: cannot read {missing}: No such file or directory\n"
     broken = tmp_path / "broken.json"
     broken.write_text("{not json", encoding="utf-8")
     code, _, err = run(capsys, "study", str(broken))
-    assert code == 2 and err == "vietquant: error: invalid regime input\n"
+    assert code == 2 and err == (
+        f"vietquant: error: invalid JSON in {broken} at line 1, column 2: "
+        "Expecting property name enclosed in double quotes\n"
+    )
     duplicate = tmp_path / "dup.json"
     duplicate.write_text('{"data": {}, "data": {}}', encoding="utf-8")
     assert run(capsys, "study", str(duplicate))[0] == 2
@@ -150,20 +155,20 @@ def test_classify_prints_and_writes_csv(
 
 
 @pytest.mark.parametrize(
-    "extra",
+    ("extra", "cause"),
     [
-        ["--symbol", "NOPE"],
-        ["--symbol", "IDX", "--spec", "{bad"],
-        ["--symbol", "IDX", "--spec", '{"bogus": 1}'],
-        ["--symbol", "IDX", "--spec", '{"vol_quantile": 5}'],
-        ["--symbol", "IDX", "--spec", "[]"],
+        (["--symbol", "NOPE"], "unknown symbol 'NOPE'"),
+        (["--symbol", "IDX", "--spec", "{bad"], "--spec: Expecting property name"),
+        (["--symbol", "IDX", "--spec", '{"bogus": 1}'], "--spec: unknown field 'bogus'"),
+        (["--symbol", "IDX", "--spec", '{"vol_quantile": 5}'], "--spec: vol_quantile must be"),
+        (["--symbol", "IDX", "--spec", "[]"], "--spec: spec must be an object"),
     ],
 )
-def test_classify_rejects_invalid_input(
-    capsys: pytest.CaptureFixture[str], bars_csv: Path, extra: list[str]
+def test_classify_rejects_invalid_input_and_names_the_cause(
+    capsys: pytest.CaptureFixture[str], bars_csv: Path, extra: list[str], cause: str
 ) -> None:
     code, out, err = run(capsys, "classify", str(bars_csv), *extra)
-    assert code == 2 and out == "" and err == "vietquant: error: invalid regime input\n"
+    assert code == 2 and out == "" and err.startswith(f"vietquant: error: {cause}")
 
 
 def test_classify_rejects_missing_file(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
@@ -192,16 +197,50 @@ def test_jump_prints_online_labels_and_flags_insample(
     assert target.read_text().startswith("ts,ret,state")
 
 
+@pytest.mark.parametrize("command", ["classify", "jump"])
+def test_out_refuses_to_replace_the_bars(
+    capsys: pytest.CaptureFixture[str], bars_csv: Path, command: str
+) -> None:
+    before = bars_csv.read_bytes()
+    code, out, err = run(capsys, command, str(bars_csv), "--symbol", "IDX", "--out", str(bars_csv))
+    assert code == 2 and out == ""
+    assert err == (
+        f"vietquant: error: --out {bars_csv} is an input of this command; "
+        "choose another output path\n"
+    )
+    assert bars_csv.read_bytes() == before
+
+
+def test_study_html_refuses_to_replace_the_config(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    config = write_config(tmp_path, SMALL)
+    before = config.read_bytes()
+    code, out, err = run(capsys, "study", str(config), "--html", str(config))
+    assert code == 2 and out == "" and f"--html {config} is an input of this command" in err
+    assert config.read_bytes() == before
+
+
+@pytest.mark.parametrize("command", ["classify", "jump"])
+def test_out_path_that_cannot_be_looked_at_is_a_file_error(
+    capsys: pytest.CaptureFixture[str], bars_csv: Path, command: str
+) -> None:
+    target = bars_csv.parent / ("x" * 300 + ".csv")  # longer than any file system allows
+    code, out, err = run(capsys, command, str(bars_csv), "--symbol", "IDX", "--out", str(target))
+    assert code == 2 and out == ""
+    assert err.startswith("vietquant: error: cannot read or write")
+
+
 @pytest.mark.parametrize(
-    "extra",
+    ("extra", "cause"),
     [
-        ["--symbol", "NOPE"],
-        ["--symbol", "IDX", "--n-states", "9"],
-        ["--symbol", "IDX", "--train-end", "not a date"],
+        (["--symbol", "NOPE"], "unknown symbol 'NOPE'"),
+        (["--symbol", "IDX", "--n-states", "9"], "n_states must be an integer in [2, 4]"),
+        (["--symbol", "IDX", "--train-end", "2020-13-01"], "--train-end: month must be in 1..12"),
     ],
 )
-def test_jump_rejects_invalid_input(
-    capsys: pytest.CaptureFixture[str], bars_csv: Path, extra: list[str]
+def test_jump_rejects_invalid_input_and_names_the_cause(
+    capsys: pytest.CaptureFixture[str], bars_csv: Path, extra: list[str], cause: str
 ) -> None:
     code, out, err = run(capsys, "jump", str(bars_csv), *extra)
-    assert code == 2 and out == "" and err.startswith("vietquant: error: ")
+    assert code == 2 and out == "" and err == f"vietquant: error: {cause}\n"

@@ -10,9 +10,16 @@
   and over 1 day, 1 week (7 calendar days), 1 month (30 calendar days) and year to date when the
   data reach back that far, maximum drawdown, annualised realised volatility, best and worst day,
   current streak, distance from the period high and low, and the z-score of the last move against
-  the preceding (up to 60) daily moves.  Three reserved keys hold cross-series results:
-  ``_ranking`` (series by period change), ``_relative`` (subject minus benchmark) and
-  ``_correlation`` (labels and matrix of daily-return correlations).
+  the preceding (up to 60) daily moves.  Four reserved keys hold cross-series results:
+  ``_window`` (the comparison window and the series compared over it), ``_ranking`` (series by
+  change over that window), ``_relative`` (subject minus benchmark over it) and ``_correlation``
+  (labels and matrix of daily-return correlations).
+* **Comparison window**: every comparison of series (subject against benchmark, the ranking,
+  the line chart) uses the dates the subject and the benchmark share: from the later first date
+  to the earlier last date, each series measured from its last observation on or before the
+  start.  A benchmark with fewer than two observations there is not compared, a peer is compared
+  only when it covers the whole window, and both cases are named in ``warnings`` with the date
+  ranges.  The two volatilities are compared only when the series cover the same dates.
 * **News links** (``news_links``): headlines are de-duplicated (token Jaccard >= 0.8, earliest
   kept), sorted by time, and each is linked to the first observation of its series (default: the
   subject) dated on or after its publication date.  The report is *what the series did on that
@@ -253,14 +260,15 @@ def _series_stats(series: Series) -> dict[str, Any]:
     stats["streak"] = streak
     stats["dist_high"] = _change(last, stats["high"], mode)
     stats["dist_low"] = _change(last, stats["low"], mode)
-    stats["daily_sd"] = statistics.stdev(moves) if len(moves) >= 2 else None
+    daily_sd = statistics.stdev(moves) if len(moves) >= 2 else None
+    stats["daily_sd"] = daily_sd
     stats["vol_annual"] = None
     stats["max_drawdown"] = None
     stats["max_drawdown_date"] = None
     stats["best_day"] = stats["worst_day"] = None
     if mode == "return":
-        if len(moves) >= _VOL_MIN_RETURNS:
-            stats["vol_annual"] = stats["daily_sd"] * math.sqrt(TRADING_DAYS)
+        if daily_sd is not None and len(moves) >= _VOL_MIN_RETURNS:
+            stats["vol_annual"] = daily_sd * math.sqrt(TRADING_DAYS)
         peak, worst, trough = levels[0], 0.0, dates[0]
         for d, v in series.points:
             peak = max(peak, v)
@@ -282,6 +290,68 @@ def _aligned_moves(a: Series, b: Series) -> tuple[list[date], list[float], list[
     ra = [da[common[i]] / da[common[i - 1]] - 1.0 for i in range(1, len(common))]
     rb = [db[common[i]] / db[common[i - 1]] - 1.0 for i in range(1, len(common))]
     return common[1:], ra, rb
+
+
+def _span(series: Series) -> str:
+    return f"{series.points[0][0].isoformat()} to {series.points[-1][0].isoformat()}"
+
+
+def _inside(series: Series, start: date, end: date) -> int:
+    return sum(1 for day, _ in series.points if start <= day <= end)
+
+
+def _compare_window(
+    subject: Series, benchmark: Series | None, peers: list[Series], warnings: list[str]
+) -> tuple[date, date, list[Series]]:
+    """``(start, end, compared)``: the dates every comparison uses and the series compared.
+
+    The window is the overlap of the subject and the benchmark.  A benchmark with fewer than two
+    observations in that overlap (or the subject with fewer) is not compared; a peer is compared
+    only when it covers the whole window.  A compared series whose own dates differ from the
+    window, and every series left out, is named in ``warnings`` with both date ranges.
+    """
+    start, end = subject.points[0][0], subject.points[-1][0]
+    compared = [subject]
+    if benchmark is not None:
+        lo = max(start, benchmark.points[0][0])
+        hi = min(end, benchmark.points[-1][0])
+        both = (
+            f"subject {subject.id!r} covers {_span(subject)} and benchmark {benchmark.id!r} "
+            f"{_span(benchmark)}"
+        )
+        if _inside(subject, lo, hi) >= 2 and _inside(benchmark, lo, hi) >= 2:
+            if _span(benchmark) != _span(subject):
+                warnings.append(
+                    f"{both}: they are compared from {lo.isoformat()} to {hi.isoformat()} only"
+                )
+            start, end = lo, hi
+            compared.append(benchmark)
+        else:
+            warnings.append(
+                f"{both}: they share fewer than two observations, so they are not compared"
+            )
+    window = f"{start.isoformat()} to {end.isoformat()}"
+    for peer in peers:
+        first, last = peer.points[0][0], peer.points[-1][0]
+        if first <= start and last >= end and _inside(peer, start, end) >= 2:
+            if (first, last) != (start, end):
+                warnings.append(f"series {peer.id!r} covers {_span(peer)}: compared on {window}")
+            compared.append(peer)
+        else:
+            warnings.append(
+                f"series {peer.id!r} covers {_span(peer)}, not all of {window}: it is left out "
+                "of the comparisons"
+            )
+    return start, end, compared
+
+
+def _change_over(series: Series, mode: str, start: date, end: date) -> float:
+    """Change from the last observation on or before ``start`` to the last on or before ``end``."""
+    dates = [d for d, _ in series.points]
+    first = _base_index(dates, start)
+    last = _base_index(dates, end)
+    assert first is not None and last is not None  # the window lies inside the series
+    return _change(series.points[last][1], series.points[first][1], mode)
 
 
 def _correlation(a: Series, b: Series) -> float | None:
@@ -322,8 +392,12 @@ _LABELS: dict[str, dict[str, str]] = {
         "zscore": "{n}: độ lệch chuẩn của phiên cuối",
         "high": "{n}: đỉnh kỳ",
         "low": "{n}: đáy kỳ",
-        "rank": "{n}: thứ hạng theo thay đổi cả giai đoạn",
-        "rel": "{n} so với {m}: chênh lệch cả giai đoạn",
+        "rank": "{n}: thứ hạng theo thay đổi trong giai đoạn so sánh",
+        "chg_cmp": "{n}: thay đổi trong giai đoạn so sánh",
+        "rel": "{n} so với {m}: chênh lệch trong giai đoạn so sánh",
+        "first": "{n}: ngày đầu của dữ liệu",
+        "cmp_start": "Ngày đầu giai đoạn so sánh",
+        "cmp_end": "Ngày cuối giai đoạn so sánh",
         "corr": "Tương quan lợi suất ngày: {n} và {m}",
         "start": "Ngày đầu giai đoạn",
         "end": "Ngày cuối giai đoạn",
@@ -353,8 +427,12 @@ _LABELS: dict[str, dict[str, str]] = {
         "zscore": "{n}: z-score of the last move",
         "high": "{n}: period high",
         "low": "{n}: period low",
-        "rank": "{n}: rank by change over the period",
-        "rel": "{n} vs {m}: difference over the period",
+        "rank": "{n}: rank by change over the comparison window",
+        "chg_cmp": "{n}: change over the comparison window",
+        "rel": "{n} vs {m}: difference over the comparison window",
+        "first": "{n}: first date of the data",
+        "cmp_start": "First date of the comparison window",
+        "cmp_end": "Last date of the comparison window",
         "corr": "Daily-return correlation: {n} and {m}",
         "start": "First date of the period",
         "end": "Last date of the period",
@@ -632,22 +710,36 @@ def analyze(brief: Brief) -> Analysis:
     sub_stats = stats[subject.id]
     facts.add("period_start", sub_stats["first_date"], "date", lab["start"])
     facts.add("period_end", sub_stats["last_date"], "date", lab["end"])
+    for s in brief.series:
+        if stats[s.id]["first_date"] != sub_stats["first_date"]:
+            first = stats[s.id]["first_date"]
+            facts.add(f"{s.id}_first_date", first, "date", lab["first"].format(n=s.name))
 
-    # ---- cross-series
+    # ---- cross-series: every comparison uses one window of dates
+    others = [s for s in brief.series if s.role == "peer"]
+    start, end, compared = _compare_window(subject, benchmark, others, warnings)
+    facts.add("cmp_start", start.isoformat(), "date", lab["cmp_start"])
+    facts.add("cmp_end", end.isoformat(), "date", lab["cmp_end"])
+    chg_cmp: dict[str, float] = {}
+    for s in compared:
+        mode = stats[s.id]["mode"]
+        chg_cmp[s.id] = _change_over(s, mode, start, end)
+        kind = "pct" if mode == "return" else ("pp" if s.unit.strip() == "%" else "number")
+        facts.add(f"{s.id}_chg_cmp", chg_cmp[s.id], kind, lab["chg_cmp"].format(n=s.name))
     ranking = sorted(
-        (s for s in brief.series if stats[s.id]["mode"] == "return"),
-        key=lambda s: (-stats[s.id]["chg_period"], s.id),
+        (s for s in compared if stats[s.id]["mode"] == "return"),
+        key=lambda s: (-chg_cmp[s.id], s.id),
     )
     for rank, s in enumerate(ranking, 1):
         facts.add(f"{s.id}_rank", rank, "int", lab["rank"].format(n=s.name))
     relative: dict[str, Any] | None = None
     rel_z = 1.0
     if (
-        benchmark is not None
+        benchmark in compared
         and sub_stats["mode"] == "return"
         and stats[benchmark.id]["mode"] == "return"
     ):
-        diff = sub_stats["chg_period"] - stats[benchmark.id]["chg_period"]
+        diff = chg_cmp[subject.id] - chg_cmp[benchmark.id]
         key = f"{subject.id}_vs_{benchmark.id}_rel"
         facts.add(key, diff * 100.0, "pp", lab["rel"].format(n=subject.name, m=benchmark.name))
         relative = {"subject": subject.id, "benchmark": benchmark.id, "difference": diff}
@@ -709,15 +801,19 @@ def analyze(brief: Brief) -> Analysis:
         facts.add(f"news_{nid}_z", link["z"], "number", lab["news_z"].format(n=nid))
 
     candidates = _candidates(
-        brief, stats, facts, names, ranking, relative, rel_z, corr_with_subject, links
+        brief, stats, facts, names, ranking, chg_cmp, relative, rel_z, corr_with_subject, links
     )
     insights = _rank(candidates, roles, subject.id, brief.as_of)
 
     series_stats: dict[str, Any] = {sid: _round_stats(st) for sid, st in stats.items()}
     series_stats["_ranking"] = [
-        {"id": s.id, "name": s.name, "chg_period": round(stats[s.id]["chg_period"], 8)}
-        for s in ranking
+        {"id": s.id, "name": s.name, "chg_cmp": round(chg_cmp[s.id], 8)} for s in ranking
     ]
+    series_stats["_window"] = {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "series": [s.id for s in compared],
+    }
     series_stats["_relative"] = relative
     series_stats["_correlation"] = {
         "labels": corr_labels,
@@ -760,6 +856,7 @@ def _candidates(
     facts: _Facts,
     names: dict[str, str],
     ranking: list[Series],
+    chg_cmp: dict[str, float],
     relative: dict[str, Any] | None,
     rel_z: float,
     corr: dict[str, float],
@@ -793,6 +890,14 @@ def _candidates(
                 else f"{move} over the period, from {start} to {end}."
             )
             used = [key, "period_start", "period_end"]
+        elif facts.has(f"{sid}_first_date"):  # its own dates differ from the subject's
+            first, last = f(f"{sid}_first_date"), f(f"{sid}_last_date")
+            text = (
+                f"{move} trong giai đoạn dữ liệu của mình, từ {first} đến {last}."
+                if vi
+                else f"{move} over its own data, from {first} to {last}."
+            )
+            used = [key, f"{sid}_first_date", f"{sid}_last_date"]
         else:
             last = f(f"{sid}_last_date")
             text = (
@@ -927,7 +1032,11 @@ def _candidates(
             f"{f(f'{sid}_obs')} sessions."
         )
         used = [f"{sid}_vol", f"{sid}_obs"]
-        if benchmark is not None and facts.has(f"{benchmark.id}_vol"):
+        if (
+            benchmark is not None
+            and facts.has(f"{benchmark.id}_vol")
+            and _span(benchmark) == _span(subject)  # the two volatilities cover the same dates
+        ):
             bid = benchmark.id
             ratio = st_s["vol_annual"] / stats[bid]["vol_annual"]
             ratio_z = abs(math.log(ratio)) * 3.0
@@ -963,8 +1072,8 @@ def _candidates(
                 else f"{subject.name} {verb} {benchmark.name}"
             )
             text = (
-                f"{lead}: {_move_phrase(facts, subject.name, f'{sid}_chg_period')}, "
-                f"còn {_move_phrase(facts, benchmark.name, f'{bid}_chg_period')}."
+                f"{lead}: {_move_phrase(facts, subject.name, f'{sid}_chg_cmp')}, "
+                f"còn {_move_phrase(facts, benchmark.name, f'{bid}_chg_cmp')}."
             )
         else:
             verb = "outperformed" if sign > 0 else "lagged" if sign < 0 else "matched"
@@ -974,8 +1083,8 @@ def _candidates(
                 else f"{subject.name} {verb} {benchmark.name}"
             )
             text = (
-                f"{lead}: {_move_phrase(facts, subject.name, f'{sid}_chg_period')}, while "
-                f"{_move_phrase(facts, benchmark.name, f'{bid}_chg_period')}."
+                f"{lead}: {_move_phrase(facts, subject.name, f'{sid}_chg_cmp')}, while "
+                f"{_move_phrase(facts, benchmark.name, f'{bid}_chg_cmp')}."
             )
         out.append(
             _Candidate(
@@ -985,7 +1094,7 @@ def _candidates(
                 None,
                 (sid, bid),
                 (),
-                (key, f"{sid}_chg_period", f"{bid}_chg_period"),
+                (key, f"{sid}_chg_cmp", f"{bid}_chg_cmp"),
                 text,
                 (sid, bid),
             )
@@ -1016,13 +1125,14 @@ def _candidates(
         )
 
     # ranking
-    if len(ranking) >= 2:
+    shown = [round(chg_cmp[s.id], 4) for s in ranking]  # as displayed, in percent
+    if len(ranking) >= 2 and shown[0] != shown[1] and shown[-1] != shown[-2]:  # no tied ends
         lead, tail = ranking[0], ranking[-1]
-        returns = [stats[s.id]["chg_period"] for s in ranking]
+        lk, tk = f"{lead.id}_chg_cmp", f"{tail.id}_chg_cmp"
+        returns = [chg_cmp[s.id] for s in ranking]
         z = 1.0
         if len(returns) >= 3 and statistics.pstdev(returns) > 0:
             z = abs(returns[0] - statistics.fmean(returns)) / statistics.pstdev(returns)
-        lk, tk = f"{lead.id}_chg_period", f"{tail.id}_chg_period"
         if vi:
             text = (
                 f"Trong nhóm, {lead.name} dẫn đầu ({_delta_phrase(facts, lk)}), còn "

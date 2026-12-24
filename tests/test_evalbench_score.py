@@ -22,7 +22,7 @@ SET = small_set(40)
 def result_for(
     responses, *, model="m", runner="answers", run=None, date="2026-12-01", selection=SET
 ):
-    graded = score.grade(selection.items, responses)
+    graded = score.grade(selection.items, responses, policy=FULL.policy)
     return score.make_result(
         selection, graded, model=model, runner=runner, run=run or {}, run_date=date, full=FULL
     )
@@ -81,13 +81,13 @@ def test_ci_input_validation() -> None:
 
 def test_missing_responses_score_zero_and_are_flagged() -> None:
     first = SET.items[0]
-    graded = score.grade(SET.items, {first.id: oracle_reply(first)})
+    graded = score.grade(SET.items, {first.id: oracle_reply(first)}, policy=SET.policy)
     assert graded[0].score == 1.0 and graded[0].answered
     assert all(not g.answered and g.score == 0.0 and g.reason == "no response" for g in graded[1:])
 
 
 def test_blank_response_is_answered_but_has_no_final_line() -> None:
-    graded = score.grade(SET.items[:1], {SET.items[0].id: ""})
+    graded = score.grade(SET.items[:1], {SET.items[0].id: ""}, policy=SET.policy)
     assert (
         graded[0].answered and graded[0].score == 0.0 and graded[0].reason == "no final answer line"
     )
@@ -95,7 +95,11 @@ def test_blank_response_is_answered_but_has_no_final_line() -> None:
 
 def test_non_text_response_is_rejected() -> None:
     with pytest.raises(BenchError, match="expected text"):
-        score.grade(SET.items[:1], {SET.items[0].id: 3})  # type: ignore[dict-item]
+        score.grade(
+            SET.items[:1],
+            {SET.items[0].id: 3},  # type: ignore[dict-item]
+            policy=SET.policy,
+        )
 
 
 # ------------------------------------------------------------------ result document
@@ -157,7 +161,7 @@ def test_config_hash_ignores_the_date_and_follows_the_settings() -> None:
 
 
 def test_result_rejects_bad_date_model_and_empty_selection() -> None:
-    graded = score.grade(SET.items, {})
+    graded = score.grade(SET.items, {}, policy=SET.policy)
     for kwargs in ({"run_date": "12/01/2026"}, {"model": " "}):
         base = {"model": "m", "runner": "x", "run": {}, "run_date": "2026-12-01", "full": FULL}
         with pytest.raises(BenchError):
@@ -262,7 +266,7 @@ def test_card_changes_when_the_score_changes() -> None:
 
 def test_runner_usage_reaches_the_result() -> None:
     out = runners.run_baseline("oracle", SET.items)
-    graded = score.grade(SET.items, out.responses)
+    graded = score.grade(SET.items, out.responses, policy=SET.policy)
     result = score.make_result(
         SET,
         graded,
@@ -283,3 +287,79 @@ def test_card_of_a_single_category_run_does_not_name_a_strongest_and_weakest() -
     assert "of backtest traps" in card.claim and "strongest" not in card.claim
     assert {m.key for m in card.metrics}.isdisjoint({"strongest", "weakest"})
     assert verify_card(card) == []
+
+
+# ------------------------------------------------------------------ scorer policy and families
+
+
+def test_a_v1_result_keeps_the_published_policy_and_no_family_fields() -> None:
+    result = result_for(half_right())
+    assert result["scorer_policy"] == "answer/1" and score.result_policy(result) == "answer/1"
+    assert "family_overlap" not in result["task_set"]
+    card = score.make_card(result)
+    assert "scorer_policy" not in card.evidence and not any("bank" in x for x in card.limits)
+    legacy = copy.deepcopy(result)
+    del legacy["scorer_policy"]  # published v1 files predate the field
+    assert score.result_policy(score.validate_result(legacy)) == "answer/1"
+
+
+def test_a_v2_result_states_its_policy_and_its_family_overlap() -> None:
+    v2 = build("v2")
+    selection = v2.select(lang="en", limit=8)  # quant items: all of a training-bank family
+    graded = score.grade(
+        selection.items, {i.id: oracle_reply(i) for i in selection.items}, policy=v2.policy
+    )
+    result = score.make_result(
+        selection, graded, model="m", runner="answers", run={}, run_date="2026-12-01", full=v2
+    )
+    assert result["scorer_policy"] == "answer/2"
+    assert result["task_set"]["family_overlap"] == {"quant": {"items": 8, "bank_family": 8}}
+    card = score.make_card(result)
+    assert card.evidence["scorer_policy"] == "answer/2"
+    assert card.evidence["bank_family_items"] == 8
+    assert any(x.startswith("8 of 8 items belong to problem families") for x in card.limits)
+    assert verify_card(card) == []
+
+
+def test_a_stated_training_relation_is_recorded_and_shown_on_the_card() -> None:
+    graded = score.grade(SET.items, half_right(), policy=FULL.policy)
+    common = {"model": "m", "runner": "answers", "run": {}, "run_date": "2026-12-01", "full": FULL}
+    tuned = score.make_result(SET, graded, training_relation="bank", **common)
+    plain = score.make_result(SET, graded, **common)
+    assert tuned["training_relation"] == "bank" and "training_relation" not in plain
+    assert tuned["config_hash"] == plain["config_hash"]  # a fact about the model, not a setting
+    card = score.make_card(score.validate_result(tuned))
+    assert card.evidence["training_relation"] == "bank"
+    assert any("trained or tuned on VietQuant's training bank" in x for x in card.limits)
+    assert verify_card(card) == []
+    vi = score.make_card(
+        score.make_result(SET, graded, training_relation="none", **common), lang="vi"
+    )
+    assert any("chưa được huấn luyện" in x for x in vi.limits)
+    assert "training_relation" not in score.make_card(plain).evidence
+    with pytest.raises(BenchError, match="training relation must be one of bank, none"):
+        score.make_result(SET, graded, training_relation="maybe", **common)
+    with pytest.raises(BenchError, match="training_relation: one of bank, none"):
+        score.validate_result({**tuned, "training_relation": "yes"})
+
+
+def test_a_grade_under_another_policy_than_the_task_set_is_refused() -> None:
+    graded = score.grade(SET.items, {}, policy="answer/2")
+    with pytest.raises(BenchError, match="scorer policy answer/1"):
+        score.make_result(
+            SET, graded, model="m", runner="x", run={}, run_date="2026-12-01", full=FULL
+        )
+    with pytest.raises(BenchError, match="scorer policy must be one of"):
+        score.grade(SET.items, {}, policy="answer/9")
+    bad = copy.deepcopy(result_for({}))
+    bad["scorer_policy"] = "lenient"
+    with pytest.raises(BenchError, match="scorer_policy"):
+        score.validate_result(bad)
+
+
+def test_the_two_policies_grade_an_answer_hidden_in_reasoning_differently() -> None:
+    item = next(i for i in FULL.items if i.answer.type == "number")
+    hidden = f"<think>\n{oracle_reply(item)}\n</think>\nI could not finish."
+    old = score.grade([item], {item.id: hidden}, policy="answer/1")[0]
+    new = score.grade([item], {item.id: hidden}, policy="answer/2")[0]
+    assert (old.score, new.score) == (1.0, 0.0)  # v1 results are reproduced as published

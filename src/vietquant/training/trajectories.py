@@ -18,7 +18,8 @@ import random
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from vietquant.training._bankkit import num, pct, t
+from vietquant.markets.vn_history import HNX_SUSPENDED_FROM, HNX_TO_HOSE_DATE
+from vietquant.training._bankkit import HNX_LAST_SESSION, day, num, pct, t
 from vietquant.training._trajkit import Recorder
 from vietquant.training.records import TrainingDataError, Trajectory, content_id, require_langs
 
@@ -77,6 +78,18 @@ def _vn_rules(rec, rng, lang):
     fees = out["fees"]
     lot, days, types = out["lot_size"], out["settlement_days"], ", ".join(out["order_types"])
     comm, tax = fees["commission_bps"], fees["sell_tax_bps"]
+    ending = ""
+    if venue == "vn.hnx":
+        ending = t(
+            lang,
+            f" These rules hold up to the last HNX session on {day(HNX_LAST_SESSION, lang)}: "
+            f"HNX shares are suspended from {day(HNX_SUSPENDED_FROM, lang)} and trade on HOSE "
+            f"from {day(HNX_TO_HOSE_DATE, lang)}, so vn.hnx takes no orders after that.",
+            f" Các quy tắc này áp dụng đến phiên HNX cuối cùng ngày "
+            f"{day(HNX_LAST_SESSION, lang)}: cổ phiếu HNX tạm ngừng giao dịch từ ngày "
+            f"{day(HNX_SUSPENDED_FROM, lang)} và giao dịch trên HOSE từ ngày "
+            f"{day(HNX_TO_HOSE_DATE, lang)}, nên vn.hnx không nhận lệnh sau đó.",
+        )
     rec.say(
         "assistant",
         t(
@@ -89,7 +102,8 @@ def _vn_rules(rec, rng, lang):
             f"{'được phép' if out['allow_short'] else 'không được phép'}, loại lệnh {types}. "
             f"Chi phí mặc định: phí {comm} bps mỗi chiều và thuế {tax} bps khi bán. Mức phí là "
             "mặc định của công ty chứng khoán, hãy đối chiếu với công ty của bạn.",
-        ),
+        )
+        + ending,
     )
     return ()
 

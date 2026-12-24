@@ -3,7 +3,8 @@
 ``list`` shows the task generators, preference defects, agent scenarios and corpus kinds;
 ``sample`` prints one generated record; ``recipe`` writes a starter recipe; ``build`` writes a
 dataset directory with a dataset card and manifest; ``verify`` re-hashes a built directory;
-``score`` grades model completions against the verifiable answers; ``corpus`` cleans,
+``score`` grades model completions against the verifiable answers; ``overlap`` counts the
+evaluation items that pose a training problem or share its family; ``corpus`` cleans,
 deduplicates and shards your own text files for pre-training.
 """
 
@@ -61,7 +62,38 @@ def add_training_parser(commands: argparse._SubParsersAction) -> None:
     score = actions.add_parser("score", help="grade completions against rlvr/sft answers")
     score.add_argument("examples", type=Path, help="rlvr or raw-record JSONL with an answer")
     score.add_argument("completions", type=Path, help="JSONL rows {id, completion}")
+    score.add_argument(
+        "--policy",
+        choices=("answer/1", "answer/2"),
+        default="answer/2",
+        help="scorer policy (default answer/2, the policy of the rewards and Evalbench v2)",
+    )
     score.add_argument("--json", action="store_true", help="print JSON")
+
+    overlap = actions.add_parser(
+        "overlap",
+        help="count evaluation items that pose a training problem or share its family",
+        description=(
+            "Compare the bank problems of a recipe (or of a built dataset directory) with the "
+            "items of evaluation benchmarks by structure (generator and inputs), not by text. "
+            "'exact' items pose a training problem; 'family' items are the same kind of "
+            "problem on other inputs."
+        ),
+    )
+    overlap.add_argument("source", type=Path, help="recipe JSON file or built dataset directory")
+    overlap.add_argument(
+        "--against",
+        metavar="IDS",
+        default="vietquant-evalbench-v2,vietquant-bank-heldout-v2,"
+        "vietquant-evalbench-v1,vietquant-bank-heldout",
+        help="comma-separated benchmark ids (default: the built-in v2 and v1 benchmarks)",
+    )
+    overlap.add_argument(
+        "--fail-on-overlap",
+        action="store_true",
+        help="exit 1 if any item poses a training problem",
+    )
+    overlap.add_argument("--json", action="store_true", help="print the report as JSON")
 
     corpus = actions.add_parser("corpus", help="clean, deduplicate and shard your own text files")
     corpus.add_argument("paths", nargs="+", type=Path, help="files or directories")
@@ -86,6 +118,19 @@ def add_training_parser(commands: argparse._SubParsersAction) -> None:
     server.add_argument("--length-weight", type=float, default=0.0)
     server.add_argument("--length-target", type=int, default=0, help="words before the penalty")
     server.add_argument("--length-limit", type=int, default=0, help="words at full penalty")
+    server.add_argument(
+        "--compliance-weight",
+        type=float,
+        default=0.0,
+        help="penalty for investment advice or promised returns in a completion",
+    )
+    server.add_argument(
+        "--percent",
+        choices=("either", "stated", "exact"),
+        default="stated",
+        help="numeric targets without a unit: 'stated' (default) counts a percent and its "
+        "fraction as one only when the completion writes %%; 'either' always does",
+    )
     server.add_argument("--verbose", action="store_true", help="log every request")
 
     from_evals = actions.add_parser(
@@ -272,6 +317,12 @@ def _build(args: argparse.Namespace) -> int:
     dropped = result.stats.get("decontaminated")
     if dropped:
         print("  decontaminated: " + ", ".join(f"{k} −{v:,}" for k, v in dropped.items()))
+    problems = result.stats.get("decontaminated_problems")
+    if problems:
+        print(
+            "  same problem as a benchmark item: "
+            + ", ".join(f"{k} −{v:,}" for k, v in problems.items())
+        )
     print(f"  files {len(result.manifest['files'])}, card README.md, manifest.json")
     if args.card is not None:
         from vietquant.card.adapters import card_from_training_build
@@ -300,14 +351,85 @@ def _verify(args: argparse.Namespace) -> int:
 def _score(args: argparse.Namespace) -> int:
     from vietquant.training.verify import score_file
 
-    summary = score_file(args.examples, args.completions)
+    summary = score_file(args.examples, args.completions, policy=args.policy)
     if args.json:
         _print_json(summary)
         return 0
-    print(f"Scored {summary['n']:,} completions: mean {summary['mean']:.3f}")
+    print(
+        f"Scored {summary['n']:,} completions under {summary['policy']}: mean {summary['mean']:.3f}"
+    )
     for task, value in sorted(summary.get("by_task", {}).items()):
         print(f"  {task:<32} {value:.3f}")
     return 0
+
+
+def _dataset_rows(directory: Path) -> list[dict[str, Any]]:
+    """Rows of every ``.jsonl`` file under a built dataset directory."""
+    from vietquant.core.jsonio import _json_lines
+    from vietquant.training.records import TrainingDataError
+
+    rows = []
+    for path in sorted(directory.rglob("*.jsonl")):
+        for number, line in _json_lines(path.read_text(encoding="utf-8")):
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                raise TrainingDataError(f"{path}:{number}: invalid JSON line") from None
+            if isinstance(row, dict):
+                rows.append(row)
+    return rows
+
+
+def _overlap(args: argparse.Namespace) -> int:
+    from vietquant.evals.core import EvalError
+    from vietquant.evals.fetch import load_items
+    from vietquant.training import decontam, identity
+    from vietquant.training.build import load_recipe, recipe_problems
+    from vietquant.training.records import TrainingDataError
+
+    if args.source.is_dir():
+        rows = _dataset_rows(args.source)
+        keys = [identity.problem_key(r.get("meta") or {}, task=r.get("task")) for r in rows]
+        train = {k for k in keys if k is not None}
+        report: dict[str, Any] = {
+            "source": str(args.source),
+            "rows": len(rows),
+            "rows_with_identity": sum(k is not None for k in keys),
+        }
+    else:
+        recipe = load_recipe(args.source)
+        problems = recipe_problems(recipe)
+        train = identity.keys_of(e for family in problems.values() for e in family)
+        report = {"source": str(args.source), "recipe": recipe.name}
+    report["heldout_policy"] = identity.HELDOUT_POLICY
+    report["benchmarks"] = {}
+    for bench in [b.strip() for b in args.against.split(",") if b.strip()]:
+        try:
+            items = load_items(bench, offline=True)
+        except EvalError as exc:
+            raise TrainingDataError(f"cannot load {bench}: {exc}") from None
+        report["benchmarks"][bench] = decontam.problem_overlap(train, items)
+    if args.json:
+        _print_json(report)
+    else:
+        print(f"{args.source}: {len(train):,} training problems")
+        if "rows" in report:
+            print(
+                f"  {report['rows_with_identity']:,} of {report['rows']:,} rows carry a problem "
+                "identity (other formats, trajectories and corpus rows have none; a dataset "
+                "built before input digests has none at all)"
+            )
+        for bench, row in report["benchmarks"].items():
+            print(
+                f"  {bench}: {row['exact']:,} of {row['items']:,} items pose a training "
+                f"problem; {row['family']:,} share a training family"
+            )
+            for item in row["exact_items"][:10]:
+                print(f"    exact: {item}")
+            if len(row["exact_items"]) > 10:
+                print(f"    ... {len(row['exact_items']) - 10} more (use --json)")
+    exact = sum(row["exact"] for row in report["benchmarks"].values())
+    return 1 if args.fail_on_overlap and exact else 0
 
 
 def _corpus(args: argparse.Namespace) -> int:
@@ -381,13 +503,15 @@ def _reward_server(args: argparse.Namespace) -> int:
         length_weight=args.length_weight,
         length_target=args.length_target,
         length_limit=args.length_limit,
+        compliance_weight=args.compliance_weight,
+        percent=args.percent,
     )
     serve(
         args.host,
         args.port,
         token=args.token or os.environ.get("VIETQUANT_REWARD_TOKEN") or None,
         max_bytes=args.max_bytes,
-        config=config if config.shaped else None,
+        config=config,
         marker=args.marker,
         verbose=args.verbose,
     )
@@ -581,13 +705,18 @@ def _rft(args: argparse.Namespace) -> int:
         items, report, args.out, threshold=args.threshold, keep=args.keep, pairs=args.pairs
     )
     for name, row in summary["benchmarks"].items():
+        failed = f" ({row['failed']} failed)" if row["failed"] else ""
         print(
-            f"{name}: {row['prompts']} prompts, {row['samples']} samples, "
+            f"{name}: {row['prompts']} prompts{failed}, {row['samples']} samples, "
             f"accepted {row['accept_rate']:.1%}, solved {row['pass_at_n']:.1%} "
             f"(pass@{args.n}); wrote {row['sft']} SFT rows, {row['dpo']} DPO pairs"
+            + (f"; left out {row['cut_off']} cut off at --max-tokens" if row["cut_off"] else "")
         )
     if report.errors:
-        print(f"{len(report.errors)} prompt(s) failed; rerun with the same --cache to retry")
+        print(
+            f"{len(report.errors)} prompt(s) failed ({next(iter(report.errors.values()))}); "
+            "rerun with the same --cache to retry"
+        )
     print(f"wrote {args.out}")
     return 1 if report.errors else 0
 
@@ -599,6 +728,7 @@ _HANDLERS = {
     "build": _build,
     "verify": _verify,
     "score": _score,
+    "overlap": _overlap,
     "corpus": _corpus,
     "reward-server": _reward_server,
     "from-evals": _from_evals,

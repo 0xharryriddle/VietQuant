@@ -142,6 +142,9 @@ def _hard_cut(line: str, room: int) -> list[str]:
         amp = line.rfind("&", max(0, cut - 8), cut)
         if amp >= 0 and ";" not in line[amp:cut]:
             cut = amp  # do not split an entity such as &amp;
+        tag = line.rfind("<", 0, cut)
+        if tag > 0 and ">" not in line[tag:cut]:
+            cut = tag  # nor a tag such as </pre>
         pieces.append(line[:cut])
         line = line[cut:]
     pieces.append(line)
@@ -208,16 +211,35 @@ _TEXT: dict[str, dict[str, str]] = {
         "vi": "🔒 /{command} cần vai trò <b>{need}</b>; bạn là {role}.",
         "en": "🔒 /{command} needs the <b>{need}</b> role; you are {role}.",
     },
+    "rearm_denied": {
+        "vi": "🔒 /{command} gỡ kill switch: cần quyền re-arm (<code>rearm_users</code>, mặc "
+        "định là admin; trader chỉ với phiên paper). Bạn là {role}.",
+        "en": "🔒 /{command} re-arms the kill switch: that needs the re-arm permission "
+        "(<code>rearm_users</code>, by default the admins; a trader only for a paper session). "
+        "You are {role}.",
+    },
+    "audit_failed": {
+        "vi": "🚨 Không ghi được audit.jsonl ({error}). Kiểm tra đĩa và quyền ghi của state_dir.",
+        "en": "🚨 audit.jsonl could not be written ({error}). Check the disk and the state_dir "
+        "permissions.",
+    },
     "unknown": {
         "vi": "🤷 Không có lệnh /{command}. Gõ /help.",
         "en": "🤷 There is no /{command}. Send /help.",
     },
     "usage": {"vi": "✍️ Cách dùng: <code>{usage}</code>", "en": "✍️ Usage: <code>{usage}</code>"},
     "stale": {
-        "vi": "⌛ Bỏ qua /{command}: lệnh gửi từ {age} giây trước (lúc bot tắt?). "
-        "Gửi lại nếu vẫn cần.",
-        "en": "⌛ Ignored /{command}: it was sent {age} s ago (was the bot down?). Send it "
-        "again if you still want it.",
+        "vi": "⌛ Bỏ qua /{command}: Telegram ghi lệnh này sớm hơn đồng hồ của máy {age} giây. "
+        "Hoặc bot đã tắt, hoặc đồng hồ máy chạy nhanh (so với máy chủ NTP). Gửi lại nếu vẫn cần.",
+        "en": "⌛ Ignored /{command}: Telegram dated it {age} s before this machine's clock. "
+        "Either the bot was down, or this machine's clock is fast (compare it with an NTP "
+        "server). Send it again if you still want it.",
+    },
+    "stale_button": {
+        "vi": "⌛ Bỏ qua /{command}: nút này có từ trước khi bot khởi động lại. Bấm Làm mới "
+        "hoặc gửi lại /{command}.",
+        "en": "⌛ Ignored /{command}: this button is from before the bot restarted. Press "
+        "Refresh or send /{command} again.",
     },
     "slow_down": {
         "vi": "🐢 Quá nhiều lệnh. Thử lại sau {wait} giây.",
@@ -323,9 +345,14 @@ _TEXT: dict[str, dict[str, str]] = {
     },
     "not_paused": {"vi": "{name} không bị tạm dừng.", "en": "{name} is not paused."},
     "flattened": {
-        "vi": "🧹 Đã tạm dừng <b>{name}</b> và gửi {n} lệnh market reduce-only để đóng vị thế.",
-        "en": "🧹 Paused <b>{name}</b> and sent {n} reduce-only market orders to close the "
-        "positions.",
+        "vi": "🧹 Đã tạm dừng <b>{name}</b>; sau khi huỷ lệnh sẽ đóng {n} vị thế bằng lệnh market "
+        "reduce-only.",
+        "en": "🧹 Paused <b>{name}</b>; once the cancels are done, {n} position(s) are closed "
+        "with reduce-only market orders.",
+    },
+    "flatten_refused": {
+        "vi": "⏸ Đã tạm dừng <b>{name}</b> nhưng KHÔNG đóng vị thế: {error}",
+        "en": "⏸ Paused <b>{name}</b> but did NOT close the positions: {error}",
     },
     "stopping": {
         "vi": "⏹ Đang dừng <b>{name}</b>: huỷ lệnh, đóng feed, lưu bản ghi.",
@@ -497,6 +524,18 @@ _TEXT: dict[str, dict[str, str]] = {
     "yes": {"vi": "có", "en": "yes"},
     "no": {"vi": "không", "en": "no"},
     "alert_kill": {"vi": "KILL SWITCH: {reason}", "en": "KILL SWITCH: {reason}"},
+    "alert_exit_waiting": {
+        "vi": "lệnh đóng vị thế {symbol} đang chờ ({executor}): {reason}",
+        "en": "close of {symbol} waits ({executor}): {reason}",
+    },
+    "alert_exit_gone": {
+        "vi": "lệnh đóng vị thế {symbol} đã được gửi ({executor}): {reason}",
+        "en": "close of {symbol} sent ({executor}): {reason}",
+    },
+    "alert_exit_blocked": {
+        "vi": "KHÔNG gửi được lệnh đóng vị thế {symbol} ({executor}): {reason}",
+        "en": "close of {symbol} CANNOT be sent ({executor}): {reason}",
+    },
     "alert_drawdown": {
         "vi": "sụt giảm {value} USD từ đỉnh",
         "en": "drawdown {value} USD from the peak",

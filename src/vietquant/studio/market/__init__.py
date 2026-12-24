@@ -60,7 +60,7 @@ net, ceilings, floors), ``foreign_history`` (last 20 sessions: date, net_value),
 (last 252 sessions: date, close, state).
 ``contributions`` (symbol, points, ret: every member used, best first).
 
-Images are referenced in threads as ``[ảnh: breadth.vi]`` / ``[image: breadth.en]``; every
+Images are referenced in threads as ``[ảnh: breadth (vi)]`` / ``[image: breadth (en)]``; every
 language gets its own chart set, ``charts/<name>.<lang>.png`` (:func:`chart_name`).
 ``market_map`` and ``contributions`` are the new X charts (treemap and ranked bars); the daily
 bundle also carries a TikTok photo carousel per language (:func:`market_carousels`).
@@ -136,7 +136,8 @@ def build_market_report(
 ) -> Path:
     """Write the daily market bundle (threads, articles, charts, facts) and return its path.
 
-    Without matplotlib the report is written without charts and a note says so.  With ``llm``
+    Without matplotlib the report is written without charts and a note in ``facts.json`` says
+    so; the articles show only the method notes of their own language.  With ``llm``
     each thread goes through :func:`vietquant.studio.llm.polish`; rejected rewrites keep the
     template draft and are recorded in ``sheet.notes``.
     """
@@ -147,7 +148,7 @@ def build_market_report(
         charts = market_charts(dataset, sheet, brand=brand, langs=tuple(langs))
         carousels = market_carousels(dataset, sheet, brand=brand, langs=tuple(langs))
     except ImportError as exc:
-        sheet.notes.append(f"charts skipped: {exc}")
+        sheet.notes.append(f"Images skipped: {exc}")
     images = sorted({name.split(".")[0] for name in charts})
     threads: dict[str, list[str]] = {}
     for lang in langs:
@@ -158,7 +159,7 @@ def build_market_report(
             from vietquant.studio.llm import polish
 
             threads[lang], llm_notes = polish(draft, sheet, lang, llm)
-            sheet.notes.extend(f"{lang}: {note}" for note in llm_notes)
+            sheet.notes.extend(f"LLM ({lang}): {note}" for note in llm_notes)
     articles = {lang: market_article(sheet, lang, charts=images) for lang in langs}
     return write_bundle(
         out_dir, sheet, Draft(threads, articles), charts=charts, carousels=carousels

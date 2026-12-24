@@ -61,6 +61,19 @@ def test_demo_runs_the_example_fund(tmp_path: Path) -> None:
     assert {t["status"] for t in report["transactions"]} >= {"filled", "carried"}
 
 
+def test_run_refuses_to_write_a_report_over_its_spec(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    spec = _write_spec(tmp_path, small_spec())
+    before = spec.read_bytes()
+    hard = tmp_path / "hard.json"
+    hard.hardlink_to(spec)
+    for flag, target in (("--json", spec), ("--markdown", hard), ("--html", spec)):
+        assert main(["fund", "run", str(spec), flag, str(target)]) == 2
+        assert f"{flag} {target} is an input of this command" in capsys.readouterr().err
+    assert spec.read_bytes() == before
+
+
 def test_errors_exit_2_with_one_line_message(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     bad = small_spec()
     bad["pods"][1]["capital"] = -1

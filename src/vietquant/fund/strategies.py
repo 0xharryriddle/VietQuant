@@ -555,7 +555,8 @@ class CarryStrategy(_FundStrategy):
             gross=gross,
         )
         self._static, self._dated, self._macro = static, dated, carry_macro
-        self._mode, self._gross = mode, gross
+        self._mode: Literal["rank", "sign"] = mode
+        self._gross = gross
 
     def _carry(self, ctx: Context, symbol: str) -> float | None:
         if self._macro is not None:

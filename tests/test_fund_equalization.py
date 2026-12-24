@@ -405,6 +405,38 @@ def test_all_methods_satisfy_the_protocol_and_conserve_value(factory):
     assert set(v.capital) == {"a", "b", "c"}
 
 
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: SeriesAccounting(FeeTerms(performance_rate=PHI)),
+        lambda: EqualisationShareAdjustment(PHI, "crowe"),
+        lambda: EqualisationShareAdjustment(PHI, "trinity"),
+        lambda: EqualisationFactor(PHI),
+    ],
+)
+def test_settlement_lines_post_each_investors_fee_and_capital_moves_by_it(factory):
+    # b enters above the peak (premium), c below it (deficit); at the fee date every investor's
+    # capital falls by exactly the fee its lines book plus the change of its accrued fee
+    m = factory()
+    m.subscribe("a", D(100_000), ON)
+    m.advance(date(2024, 2, 1), D("0.08"))
+    m.subscribe("b", D(54_000), date(2024, 2, 1))
+    m.advance(date(2024, 3, 1), D("-0.15"))
+    m.subscribe("c", D(45_900), date(2024, 3, 1))
+    m.advance(YE, D("0.30"))
+    before = consistent(m)
+    assert abs(sum(before.fee_accrued_by_investor.values()) - before.fee_accrued) < D("1e-15")
+    st = m.settle(YE)
+    after = consistent(m)
+    booked = st.fee_by_investor()
+    assert st.fee_paid > 0 and abs(sum(booked.values()) - st.fee_paid) < D("1e-15")
+    for inv in ("a", "b", "c"):
+        accrued_before = before.fee_accrued_by_investor[inv]
+        accrual = after.fee_accrued_by_investor.get(inv, D(0)) - accrued_before
+        moved = before.capital[inv] - after.capital[inv]
+        assert abs(moved - booked.get(inv, D(0)) - accrual) < D("1e-15"), inv
+
+
 def test_rejected_inputs():
     with pytest.raises(ValueError, match="performance_rate"):
         EqualisationShareAdjustment(D(1))
@@ -441,20 +473,46 @@ def test_rounding_modes_are_parameters():
     assert s.rounding == ROUND_DOWN
 
 
-def test_m4_trinity_ec_reduction_uses_the_shares_the_credit_was_paid_on():
+def test_trinity_ec_kept_after_a_fee_date_pays_no_fee_on_recovering_the_entry_price():
     m = EqualisationShareAdjustment(PHI, "trinity")
     m.mark(ON, D(140))
     m.subscribe("p", D(140 * MILLION), ON)  # EC 8/share on 1,000,000 shares
     m.mark(YE, D(120))
-    m.settle(YE)  # 4/share applied -> extra shares; peak and G reset to 116, sub GAV to 136
-    assert m.peak == D(116) and m.tranches[0].sub_gav == D(136)
-    assert m.tranches[0].shares > D(MILLION)
+    m.settle(YE)  # 4/share applied: 4,000,000 / 116 = 34,482.758 shares; 4,000,000 EC kept
+    t = m.tranches[0]
+    assert m.peak == D(116) and t.shares == D("1034482.758") and t.credit_cap == D(4 * MILLION)
+    # p is below its 140m entry, so it owes nothing: its EC must equal the fee the fund accrues
+    # on its shares, 0.2 * 1,034,482.758 * (118 - 116) = 413,793.1032, and its capital the
+    # gross value 1,034,482.758 * 118 = 122,068,965.444
     m.mark(YE, D(118))
-    # cap 4,000,000 less 0.2 * 1,000,000 * (136 - 118) = 3,600,000 -> 400,000 left (not 275,862)
-    assert m._credit_now(m.tranches[0], D(118)) == D(400_000)
-    # exhausted exactly at the peak-equivalent level G = 116
-    assert m._credit_now(m.tranches[0], D(116)) == D(0)
-    consistent(m)
+    assert abs(m._credit_now(t, D(118)) - D("413793.1032")) < D("1e-9")
+    assert abs(consistent(m).capital["p"] - D("122068965.444")) < D("1e-9")
+    assert m._credit_now(t, D(116)) < D("1e-12")  # nothing left to credit at the new peak
+    # whole again once the holding is back at its 140m entry money; the 0.0144 gap is 20% of
+    # the 0.072 the share rounding cost p at the fee date
+    back = m._credit_now(t, D(140 * MILLION) / t.shares)
+    assert abs(back - D(4 * MILLION)) < D("0.015")
+
+
+def test_trinity_investor_recovering_its_own_loss_pays_no_fee_across_fee_dates():
+    from vietquant.fund.administrator import FundAdministrator, Order
+
+    # A at 100; B buys 120,000 at 120 (peak 100); year-end fee dates at 110 and back at 120
+    dates = [date(2023, 12, 29), date(2024, 6, 28), date(2024, 12, 31), date(2025, 12, 31)]
+    orders = [Order("A", dates[0], "subscribe", amount=D(100_000)),
+              Order("B", dates[1], "subscribe", amount=D(120_000))]  # fmt: skip
+    run = FundAdministrator(
+        FeeTerms(performance_rate=PHI, crystallisation="annual"),
+        "equalisation_shares",
+        crystallise_at_end=True,
+    ).run(dates, gross_index=[100, 120, 110, 120], orders=orders)
+    # B is back at its own entry price: capital 120,000 and no fee, up to two share roundings
+    # of at most 0.001 share at about 110 each
+    assert abs(run.points[-1].capital["B"] - D(120_000)) < D("0.25")
+    assert run.statement("B").performance_fee_booked < D("0.25")
+    # A pays 20% of 110 - 100 per share, then of the step from the 108 peak to 108 * 120 / 110:
+    # 2,000 + 0.2 * 108,000 * 10 / 110 = 3,963.636
+    assert abs(run.statement("A").performance_fee_booked - D("3963.636")) < D("0.001")
 
 
 def test_m7_series_hurdle_honours_holidays_under_bus_252():

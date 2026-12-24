@@ -1,0 +1,114 @@
+{
+  "artifacts": [],
+  "card_sha256": "cd720f02f4988c3bd339448d4b759856eef6d32f96ea74d9c0bdd946e5273d97",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “Friday” was 0.252% against 0.022% on all other days (p = 0.150 after adjusting for 5 buckets), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.299,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 5,
+    "wall_s": 0.354
+  },
+  "evidence": {
+    "deflated_sharpe": 0.81997210925,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": 0.223790322581,
+    "rejection_rule": "Reject unless the two-sided p-value of the strongest bucket, multiplied by the number of buckets (Bonferroni), is below 0.05. Fewer than 10 observations in a bucket is inconclusive.",
+    "statistical_tests": 5,
+    "trials": {
+      "budget": 5,
+      "n": 5
+    }
+  },
+  "hypothesis": "At least one bucket (some weekday) has a mean return that differs from all other days. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-42b1458312e1",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "p-values use the normal approximation to Welch's t.",
+    "Returns are the equal-weight average of the symbols; synthetic bars are calendar days, so weekdays are labels, not exchange sessions.",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "Friday",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Mean return in bucket",
+      "unit": "pct",
+      "value": 0.0025246478749027593
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Mean return elsewhere",
+      "unit": "pct",
+      "value": 0.00021823428547338482
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "Adjusted p-value",
+      "unit": "number",
+      "value": 0.14950870891408452
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": 2.171389502165829
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Observations in bucket",
+      "unit": "int",
+      "value": 180
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Total observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run day-of-week --lang en --seed 7",
+    "config_hash": "523610d60380d23505e11e1d64de2c4a29e7016dbc2e590bc114102ab12c4e11",
+    "data": {
+      "fingerprint": "b412b8c8bc5c5374665f6f935769afea37bf661b38b02265fac5bf4e396d0d60",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_b412b8c8bc",
+    "seed": 7
+  },
+  "question": "Does the day of the week matter for returns?",
+  "result_sha256": "42b1458312e1e034254bd7da2cf5e0ca2bcf3209ee923845599dd4b149a02a8e",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:day-of-week"
+  ],
+  "title": "[Synthetic data] Day-of-week effect",
+  "verdict": "not_supported"
+}

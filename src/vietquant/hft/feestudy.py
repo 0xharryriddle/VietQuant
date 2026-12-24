@@ -394,8 +394,8 @@ def fee_study(
     )
     strategy(bt)
     result = bt.finish()
-    stats = result.stats  # type: ignore[attr-defined]
-    fills = list(result.fills)  # type: ignore[attr-defined]
+    stats = result.stats
+    fills = list(result.fills)
     maker_value = sum(
         (f.price * f.qty * bt._tlm for f in fills if f.maker),
         _D0,

@@ -5,24 +5,35 @@ The checkpoints file is JSON: a list (or ``{"checkpoints": [...]}``) of
 checkpoint is evaluated on every benchmark through its own OpenAI-compatible endpoint (a base
 URL per checkpoint, or one shared ``--base-url``).  The sweep writes
 ``<out>/<label>/<benchmark>.json`` for each pair, ``sweep.json`` and ``sweep.md``.  Each cell
-of the table shows the mean, the change against the first checkpoint, and whether a paired
-bootstrap finds that change significant; the trend column is the least-squares slope of the
-means in points per checkpoint.
+of the table shows the mean, the change against the first checkpoint, and whether that change is
+significant at 5% after Holm's step-down correction over every change in the table: each change
+has the two-sided p-value of :func:`vietquant.evals.compare.compare` (``p_value``: Student's t
+with k - 1 degrees of freedom on the paired-bootstrap standard error, never below 2 ** (1 - k),
+the exact sign-test p-value of k items that all moved the same way; 25 identical checkpoints,
+24 cells, showed a false star in 0, 2, 5, 7 and 3 of 100 sweeps at 5, 10, 20, 50 and 200 items),
+adjusted for the number of cells compared (``p_holm``).  Ten checkpoints of one model on one
+benchmark mark a false change in about one sweep in twenty, and a collapse from 100% to 0% is
+marked in a table of any size.  The trend column is the least-squares slope of the means in
+points per checkpoint; it stays empty when a checkpoint has failed items, which count as 0.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from vietquant.evalbench.runners import Transport
-from vietquant.evals.compare import compare
+from vietquant.analytics import adjust_p_values
+from vietquant.evalbench.runners import Transport, _load_cache
+from vietquant.evals.compare import compare, graded_in_both
 from vietquant.evals.core import EvalError
-from vietquant.evals.report import write_json
-from vietquant.evals.run import GenConfig, RunOptions, run_benchmark
+from vietquant.evals.report import failed_items, write_json
+from vietquant.evals.run import GenConfig, RunOptions, load_run, run_benchmark
+
+_ALPHA = 0.05
 
 __all__ = ["SWEEP_SCHEMA", "load_checkpoints", "run_sweep", "sweep_markdown", "sweep_table"]
 
@@ -78,6 +89,7 @@ def sweep_table(
     benches = sorted({b for label in order for b in results[label]})
     first = order[0]
     table: dict[str, Any] = {}
+    compared: list[dict[str, Any]] = []
     for bench in benches:
         rows = []
         for label in order:
@@ -92,8 +104,10 @@ def sweep_table(
                 "ci_high": r["metrics"]["ci_high"],
                 "n_items": r.get("n_items"),
             }
+            if failed := failed_items(r):
+                row["failed"] = len(failed)
             ref = results[first].get(bench)
-            if label != first and ref is not None:
+            if label != first and ref is not None and graded_in_both(ref, r):
                 c = compare(ref, r)
                 row.update(
                     {
@@ -101,12 +115,18 @@ def sweep_table(
                         "delta_ci_low": c["ci_low"],
                         "delta_ci_high": c["ci_high"],
                         "p_better": c["p_b_better"],
-                        "significant": c["significant"],
+                        "p_value": c["p_value"],
                     }
                 )
+                compared.append(row)
             rows.append(row)
-        means = [r["mean"] for r in rows if r["mean"] is not None]
-        table[bench] = {"rows": rows, "trend_pts_per_step": _slope(means) * 100}
+        whole = all(r["mean"] is not None and "failed" not in r for r in rows)
+        trend = _slope([r["mean"] for r in rows]) * 100 if whole else None
+        table[bench] = {"rows": rows, "trend_pts_per_step": trend}
+    adjusted = adjust_p_values([row["p_value"] for row in compared], "holm")
+    for row, p_holm in zip(compared, adjusted, strict=True):
+        row["p_holm"] = p_holm
+        row["significant"] = p_holm <= _ALPHA
     return {
         "schema": SWEEP_SCHEMA,
         "reference": first,
@@ -129,21 +149,29 @@ def sweep_markdown(table: Mapping[str, Any]) -> str:
             if row["mean"] is None:
                 cells.append("—")
                 continue
+            star = "*" if row.get("significant") else ""
+            notes = [f"{row['delta'] * 100:+.1f}{star}"] if "delta" in row else []
+            notes += [f"{row['failed']} failed"] if "failed" in row else []
             text = f"{row['mean'] * 100:.1f}%"
-            if "delta" in row:
-                star = "*" if row["significant"] else ""
-                text += f" ({row['delta'] * 100:+.1f}{star})"
-            cells.append(text)
-        lines.append(
-            f"| `{bench}` | " + " | ".join(cells) + f" | {data['trend_pts_per_step']:+.2f} |"
-        )
+            cells.append(text + (f" ({', '.join(notes)})" if notes else ""))
+        trend = data["trend_pts_per_step"]
+        cells.append("—" if trend is None else f"{trend:+.2f}")
+        lines.append(f"| `{bench}` | " + " | ".join(cells) + " |")
     lines += [
         "",
         "Deltas are in points against the reference checkpoint on the shared items; * marks a "
-        "paired-bootstrap 95% interval that excludes 0. The trend is the least-squares slope of "
-        "the means over the checkpoint order.",
+        "change whose paired-bootstrap p-value stays at or below 5% after Holm's correction over "
+        "all the changes in this table. The trend is the least-squares slope of the means over "
+        "the checkpoint order.",
         "",
     ]
+    if any("failed" in r for data in table["benchmarks"].values() for r in data["rows"]):
+        lines += [
+            "Failed items (a request or the judge failed) score 0 in the mean and are left out of "
+            "the delta; a benchmark that has some gets no trend. Rerun with the same --cache file "
+            "to retry them.",
+            "",
+        ]
     return "\n".join(lines)
 
 
@@ -166,6 +194,18 @@ def run_sweep(
     """
     if not benchmarks:
         raise EvalError("a sweep needs at least one benchmark")
+    options = options or RunOptions()
+    urls: dict[str, set[str]] = defaultdict(set)
+    for cp in checkpoints:
+        urls[cp["model"]].add(cp.get("base_url") or base_url or "")
+    shared = [model for model, found in urls.items() if len(found) > 1]
+    if shared and options.cache and _load_cache(Path(options.cache), ""):
+        raise EvalError(
+            f"{options.cache} has rows of an earlier version, which do not say which of the "
+            f"servers of model {shared[0]} they are from; use a new --cache file"
+        )
+    for bench in benchmarks:  # a benchmark that cannot run stops the sweep before it starts
+        load_run(bench, options)
     out = Path(out_dir)
     results: dict[str, dict[str, Mapping[str, Any]]] = {}
     extra = {} if sleep is None else {"sleep": sleep}

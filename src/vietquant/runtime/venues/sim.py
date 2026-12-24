@@ -6,8 +6,10 @@ One venue, two matching models chosen **per instrument** by what data it has:
 :class:`~vietquant.backtest.execution.BarExecutionModel`: an order is first eligible on the
 next bar after it was submitted (``submit_ts + latency_ns < bar.ts``); market orders fill at
 the bar open (plus ``slippage``), limit orders when the bar's range reaches the limit
-(``min(open, limit)`` for buys), participation caps and FOK as in the engine, DAY/IOC/FOK
-orders lapse after the bar that could have filled them.  Fills are stamped with the bar's
+(``min(open, limit)`` for buys), participation caps and FOK as in the engine, IOC/FOK orders
+lapse after the bar that could have filled them, and so do DAY orders on daily bars; on intraday
+bars a DAY order lives until its trading day ends, by the engine's rule
+(:func:`~vietquant.backtest.venue.day_order_end`).  Fills are stamped with the bar's
 close time.  Eligible orders of one timestamp run position-reducing first, then by creation
 order.  ``ATO`` fills at the bar open and ``ATC`` at the bar close (daily-bar approximation of
 the auctions).
@@ -53,7 +55,8 @@ against the book as of just before the first event stamped at that instant) and 
   if the day ends first.  Markets without these order types reject them.
 * IOC cancels what is left after the arrival match; FOK needs the displayed liquidity at
   arrival to cover the whole order.  DAY orders expire on a ``StatusEvent`` of ``CLOSED``;
-  matching pauses while an instrument is ``HALTED``.
+  matching pauses while an instrument is ``HALTED`` and on a date its rulebook suspends.  A
+  suspension after which the book never trades again rejects its orders.
 
 A feed with both quotes and depth (a venue's best bid/offer channel beside a slower depth
 channel) keeps one book: the newer of the two, by ``ts_event``, holds the touch.  A quote
@@ -81,16 +84,20 @@ Bar events have ``ts_event == ts_init`` and are not affected.  ``feed_lag()`` re
 instrument's receive-delay statistics (count, min, median, p99, negative count).
 
 A print and the book change it caused carry one exchange stamp (a block time) but arrive as
-separate messages in either order; :mod:`vietquant.hft` runs the print first (the ``k``-th print
-at a price before the ``k``-th change of that price).  So does the venue, for the changes that
-matter: a depth change, quote or snapshot that alters the displayed size at a price where one of
-its limit orders queues is held back until the block ends, so a print of the block that arrives
-after it is matched first (a queue the print exactly emptied does not fill the order).  The block
+separate messages in either order; :mod:`vietquant.hft` puts each print of a block before the
+first change of its price that its volume can explain.  The venue matches every print of the
+block first: a depth change, quote or snapshot that alters the displayed size at a price where one
+of its limit orders queues is held back until the block ends, with every change that arrives after
+it (a queue the prints exactly emptied does not fill the order).  The two agree on blocks with one
+change per price or its end state, which is what the adapters record.  On a feed that sends the
+level after each match (a book built from orders) the venue still matches all prints first, and a
+probability queue then reads the changes that follow as cancellations.  The block
 ends at an event of the instrument with another ``ts_event``, at a status change, when a request
 (arrival, cancel, amendment) reaches the exchange, at the end of the data, or ``50 ms`` of local
 time after the change was held, whichever comes first; the held changes then apply in arrival
 order, each at its own exchange time, so a fill they cause is reported no sooner than the block
-ends.  A print that arrives before its change, or after the block ended, is matched as it comes.
+ends.  A print is always matched as it comes, so one that arrives after an event of a later
+block is counted twice (the tick simulator, which reads the whole tape, puts it back).
 
 Pluggable models (tick path).  ``queue`` takes ``"back"`` (risk-averse, the default), ``"front"``
 or any :func:`vietquant.hft.queue.make_queue` spec (``"risk_averse"``, ``"front"``, ``"strict"``,
@@ -136,6 +143,7 @@ import random
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -152,7 +160,12 @@ from vietquant.backtest.boards import (
     check_faults,
     rejected,
 )
-from vietquant.backtest.execution import BarExecutionModel
+from vietquant.backtest.execution import (
+    BarExecutionModel,
+    LadderInstrument,
+    TransientImpact,
+    on_ladder,
+)
 from vietquant.backtest.orders import (
     BarOrder,
     BarPolicy,
@@ -163,7 +176,7 @@ from vietquant.backtest.orders import (
     Reduce,
     Release,
 )
-from vietquant.backtest.venue import DAILY_GAP_NS, SymbolClock
+from vietquant.backtest.venue import DAILY_GAP_NS, SymbolClock, day_order_end
 from vietquant.core.domain import (
     NS_PER_SECOND,
     Bar,
@@ -180,11 +193,12 @@ from vietquant.core.domain import (
     from_ns,
 )
 from vietquant.markets.base import CONDITIONAL_ORDER_TYPES, MarketRules, Phase
-from vietquant.markets.rulebook import Rulebook, latest_rules, rules_on
+from vietquant.markets.rulebook import Rulebook, halt_on, latest_rules, resumes_on, rules_on
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.cache import OrderBook
 from vietquant.runtime.clock import Clock
 from vietquant.runtime.events import (
+    WOULD_TAKE,
     BarEvent,
     BookDelta,
     BookSnapshot,
@@ -235,7 +249,7 @@ _STATE_OF = {
 _TRIGGER_SOURCES = ("last", "bid_ask", "mid")
 _MATCH_CLOCKS = ("exchange", "arrival")
 _LAG_WARN_NS = 10 * NS_PER_SECOND  # a feed lag this large usually means a wrong host clock
-_BLOCK_GRACE_NS = 50_000_000  # how long a held book change waits for its print (see _Block)
+_BLOCK_GRACE_NS = 50_000_000  # how long a held book change waits for its prints (see _Block)
 
 FeeModel = Callable[[str, Side, Decimal, Decimal], Decimal]
 RulesOf = Callable[[str], MarketRules | Rulebook]
@@ -353,6 +367,7 @@ class _Order:
     entry_ns: int = 0  # request latency applied to this order (bar path: eligible after it)
     level_seen: Decimal = _ZERO  # displayed size at its price when the queue model last saw it
     last_delivery: int = 0
+    stamped: int = 0  # latest ``ts_event`` of its order reports
     in_flight: deque[Event] | None = None  # reports on their way to the runtime, oldest first
     skip_resp: bool = False
     releasing: bool = False  # emulated stop waiting for stop_latency_ns
@@ -366,6 +381,7 @@ class _Order:
     bo: BarOrder | None = None  # conditional / extended order state (None for a plain order)
     held: bool = False  # contingent child waiting for its parent
     ready: int = 0  # bar path: eligible at a bar with ``ready + latency < bar ts``
+    day_end: int | None = None  # bar path, intraday DAY order: when its trading day ends
     trail_since: int = 0
     cap: Decimal | None = None  # released before it arrived: size cap from the parent's fill
     label: OrderState = OrderState.ACCEPTED  # what the venue last reported for the order
@@ -401,20 +417,18 @@ class _Block:
     """The events of one instrument that share one exchange stamp (an exchange block).
 
     An exchange stamps a print and the book change it caused with one time but delivers them as
-    separate messages, so which reaches the venue first depends on the network.  The tick
-    simulator (``hft.data._trades_first``) runs the ``k``-th print at a price just before the
-    ``k``-th book change at that price; so does the venue: a change of the displayed size where
-    one of its orders queues waits in ``items`` for its print, which is applied first.  ``printed``
-    and ``depth`` count the prints and the queue-moving changes seen per price in this block."""
+    separate messages, so which reaches the venue first depends on the network.  The venue
+    matches every print of a block first: a change of the displayed size where one of its orders
+    queues, and every change after it, waits in ``items`` until the block ends, while the prints
+    are applied as they arrive (``hft.data._trades_first`` orders a tape the same way when the
+    block has one change per price or its end state)."""
 
-    __slots__ = ("depth", "due", "items", "printed", "ts")
+    __slots__ = ("due", "items", "ts")
 
     def __init__(self, ts: int) -> None:
         self.ts = ts
-        self.printed: dict[Decimal, int] = {}
-        self.depth: dict[Decimal, int] = {}
-        # held events in arrival order: (prices still waiting for a print or None, handler, event)
-        self.items: list[tuple[tuple[Decimal, ...] | None, Callable[[Any], None], Event]] = []
+        # held events in arrival order: (handler, event)
+        self.items: list[tuple[Callable[[Any], None], Event]] = []
         self.due = 0  # local time the oldest held event is applied at the latest
 
 
@@ -425,6 +439,10 @@ class _Pending:
 
     def __init__(self, x: int, seq: int, fn: Callable[[], None], alarm: str) -> None:
         self.x, self.seq, self.fn, self.alarm = x, seq, fn, alarm
+
+
+def _venue_date(book: Rulebook, ts: int) -> date:
+    return from_ns(ts).astimezone(book.latest.rules.calendar.tz).date()
 
 
 class _Market:
@@ -549,7 +567,7 @@ class SimulatedVenue:
         self._exchange = match_clock == "exchange"
         self._lag: dict[str, FeedLag] = {}
         self._lag_warned: set[str] = set()
-        self._zv_warned = [False, False]  # zero-volume warnings sent: refused, volume unknown
+        self._bar_warned: set[str] = set()  # the bar model's notes already sent (_warn_bars)
         self._pending: dict[str, list[_Pending]] = {}
         self._blocks: dict[str, _Block] = {}
         self._block_alarms: set[str] = set()
@@ -570,7 +588,11 @@ class SimulatedVenue:
         self._contingency: ContingencyManager[str] = ContingencyManager()
         self._rules_of = rules_of
         self.respect_top_size = respect_top_size
-        self._bar_model = bar_model or BarExecutionModel(cost=RulesCost(rules_of))
+        self._bar_model = (
+            bar_model.for_run()
+            if bar_model is not None
+            else BarExecutionModel(cost=RulesCost(rules_of))
+        )
         self._default_bar_cost = bar_model is None
         self._boards = BoardRuntime(boards, self._bar_model)
         self._hedge = HedgeBook() if oms == "hedging" else None
@@ -591,8 +613,9 @@ class SimulatedVenue:
         self._markets: dict[str, _Market] = {}
         self._reference: dict[str, Decimal | None] = {}
         self._bar_seen: set[str] = set()
-        self._instruments: dict[tuple[str, Decimal, Decimal], Instrument] = {}
+        self._instruments: dict[str, tuple[MarketRules, LadderInstrument]] = {}
         self._clocks: dict[str, SymbolClock] = {}
+        self._halt_books: dict[str, Rulebook | None] = {}  # rulebooks with a suspended version
         self._seq = itertools.count(1)
         self._linked = False
         self._last_close: dict[str, Decimal] = {}
@@ -884,12 +907,13 @@ class SimulatedVenue:
             self._xs = previous
 
     def _flush(self, instrument: str) -> None:
-        """Apply the book changes of ``instrument`` held back for a print, in arrival order."""
+        """Apply the book changes of ``instrument`` held back for the prints of their block, in
+        arrival order."""
         block = self._blocks.get(instrument)
         if block is None or not block.items:
             return
         items, block.items = block.items, []
-        for _, handler, event in items:
+        for handler, event in items:
             self._apply_at(event, handler)
 
     def _arm_block(self, instrument: str, block: _Block) -> None:
@@ -914,14 +938,16 @@ class SimulatedVenue:
         else:
             self._flush(instrument)
 
-    def _queue_prices(self, event: Event, instrument: str) -> tuple[Decimal, ...] | None:
-        """The prices at which ``event`` changes the displayed size where one of the venue's
-        resting limit orders queues (``None``: it moves no queue)."""
+    def _moves_queue(self, event: Event, instrument: str) -> bool:
+        """Whether ``event`` changes the displayed size at a price where one of the venue's
+        resting limit orders queues."""
         orders = self._by_instrument.get(instrument)
         if not orders:
-            return None
+            return False
         kind = type(event)
-        prices: list[Decimal] | None = None
+        market = self._markets.get(instrument)
+        # with depth, a quote drops the levels its best price has moved past
+        drops = kind is QuoteTick and market is not None and market.depth is not None
         for o in orders:
             if o.state != "working" or o.q is None or o.eff_kind != "limit" or o.held:
                 continue
@@ -932,9 +958,13 @@ class SimulatedVenue:
                     continue
                 size = event.size  # type: ignore[attr-defined]
             elif kind is QuoteTick:
-                if (event.bid if buy else event.ask) != price:  # type: ignore[attr-defined]
+                touch = event.bid if buy else event.ask  # type: ignore[attr-defined]
+                if touch == price:
+                    size = event.bid_size if buy else event.ask_size  # type: ignore[attr-defined]
+                elif drops and touch is not None and (touch < price if buy else touch > price):
+                    size = _ZERO
+                else:
                     continue
-                size = event.bid_size if buy else event.ask_size  # type: ignore[attr-defined]
             else:  # BookSnapshot
                 size = _ZERO
                 for level in event.bids if buy else event.asks:  # type: ignore[attr-defined]
@@ -942,22 +972,20 @@ class SimulatedVenue:
                         size = level.size
                         break
             if size != o.level_seen:
-                if prices is None:
-                    prices = []
-                prices.append(price)  # type: ignore[arg-type]
-        return None if prices is None else tuple(prices)
+                return True
+        return False
 
     def _in_block(
         self, instrument: str, event: Event, handler: Callable[[Any], None], ts: int
     ) -> bool:
-        """Block bookkeeping of a tick event on the exchange clock; ``True`` when the event was
-        applied here or is held back, ``False`` for the caller to apply it as usual.
+        """Block bookkeeping of a tick event on the exchange clock; ``True`` when the event is
+        held back, ``False`` for the caller to apply it as usual.
 
-        A print is applied before the held book change it belongs to (and before any change
-        held ahead of that one, which keeps their order); a print no held change waits for is
-        applied as usual.  A book change that moves a queue and whose print has not been seen
-        is held until the block ends: an event with another stamp, a request reaching the
-        exchange, the end of the data, or ``_BLOCK_GRACE_NS`` of local time."""
+        A print is applied as it arrives.  A book change that moves a queue is held until the
+        block ends (an event with another stamp, a request reaching the exchange, the end of the
+        data, or ``_BLOCK_GRACE_NS`` of local time), and so is every change after it, which keeps
+        their order: the change already contains every print of its block, and a print arriving
+        after it would otherwise be counted twice, once by the clamp and once as a trade."""
         blocks = self._blocks
         block = blocks.get(instrument)
         if block is not None and block.ts != ts:
@@ -965,39 +993,15 @@ class SimulatedVenue:
             del blocks[instrument]
             block = None
         if type(event) is TradeTick:
-            if block is None:
-                if not self._by_instrument.get(instrument):
-                    return False
-                block = blocks[instrument] = _Block(ts)
-            price = event.price
-            block.printed[price] = block.printed.get(price, 0) + 1
-            items = block.items
-            for i, (waiting, _, _) in enumerate(items):
-                if waiting is not None and price in waiting:
-                    block.items = items[i + 1 :]
-                    for j, (_, held_handler, held) in enumerate(items[: i + 1]):
-                        if j == i:
-                            self._apply_at(event, handler)
-                        self._apply_at(held, held_handler)
-                    return True
             return False
-        prices = self._queue_prices(event, instrument)
-        if prices is not None:
+        if block is None or not block.items:
+            if not self._moves_queue(event, instrument):
+                return False
             if block is None:
                 block = blocks[instrument] = _Block(ts)
-            waiting = False
-            for price in prices:
-                seen = block.depth.get(price, 0) + 1
-                block.depth[price] = seen
-                waiting = waiting or block.printed.get(price, 0) < seen
-            if not waiting:
-                prices = None
-        if block is None or not (block.items or prices is not None):
-            return False
-        if not block.items:
             block.due = self._now() + _BLOCK_GRACE_NS
             self._arm_block(instrument, block)
-        block.items.append((prices, handler, event))
+        block.items.append((handler, event))
         return True
 
     def _tick(self, event: Event, handler: Callable[[Any], None]) -> None:
@@ -1009,6 +1013,8 @@ class SimulatedVenue:
             lag = self._lag[instrument] = FeedLag()
         delay = event.ts_init - event.ts_event + self.clock_offset_ns
         lag.add(delay)
+        if self._by_instrument.get(instrument):
+            self._halt_sweep(instrument, event.ts_event)
         if delay > _LAG_WARN_NS and instrument not in self._lag_warned:
             self._lag_warned.add(instrument)
             now = self._now()
@@ -1077,6 +1083,50 @@ class SimulatedVenue:
         tz = source.latest.rules.calendar.tz
         return rules_on(source, from_ns(self._now()).astimezone(tz).date())
 
+    def _halt_book(self, instrument: str) -> Rulebook | None:
+        """The rulebook of ``instrument`` if one of its versions is suspended (looked up once)."""
+        if instrument not in self._halt_books:
+            source = self._rules_of(instrument)
+            self._halt_books[instrument] = (
+                source
+                if isinstance(source, Rulebook) and any(v.suspended for v in source.versions)
+                else None
+            )
+        return self._halt_books[instrument]
+
+    def _halted(self, instrument: str, market: _Market, ts: int) -> bool:
+        """No matching at ``ts``: a status halt, or a venue date the rulebook suspends."""
+        if market.status is InstrumentStatus.HALTED:
+            return True
+        book = self._halt_book(instrument)
+        return book is not None and book.at(_venue_date(book, ts)).suspended
+
+    def _halt_at(self, instrument: str, ts: int) -> str | None:
+        """The rulebook's refusal (:func:`~vietquant.markets.rulebook.halt_on`) for
+        ``instrument`` on the venue date of ``ts`` once it never trades again
+        (:func:`~vietquant.markets.rulebook.resumes_on`); an order waits through a suspension
+        that ends."""
+        book = self._halt_book(instrument)
+        if book is None:
+            return None
+        day = _venue_date(book, ts)
+        return None if resumes_on(book, day) is not None else halt_on(book, day)
+
+    def _halt(self, instrument: str) -> str | None:
+        """The refusal for a new or released order on ``instrument`` now: the bar clock's (bar
+        date), else by the venue date of the clock (a quote can be a day ahead of the last bar)."""
+        clock = self._clocks.get(instrument)
+        return (None if clock is None else clock.halt) or self._halt_at(instrument, self._now())
+
+    def _halt_sweep(self, instrument: str, ts: int) -> None:
+        """Tick path: once the rulebook ends trading on the venue date of ``ts``, reject the working
+        orders of ``instrument`` (once each: a rejected order is gone) with the refusal."""
+        reason = self._halt_at(instrument, ts)
+        if reason is not None:
+            for o in list(self._by_instrument[instrument]):
+                if o.state == "working" and not o.held:
+                    self._finish(o, OrderState.REJECTED, reason)
+
     def _emit(self, event: Event) -> None:
         assert self._sink is not None
         self._sink(event)
@@ -1134,11 +1184,17 @@ class SimulatedVenue:
         xs = self._xs
         return now + self.clock_offset_ns if xs is None else xs
 
-    def _order_event(self, o: _Order, state: OrderState, reason: str = "") -> OrderEvent:
+    def _order_event(
+        self, o: _Order, state: OrderState, reason: str = "", code: str = ""
+    ) -> OrderEvent:
         now = self._now()
         req = o.request
+        # One order's reports never step back in exchange time: a request run after a fill the
+        # exchange had already made (a local clock behind the exchange's) would be dated before
+        # it, and the OMS drops the quantity of a report older than one it has applied.
+        o.stamped = stamp = max(self._stamp(now), o.stamped)
         return OrderEvent(
-            ts_event=self._stamp(now),
+            ts_event=stamp,
             ts_init=now,
             client_order_id=req.client_order_id,
             instrument=req.instrument,
@@ -1151,9 +1207,10 @@ class SimulatedVenue:
             venue_order_id=o.venue_id,
             reason=reason,
             trigger_price=None if o.spec is None else o.spec.trigger_price,
+            reason_code=code,
         )
 
-    def _finish(self, o: _Order, state: OrderState, reason: str) -> None:
+    def _finish(self, o: _Order, state: OrderState, reason: str, code: str = "") -> None:
         o.state = "done"
         o.label = state
         self._by_instrument[o.instrument].remove(o)
@@ -1161,8 +1218,10 @@ class SimulatedVenue:
             done = self._done
             done.append(o.request.client_order_id)
             while len(done) > self._retain:
-                self._orders.pop(done.popleft(), None)
-        self._send(o, self._order_event(o, state, reason))
+                old = done.popleft()
+                self._orders.pop(old, None)
+                self._contingency.forget(old)
+        self._send(o, self._order_event(o, state, reason, code))
         actions = self._contingency.on_terminal(
             o.request.client_order_id, state.value, o.total - o.remaining
         )
@@ -1236,6 +1295,10 @@ class SimulatedVenue:
             return
         if target != o.total:
             self._resize(o, target)
+        reason = self._halt(o.instrument)
+        if reason is not None:  # a held order outlives the sweep that rejects working ones
+            self._finish(o, OrderState.REJECTED, reason)
+            return
         now = self._now()
         o.ready = now
         o.trail_since = now
@@ -1243,7 +1306,7 @@ class SimulatedVenue:
         if o.kind in _TRAIL_KINDS and o.bo is not None:
             self._start_trail(o, reference)
         market = self._markets.get(o.instrument)
-        if market is not None and market.has_price and market.status is not InstrumentStatus.HALTED:
+        if market is not None and market.has_price and not self._halted(o.instrument, market, now):
             self._arrive(o, market)
 
     def _start_trail(self, o: _Order, reference: Decimal | None) -> None:
@@ -1253,8 +1316,7 @@ class SimulatedVenue:
             reference = market.last
         if reference is None:
             reference = self._cache_close(o.instrument)
-        ref = reference if reference is not None else Decimal(1)
-        instrument = self._instrument(o.instrument, self._resolve(o.instrument), ref)
+        instrument = self._instrument(o.instrument, self._resolve(o.instrument))
         ord_.init_trail(o.bo.order, o.cond, instrument, reference)
         o.bo.cond = o.cond
 
@@ -1329,7 +1391,7 @@ class SimulatedVenue:
             and not o.held
             and market is not None
             and market.has_price
-            and market.status is not InstrumentStatus.HALTED
+            and not self._halted(o.instrument, market, self._now())
         )
         if live and price is not None and o.spec is not None and o.spec.post_only:
             assert market is not None
@@ -1384,7 +1446,7 @@ class SimulatedVenue:
             return
         req = o.request
         rules = self._resolve(req.instrument)
-        reason = self._validate(o, rules)
+        reason = self._halt(req.instrument) or self._validate(o, rules)
         if not reason and rejected(self._reject_prob, self._reject_seed, o.seq, o.ts_submit):
             reason = "rejected by the venue (reject_prob)"
         if reason:
@@ -1423,7 +1485,7 @@ class SimulatedVenue:
             if not o.held and o.kind in _TRAIL_KINDS:
                 self._start_trail(o, None)
             return  # waits for an auction print, the parent, or for bars / the first price
-        if market.status is InstrumentStatus.HALTED:
+        if self._halted(o.instrument, market, self._now()):
             return
         if o.kind in _TRAIL_KINDS:
             self._start_trail(o, None)
@@ -1440,7 +1502,9 @@ class SimulatedVenue:
             return
         if o.spec is not None and o.spec.post_only and not o.triggered:
             if self._would_cross(o, market):
-                self._finish(o, OrderState.REJECTED, "post-only order would take liquidity")
+                self._finish(
+                    o, OrderState.REJECTED, "post-only order would take liquidity", WOULD_TAKE
+                )
                 return
         if o.kind in _TRIGGER_KINDS or o.kind in _TRAIL_KINDS:
             self._check_trigger(o, market)
@@ -1574,34 +1638,19 @@ class SimulatedVenue:
         if ref is None:
             return
         side = o.request.side
-        sell = side is Side.SELL
         kind = o.kind
-        rules = self._resolve(o.instrument)
-        instrument = self._instrument(o.instrument, rules, ref)
+        instrument = self._instrument(o.instrument, self._resolve(o.instrument))
         if kind in _TRAIL_KINDS:
             trail = o.bo.order.trail
             assert trail is not None
-            state = o.cond
-            if not state.active:
-                act = trail.activation
-                if act is not None and not (ref >= act if sell else ref <= act):
-                    return
-                state.active = True
-            state.extreme = (
-                ref if state.extreme is None else (max if sell else min)(state.extreme, ref)
-            )
-            state.level = ord_.trail_level(side, trail, state.extreme, instrument, state.level)
-            level = state.level
-            hit = ref <= level if sell else ref >= level
-        else:
-            spec = o.spec
-            assert spec is not None and spec.trigger_price is not None
-            level = spec.trigger_price
-            if kind in ("STOP", "STOP_LIMIT"):
-                hit = ref <= level if sell else ref >= level
-            else:
-                hit = ref >= level if sell else ref <= level
-        if hit:
+            if ord_.trail_tick(side, trail, o.cond, ref, instrument):
+                assert o.cond.level is not None
+                self._fire(o, market, o.cond.level, ref, instrument)
+            return
+        spec = o.spec
+        assert spec is not None and spec.trigger_price is not None
+        level = spec.trigger_price
+        if ord_.price_hit(side, level, ref, stop=kind in ("STOP", "STOP_LIMIT")):
             self._fire(o, market, level, ref, instrument)
 
     def _fire(
@@ -1651,12 +1700,14 @@ class SimulatedVenue:
             return
         self._release_report(o)
         market = self._markets.get(o.instrument)
-        if market is None or market.status is InstrumentStatus.HALTED:
+        if market is None or self._halted(o.instrument, market, self._now()):
             return
         self._match_arrival(o, market)
 
     def _mtl(self, o: _Order, market: _Market) -> None:
-        """Market-to-limit: take the best opposing level, rest the remainder at its price."""
+        """Market-to-limit: take the best opposing level; the remainder becomes a limit order at
+        that price or where the venue puts it (``MarketRules.mtl_rest_price``), which takes the
+        levels it reaches and rests."""
         levels = self._levels(o, market)
         if not levels:
             return
@@ -1665,8 +1716,14 @@ class SimulatedVenue:
         if qty > 0 and not self._fill(o, qty, price, "taker", book=market):
             return
         if o.state == "working" and o.remaining > 0:
-            o.eff_kind, o.eff_price = "limit", price
-            self._rest(o, market)
+            rules = self._resolve(o.instrument)
+            reference = self._reference.get(o.instrument)
+            limits = None if reference is None else rules.limits(reference)
+            o.eff_kind = "limit"
+            o.eff_price = rules.mtl_rest_price(o.request.side, price, limits)
+            self._take(o, market, levels[1:])
+            if o.state == "working":
+                self._rest(o, market)
 
     def _match_arrival(self, o: _Order, market: _Market) -> None:
         tif = o.request.time_in_force
@@ -1720,8 +1777,14 @@ class SimulatedVenue:
             total += size
         return total
 
-    def _take(self, o: _Order, market: _Market) -> None:
-        for price, size in self._levels(o, market):
+    def _take(
+        self,
+        o: _Order,
+        market: _Market,
+        levels: list[tuple[Decimal, Decimal | None]] | None = None,
+    ) -> None:
+        """Take ``levels`` (default: everything displayed) up to the order's limit."""
+        for price, size in self._levels(o, market) if levels is None else levels:
             if o.state != "working" or o.remaining == 0 or not self._acceptable(o, price):
                 break
             qty = o.remaining if size is None else min(o.remaining, size)
@@ -1978,7 +2041,9 @@ class SimulatedVenue:
             ),
         )
         full = o.remaining == 0
-        actions = self._contingency.on_fill(req.client_order_id, qty, o.total - o.remaining, full)
+        actions = self._contingency.on_fill(
+            req.client_order_id, qty, o.total - o.remaining, full, reduce_only=reduce
+        )
         if full:
             self._finish(o, OrderState.FILLED, "")
         else:
@@ -1996,11 +2061,13 @@ class SimulatedVenue:
         return market
 
     def _on_trade(self, event: TradeTick) -> None:
+        if event.off_book:  # a put-through or odd lot fills no order of the book
+            return
         market = self._market(event.instrument)
         price, size = event.price, event.size
         market.last = price
-        if market.status is not InstrumentStatus.HALTED:
-            ts = event.ts_event
+        ts = event.ts_event
+        if not self._halted(event.instrument, market, ts):
             for o in self._working(event.instrument):
                 if o.state != "working" or o.x_arrive > ts:
                     continue  # (an order is never filled by an event older than its arrival)
@@ -2070,7 +2137,7 @@ class SimulatedVenue:
         self._after_book_update(event.instrument, market, event.ts_event)
 
     def _after_book_update(self, instrument: str, market: _Market, ts: int) -> None:
-        if market.status is InstrumentStatus.HALTED:
+        if self._halted(instrument, market, ts):
             return
         for o in self._working(instrument):
             if o.state != "working" or o.x_arrive > ts:
@@ -2131,20 +2198,23 @@ class SimulatedVenue:
 
     # -- bar events -------------------------------------------------------------------
 
-    def _instrument(self, instrument: str, rules: MarketRules, price: Decimal) -> Instrument:
-        tick = rules.ticks.tick(price)
-        key = (instrument, tick, rules.lot_size)
-        found = self._instruments.get(key)
-        if found is None:
-            venue, symbol = split_instrument(instrument)
-            found = self._instruments[key] = Instrument(
-                symbol=symbol,
-                currency=rules.currency,
-                tick_size=tick,
-                lot_size=rules.lot_size,
-                multiplier=rules.multiplier,
-                venue=venue,
-            )
+    def _instrument(self, instrument: str, rules: MarketRules) -> LadderInstrument:
+        """``instrument`` on the tick ladder and board lot of ``rules``, as the bar engine prices
+        it."""
+        known = self._instruments.get(instrument)
+        if known is not None and known[0] is rules:
+            return known[1]
+        venue, symbol = split_instrument(instrument)
+        plain = Instrument(
+            symbol=symbol,
+            currency=rules.currency,
+            tick_size=min(tick for _, tick in rules.ticks.steps),
+            lot_size=rules.lot_size,
+            multiplier=rules.multiplier,
+            venue=venue,
+        )
+        found = on_ladder(plain, rules.ticks, rules.lot_size)
+        self._instruments[instrument] = (rules, found)
         return found
 
     def _clock_for(self, event: BarEvent) -> SymbolClock:
@@ -2182,10 +2252,21 @@ class SimulatedVenue:
                 continue
             if instrument not in self._bar_seen:
                 continue
+            intraday = not self._clocks[instrument].daily
             for o in list(orders):  # good-till-date orders end at the first bar after expiry
                 expiry = None if o.spec is None else o.spec.expire_ts_ns
                 if o.state == "working" and expiry is not None and ts > expiry:
                     self._finish(o, OrderState.EXPIRED, f"gtd order expired at {expiry}")
+                elif (
+                    intraday
+                    and o.request.time_in_force == "day"
+                    and o.state == "working"
+                    and not o.held
+                    and o.ready + o.entry_ns < ts
+                ):
+                    end = self._day_end(o, ts, instrument in by_instrument)
+                    if end is not None and ts > end:
+                        self._finish(o, OrderState.EXPIRED, "day order expired")
             eligible += [
                 o
                 for o in orders
@@ -2208,13 +2289,28 @@ class SimulatedVenue:
                     self._bar_attempt(o, bar, used)
             if o.state == "working" and o.request.time_in_force not in ("gtc", "gtd"):
                 if o.request.time_in_force == "day":
-                    self._finish(o, OrderState.EXPIRED, "day order expired")
+                    end = o.day_end
+                    if self._clocks[o.instrument].daily or (end is not None and ts >= end):
+                        self._finish(o, OrderState.EXPIRED, "day order expired")
                 else:
                     self._finish(
                         o, OrderState.CANCELED, f"{o.request.time_in_force} remainder cancelled"
                     )
         self._fold_trailing(ts, by_instrument)
-        self._warn_zero_volume()
+        self._warn_bars()
+
+    def _day_end(self, o: _Order, ts: int, printed: bool) -> int | None:
+        """When an eligible intraday DAY order's trading day ends, fixed once known (the engine's
+        rule, from the time the order reached the venue; ``printed``: its instrument has a bar at
+        ``ts``)."""
+        if o.day_end is None:
+            o.day_end = day_order_end(
+                self._clocks[o.instrument],
+                _BAR_TYPES.get(o.request.order_type, OrderType.MARKET),
+                o.ready + o.entry_ns,
+                ts if printed else None,
+            )
+        return o.day_end
 
     def zero_volume(self) -> dict[str, object]:
         """Fill attempts refused on zero-volume bars per symbol (``refused``) and the symbols
@@ -2225,16 +2321,19 @@ class SimulatedVenue:
             return {}
         return {"refused": dict(guard.refused), "volume_unknown": sorted(guard.unknown)}
 
-    def _warn_zero_volume(self) -> None:
-        """One warning per run for each zero-volume case (see ``ZeroVolumeGuard``)."""
+    def _warn_bars(self) -> None:
+        """One warning per run for each kind of doubtful bar fill."""
         guard = self._bar_model.guard
-        for index, found, note in (
-            (0, guard.refused, guard.refused_note),
-            (1, guard.unknown, guard.unknown_note),
+        for kind, found, note in (
+            ("refused", guard.refused, guard.refused_note),
+            ("unknown", guard.unknown, guard.unknown_note),
+            ("exceeded", guard.exceeded, guard.exceeded_note),
+            ("at_limit", guard.at_limit, guard.at_limit_note),
+            ("averaged", guard.averaged, guard.averaged_note),
         ):
-            if self._zv_warned[index] or not found:
+            if kind in self._bar_warned or not found:
                 continue
-            self._zv_warned[index] = True
+            self._bar_warned.add(kind)
             now = self._now()
             self._emit(
                 LogEvent(
@@ -2291,7 +2390,7 @@ class SimulatedVenue:
                 ):
                     clock = self._clock_for(event)
                     assert clock.rules is not None
-                    inst = self._instrument(instrument, clock.rules, event.open)
+                    inst = self._instrument(instrument, clock.rules)
                     ord_.update_trail(o.bo.order, o.cond, self._bar_of(event), inst)
 
     def _cache_close(self, instrument: str) -> Decimal | None:
@@ -2306,14 +2405,18 @@ class SimulatedVenue:
 
     def _venue_allows(self, o: _Order, kind: OrderType, clock: SymbolClock) -> bool:
         """The bar engine's venue gate: fill window, one-time order check, locked limits (a
-        negotiated order needs no board liquidity, so a locked bar does not stop it)."""
+        negotiated order needs no board liquidity, so a locked bar does not stop it).  On a date
+        the rulebook suspends (``clock.halt``) the order is rejected with that reason."""
         rules = clock.rules
         assert rules is not None
         req = o.request
         if not clock.accepts(kind):
+            if clock.halt is not None:
+                self._finish(o, OrderState.REJECTED, clock.halt)
             return False
         if not o.checked:
             o.checked = True
+            self._bar_model.guard.ordered(split_instrument(o.instrument)[1], rules)
             if req.order_type == "NEGOTIATED":
                 assert req.price is not None
                 reason = self._boards.negotiated_issue(req.quantity, req.price, rules, clock)
@@ -2329,12 +2432,26 @@ class SimulatedVenue:
         return not (clock.locked_up if req.side is Side.BUY else clock.locked_down)
 
     def _bar_attempt(self, o: _Order, event: BarEvent, used: dict[str, Decimal]) -> None:
-        req = o.request
         clock = self._clock_for(event)
+        bar = self._bar_of(event)
+        symbol = bar.symbol
+        model = self._bar_model.slippage
+        if isinstance(model, TransientImpact):
+            previous = model.checkpoint(symbol)
+            remaining = o.remaining
+            self._try_bar(o, bar, event, clock, used)
+            if o.remaining == remaining:
+                model.restore(symbol, previous)
+        else:
+            self._try_bar(o, bar, event, clock, used)
+
+    def _try_bar(
+        self, o: _Order, bar: Bar, event: BarEvent, clock: SymbolClock, used: dict[str, Decimal]
+    ) -> None:
+        req = o.request
         rules = clock.rules
         assert rules is not None
-        symbol = split_instrument(req.instrument)[1]
-        bar = self._bar_of(event)
+        symbol = bar.symbol
         if o.bo is not None:
             self._planned_attempt(o, o.bo, bar, event, clock, used)
             return
@@ -2342,7 +2459,7 @@ class SimulatedVenue:
         kind = _BAR_TYPES.get(req.order_type, OrderType.MARKET)
         if not self._venue_allows(o, kind, clock):
             return
-        instrument = self._instrument(req.instrument, rules, bar.open)
+        instrument = self._instrument(req.instrument, rules)
         order = Order(
             o.seq,
             symbol,
@@ -2358,9 +2475,7 @@ class SimulatedVenue:
         fill = self._bar_execute(order, o.remaining, bar, instrument, spent, clock)
         if fill is None:
             return
-        self._bar_book(
-            o, fill.quantity, fill.price, fill.liquidity, fill.fee, clock, used, spent, key
-        )
+        self._bar_book(o, fill, bar, clock, used, spent, key)
 
     def _bar_execute(
         self,
@@ -2373,6 +2488,7 @@ class SimulatedVenue:
         *,
         reference: Decimal | None = None,
         fixed: tuple[Decimal, Liquidity] | None = None,
+        trial: BarExecutionModel | None = None,
     ) -> Fill | None:
         """Quote a plain order on the main board, or on its own board (PLO, negotiated, odd lot)."""
         boards = self._boards
@@ -2383,7 +2499,7 @@ class SimulatedVenue:
             and boards.is_odd(order, clock.rules)
         ):
             return boards.fill(order, quantity, bar, instrument, clock, spent)
-        return self._bar_model.execute(
+        return (trial or self._bar_model).execute(
             order, quantity, bar, instrument, spent, reference=reference, fixed=fixed
         )
 
@@ -2404,10 +2520,8 @@ class SimulatedVenue:
     def _bar_book(
         self,
         o: _Order,
-        quantity: Decimal,
-        price: Decimal,
-        liquidity_kind: Liquidity,
-        model_fee: Decimal,
+        fill: Fill,
+        bar: Bar,
         clock: SymbolClock,
         used: dict[str, Decimal],
         spent: Decimal,
@@ -2417,15 +2531,20 @@ class SimulatedVenue:
         rules = clock.rules
         assert rules is not None
         auction = req.order_type in _AUCTION_TYPES or req.order_type == "PLO"
-        liquidity = "auction" if auction else _LIQUIDITY[liquidity_kind]
-        fee = self._bar_fee(req, quantity, price, model_fee, rules)
+        liquidity = "auction" if auction else _LIQUIDITY[fill.liquidity]
+        fee = self._bar_fee(req, fill.quantity, fill.price, fill.fee, rules)
         before = self._accounting.quantity(req.instrument) if self._accounting else _ZERO
-        if not self._fill(o, quantity, price, liquidity, fee, clock):
+        quantity = self._fill(o, fill.quantity, fill.price, liquidity, fee, clock)
+        if not quantity:
             return False
         if req.side is Side.BUY:
             covered = min(quantity, -before) if before < 0 else _ZERO
             clock.record_buy(quantity - covered)
         used[key] = spent + quantity
+        if key == bar.symbol:
+            guard = self._bar_model.guard
+            guard.booked(key, spent, used[key], bar.volume)
+            guard.limit_fill(fill, clock.day_limits())
         return True
 
     def _planned_attempt(
@@ -2443,9 +2562,12 @@ class SimulatedVenue:
         assert rules is not None
         window = _BAR_TYPES.get(req.order_type, OrderType.MARKET)
         if not clock.accepts(window):
+            if clock.halt is not None:
+                self._finish(o, OrderState.REJECTED, clock.halt)
             return
         if not o.checked:
             o.checked = True
+            self._bar_model.guard.ordered(bar.symbol, rules)
             spec = o.spec
             limit = o.shown_price if req.order_type in _LIMIT_KINDS else None
             if req.order_type == "NEGOTIATED":
@@ -2466,7 +2588,7 @@ class SimulatedVenue:
         locked = req.order_type != "NEGOTIATED" and (
             clock.locked_up if req.side is Side.BUY else clock.locked_down
         )
-        instrument = self._instrument(req.instrument, rules, bar.open)
+        instrument = self._instrument(req.instrument, rules)
         acct = self._accounting
         assert acct is not None
         position = acct.quantity(req.instrument)
@@ -2525,10 +2647,8 @@ class SimulatedVenue:
         )
         if fill is None:
             return
-        if self._bar_book(
-            o, fill.quantity, fill.price, fill.liquidity, fill.fee, clock, used, spent, key
-        ):
-            ord_.after_fill(bo, fill.price, o.remaining)
+        if self._bar_book(o, fill, bar, clock, used, spent, key):
+            ord_.after_fill(bo, fill.price, o.remaining, clock.mtl_rest_price)
             o.eff_kind = _kind_name(bo.effective)
 
     # -- hedging, baskets and reports -----------------------------------------------------
@@ -2613,6 +2733,7 @@ class SimulatedVenue:
         trial = self._accounting.copy()
         hedge = None if self._hedge is None else self._hedge.copy()
         tally = dict(used)
+        model = self._bar_model.basket_trial()
         for o in live:
             req = o.request
             event = by_instrument[o.instrument]
@@ -2627,7 +2748,7 @@ class SimulatedVenue:
                 return
             bar = self._bar_of(event)
             limit = req.price if req.order_type in ("limit", "NEGOTIATED") else None
-            instrument = self._instrument(req.instrument, rules, bar.open)
+            instrument = self._instrument(req.instrument, rules)
             order = Order(
                 o.seq,
                 split_instrument(req.instrument)[1],
@@ -2640,7 +2761,7 @@ class SimulatedVenue:
             )
             key = self._boards.volume_key(order, rules)
             spent = tally.get(key, _ZERO)
-            fill = self._bar_execute(order, o.remaining, bar, instrument, spent, clock)
+            fill = self._bar_execute(order, o.remaining, bar, instrument, spent, clock, trial=model)
             if fill is None or fill.quantity < o.remaining:
                 return
             fee = self._bar_fee(req, fill.quantity, fill.price, fill.fee, rules)

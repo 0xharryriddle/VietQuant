@@ -13,7 +13,7 @@ accepts a ``clusters`` prior (for example sectors) instead of a data-driven cut.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 
@@ -113,8 +113,8 @@ def _kendall(a: Sequence[float], b: Sequence[float]) -> float:
     return 0.0 if denom == 0 else (conc - disc) / denom
 
 
-def _entropy(counts: Mapping[object, int], total: int) -> float:
-    return -sum(c / total * math.log(c / total) for c in counts.values() if c)
+def _entropy(counts: Iterable[int], total: int) -> float:
+    return -sum(c / total * math.log(c / total) for c in counts if c)
 
 
 def _bin(values: Sequence[float], bins: int) -> list[int]:
@@ -145,7 +145,7 @@ def _vi_distance(a: Sequence[float], b: Sequence[float]) -> float:
         ca[x] = ca.get(x, 0) + 1
         cb[y] = cb.get(y, 0) + 1
         cj[(x, y)] = cj.get((x, y), 0) + 1
-    ha, hb, hj = _entropy(ca, n), _entropy(cb, n), _entropy(cj, n)
+    ha, hb, hj = _entropy(ca.values(), n), _entropy(cb.values(), n), _entropy(cj.values(), n)
     if hj <= 0:
         return 0.0
     return max(0.0, min(1.0, (2.0 * hj - ha - hb) / hj))
@@ -450,8 +450,9 @@ def _groups_from_prior(
         labels: Sequence[object] = [clusters[s] for s in names]
     else:
         seq = list(clusters)
-        if seq and all(isinstance(g, Sequence) and not isinstance(g, str) for g in seq):
-            groups = [sorted(int(i) for i in g) for g in seq]
+        nested = [g for g in seq if isinstance(g, Sequence) and not isinstance(g, str)]
+        if seq and len(nested) == len(seq):
+            groups = [sorted(int(i) for i in g) for g in nested]
             flat = sorted(i for g in groups for i in g)
             if flat != list(range(n)):
                 raise ValueError("cluster groups must cover every asset exactly once")

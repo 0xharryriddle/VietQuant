@@ -85,13 +85,13 @@ for pod in sim.pods:
 ```text
 715 valuation dates, 2021-01-04 to 2023-09-29
 symbols ('6A', '6B', '6E', '6J', 'BTCUSDT', 'CL', 'ES', 'ETHUSDT', 'GC', 'NQ', 'ZB', 'ZN')
-tsmom_futures        tsmom                   return +15.2%  Sharpe +1.32  max drawdown -2.5%
-carry_fx_futures     carry                   return +23.8%  Sharpe +0.73  max drawdown -14.6%
-trend_following      trend_following         return +31.4%  Sharpe +1.17  max drawdown -7.6%
-crypto_risk_parity   risk_parity_vol_target  return -13.2%  Sharpe -0.21  max drawdown -31.5%
+tsmom_futures        tsmom                   return +6.8%  Sharpe -0.15  max drawdown -4.1%
+carry_fx_futures     carry                   return +2.6%  Sharpe -0.10  max drawdown -24.1%
+trend_following      trend_following         return +18.1%  Sharpe +0.42  max drawdown -8.8%
+crypto_risk_parity   risk_parity_vol_target  return -13.2%  Sharpe -0.45  max drawdown -31.5%
 ```
 
-These are standalone pod results before any platform logic. They are a draw from a world that, by construction, contains no exploitable edge beyond what the generator's carry and factor structure happens to give each rule, so do not read any of them as a verdict on time-series momentum or carry. The seed (17) was chosen for this page because the fund makes money and therefore pays a performance fee, which is what sections 4 to 6 need to show. Seeds differ a lot, and most lose money after costs and fees: running this spec for seeds 1 and 2 gives the following.
+These are standalone pod results before any platform logic. The pod Sharpe ratios use the annual 3 % risk-free rate in `analysis`; that hurdle does not credit cash interest to the account. They are a draw from a world that, by construction, contains no exploitable edge beyond what the generator's carry and factor structure happens to give each rule, so do not read any of them as a verdict on time-series momentum or carry. The seed (17) was chosen for this page because the fund makes money and therefore pays a performance fee, which is what sections 4 to 6 need to show. Seeds differ a lot: running this spec for seeds 1 and 2 gives the following.
 
 ```python
 for seed in (1, 2):
@@ -101,8 +101,8 @@ for seed in (1, 2):
 ```
 
 ```text
-seed 1: net return -19.4%, Sharpe -1.99, max drawdown -19.8%
-seed 2: net return -1.1%, Sharpe -0.49, max drawdown -11.0%
+seed 1: net return -11.6%, Sharpe -1.30, max drawdown -17.3%
+seed 2: net return -6.1%, Sharpe -1.17, max drawdown -12.2%
 ```
 
 A real research process would count this selection as a trial. Pass a `study` (or the spec's `study` block) to `run_fund` and every pod backtest is recorded and deflated; see [studies](../studies.md).
@@ -122,13 +122,13 @@ print(f"firm with stops   : vol {firm.ann_vol:.2%}, Sharpe {firm.sharpe:.2f}, ma
 ```
 
 ```text
-allocation weights on the last day: {'tsmom_futures': 0.4, 'carry_fx_futures': 0.191, 'trend_following': 0.261, 'crypto_risk_parity': 0.148}
+allocation weights on the last day: {'tsmom_futures': 0.4, 'carry_fx_futures': 0.219, 'trend_following': 0.239, 'crypto_risk_parity': 0.142}
 firm leverage: first 1.0 last 3.0
 tsmom_futures        ladder events: none
-carry_fx_futures     ladder events: [('2021-06-09', 'cut'), ('2021-07-05', 'terminate')]
-trend_following      ladder events: [('2022-02-25', 'cut')]
+carry_fx_futures     ladder events: [('2021-06-14', 'cut'), ('2021-07-23', 'terminate')]
+trend_following      ladder events: [('2021-09-23', 'cut')]
 crypto_risk_parity   ladder events: [('2021-04-13', 'cut'), ('2021-05-26', 'terminate')]
-firm with stops   : vol 8.63%, Sharpe 0.91, max drawdown -6.36%, P&L 22,279,107
+firm with stops   : vol 7.81%, Sharpe 0.34, max drawdown -12.15%, P&L 7,442,902
 ```
 
 Compare these events with the standalone pod returns of section 2. A pod can finish its two years well ahead and still be cut early: the ladder reacts to the loss from its peak P&L measured against its original capital, at the moment it happens, and a pod that is cut or terminated earns less (or nothing) afterwards. The firm leverage ran at the 3x cap at the end because the target volatility of 10 % is higher than what the allocated, partly stopped book delivers unlevered.
@@ -142,7 +142,7 @@ print(f"firm without stops: vol {free.ann_vol:.2%}, Sharpe {free.sharpe:.2f}, ma
 ```
 
 ```text
-firm without stops: vol 10.20%, Sharpe 0.78, max drawdown -9.52%, P&L 22,435,897
+firm without stops: vol 9.97%, Sharpe 0.05, max drawdown -18.35%, P&L 1,413,279
 ```
 
 Pod-manager payouts are the other thing a platform adds. They are paid on winners even when the firm as a whole loses, and they are not clawed back (set `payout_carry_losses` to change that).
@@ -154,9 +154,9 @@ print(f"firm gross P&L {sum(p.firm_gross_pnl):,.0f}, firm net P&L {sum(p.firm_ne
 ```
 
 ```text
-payouts paid to pod managers: 4,290,543
-pass-through costs:            5,046,448
-firm gross P&L 31,616,098, firm net P&L 22,279,107
+payouts paid to pod managers: 1,863,390
+pass-through costs:            5,129,330
+firm gross P&L 14,435,621, firm net P&L 7,442,902
 ```
 
 ## 4. The administrator: fees, equalisation, gates
@@ -174,19 +174,18 @@ for t in admin.transactions:
 
 ```text
 method: series
-  management                     896,413.67
+  management                     833,582.62
   expenses                       146,205.48
-  performance_accrual            336,752.28
-  performance_crystallised       240,221.07
-  performance_redemption          51,360.82
+  performance_accrual            131,017.80
+  performance_redemption          35,560.32
 2021-06-30 Alpha Pension        subscribe filled   requested  10,000,000.00  cash  10,000,000.00  
 2021-09-30 Beta Endowment       subscribe filled   requested   5,000,000.00  cash   5,000,000.00  
 2022-03-31 Gamma Family Office  subscribe filled   requested   7,500,000.00  cash   7,500,000.00  
-2023-03-31 Beta Endowment       redeem    carried  requested   3,695,581.56  cash  -3,695,581.51  partially filled, remainder carried
-2023-06-30 Beta Endowment       redeem    filled   requested     637,624.51  cash    -637,624.50  
+2023-03-31 Beta Endowment       redeem    carried  requested   3,471,525.59  cash  -3,471,525.56  partially filled, remainder carried
+2023-06-30 Beta Endowment       redeem    filled   requested     670,715.70  cash    -670,715.72  
 ```
 
-The redemption of 80 % of Beta Endowment's holding exceeded the gate (15 % of NAV per dealing day), so it was filled in part, and the remainder was carried to the next dealing date. Now the investors' capital accounts. Each one pays the performance fee on their own gain, measured from their own entry price; that is what a series of shares (or equalisation) is for.
+The redemption of 80 % of Beta Endowment's holding exceeded the gate (15 % of NAV per dealing day), so it was filled in part, and the remainder was carried to the next dealing date. A redemption stated as a fraction of the holding is carried as a fraction too, so the unpaid part keeps earning (or losing) the fund's return until it is paid: the second payment is that remainder valued at the next dealing NAV. Now the investors' capital accounts. Each one pays the performance fee on their own gain, measured from their own entry price; that is what a series of shares (or equalisation) is for.
 
 ```python
 for name in ("Alpha Pension", "Beta Endowment", "Gamma Family Office"):
@@ -198,14 +197,14 @@ print("largest accounting-identity violation:", f"{max(admin.invariants().values
 ```
 
 ```text
-Alpha Pension        in   10,000,000 out            0 gross    2,385,883 mgmt   491,382 perf   361,783 closing   11,447,132
-Beta Endowment       in    5,000,000 out    4,333,206 gross      761,155 mgmt   169,439 perf   112,947 closing    1,118,581
-Gamma Family Office  in    7,500,000 out            0 gross    1,037,252 mgmt   235,593 perf   153,605 closing    8,114,418
-sum of closing capital: 20,680,130.50  fund NAV: 20,680,130.50
+Alpha Pension        in   10,000,000 out            0 gross      722,415 mgmt   442,859 perf    39,275 closing   10,157,101
+Beta Endowment       in    5,000,000 out    4,142,241 gross      412,371 mgmt   162,211 perf    44,469 closing    1,035,635
+Gamma Family Office  in    7,500,000 out            0 gross      677,893 mgmt   228,512 perf    82,834 closing    7,831,336
+sum of closing capital: 19,024,071.19  fund NAV: 19,024,071.19
 largest accounting-identity violation: 1.3e-20
 ```
 
-The invariants are exact identities, checked in `Decimal`: investor capital sums to NAV, gross P&L equals net P&L plus every fee, assets equal gross asset value, and the statements add up. A violation of more than rounding dust would mean a bug. Equalisation is the other way to reach the same fairness. The `equalisation_shares` method keeps one series of shares and adjusts share counts at each crystallisation; it should agree with the series method to within share-rounding dust.
+The invariants are exact identities, checked in `Decimal`: investor capital sums to NAV, gross P&L equals net P&L plus every fee, assets equal gross asset value, each investor's capital moves on every date by exactly what that date posts to the investor, and the per-investor fees add up to the fund's fee ledger. The performance fee in a statement is posted (booked at fee dates and on redemption, plus the change of the not-yet-paid accrued fee), never a balancing figure: `s.performance_fee_booked` and `s.performance_fee_accrual` split it, and `s.reconciliation_delta` would show any gap. A violation of more than rounding dust would mean a bug. Equalisation is the other way to reach the same fairness. The `equalisation_shares` method keeps one series of shares and adjusts share counts at each crystallisation; it should agree with the series method to within share-rounding dust.
 
 ```python
 eq = run_fund(th.fund_spec(method="equalisation_shares"))
@@ -215,12 +214,12 @@ for name in ("Alpha Pension", "Beta Endowment", "Gamma Family Office"):
 ```
 
 ```text
-Alpha Pension        series  11,447,131.56  equalisation  11,447,131.56  difference    -0.00
-Beta Endowment       series   1,118,580.61  equalisation   1,118,580.61  difference    -0.00
-Gamma Family Office  series   8,114,418.33  equalisation   8,114,418.33  difference     0.01
+Alpha Pension        series  10,157,100.54  equalisation  10,157,100.54  difference    -0.00
+Beta Endowment       series   1,035,634.51  equalisation   1,035,634.51  difference    -0.01
+Gamma Family Office  series   7,831,336.13  equalisation   7,831,336.13  difference    -0.00
 ```
 
-The two agree to within a few cents on about twenty million. They need not agree exactly, because rounding and the order of share issues differ, and the equalisation conventions (Crowe, Trinity) are not a single standard; the [fund accounting guide](../fund-accounting.md) lists them.
+The two agree to within a cent on about nineteen million. They need not agree exactly, because rounding and the order of share issues differ, and the equalisation conventions (Crowe, Trinity) are not a single standard; the [fund accounting guide](../fund-accounting.md) lists them.
 
 ## 5. The risk report
 
@@ -239,15 +238,15 @@ print("breaches:", len(r.limits.breaches), " warnings:", len(r.limits.warnings))
 ```
 
 ```text
-book as of 2023-09-29: leverage 1.36x, net 0.42x NAV 20,680,131
-historical VaR 1.17%, ES 1.74% of NAV at 99%, 250 observations
-stress equity_crash +7.35%
-stress rates_shock  -1.42%
-stress usd_rally    -0.29%
-limit gross leverage     value 1.3627 bound 12.0000 utilisation 11% ok
-limit net leverage       value 0.4247 bound 4.0000 utilisation 11% ok
-limit 99% one-day VaR    value 0.0117 bound 0.0800 utilisation 15% ok
-limit fund drawdown      value 0.0250 bound 0.2000 utilisation 13% ok
+book as of 2023-09-29: leverage 1.30x, net 0.53x NAV 19,024,071
+historical VaR 1.18%, ES 2.01% of NAV at 99%, 250 observations
+stress equity_crash +4.97%
+stress rates_shock  -2.17%
+stress usd_rally    -0.60%
+limit gross leverage     value 1.2995 bound 12.0000 utilisation 11% ok
+limit net leverage       value 0.5304 bound 4.0000 utilisation 13% ok
+limit 99% one-day VaR    value 0.0118 bound 0.0800 utilisation 15% ok
+limit fund drawdown      value 0.0344 bound 0.2000 utilisation 17% ok
 breaches: 0  warnings: 0
 ```
 
@@ -271,11 +270,11 @@ print(f"report: observed {sm['observed_sharpe']:.2f}, smoothing-adjusted {sm['ad
 ```text
 27 monthly net returns
 smoothing weights [1.0, 0.0, 0.0]  smoothing index 1.0
-naive Sharpe 0.44, Lo-adjusted 0.80 (eta 6.29, standard error 1.22)
-report: observed 0.44, smoothing-adjusted 0.44
+naive Sharpe -0.31, Lo-adjusted -0.39 (eta 4.44, standard error 0.86)
+report: observed -0.31, smoothing-adjusted -0.31
 ```
 
-The fit puts all of the weight on lag 0, so the smoothing index is 1 and unsmoothing changes nothing. That is the expected outcome for a NAV marked daily to liquid futures, and the model cannot represent negative autocorrelation at all. Lo's adjustment is larger than the naive Sharpe ratio instead: an `eta` above the i.i.d. value of the square root of 12 (3.46) means the monthly returns are negatively autocorrelated. With 27 monthly points the standard error is as large as the gap between the two, so neither is evidence of anything; the point of the exercise is to look before quoting a Sharpe ratio. Alpha needs the same care. The report regresses the fund's daily net returns on the benchmark (ES) with Newey–West (HAC) standard errors, so autocorrelation and heteroskedasticity do not overstate the t-statistic.
+The fit puts all of the weight on lag 0, so the smoothing index is 1 and unsmoothing changes nothing. That is the expected outcome for a NAV marked daily to liquid futures, and the model cannot represent negative autocorrelation at all. Lo's adjustment is larger in size than the naive Sharpe ratio instead: an `eta` above the i.i.d. value of the square root of 12 (3.46) means the monthly returns are negatively autocorrelated. With 27 monthly points the standard error (0.86) is ten times the gap between the two, so neither is evidence of anything; the point of the exercise is to look before quoting a Sharpe ratio. Alpha needs the same care. The report regresses the fund's daily net returns on the benchmark (ES) with Newey–West (HAC) standard errors, so autocorrelation and heteroskedasticity do not overstate the t-statistic.
 
 ```python
 h = sim.analytics["hac"]
@@ -285,15 +284,15 @@ print(f"HAC lags {h['lags']}, observations {h['n_obs']}")
 ```
 
 ```text
-alpha -2.34% a year (t = -0.52, p = 0.600), beta -0.235 (t = -7.49), R-squared 0.227
+alpha -6.78% a year (t = -1.61, p = 0.109), beta -0.200 (t = -9.40), R-squared 0.183
 HAC lags 5, observations 587
 ```
 
-The alpha is not distinguishable from zero, while the beta to ES is clearly negative in this draw: the fund's positive total return and a positive alpha are different claims, and the second must survive its standard error. With one synthetic seed the answer is mostly a statement about the generator.
+The alpha of −6.78 % a year is not distinguishable from zero (p = 0.109), while the beta to ES is clearly negative in this draw: the fund's small positive total return (+1.2 % net) and its alpha are different claims, and an alpha must survive its standard error. With one synthetic seed the answer is mostly a statement about the generator.
 
 ## 7. The report
 
-`FundReport` collects all of it: a letter to investors, the NAV path and monthly returns, fees, investors, dealing, pods, the risk report, return quality, research integrity, and the reproducibility checks. It renders to Markdown, to a self-contained HTML page with inline charts and no external requests, and to JSON.
+`FundReport` collects all of it: the run's warnings (`sim.warnings`, listed under the disclaimer before anything else), a letter to investors, the NAV path and monthly returns, fees, investors, dealing, pods, the risk report, return quality, research integrity, and the reproducibility checks. In this run the warnings include the 3 % cash rate that no pod earns: the pods book no interest on their cash (no `financing.cash_apr`), so every Sharpe ratio and alpha above is measured against a rate the fund never received. It renders to Markdown, to a self-contained HTML page with inline charts and no external requests, and to JSON.
 
 ```python
 import tempfile

@@ -11,8 +11,6 @@ from decimal import Decimal
 
 import pytest
 
-pytest.importorskip("numpy")
-
 from vietquant.trapbench import oracle, worlds
 from vietquant.trapbench.runner import robustness, run_trap
 from vietquant.trapbench.traps import TRAPS

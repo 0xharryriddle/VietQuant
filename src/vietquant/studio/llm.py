@@ -5,8 +5,9 @@ goes through the same :func:`~vietquant.studio.textcheck.finalize_thread` gates 
 draft.  If the call fails or the reply invents a number, breaks the length limit or uses advisory
 wording, :func:`polish` falls back to the finalized template draft and says why.
 
-Honest limits: nothing here was run against a live endpoint; the request and response shapes
-follow the public OpenAI ``/chat/completions`` format and tests use a fake transport.  The API key
+Honest limits: the request and response shapes follow the public OpenAI ``/chat/completions``
+format; tests use a fake transport.  The calls were run against a local ``mlx_lm`` server with two
+small models, neither of which returned a usable rewrite, and not against a hosted API.  The API key
 is only placed in the ``Authorization`` header and never appears in errors, notes or ``repr``.
 Draft text and fact values are sent to the configured server, so use a provider you trust with
 that content.  The model cannot be forced to obey the prompt, which is why the checks exist.
@@ -14,6 +15,7 @@ that content.  The model cannot be forced to obey the prompt, which is why the c
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -22,6 +24,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from vietquant.core.jsonio import _refusal_reason
 from vietquant.studio.facts import FactSheet
 from vietquant.studio.textcheck import ContentError, finalize_thread
 
@@ -69,8 +72,9 @@ def _urllib_transport(timeout: float) -> Transport:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
-            raise LLMError(f"LLM endpoint answered HTTP {exc.code}") from None
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            why = _refusal_reason(exc, auth)
+            raise LLMError(f"LLM endpoint answered HTTP {exc.code}{why}") from None
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             # a ValueError ("Invalid header value b'Bearer ...'") quotes the key: the type only
             raise LLMError(f"LLM request failed ({type(exc).__name__})") from None
 
@@ -145,7 +149,7 @@ def rewrite_thread(
         content = json.loads(raw)["choices"][0]["message"]["content"]
         reply = json.loads(_FENCE.sub("", content.strip()))
         rewritten = reply["posts"]
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
         raise LLMError("LLM reply is not the expected JSON {'posts': [...]}") from None
     if not isinstance(rewritten, list) or not all(
         isinstance(p, str) and p.strip() for p in rewritten

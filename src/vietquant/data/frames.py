@@ -10,14 +10,18 @@ and Arrow frames are read through their own public accessors and never imported 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, time, tzinfo
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from vietquant.core.domain import Bar, from_ns, to_ns
 from vietquant.data.bars import MarketData
+from vietquant.data.sessions import DailyLabel, SessionError, normalize_daily
 from vietquant.tables import Table
+
+if TYPE_CHECKING:
+    from vietquant.markets.base import MarketRules
 
 _PRICES = ("open", "high", "low", "close")
 
@@ -46,6 +50,10 @@ def market_data_from_frame(
     symbol_col: str = "symbol",
     ts_col: str | None = None,
     tz: str | tzinfo | None = None,
+    session: DailyLabel | str | None = None,
+    market: MarketRules | str | Mapping[str, MarketRules | str] | None = None,
+    close: time | None = None,
+    off_calendar: str = "raise",
 ) -> MarketData:
     """Build :class:`MarketData` from a table, pandas/polars DataFrame, Arrow table or mapping.
 
@@ -55,7 +63,15 @@ def market_data_from_frame(
     strings.  Naive timestamps are rejected unless ``tz`` (an IANA name or ``tzinfo``) says
     how to interpret them.  Floats convert through ``Decimal(repr(x))``, so ``0.1`` is the
     decimal ``0.1``.  Raises :class:`DataError` naming the row index (0-based) and column.
+
+    Daily bars: ``session`` declares how the source stamps a day bar (``"close"``, ``"end"``,
+    ``"start"`` or ``"utc_date"``) and ``market`` names its venue (rules, registry id, or a
+    mapping ``symbol -> venue``); every bar is then checked and restamped at its venue's daily
+    close by :func:`vietquant.data.sessions.normalize_daily` (``close`` and ``off_calendar`` are
+    passed on).  Without ``session`` the stamps are kept as they are.
     """
+    if (session is None) != (market is None):
+        raise DataError("session= and market= go together: declare the label and the venue")
     names = _names(frame)
     ts_name = _timestamp_column(names, ts_col)
     for required in (symbol_col, *_PRICES):
@@ -79,6 +95,11 @@ def market_data_from_frame(
             bars.append(Bar(symbol, to_ns(moment), o, h, low, c, volume))
         except ValueError as exc:
             raise DataError(f"row {i}: invalid bar ({exc})") from None
+    if session is not None and market is not None:
+        try:
+            bars = normalize_daily(bars, session, market, close=close, off_calendar=off_calendar)
+        except SessionError as exc:
+            raise DataError(str(exc)) from None
     try:
         return MarketData.from_bars(bars)
     except ValueError as exc:
@@ -138,6 +159,18 @@ def _missing(value: object) -> bool:
 
 
 def _moment(value: object, row: int, column: str, zone: tzinfo | None) -> datetime:
+    moment = _datetime(value, row, column)
+    if _naive(moment):
+        if zone is None:
+            raise DataError(
+                f"row {row}: column {column!r} has a naive timestamp; pass tz= to localize it"
+            )
+        moment = _localize(moment, zone, row, column)
+    return moment.astimezone(UTC)
+
+
+def _datetime(value: object, row: int, column: str) -> datetime:
+    """A cell as a ``datetime`` (aware or naive, as written)."""
     if _missing(value):
         raise DataError(f"row {row}: column {column!r} is missing")
     if isinstance(value, str):
@@ -152,13 +185,11 @@ def _moment(value: object, row: int, column: str, zone: tzinfo | None) -> dateti
         value = to_py()
     if not isinstance(value, datetime):
         raise DataError(f"row {row}: column {column!r} must be a timestamp")
-    if value.tzinfo is None or value.utcoffset() is None:
-        if zone is None:
-            raise DataError(
-                f"row {row}: column {column!r} has a naive timestamp; pass tz= to localize it"
-            )
-        value = _localize(value, zone, row, column)
-    return value.astimezone(UTC)
+    return value
+
+
+def _naive(moment: datetime) -> bool:
+    return moment.tzinfo is None or moment.utcoffset() is None
 
 
 def _localize(naive: datetime, zone: tzinfo, row: int, column: str) -> datetime:

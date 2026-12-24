@@ -35,10 +35,11 @@ returns of cost-type objectives (all negative) say nothing about whether the win
 reference; otherwise on ``returns``; ``sharpe_basis`` names which.  Next, a paired
 bootstrap *optimism* estimate (best in-sample mean on a resample minus the same config's mean
 on the episodes the resample left out, averaged over resamples; White, 2000 and Efron's
-optimism idea) when all configs share equally long returns; otherwise the analytic expected
-maximum of ``N`` equal-skill scores from the cross-config score variance.  The Bonferroni
-adjusted p-value of the winner's ``diff_pvalue`` metric is added when the objective reports
-one.  Validation episodes are reused across configs, so also confirm the winner on fresh
+optimism idea) when all configs share equally long returns, subtracted from the best score
+only when that score is the mean return; and always the analytic expected best of ``N``
+equal-skill scores (their mean plus the expected maximum from the cross-config spread).  The
+Bonferroni adjusted p-value of the winner's ``diff_pvalue`` metric is added when the objective
+reports one.  Validation episodes are reused across configs, so also confirm the winner on fresh
 seeds.  The environments are simulations: nothing here says anything about tradable results.
 
 ``store=`` (an :class:`vietquant.experiments.ExperimentStore`) logs every trial as a
@@ -286,17 +287,20 @@ def selection_report(
     """Multiple-testing diagnostics for choosing ``best`` among the configs in ``trials``.
 
     Each config is represented by its highest-budget evaluation.  Keys: ``n_configs``,
-    ``best_score``, ``score_std_across_configs``, ``expected_max_null`` (analytic: expected
-    maximum of ``n_configs`` equal-skill scores with the observed cross-config spread, via
-    :func:`vietquant.analytics.expected_max_sharpe`), and, when available, ``sharpe``,
-    ``psr_zero``, ``dsr`` and ``sharpe_basis`` (``"excess_over_reference"`` when every config
-    reports ``excess`` -- the per-episode paired difference agent minus reference policy on
-    identical seeds -- else ``"returns"``; the series is sign-adjusted so higher is better;
-    the cross-config Sharpe variance uses the same basis), ``bootstrap_optimism`` /
-    ``corrected_score`` (paired episode bootstrap on ``returns``, in score units; needs equally
-    long returns for all
-    configs) and ``pvalue_bonferroni``.  Scores are reported in the objective's own units,
-    sign as returned.
+    ``best_score``, ``score_std_across_configs``, ``expected_max_null`` (the best score to
+    expect by luck alone: if every config had the skill of their mean score, the expected
+    maximum -- minimum when minimising -- of ``n_configs`` scores with the observed
+    cross-config spread, i.e. the mean score plus
+    :func:`vietquant.analytics.expected_max_sharpe` of the spread; a best score near it is
+    what selection among equals produces), and, when available, ``sharpe``, ``psr_zero``,
+    ``dsr`` and ``sharpe_basis`` (``"excess_over_reference"`` when every config reports
+    ``excess`` -- the per-episode paired difference agent minus reference policy on identical
+    seeds -- else ``"returns"``; the series is sign-adjusted so higher is better; the
+    cross-config Sharpe variance uses the same basis), ``bootstrap_optimism`` (paired episode
+    bootstrap on ``returns``, in return units; needs equally long returns for all configs),
+    ``corrected_score`` (``best_score`` minus that optimism, only when the score is the mean
+    episode return; otherwise ``None`` and ``corrected_score_reason`` says why) and
+    ``pvalue_bonferroni``.  Scores are reported in the objective's own units, sign as returned.
     """
     from vietquant import analytics
 
@@ -314,7 +318,8 @@ def selection_report(
         "n_configs": n,
         "best_score": best.score,
         "score_std_across_configs": spread,
-        "expected_max_null": sign * analytics.expected_max_sharpe(n, spread * spread),
+        "expected_max_null": sign
+        * (statistics.fmean(scores) + analytics.expected_max_sharpe(n, spread * spread)),
     }
     winner = final.get(best.config, best)
     use_excess = all(t.excess is not None for t in reps)
@@ -344,7 +349,16 @@ def selection_report(
         optimism = _bootstrap_optimism(series, n_boot, seed)
         if optimism is not None:
             report["bootstrap_optimism"] = optimism
-            report["corrected_score"] = best.score - sign * optimism
+            if best.returns and math.isclose(
+                best.score, statistics.fmean(best.returns), rel_tol=1e-9, abs_tol=1e-12
+            ):
+                report["corrected_score"] = best.score - sign * optimism
+            else:
+                report["corrected_score"] = None
+                report["corrected_score_reason"] = (
+                    "the score is not the mean episode return, so the bootstrap optimism "
+                    "(in return units) cannot be subtracted from it"
+                )
     p = best.metrics.get("diff_pvalue")
     if p is not None:
         report["pvalue_bonferroni"] = min(1.0, p * n)
@@ -767,8 +781,7 @@ class RLObjective:
 
     Give disjoint train and validation data through the env configs (for ``Trading-v0``,
     ``start``/``end``), leaving one bar between them.  ``validation_config`` defaults to
-    ``train_config``.  Agents with a ``reset_state`` method (recurrent policies) are told
-    when each validation episode starts.
+    ``train_config``.
     """
 
     agent: str
@@ -796,11 +809,6 @@ class RLObjective:
         agent.learn(train_env, budget, seed=seed)
         val_config = self.train_config if self.validation_config is None else self.validation_config
         val_env = make(self.env_id, val_config)
-        reset_hook = getattr(agent, "reset_state", None)
-        if callable(reset_hook):
-            from vietquant.rl.sb3_extra import notify_reset
-
-            val_env = notify_reset(val_env, reset_hook)
 
         def random_reference() -> Any:  # fresh each time: same seed, same episode sequence
             return make_agent("random", val_env, seed=seed).policy()

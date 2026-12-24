@@ -14,7 +14,8 @@ user stream need the ``live`` extra (``websockets``).  See ``docs/hyperliquid.md
 
 Networks: the broker defaults to ``testnet``.  ``network="mainnet"`` raises unless the
 environment sets ``VIETQUANT_ALLOW_MAINNET=1`` and the broker gets a positive
-``max_order_notional``; the cap is checked before an order is signed.  Credentials come from
+``max_order_notional``; the cap is checked before an order is signed.  The broker's hosts must
+agree with its network (:func:`check_hosts`).  Credentials come from
 ``credential()``: ``HYPERLIQUID_TESTNET_PRIVATE_KEY`` (an API wallet key is enough and safer) and
 optionally ``HYPERLIQUID_TESTNET_ACCOUNT_ADDRESS`` (the account the wallet trades for; the
 signer's own address when absent); the mainnet pair is ``HYPERLIQUID_MAINNET_*``.
@@ -29,9 +30,11 @@ import threading
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from vietquant import diagnostics as diag
 from vietquant.adapters import _http, eth_sign
@@ -48,8 +51,10 @@ from vietquant.adapters.base import (
     AdapterError,
     OrderRequest,
     ProviderInfo,
+    RestoredOrder,
     UnknownOutcome,
     credential,
+    is_post_only,
     is_reduce_only,
 )
 from vietquant.core.domain import Side
@@ -95,6 +100,9 @@ _PARK_CHECK_SECONDS = 1.0
 _MAX_RESYNCS = 5  # book resyncs allowed within a minute before the stream gives up
 _MID_TTL_S = 1.0  # how long an ``allMids`` answer serves the notional checks and market prices
 _MIN_DEAD_MAN_S = 10.0  # scheduleCancel needs 5 s of lead; leave room for a late heartbeat
+
+#: The host of each network (its REST and WebSocket URLs share it).
+HOSTS = {network: urlsplit(url).hostname or "" for network, url in wire.API_URL.items()}
 
 _INFO = diag.probe(_MODULE, "info_request")
 _SUBMIT = diag.probe(_MODULE, "submit")  # order request -> exchange acknowledgement
@@ -162,6 +170,33 @@ def _first_open(start_ms: int, seconds: int) -> int:
     """Open time (epoch ms) of the first bar that closes at or after ``start_ms``."""
     width = seconds * 1000
     return -(-start_ms // width) * width - width
+
+
+def check_hosts(network: str, *urls: str) -> None:
+    """Fail closed: the broker's URLs must agree with ``network``; ``ValueError`` otherwise.
+
+    ``testnet`` talks only to the testnet host; ``mainnet`` (behind its own gate) to any host
+    but the testnet one, where its real-money signatures do not belong.  Schemes must be
+    ``https`` or ``wss``.
+    """
+    testnet = HOSTS["testnet"]
+    for url in urls:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if parts.scheme not in ("https", "wss"):
+            raise ValueError(f"{url!r}: use an https:// or wss:// URL")
+        if network != "mainnet" and host != testnet:
+            kind = "the mainnet host" if host == HOSTS["mainnet"] else "not the testnet host"
+            raise ValueError(
+                f"host {host!r} is {kind}: network='testnet' only talks to {testnet!r}; use "
+                "network='mainnet' (VIETQUANT_ALLOW_MAINNET=1 and max_order_notional) for "
+                "real-money hosts"
+            )
+        if network == "mainnet" and host == testnet:
+            raise ValueError(
+                f"host {host!r} is the testnet host: network='mainnet' signs real-money "
+                "actions; use network='testnet' for it"
+            )
 
 
 def _explain(exc: AdapterError) -> AdapterError:
@@ -592,11 +627,10 @@ def _round_price(price: Decimal, sz_decimals: int) -> Decimal:
 
 
 class _Tracked:
-    __slots__ = ("asset", "cloid", "coin", "oid", "state")
+    __slots__ = ("cloid", "coin", "oid", "state")
 
-    def __init__(self, coin: str, asset: int, cloid: str) -> None:
+    def __init__(self, coin: str, cloid: str) -> None:
         self.coin = coin
-        self.asset = asset
         self.cloid = cloid
         self.oid: int | None = None
         self.state = OrderState.SUBMITTED
@@ -610,11 +644,17 @@ class HyperliquidBroker:
     returns once the exchange answers the signed request; acceptance, fills and cancels arrive as
     events.  An order the exchange or the local checks refuse becomes an ``OrderEvent``
     ``REJECTED`` with the reason; authentication, signature, network and rate-limit errors raise
-    ``AdapterError``.
+    ``AdapterError``.  A submit whose answer is lost or unreadable raises ``UnknownOutcome``; a
+    market order whose mid price cannot be read raises a plain ``AdapterError`` (not sent).
+
+    ``base_url`` / ``ws_url`` must agree with ``network`` (:func:`check_hosts`); a mainnet
+    broker's ``info`` says ``paper_trading=False``.  ``restore_orders`` makes the fills of an
+    earlier run's orders reach their client ids and lets ``cancel`` address those orders.
 
     ``order_type`` ``"limit"`` (time in force ``gtc``, ``ioc`` or ``post_only``) and ``"market"``
     (sent as an IOC limit ``slippage`` beyond the mid price, as the official SDK does).
-    ``tags={"reduce_only": "1"}`` (read through ``base.is_reduce_only``) sets reduce-only.
+    ``tags={"reduce_only": "1"}`` (read through ``base.is_reduce_only``) sets reduce-only, and
+    ``tags={"post_only": "1"}`` (``base.is_post_only``) sends a ``gtc`` limit as ``post_only``.
     Prices and sizes must already satisfy the tick and lot rule: they are refused, never rounded.
     """
 
@@ -635,6 +675,9 @@ class HyperliquidBroker:
         docs_url="https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api",
         env=("HYPERLIQUID_TESTNET_PRIVATE_KEY", "HYPERLIQUID_TESTNET_ACCOUNT_ADDRESS"),
         extras=("live",),
+        reduce_only=True,
+        time_in_force=("gtc", "ioc"),
+        post_only=True,
         verified=(
             "2026-12-08: L1 action signing equals the official Python SDK 0.24.1 byte for byte "
             "(frozen vectors); public info reads and the orderUpdates and userFills streams of a "
@@ -693,7 +736,10 @@ class HyperliquidBroker:
         self._mids: tuple[float, Mapping[str, Any]] | None = None  # (monotonic time, allMids)
         self._api = _Api(base_url or wire.API_URL[network], weight_per_minute)
         self._ws_url = ws_url or wire.WS_URL[network]
+        check_hosts(network, self._api.base, self._ws_url)
         self._mainnet = network == "mainnet"
+        if self._mainnet:
+            self.info = replace(type(self).info, paper_trading=False)
         self._key: bytes | None = None
         self._signer = ""
         self._account = ""
@@ -915,7 +961,7 @@ class HyperliquidBroker:
         except AdapterError as exc:
             raise _explain(exc) from None
         if not isinstance(reply, dict):
-            raise AdapterError("hyperliquid /exchange returned an unexpected payload")
+            raise _http.InvalidResponse("hyperliquid /exchange returned an unexpected payload")
         if reply.get("status") == "err":
             text = str(reply.get("response"))
             hint = ""
@@ -936,7 +982,7 @@ class HyperliquidBroker:
         except KeyError:
             raise AdapterError(f"hyperliquid has no perpetual {symbol!r}") from None
 
-    def _reject(self, order: OrderRequest, reason: str) -> OrderEvent:
+    def _reject(self, order: OrderRequest, reason: str, code: str = "") -> OrderEvent:
         ts = now_ns()
         return OrderEvent(
             ts_event=ts,
@@ -949,6 +995,7 @@ class HyperliquidBroker:
             order_type=order.order_type.lower(),
             price=order.price,
             reason=reason,
+            reason_code=code,
         )
 
     async def _all_mids(self) -> Mapping[str, Any]:
@@ -989,17 +1036,29 @@ class HyperliquidBroker:
                 )
             if item.delisted:
                 raise ValueError(f"{item.coin} is delisted")
+            if is_post_only(order) and kind != "limit":
+                raise ValueError("a post-only order must be a limit order")
             price = order.price
             tif = "Ioc"
             reduce_only = is_reduce_only(order)
             mid: Decimal | None = None
             if kind == "market":
-                mid = await self._mid(item)
-                price = self._market_price(item, order.side, mid)
+                try:
+                    mid = await self._mid(item)
+                    price = self._market_price(item, order.side, mid)
+                except (AdapterError, ArithmeticError) as exc:  # before anything is signed
+                    raise AdapterError(
+                        f"hyperliquid: no market price for {order.client_order_id} ({exc}); the "
+                        "order was not sent"
+                    ) from None
             else:
                 if price is None:
                     raise ValueError("a limit order needs a price")
                 tif = wire.tif_of(order.time_in_force)
+                if is_post_only(order):
+                    if tif == "Ioc":
+                        raise ValueError("a post-only order rests: time_in_force 'ioc'")
+                    tif = wire.tif_of("post_only")
                 if self.max_order_notional is not None and (order.side is Side.SELL or reduce_only):
                     try:  # the cap needs the market: a low sell fills against the bids
                         mid = await self._mid(item)
@@ -1031,12 +1090,13 @@ class HyperliquidBroker:
             diag.count(_MODULE, "rejects")
             self._queue.put_nowait(self._reject(order, str(exc)))
             return
-        self._tracked[order.client_order_id] = _Tracked(item.coin, item.asset, cloid)
+        self._tracked[order.client_order_id] = _Tracked(item.coin, cloid)
         diag.count(_MODULE, "orders_submitted")
         try:
             with _SUBMIT:
                 reply = await self._post_action(action)
-        except _http.TransportError as exc:  # timeout, reset, HTTP 5xx: the order may be live
+        except (_http.TransportError, _http.InvalidResponse) as exc:
+            # timeout, reset, HTTP 5xx or an unreadable success: the order may be live
             raise UnknownOutcome(
                 f"hyperliquid: submit of {order.client_order_id} has an unknown outcome (it may "
                 f"have been accepted): {exc}"
@@ -1053,7 +1113,8 @@ class HyperliquidBroker:
             self._tracked.pop(order.client_order_id, None)
             self._index.retire(order.client_order_id)
             diag.count(_MODULE, "rejects")
-            self._queue.put_nowait(self._reject(order, result.error))
+            answer = wire.error_answer(result.error, tif, kind)
+            self._queue.put_nowait(self._reject(order, result.error, answer))
             return
         if result.oid is not None:
             tracked = self._tracked.get(order.client_order_id)
@@ -1092,9 +1153,12 @@ class HyperliquidBroker:
                 f"cancel {client_order_id!r}: unknown order (not submitted through this broker "
                 "and not seen in open_orders())"
             )
+        item = self._assets.get(tracked.coin)
+        if item is None:
+            raise AdapterError(f"cancel {client_order_id!r}: hyperliquid has no {tracked.coin}")
         with _CANCEL:
             reply = await self._post_action(
-                wire.cancel_by_cloid_action([(tracked.asset, tracked.cloid)])
+                wire.cancel_by_cloid_action([(item.asset, tracked.cloid)])
             )
         try:
             (error,) = wire.parse_cancel_response(reply, 1)
@@ -1102,6 +1166,28 @@ class HyperliquidBroker:
             raise _wrap(exc) from None
         if error:
             raise AdapterError(f"hyperliquid cancel of {client_order_id!r} failed: {error}")
+
+    def restore_orders(self, orders: Sequence[RestoredOrder]) -> None:
+        """Track the orders an earlier run left working: their ``cloid`` (derived from the
+        client id) and ``oid`` resolve their fills and updates to the client id, and ``cancel``
+        addresses them."""
+        for order in orders:
+            venue, symbol = split_instrument(order.instrument)
+            if venue != VENUE:
+                raise ValueError(
+                    f"restored order {order.client_order_id}: instrument {order.instrument!r} is "
+                    f"not a {VENUE} instrument"
+                )
+            tracked = _Tracked(wire.coin_of(symbol), self._index.register(order.client_order_id))
+            if order.venue_order_id:
+                if not order.venue_order_id.isdigit():
+                    raise ValueError(
+                        f"restored order {order.client_order_id}: venue order id "
+                        f"{order.venue_order_id!r} is not a Hyperliquid oid"
+                    )
+                tracked.oid = int(order.venue_order_id)
+                self._index.bind_oid(tracked.oid, order.client_order_id)
+            self._tracked[order.client_order_id] = tracked
 
     async def cancel_all(self, instrument: str | None = None) -> None:
         """Cancel every open order (of ``instrument`` if given), found through ``open_orders``."""
@@ -1192,7 +1278,7 @@ class HyperliquidBroker:
             if event.client_order_id not in self._tracked and row["coin"] in self._assets:
                 cloid = str(row.get("cloid") or "")
                 if cloid:
-                    tracked = _Tracked(row["coin"], self._assets[row["coin"]].asset, cloid)
+                    tracked = _Tracked(row["coin"], cloid)
                     tracked.oid = int(row["oid"])
                     tracked.state = event.state
                     self._tracked[event.client_order_id] = tracked

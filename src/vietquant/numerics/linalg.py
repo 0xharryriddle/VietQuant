@@ -8,6 +8,7 @@ are ``list[list[float]]`` in row-major order; inputs are never modified.
 from __future__ import annotations
 
 import math
+import random
 from collections.abc import Sequence
 from operator import mul
 from typing import Any
@@ -328,20 +329,37 @@ def eigh(
 def power_iteration_max(
     a: Sequence[Sequence[float]], *, iterations: int = 60, tol: float = 1e-6
 ) -> float:
-    """Largest eigenvalue of a symmetric PSD matrix (deterministic start)."""
+    """Largest eigenvalue of a symmetric PSD matrix.
+
+    Power iteration on the unit vector ``x`` returns ``||A x||`` once
+    ``||A x - ||A x|| x|| <= tol ||A x||``, so the value is an eigenvalue to ``tol``; a leading
+    component that is still growing slowly cannot pass for convergence.  After ``iterations``
+    steps it returns the last ``||A x||``, which is never above the largest eigenvalue.
+
+    The start ``1 + u_i``, with ``u_i`` uniform on ``[0, 1)`` from a generator seeded with 0, is
+    positive, so it has a component along any nonnegative leading eigenvector (a covariance
+    matrix with positive correlations), and pseudo-random, so block, alternating or sparse
+    eigenvectors are not orthogonal to it.  A matrix whose leading eigenvector is exactly
+    orthogonal to this start would give a smaller eigenvalue.  Low-discrepancy starts are
+    avoided on purpose: their sums over blocks of indices nearly cancel.
+    """
     n = len(a)
-    x = [1.0 + 0.01 * ((i * 7919) % 13) for i in range(n)]
-    lam = 0.0
+    draw = random.Random(0).random
+    x = [1.0 + draw() for _ in range(n)]
+    scale = math.sqrt(dot(x, x))
+    x = [v / scale for v in x]
+    norm = 0.0
     for _ in range(iterations):
         y = matvec(a, x)
         norm = math.sqrt(dot(y, y))
         if norm == 0.0:
             return 0.0
-        x = [v / norm for v in y]
-        if abs(norm - lam) <= tol * norm:
+        if math.sqrt(math.fsum((p - norm * q) ** 2 for p, q in zip(y, x, strict=True))) <= (
+            tol * norm
+        ):
             return norm
-        lam = norm
-    return lam
+        x = [v / norm for v in y]
+    return norm
 
 
 def check_square(a: Sequence[Sequence[float]], name: str = "matrix") -> int:

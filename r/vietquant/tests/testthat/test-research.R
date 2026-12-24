@@ -19,6 +19,10 @@ test_that("vq_jump_regimes labels bars online and flags the back-tracked path", 
   expect_equal(early$table$state, j$table$state[seq_len(n)])
   expect_error(vq_jump_regimes(bars, "AAA", n_states = 1), "n_states")
   expect_error(vq_jump_regimes(bars, "ZZZ"), "ZZZ")
+  # an ISO string without an offset is UTC, the same cut as the POSIXct above
+  as_string <- vq_jump_regimes(bars, "AAA", jump_penalty = 20, train_end = "2019-12-31")
+  expect_equal(as_string$n_train, j$n_train)
+  expect_equal(as_string$table$state, j$table$state)
 })
 
 test_that("vq_conformal_var and vq_conformal_intervals track their targets", {
@@ -88,6 +92,9 @@ test_that("vq_learn_portfolio learns from a panel", {
   expect_gt(fit$beta[["sig"]], 0)
   expect_true("rff_sin_0" %in% names(fit$beta))
   expect_equal(fit$summary$test_periods, 79L)
+  same <- vq_learn_portfolio(panel, "sig", "fwd_ret_1", "2020-05-01", cost = 0.01,
+                             random_features = 2)
+  expect_equal(same$beta, fit$beta)
   expect_true(all(c("ts", "sample", "net", "turnover") %in% names(fit$performance)))
   expect_error(vq_learn_portfolio(panel, "nope", "fwd_ret_1", "2020-05-01T00:00:00+00:00"),
                class = "vq_error")

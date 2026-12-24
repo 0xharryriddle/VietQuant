@@ -301,6 +301,25 @@ def test_dbnomics_weekly_and_bimonthly_series(monkeypatch: pytest.MonkeyPatch) -
         DBnomics().fetch("NBS/M_A0205/A020501")
 
 
+def test_dbnomics_bi_annual_series_are_half_yearly(monkeypatch: pytest.MonkeyPatch) -> None:
+    # DBnomics labels half-yearly series "bi-annual" (Eurostat/nrg_pc_205, live 2026-12-23)
+    doc = json.loads(fixture("db_series_nbs_monthly.json"))
+    series = doc["series"]["docs"][0]
+    series.update({"@frequency": "bi-annual", "period": ["2024-S1", "2024-S2"], "value": [1, 2]})
+    monkeypatch.setattr(
+        dbnomics, "request", Router().add("/series/NBS/M_A0205/A020501", json.dumps(doc).encode())
+    )
+    result = DBnomics().fetch("NBS/M_A0205/A020501")
+    assert result.meta.frequency == "S"
+    assert [p.period for p in result.points] == ["2024-S1", "2024-S2"]
+    series["@frequency"] = "fortnightly"
+    monkeypatch.setattr(
+        dbnomics, "request", Router().add("/series/NBS/M_A0205/A020501", json.dumps(doc).encode())
+    )
+    with pytest.raises(AdapterError, match="'fortnightly' is not supported"):
+        DBnomics().fetch("NBS/M_A0205/A020501")
+
+
 def test_dbnomics_search_expands_datasets_into_series(monkeypatch: pytest.MonkeyPatch) -> None:
     router = db_router(monkeypatch)
     # Only the first dataset (NBS) is expanded; the BOJ dataset stays a dataset-level entry.

@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from vietquant.analytics import Annualization, resolve_periods_per_year, warn_annualization
 from vietquant.data.bars import MarketData
 from vietquant.fast._np import np
 
@@ -40,6 +41,7 @@ class Panel:
     high: Any = None
     low: Any = None
     _cache: dict[Any, Any] = field(default_factory=dict, repr=False)
+    _has_market_time: bool = field(default=True, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.open.shape != self.close.shape:
@@ -75,7 +77,30 @@ class Panel:
         names = tuple(symbols) if symbols is not None else tuple(f"S{i}" for i in range(c.shape[1]))
         stamps = np.arange(c.shape[0], dtype=np.int64) if ts_ns is None else np.asarray(ts_ns)
         extra = (None, None) if high is None else (_matrix(high, "high"), _matrix(low, "low"))
-        return cls(names, stamps.astype(np.int64), o, c, *extra)
+        return cls(names, stamps.astype(np.int64), o, c, *extra, _has_market_time=ts_ns is not None)
+
+    def _uses_row_numbers(self) -> bool:
+        """Reject implicit indices and their explicit zero-based round-trip through arrays."""
+        return not self._has_market_time or (
+            self.ts_ns[0] == 0 and self.ts_ns[-1] == len(self.ts_ns) - 1
+        )
+
+    def periods_per_year(self, given: int | None = None) -> int:
+        """``given`` when set (it must be a positive integer), else the periods per year of the
+        close timestamps (:func:`vietquant.analytics.resolve_periods_per_year`: 52 for weekly
+        bars, 12 for monthly, 252 for daily, the bars present in a day times 252 or 365 for
+        intraday).  A panel does not say whether its bars are real, so daily bars on every day
+        of the week get 252 too, with :data:`~vietquant.analytics.SEVEN_DAY_WARNING` as a
+        :class:`UserWarning`: pass 365 for a market that trades every day, 252 for calendar-day
+        synthetic bars.  A panel stamped with row numbers has no market time and gets 252."""
+        return warn_annualization(self._annualization(given))
+
+    def _annualization(self, given: int | None) -> Annualization:
+        """:meth:`periods_per_year` with its warning, for callers that emit it themselves."""
+        if isinstance(given, bool) or (given is not None and given < 1):
+            raise ValueError("periods_per_year must be a positive integer")
+        stamps = [] if self._uses_row_numbers() else self.ts_ns.tolist()
+        return resolve_periods_per_year(stamps, given)
 
     @classmethod
     def from_market_data(cls, data: MarketData) -> Panel:

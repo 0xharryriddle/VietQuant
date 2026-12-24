@@ -71,6 +71,7 @@ class AdverseSelectionBook:
         self.prior_bps = float(prior_bps)
         self.prior_fills = float(prior_fills)
         self.buckets = buckets
+        self.half_life_fills = float(half_life_fills)
         self._decay = 0.5 ** (1.0 / half_life_fills)
         self._pool = {1: _Cell(), -1: _Cell()}
         self._bins = {1: [_Cell() for _ in range(buckets)], -1: [_Cell() for _ in range(buckets)]}
@@ -80,6 +81,7 @@ class AdverseSelectionBook:
     def set_half_life(self, half_life_fills: float) -> None:
         if not (math.isfinite(half_life_fills) and half_life_fills > 0):
             raise ValueError("half_life_fills must be positive")
+        self.half_life_fills = float(half_life_fills)
         self._decay = 0.5 ** (1.0 / half_life_fills)
 
     def bucket(self, x: float) -> int:
@@ -112,7 +114,10 @@ class AdverseSelectionBook:
         k0 = self.prior_fills
         side = 1 if side > 0 else -1
         pool = self._pool[side]
-        pooled = (pool.n * pool.m - k0 * self.prior_bps) / (pool.n + k0) if pool.n + k0 > 0 else 0.0
+        if pool.n + k0 > 0:
+            pooled = (pool.n * pool.m - k0 * self.prior_bps) / (pool.n + k0)
+        else:  # no fill and no prior weight: the prior alone
+            pooled = -self.prior_bps
         cell = self._bins[side][self.bucket(state)]
         if cell.n + k0 <= 0:
             return pooled

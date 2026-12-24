@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import overload
 
 from vietquant.stats.distributions import normal_cdf
 from vietquant.tables import Table
@@ -123,6 +124,10 @@ def avg_active_signals(
     return Table({"ts": points, "signal": out_signal}, name="avg_active_signals")
 
 
+@overload
+def discretize_signal(signal: float, step: float) -> float: ...
+@overload
+def discretize_signal(signal: Sequence[float], step: float) -> list[float]: ...
 def discretize_signal(signal: float | Sequence[float], step: float) -> float | list[float]:
     """Round sizes to multiples of ``step`` in ``(0, 1]`` and clip to ``[-1, 1]`` (AFML 10.3)."""
     if not 0.0 < step <= 1.0:
@@ -175,13 +180,22 @@ def inverse_price_power(forecast: float, w: float, m: float, max_divergence: flo
     return forecast - math.copysign(abs(m) ** (1.0 / w), m) * max_divergence
 
 
+def _whole(x: float) -> int:
+    """``floor(x)`` of a computed ``x >= 0``, counting a value within a relative ``1e-9`` below a
+    whole number as that number: float rounding puts ``0.29 * 100`` and ``1/3 * 300`` just below
+    29 and 100.  A value really below a boundary (relative ``1e-6``) still rounds down."""
+    return math.floor(x + 1e-9 * max(1.0, x))
+
+
 def target_position(size: float, max_position: int) -> int:
-    """Whole-unit position ``int(size * max_position)`` (truncated toward zero)."""
+    """Whole-unit position ``size * max_position`` truncated toward zero (``0.29`` of 100 units
+    is 29 and ``1/3`` of 300 is 100, despite float rounding; see ``_whole``)."""
     if isinstance(max_position, bool) or not isinstance(max_position, int) or max_position < 0:
         raise ValueError("max_position must be a nonnegative integer")
     if not -1.0 <= size <= 1.0:
         raise ValueError("size must be in [-1, 1]")
-    return int(size * max_position)
+    units = _whole(abs(size) * max_position)
+    return -units if size < 0 else units
 
 
 def limit_price(target: int, position: int, forecast: float, w: float, max_position: int) -> float:
@@ -253,13 +267,14 @@ def apply_budget(
 def size_to_quantity(size: float, equity: float, price: float, lot_size: int = 1) -> int:
     """Whole shares for ``size`` (fraction of ``equity``) at ``price``, truncated to lots.
 
-    ``int(size * equity / price)`` rounded toward zero to a multiple of ``lot_size`` (VN equities
-    trade in lots of 100 on HOSE since 2021).  Sign follows ``size``.
+    ``size * equity / price`` rounded toward zero to a multiple of ``lot_size`` (VN equities
+    trade in lots of 100 on HOSE since 2021).  Sign follows ``size``.  Float rounding just below
+    a whole lot does not lose it: 29% of 100,000,000 at 10,000 is 2,900 shares and 1/3 of
+    300,000,000 at 10,000 is 10,000 (see ``_whole``).
     """
     if not (price > 0 and equity >= 0):
         raise ValueError("price must be positive and equity nonnegative")
     if isinstance(lot_size, bool) or not isinstance(lot_size, int) or lot_size < 1:
         raise ValueError("lot_size must be a positive integer")
-    raw = abs(size) * equity / price
-    lots = int(raw // lot_size)
-    return int(math.copysign(lots * lot_size, size)) if lots else 0
+    shares = _whole(abs(size) * equity / price / lot_size) * lot_size
+    return -shares if size < 0 else shares

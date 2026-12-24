@@ -399,6 +399,11 @@ class VNTradingEnv(Env):
         """True when built from ``data`` (fixed bars); False for per-episode synthetic paths."""
         return self._series is not None
 
+    @property
+    def bar_times(self) -> tuple[int, ...]:
+        """Timestamps (ns, UTC) of the bars every symbol shares (empty for synthetic paths)."""
+        return tuple(self._ts)
+
     def split(self, *, start: str | None = None, end: str | None = None) -> VNTradingEnv:
         """A sibling env whose *decision* bars lie in ``[start, end]`` (ISO, inclusive).
 
@@ -705,6 +710,7 @@ class VNTradingEnv(Env):
                         continue
                     price = raw * (1.0 + slip)
                     lots = want_lots
+                    value = fee = 0.0
                     while lots > 0:
                         value = lots * self.lot * price
                         fee = max(value * self.commission_bps / 1e4, self.min_commission)

@@ -27,6 +27,8 @@ from typing import Any
 
 from vietquant.numerics.linalg import (
     LinAlgError,
+    _lu,
+    _lu_solve,
     cho_solve,
     cholesky,
     dot,
@@ -36,6 +38,10 @@ from vietquant.numerics.linalg import (
 )
 
 _EPS = 1e-9  # classification tolerance for "at a bound / at a kink"
+
+
+class InfeasibleError(ValueError):
+    """No portfolio satisfies the constraints (or reaches the required return)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,12 +109,12 @@ def solve_qp(
         if cash:
             budget = min(budget, gross)
         elif budget > gross + 1e-12:
-            raise ValueError("max_gross is below the budget: no feasible portfolio")
+            raise InfeasibleError("max_gross is below the budget: no feasible portfolio")
         gross = None
     if sum(lo) > budget + 1e-12:
-        raise ValueError("infeasible: lower bounds sum above the budget")
+        raise InfeasibleError("infeasible: lower bounds sum above the budget")
     if not cash and sum(up) < budget - 1e-12:
-        raise ValueError("infeasible: upper bounds sum below the budget")
+        raise InfeasibleError("infeasible: upper bounds sum below the budget")
     if gross is not None:
         _check_gross_feasible(lo, up, budget, cash, gross)
     p = _Problem(h, [float(v) for v in c], lo, up, float(budget), cash, tau, base, gross)
@@ -124,7 +130,7 @@ def _check_gross_feasible(
     need = budget - sum(anchor)
     cost = sum(abs(v) for v in anchor) + (max(0.0, -need) if cash else abs(need))
     if cost > gross + 1e-12:
-        raise ValueError("infeasible: max_gross is below the minimum gross the bounds allow")
+        raise InfeasibleError("infeasible: max_gross is below the minimum gross the bounds allow")
 
 
 class _Prox:
@@ -208,7 +214,7 @@ class _Prox:
                 break
             k_hi *= 2.0
         else:
-            raise ValueError("infeasible: cannot satisfy max_gross")
+            raise InfeasibleError("infeasible: cannot satisfy max_gross")
         k_lo = 0.0
         x = self._budget(z, a, k_hi)
         for _ in range(60):
@@ -413,7 +419,8 @@ def _polish_mode(p: _Problem, x0: Sequence[float], mode: str) -> list[float] | N
             try:
                 lower = cholesky(sub)
             except LinAlgError:
-                ridge = 1e-12 * (sum(sub[k][k] for k in range(len(free))) / len(free) + 1e-300)
+                # scaled by the largest variance of all: the free block may hold only cash
+                ridge = 1e-12 * (max(p.h[k][k] for k in range(n)) or 1.0)
                 try:
                     lower = cholesky(
                         [
@@ -497,6 +504,26 @@ class GeneralQPResult:
     converged: bool
 
 
+def _solve_dependent(mat: list[list[float]], rhs: list[float], nf: int) -> list[float]:
+    """Solve the KKT system ``mat x = rhs`` whose constraint rows (from ``nf`` on) are dependent.
+
+    A small negative diagonal on those rows makes it regular, but then the step leaves the
+    constraints by that much times the multiplier, which drifts when multipliers are large; two
+    refinement steps against the exact rows remove the error.
+    """
+    size = len(rhs)
+    for r in range(nf, size):
+        mat[r][r] = -1e-12
+    factors, perm, _ = _lu(mat, "solve")  # once: three right-hand sides
+    sol = _lu_solve(factors, perm, rhs)
+    for _ in range(2):
+        left = [b - dot(row, sol) for b, row in zip(rhs, mat, strict=True)]
+        for r in range(nf, size):
+            left[r] -= 1e-12 * sol[r]
+        sol = [a + b for a, b in zip(sol, _lu_solve(factors, perm, left), strict=True)]
+    return sol
+
+
 def solve_qp_general(
     h: Sequence[Sequence[float]],
     q: Sequence[float],
@@ -515,10 +542,12 @@ def solve_qp_general(
     Primal active-set method (Nocedal & Wright §16.5): the start is a feasible vertex found by the
     simplex solver in :mod:`vietquant.portfolio.lp`, variables sitting on a bound are eliminated,
     and each step solves the equality-constrained KKT system on the free variables (a ridge of
-    ``1e-10`` of the mean Hessian diagonal keeps it nonsingular when ``H`` is only semidefinite,
-    e.g. on lifted ``|w|`` variables).  Exact on termination (no iterative tolerance in the
-    solution), cost ``O((n + m_active)³)`` per iteration, intended for ``n`` up to a few hundred.
-    Raises ``ValueError`` when the constraints are infeasible.
+    ``1e-10`` of the largest Hessian diagonal keeps it nonsingular when ``H`` is only semidefinite,
+    e.g. on lifted ``|w|`` variables); a face counts as solved when the step is zero or the
+    gradient left after the multipliers is rounding noise.  Exact on termination (no iterative
+    tolerance in the solution), cost ``O((n + m_active)³)`` per iteration, intended for ``n`` up
+    to a few hundred.
+    Raises :class:`InfeasibleError` when the constraints admit no point.
     """
     from vietquant.portfolio.lp import LPModel
 
@@ -541,10 +570,15 @@ def solve_qp_general(
         model.add_row({j: v for j, v in enumerate(row) if v}, rhs, rhs)
     start = model.solve()
     if start.status != "optimal":
-        raise ValueError("infeasible: the constraints admit no portfolio")
+        raise InfeasibleError("infeasible: the constraints admit no portfolio")
     x = list(start.x)
-    scale_h = max((abs(h[i][i]) for i in range(n)), default=1.0) or 1.0
-    ridge = 1e-10 * scale_h
+    # work in units of the largest variance: the tolerances below are absolute, and the variance
+    # of 1-minute returns is about 1e-7 (the objective and the certificate are scaled back)
+    unit = max((abs(h[i][i]) for i in range(n)), default=1.0) or 1.0
+    h = [[v / unit for v in row] for row in h]
+    q = [v / unit for v in q]
+    ridge = 1e-10
+    scale_q = max(map(abs, q), default=0.0)
     fixed: dict[int, int] = {}  # var -> 0 lower / 1 upper
     for j in range(n):
         if lo[j] == up[j]:
@@ -553,8 +587,13 @@ def solve_qp_general(
     working: list[int] = []
     limit = max_iter if max_iter is not None else 60 * (n + len(ain)) + 2000
     iterations = 0
-    kkt_value = math.inf
+    dual = math.inf
     converged = False
+    # the last step was a full one: it ended at the minimiser on the face, so a second solve that
+    # proposes as long a step again shows rounding, which nearly parallel rows magnify; along a
+    # nearly flat direction the ridge makes each step a fraction of the way, and they get shorter
+    on_minimiser = False
+    last = 0.0
     while iterations < limit:
         iterations += 1
         free = [j for j in range(n) if j not in fixed]
@@ -577,32 +616,54 @@ def solve_qp_general(
                 v = crow[i]
                 mat[nf + r_i][a_i] = v
                 mat[a_i][nf + r_i] = v
-            mat[nf + r_i][nf + r_i] = -1e-12
-        sol = solve(mat, rhs) if size else []
+        try:
+            sol = solve(mat, rhs) if size else []
+        except LinAlgError:
+            sol = _solve_dependent(mat, rhs, nf)
         p = sol[:nf]
         lam = sol[nf:]
         pmax = max((abs(v) for v in p), default=0.0)
-        if pmax <= 1e-11 * (1.0 + max((abs(v) for v in x), default=0.0)):
+        # stationary when the step is zero, or when the gradient left over after the multipliers
+        # is rounding noise: along a flat direction of a singular H the step never settles
+        residual = max(
+            (
+                abs(g[i] + sum(v * crow[i] for v, crow in zip(lam, rows_c, strict=True)))
+                for i in free
+            ),
+            default=0.0,
+        )
+        size_x = max((abs(v) for v in x), default=0.0)
+        flat = residual <= 1e-13 * (max(1.0, size_x) + scale_q)
+        # as many active constraints as free variables: a corner, so a step that small is rounding
+        # (blocked, it would add a constraint that the others already imply)
+        corner = k >= nf and pmax <= 1e-6 * last
+        if (on_minimiser and pmax > 0.9 * last) or flat or corner or pmax <= 1e-11 * (1.0 + size_x):
             # stationary on the face: test multiplier signs
             worst, drop = tol, None
+            dual = 0.0  # worst stationarity or multiplier sign error
             for r_i, i in enumerate(working):
                 mu = lam[len(aeq) + r_i]
+                dual = max(dual, -mu)
                 if -mu > worst:
                     worst, drop = -mu, ("row", i)
-            for j, side in fixed.items():
+            for j in range(n):
                 if lo[j] == up[j]:
                     continue
                 gj = g[j] + sum(lam[r_i] * crow[j] for r_i, crow in enumerate(rows_c))
-                viol = -gj if side == 0 else gj
-                if viol > worst:
+                side = fixed.get(j)
+                viol = abs(gj) if side is None else (-gj if side == 0 else gj)
+                dual = max(dual, viol)
+                if side is not None and viol > worst:
                     worst, drop = viol, ("var", j)
             if drop is None:
                 converged = True
+                dual = dual * unit / max(1.0, unit * max(map(abs, g), default=0.0))
                 break
             if drop[0] == "row":
                 working.remove(drop[1])
             else:
                 del fixed[drop[1]]
+            on_minimiser = False
             continue
         alpha = 1.0
         block: tuple[Any, ...] | None = None
@@ -626,6 +687,7 @@ def solve_qp_general(
                     alpha, block = step, ("var", j, 0)
         for a_i, j in enumerate(free):
             x[j] += alpha * p[a_i]
+        on_minimiser, last = block is None, pmax
         if block is not None:
             if block[0] == "row":
                 working.append(block[1])
@@ -640,6 +702,6 @@ def solve_qp_general(
         primal = max(primal, dot(row, x) - rhs_v)
     for row, rhs_v in zip(aeq, beq, strict=True):
         primal = max(primal, abs(dot(row, x) - rhs_v))
-    kkt_value = primal if converged else max(primal, 1.0)
-    obj = 0.5 * dot(x, matvec(h, x)) + dot(q, x)
+    kkt_value = max(primal, dual) if converged else max(primal, 1.0)
+    obj = unit * (0.5 * dot(x, matvec(h, x)) + dot(q, x))
     return GeneralQPResult(tuple(x), obj, kkt_value, iterations, converged)

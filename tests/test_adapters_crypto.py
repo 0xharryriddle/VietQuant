@@ -434,7 +434,8 @@ def test_execution_report_mapping() -> None:
     assert new[0].client_order_id == "mUvoqJxFIILMdfAW5iGSOW" and new[0].venue_order_id == "4293153"
     assert new[0].price == Decimal("0.10264410") and new[0].order_type == "limit"
 
-    fill, order = decode_execution_report(reports["partial_fill"], 1)
+    # the documented example trades ETHBTC: the account's cash is BTC
+    fill, order = decode_execution_report(reports["partial_fill"], 1, quote_currency="BTC")
     assert isinstance(fill, FillEvent) and isinstance(order, OrderEvent)
     assert (fill.price, fill.quantity, fill.liquidity, fill.trade_id) == (
         Decimal("0.10264000"),
@@ -442,13 +443,22 @@ def test_execution_report_mapping() -> None:
         "maker",
         "77",
     )
-    assert fill.fee == Decimal("0.00000040") * Decimal("0.10264000")  # paid in base asset ETH
+    # paid in ETH, the coin bought: taken out of the ETH bought, worth n * L in BTC
+    assert fill.fee == Decimal("0.00000040") * Decimal("0.10264000")
+    assert (fill.fee_instrument, fill.fee_quantity) == ("BINANCE:ETHBTC", Decimal("0.0000004"))
     assert order.state is OrderState.PARTIALLY_FILLED and order.filled == Decimal("0.4")
 
-    warn, fill2, order2 = decode_execution_report(reports["filled_bnb_fee"], 1)
+    logged: set[str] = set()
+    warn, fill2, order2 = decode_execution_report(
+        reports["filled_bnb_fee"], 1, logged, quote_currency="BTC"
+    )
     assert isinstance(warn, LogEvent) and warn.data["asset"] == "BNB"
     assert fill2.fee == 0 and fill2.liquidity == "taker"  # BNB cannot be priced: not invented
+    assert (fill2.fee_instrument, fill2.fee_quantity) == ("BINANCE:BNBBTC", Decimal("0.001"))
     assert order2.state is OrderState.FILLED and order2.filled == Decimal(1)
+    again = decode_execution_report(reports["filled_bnb_fee"], 1, logged, quote_currency="BTC")
+    assert [type(e) for e in again] == [FillEvent, OrderEvent]  # the coin is named once
+    assert again[0].fee_quantity == Decimal("0.001")  # and every commission still reported
 
     (canceled,) = decode_execution_report(reports["canceled"], 1)
     assert canceled.state is OrderState.CANCELED
@@ -460,6 +470,80 @@ def test_execution_report_mapping() -> None:
     assert decode_execution_report(reports["pending_cancel"], 1) == []
     with pytest.raises(AdapterError, match="malformed"):
         decode_execution_report({"X": "NEW"}, 1)
+
+
+def test_a_commission_in_the_coin_bought_leaves_the_ledger_with_the_balance() -> None:
+    from test_runtime_reconcile import T0, StubVenue, venue_position
+
+    from vietquant.markets.crypto import spot_for
+    from vietquant.runtime.kernel import Runtime
+    from vietquant.runtime.reconcile import ReconcileConfig
+
+    btc = "BINANCE:BTCUSDT"
+    rt = Runtime(
+        rules={"*": spot_for("0.01", "0.01")},
+        venue=StubVenue(),
+        initial_cash=Decimal(1000),
+        reconcile=ReconcileConfig.from_dict({"confirmations": 1, "position_tolerance": "0"}),
+    )
+    rt.start(T0)
+
+    def trade(cid: str, side: str, qty: str, price: str, fee: str, coin: str, n: int) -> None:
+        report = {"e": "executionReport", "s": "BTCUSDT", "c": cid, "C": "", "S": side,
+                  "o": "LIMIT", "f": "GTC", "q": qty, "p": price, "x": "TRADE", "X": "FILLED",
+                  "r": "NONE", "i": n, "l": qty, "z": qty, "L": price, "n": fee, "N": coin,
+                  "T": T0 // 1_000_000, "t": n, "m": False}  # fmt: skip
+        for event in decode_execution_report(report, T0):
+            rt._on_venue_event(event)
+
+    buy = rt.submit_order("s", btc, Side.BUY, Decimal(1), "limit", Decimal(100))
+    trade(buy, "BUY", "1", "100", "0.001", "BTC", 1)
+    assert rt.oms.get(buy).state is OrderState.FILLED  # the order filled its whole quantity
+    # the account holds 1 - 0.001 BTC and paid 1 * 100 USDT; the fee is worth 0.001 * 100
+    assert rt.accounting.quantity(btc) == Decimal("0.999")
+    assert (rt.accounting.cash, rt.accounting.fees_paid) == (Decimal(900), Decimal("0.1"))
+
+    sell = rt.submit_order("s", btc, Side.SELL, Decimal("0.99"), "limit", Decimal(110))
+    trade(sell, "SELL", "0.99", "110", "0.1089", "USDT", 2)  # the 0.999 held, down to the lot
+    assert rt.accounting.quantity(btc) == Decimal("0.009")
+    assert rt.accounting.cash == Decimal("1008.7911")  # 900 + 0.99 * 110 - 0.1089
+    # the 0.009 under one lot is what the account reports: no drift at tolerance 0
+    assert rt.reconcile("binance-testnet", [], [venue_position(btc, "0.009", "0")]).clean
+    assert not rt.risk.killed
+
+
+def test_a_maker_order_that_would_take_is_refused_as_its_own_answer(monkeypatch) -> None:
+    from vietquant.runtime.events import WOULD_TAKE
+
+    refusal = AdapterError(
+        "POST https://x/api/v3/order failed with HTTP 400: "
+        '{"code":-2010,"msg":"Order would immediately match and take."}'
+    )
+    orders, _ = _submit_through_venue(monkeypatch, [refusal])
+    assert [(o.state, o.reason_code) for o in orders] == [(OrderState.REJECTED, WOULD_TAKE)]
+
+
+def test_self_trade_prevention_and_ioc_expiries_are_the_orders_own_answers() -> None:
+    from vietquant.runtime.events import NO_MATCH, SELF_TRADE
+
+    new = {k: v["event"] for k, v in fixture("binance_execution_reports.json").items()}["new"]
+    stp = dict(new, x="TRADE_PREVENTION", X="EXPIRED_IN_MATCH")
+    ioc = dict(new, x="EXPIRED", X="EXPIRED", f="IOC")
+    market = dict(new, x="EXPIRED", X="EXPIRED", o="MARKET")
+    codes = [decode_execution_report(r, 1)[0].reason_code for r in (stp, ioc, market)]
+    assert codes == [SELF_TRADE, NO_MATCH, ""]
+
+
+def test_a_trade_under_an_unmapped_order_status_keeps_its_fill_and_is_named_once() -> None:
+    reports = {k: v["event"] for k, v in fixture("binance_execution_reports.json").items()}
+    paused = dict(reports["partial_fill"], X="PAUSED")  # a status this adapter does not map
+    logged: set[str] = set()
+    fill, warn = decode_execution_report(paused, 1, logged, quote_currency="BTC")
+    assert isinstance(fill, FillEvent) and fill.quantity == Decimal("0.4")
+    assert isinstance(warn, LogEvent) and "'PAUSED'" in warn.message and warn.level == "warning"
+    # the order's state is kept
+    assert decode_execution_report(paused, 1, logged, quote_currency="BTC") == [fill]
+    assert decode_execution_report(dict(reports["new"], X="PAUSED"), 1, logged) == []
 
 
 KEY = "k" * 64
@@ -529,7 +613,7 @@ def test_broker_subscribes_signed_and_streams_order_events(monkeypatch) -> None:
         sent, _ = connected_broker(
             monkeypatch, [reports["new"], reports["partial_fill"], reports["canceled"]], []
         )
-        broker = BinanceTestnetBroker()
+        broker = BinanceTestnetBroker(quote_currency="BTC")  # the fixture trades ETHBTC
         await broker.connect()
         assert 1000 < broker._offset_ms < 2000  # clock offset to the server measured at connect
         events = broker.events()
@@ -658,7 +742,11 @@ def _submit_through_venue(monkeypatch, outcomes_after_connect: list[Any], cid: s
         venue.submit(request(client_order_id=cid))
         for _ in range(200):
             await asyncio.sleep(0.01)
-            if any(isinstance(e, OrderEvent) for e in events):
+            if any(
+                isinstance(e, OrderEvent)
+                or (isinstance(e, LogEvent) and e.data.get("state") == "submit_unresolved")
+                for e in events
+            ):
                 break
         await venue.stop()
 
@@ -682,13 +770,16 @@ def test_a_spot_submit_timeout_resolves_to_accepted_when_the_venue_has_the_order
     assert query["headers"] == {"X-MBX-APIKEY": KEY}
 
 
-def test_a_spot_submit_timeout_is_rejected_only_when_the_venue_denies_the_order(
-    monkeypatch,
-) -> None:
-    timeout = _http.TransportError("POST https://x/api/v3/order failed: timed out")
+@pytest.mark.parametrize(
+    "timeout",
+    [
+        _http.TransportError("POST https://x/api/v3/order failed: timed out"),
+        AdapterError('POST https://x/api/v3/order failed with HTTP 400: {"code":-1007}'),
+    ],
+)
+def test_spot_submit_is_not_rejected_by_empty_status_queries(monkeypatch, timeout) -> None:
     orders, requests = _submit_through_venue(monkeypatch, [timeout, _NO_SUCH_ORDER, _NO_SUCH_ORDER])
-    assert [o.state for o in orders] == [OrderState.REJECTED]
-    assert "no such order" in orders[0].reason
+    assert orders == []
     assert [r["method"] for r in requests if r["url"].endswith("/api/v3/order")] == [
         "POST",
         "GET",
@@ -703,7 +794,7 @@ def test_a_spot_http_5xx_is_unknown_but_a_4xx_refusal_stays_rejected(monkeypatch
     )
     orders, requests = _submit_through_venue(monkeypatch, [refusal])
     assert [o.state for o in orders] == [OrderState.REJECTED]
-    assert orders[0].reason.startswith("-2010:")
+    assert orders[0].reason.startswith("-2010:") and orders[0].reason_code == ""  # a failure
     assert not any(r["method"] == "GET" for r in requests)  # no status query for a refusal
 
     async def main() -> None:
@@ -722,6 +813,51 @@ def test_a_spot_http_5xx_is_unknown_but_a_4xx_refusal_stays_rejected(monkeypatch
         await broker.close()
 
     asyncio.run(main())
+
+
+def test_an_unreadable_success_reply_to_a_spot_submit_leaves_the_order_unresolved(
+    monkeypatch,
+) -> None:
+    # HTTP 200 whose body is not JSON: the order may be live, so it is queried, never refused
+    gateway = b"<html>gateway</html>"
+    orders, requests = _submit_through_venue(monkeypatch, [gateway, _NO_SUCH_ORDER, _NO_SUCH_ORDER])
+    assert orders == []
+    assert [r["method"] for r in requests if r["url"].endswith("/api/v3/order")] == [
+        "POST",
+        "GET",
+        "GET",
+    ]
+
+
+def test_a_restored_spot_order_is_cancelled_with_its_own_symbol_and_id(
+    monkeypatch, tmp_path
+) -> None:
+    from vietquant.runtime.clock import LiveClock
+    from vietquant.runtime.orderjournal import OrderJournal
+    from vietquant.runtime.venues import BrokerVenue
+
+    path = tmp_path / "spot.orders.jsonl"
+    journal = OrderJournal.open(path)  # what an earlier run left: OLD-1 working on ETHUSDT
+    journal.submit(request(client_order_id="OLD-1", instrument="BINANCE:ETHUSDT"), 1)
+    journal.sent("OLD-1")
+    journal.close()
+    requests: list[dict[str, Any]] = []
+    events: list[Any] = []
+
+    async def main() -> None:
+        connected_broker(monkeypatch, [], requests)
+        venue = BrokerVenue(BinanceTestnetBroker(), name="spot", journal=OrderJournal.load(path))
+        venue.connect(events.append, LiveClock(), None)  # type: ignore[arg-type]
+        await venue.start()
+        venue.cancel("OLD-1")
+        await venue.stop()  # waits for the cancel
+
+    asyncio.run(main())
+    (cancel,) = [r for r in requests if r["method"] == "DELETE"]
+    assert cancel["url"].endswith("/api/v3/order")
+    assert cancel["params"]["symbol"] == "ETHUSDT"
+    assert cancel["params"]["origClientOrderId"] == "OLD-1"
+    assert not [e for e in events if isinstance(e, LogEvent) and e.level == "error"]
 
 
 def test_broker_account_and_positions(monkeypatch) -> None:

@@ -22,8 +22,10 @@ from vietquant.hft import (
     depth_event,
     trade_event,
 )
+from vietquant.portfolio import Constraints
 from vietquant.portfolio.covariance import as_returns
 from vietquant.portfolio.hierarchical import herc
+from vietquant.portfolio.optimize import equal_weight
 from vietquant.research.event_study import event_study
 from vietquant.research.optimize import optimize, walk_forward_optimize
 from vietquant.research.search import Categorical, Int, Space
@@ -40,7 +42,7 @@ from vietquant.viz import (
     validate_payload,
     write_dashboard,
 )
-from vietquant.viz.builders_research import _bins, _effects
+from vietquant.viz.builders_research import _bins, _effects, _scenario_frontier
 
 
 def _strict(payload: dict[str, Any]) -> dict[str, Any]:
@@ -201,6 +203,27 @@ def test_optimization_needs_a_result_and_rejects_bad_payloads(search: dict[str, 
     broken["walk_forward"] = None
     with pytest.raises(ValueError, match="trials or walk_forward"):
         validate_payload(broken)
+
+
+def test_study_block_keeps_the_verdict_and_says_how_far_it_holds(search: dict[str, Any]) -> None:
+    """The verdict stays the report's numerical label; eligibility sits next to it. A report
+    written before eligibility existed reads as limited and says why, never as eligible."""
+    report = search["study"].report().to_dict()
+    legacy = {k: v for k, v in report.items() if k not in ("eligibility", "eligibility_reasons")}
+    old = optimization_payload(search["result"], study=legacy)["study"]
+    assert old["verdict"] == report["verdict"]
+    assert old["eligibility"] == "limited" and old["eligibility_reasons"]
+    for eligibility, reasons in (("blocked", ["lockbox opened"]), ("eligible_within_record", [])):
+        given = {**report, "eligibility": eligibility, "eligibility_reasons": reasons}
+        block = optimization_payload(search["result"], study=given)["study"]
+        assert (block["verdict"], block["eligibility"]) == (report["verdict"], eligibility)
+        assert block["eligibility_reasons"] == reasons
+    payload = optimization_payload(search["result"], study=report)
+    _bad(payload, ["study", "eligibility"], "significant", "eligibility")
+    _bad(payload, ["study", "eligibility_reasons"], [3], "strings")
+    unlabelled = copy.deepcopy(payload)
+    del unlabelled["study"]["eligibility"], unlabelled["study"]["eligibility_reasons"]
+    validate_payload(unlabelled)  # a report exported before the labels still opens
 
 
 def test_walk_forward_only_payload(search: dict[str, Any]) -> None:
@@ -536,6 +559,31 @@ def test_portfolio_opt_frontiers_are_efficient(blocks: dict[str, list[float]]) -
     )
 
 
+def test_portfolio_opt_frontiers_end_at_the_capped_maximum(
+    blocks: dict[str, list[float]],
+) -> None:
+    sample = {name: series[:120] for name, series in blocks.items()}
+    means = sorted((sum(series) / 120 for series in sample.values()), reverse=True)
+    top = 0.3 * sum(means[:3]) + 0.1 * means[3]  # filling the best assets first
+    payload = portfolio_opt_payload(
+        sample,
+        {"equal_weight": equal_weight(list(sample))},
+        constraints=Constraints(upper=0.3),
+        frontier_measures=("variance", "cvar"),
+        frontier_points=5,
+    )
+    for line in payload["frontiers"]:
+        assert len(line["risk"]) == len(line["return"]) == 5
+        assert line["return"][-1] == pytest.approx(top * 252, rel=1e-6)
+        assert all(b >= a - 1e-9 for a, b in zip(line["risk"], line["risk"][1:], strict=False))
+    assert [w for w in payload["warnings"] if "frontier" in w] == [
+        f"Efficient frontier ends at {top * 252:.1%} expected return, the highest the "
+        "constraints allow.",
+        f"The CVaR 95% frontier ends at {top * 252:.1%} expected return, the highest the "
+        "constraints allow.",
+    ]
+
+
 def _interp(xs: list[float], ys: list[float], x: float) -> float:
     for (x0, y0), (x1, y1) in zip(
         zip(xs, ys, strict=True), list(zip(xs, ys, strict=True))[1:], strict=False
@@ -605,3 +653,19 @@ def test_every_kind_renders_and_writes(
     html = render_dashboard(hostile)
     assert "</script><script>alert" not in html
     assert not math.isnan(len(html))
+
+
+def test_scenario_frontier_solves_the_last_point_at_the_tracking_error_limit() -> None:
+    rng = random.Random(505)
+    n = rng.randint(3, 8)
+    rows = [[rng.gauss(0.0004 * (i % 3), 0.008 + 0.002 * i) for i in range(n)] for _ in range(80)]
+    mu = [sum(col) / 80 for col in zip(*rows, strict=True)]
+    constraints = Constraints(
+        long_only=False, lower=-0.3, upper=0.6, benchmark=[1 / n] * n,
+        tracking_error=rng.choice([0.001, 0.002, 0.004]),
+    )  # fmt: skip
+    names = [f"a{i}" for i in range(n)]
+    frontier, warnings = _scenario_frontier(rows, mu, "semi_variance", constraints, 8, 1.0, names)
+    assert not [w for w in warnings if "could not" in w]
+    assert len(frontier["return"]) == len(frontier["risk"]) == 8
+    assert all(b >= a - 1e-12 for a, b in zip(frontier["risk"], frontier["risk"][1:], strict=False))

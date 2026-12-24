@@ -1185,7 +1185,9 @@ class GPSampler(Sampler):
         if backend not in ("auto", "numpy", "python"):
             raise SearchError("backend must be auto, numpy or python")
         if backend == "numpy" and _load_numpy() is None:
-            raise SearchError("backend='numpy' needs NumPy (pip install 'vietquant[fast]')")
+            from vietquant.distribution import extra_install_command
+
+            raise SearchError(f"backend='numpy' needs NumPy: {extra_install_command('fast')}")
         if n_startup < 2 or n_candidates < 1:
             raise SearchError("gp needs n_startup >= 2 and n_candidates >= 1")
         self.n_startup, self.n_candidates, self.xi = n_startup, n_candidates, xi
@@ -1488,12 +1490,13 @@ def make_sampler(spec: str | Sampler | Mapping[str, Any], **options: Any) -> Sam
         options = {**{k: v for k, v in spec.items() if k != "name"}, **options}
         spec = spec.get("name", "")
     name = spec.lower() if isinstance(spec, str) else None
-    try:
-        cls = None if name is None else samplers.get(name)
-    except PluginError as exc:
-        if samplers.is_disabled(name) or name in samplers.known():
-            raise SearchError(str(exc)) from None
-        cls = None
+    cls = None
+    if name is not None:
+        try:
+            cls = samplers.get(name)
+        except PluginError as exc:
+            if samplers.is_disabled(name) or name in samplers.known():
+                raise SearchError(str(exc)) from None
     if cls is None:
         raise SearchError(f"unknown sampler {spec!r}; choose from {samplers.names()}")
     try:

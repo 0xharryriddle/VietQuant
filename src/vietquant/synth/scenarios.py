@@ -334,7 +334,7 @@ def to_market_data(
     step_ns = int(interval.total_seconds() * 1e9) if isinstance(interval, timedelta) else interval
     if step_ns < 1:
         raise ValueError("interval must be positive")
-    paths: list[Sequence[float]] = (
+    paths: Sequence[Sequence[float]] = (
         [series] if series and not isinstance(series[0], Sequence) else list(series)  # type: ignore[list-item]
     )
     if len(paths) != len(names):

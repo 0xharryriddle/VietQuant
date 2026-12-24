@@ -137,6 +137,9 @@ def test_adf_family_rejects_bad_arguments() -> None:
         adf_statistic(y, lags=-1)
     with pytest.raises(ValueError, match="constant"):
         adf_statistic([1.0] * 30)
+    for model in ("constant", "none"):  # 0.3 written two ways: constant up to an ulp
+        with pytest.raises(ValueError, match="constant"):
+            adf_statistic([0.3 if i % 2 else 0.1 + 0.2 for i in range(30)], model=model)
     with pytest.raises(ValueError, match="min_window"):
         sadf(y, 2)
     with pytest.raises(ValueError, match="exceeds"):

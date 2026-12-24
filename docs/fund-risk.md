@@ -68,7 +68,9 @@ Smoothing   R_o[t] = th0 R[t] + th1 R[t-1] + th2 R[t-2], th_j >= 0, sum = 1.  Ob
 MLE         demeaned y[t] = e[t] + a1 e[t-1] + a2 e[t-2], a_j >= 0, invertible; th_j = a_j / (1 + a1 + a2); exact
             Gaussian likelihood by a banded LDL' factorisation, O(n) per evaluation
 Lo          SR(q) = eta(q) SR,  eta(q) = q / sqrt(q + 2 sum_{k=1}^{q-1} (q-k) rho_k);  i.i.d. gives sqrt(q)
-Drawdowns   on compounded wealth.  Calmar = CAGR / maxDD (36 months); Sterling = (CAGR - rf) / (D + 10%);
+Drawdowns   on compounded wealth.  Calmar = CAGR / maxDD (calmar_36m and drawdown_report: the last 3 years);
+            Sterling = (CAGR - rf) / (D + 10%), D = maxDD, or for average_annual the mean maxDD of the last
+            3 yearly blocks with the CAGR of those same 3 years;
             Burke = (CAGR - rf) / sqrt(sum D_j^2) over drawdown episodes; Ulcer = sqrt(mean DD^2); Pain = mean DD;
             CDaR_a = mean of the worst (1 - a) share of period drawdowns
 HAC         cov = (X'X)^-1 [G0 + sum_l (1 - l/(L+1)) (Gl + Gl')] (X'X)^-1; L explicit; newey_west_lag(T) = floor(4 (T/100)^(2/9)) (preliminary lag of Newey-West 1994)

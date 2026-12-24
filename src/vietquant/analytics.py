@@ -2,16 +2,25 @@
 
 Conventions shared by every function:
 
-* Returns are simple period returns; annualization multiplies by ``periods_per_year``.
+* Returns are simple period returns; annualization multiplies by ``periods_per_year``.  A
+  function that receives only returns cannot see the bar spacing, so its ``periods_per_year``
+  defaults to 252 (daily bars of a 5-day market): pass 52 for weekly bars, 12 for monthly, or
+  :func:`resolve_periods_per_year` of the bar timestamps.  :func:`performance_summary`, which
+  receives the timestamps, infers it from them.
 * Dispersion uses the sample standard deviation (``n - 1``).
 * Undefined statistics (too few points, zero variance) are ``None``, never NaN/inf.  This holds
-  for a flat series in :func:`sharpe_ratio` and :func:`sortino_ratio` as well; code that must
-  rank or average such values maps ``None`` to a number explicitly where it compares them.
+  for a flat series in :func:`sharpe_ratio` and :func:`sortino_ratio` as well, and for the Sharpe
+  ratio of a practically constant series (standard deviation at most 1/1000 of the mean, such as
+  cash accruing interest with rounding noise); code that must rank or average such values maps
+  ``None`` to a number explicitly where it compares them.
 * VaR/CVaR are positive loss numbers, one definition everywhere (see :func:`value_at_risk`);
-  drawdowns are non-positive fractions (:func:`max_drawdown_amount` is the same measure in the
-  currency units of the input).
-* Sharpe, Sortino and drawdown here are the single implementations: ``ask``, ``research``,
-  ``hft.stats``, ``rl.tune`` and ``portfolio.riskmeasures`` call them.
+  drawdowns are non-positive fractions of the compounded wealth path (:func:`max_drawdown_amount`
+  is the same measure in the currency units of the input).
+* Sharpe and Sortino here are the single implementations: ``ask``, ``research``, ``hft.stats``,
+  ``rl.tune`` and ``portfolio.riskmeasures`` call them.  The compounded drawdown here is the
+  reporting definition; ``portfolio.riskmeasures`` measures drawdown on the additive
+  cumulative-return path by default (linear in the weights, for its optimisers) and uses this one
+  only with ``compounded=True``.
 
 This module imports nothing from the engine or order book: it consumes plain
 floats, sequences and dicts.
@@ -22,18 +31,23 @@ from __future__ import annotations
 import itertools
 import math
 import random
-from collections import deque
+import warnings
+from bisect import bisect_left
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from statistics import NormalDist
 from typing import Any
 
-from vietquant.core.domain import NS_PER_DAY, from_ns
+from vietquant.core.domain import NS_PER_DAY, NS_PER_SECOND, from_ns
 
 _NORMAL = NormalDist()
 _EULER_GAMMA = 0.5772156649015329
 _FLAT = 1e-12
+#: A series whose standard deviation is at most this fraction of its absolute mean is practically
+#: constant: its per-period Sharpe ratio would be 1000 or more, an artefact of rounding, not risk.
+NEAR_CONSTANT = 1e-3
 _BUY = "buy"
 
 
@@ -197,7 +211,12 @@ def annualized_volatility(returns: Sequence[float], periods_per_year: int = 252)
 
 def _sharpe_of(excess: Sequence[float], periods_per_year: int) -> float | None:
     std = _std(excess)
-    return None if std is None else _mean(excess) / std * math.sqrt(periods_per_year)
+    if std is None:
+        return None
+    mean = _mean(excess)
+    if std <= NEAR_CONSTANT * abs(mean):
+        return None
+    return mean / std * math.sqrt(periods_per_year)
 
 
 def _sortino_of(excess: Sequence[float], periods_per_year: int) -> float | None:
@@ -210,24 +229,44 @@ def _sortino_of(excess: Sequence[float], periods_per_year: int) -> float | None:
     return _mean(excess) / downside * math.sqrt(periods_per_year)
 
 
-def _excess_over(returns: Sequence[float], risk_free: Sequence[float]) -> list[float]:
+def _sharpe_basis(rate: float | Sequence[float]) -> str:
+    if not isinstance(rate, int | float):
+        return "excess_series"
+    return "raw" if rate == 0 else "excess_annual"
+
+
+def _excess_over(
+    returns: Sequence[float], risk_free: float | Sequence[float], periods_per_year: int = 1
+) -> Sequence[float]:
+    """Simple returns less an annual scalar/ppy or an aligned strip of period returns."""
+    if isinstance(risk_free, int | float):
+        if isinstance(risk_free, bool) or not math.isfinite(risk_free):
+            raise ValueError("risk_free must be a finite annual rate")
+        if risk_free == 0:
+            return returns
+        rate = risk_free / periods_per_year
+        return [r - rate for r in returns]
     if len(risk_free) != len(returns):
         raise ValueError("risk_free must have one rate per return period")
+    _finite(risk_free, "risk_free")
     return [r - f for r, f in zip(returns, risk_free, strict=True)]
 
 
 def sharpe_ratio(
     returns: Sequence[float], periods_per_year: int = 252, risk_free: float = 0.0
 ) -> float | None:
-    """Annualized ``mean/std`` of excess returns; ``risk_free`` is an annual rate."""
-    return _sharpe_of([r - risk_free / periods_per_year for r in returns], periods_per_year)
+    """Annualized ``mean/std`` of excess returns; ``risk_free`` is an annual rate.
+
+    ``None`` for fewer than two returns, a flat series, or a practically constant one (standard
+    deviation at most :data:`NEAR_CONSTANT` times the absolute mean)."""
+    return _sharpe_of(_excess_over(returns, risk_free, periods_per_year), periods_per_year)
 
 
 def sortino_ratio(
     returns: Sequence[float], periods_per_year: int = 252, risk_free: float = 0.0
 ) -> float | None:
     """Annualized mean excess return over downside deviation versus 0 across all periods."""
-    return _sortino_of([r - risk_free / periods_per_year for r in returns], periods_per_year)
+    return _sortino_of(_excess_over(returns, risk_free, periods_per_year), periods_per_year)
 
 
 def sharpe_ratio_series(
@@ -337,10 +376,19 @@ def _check_paired(returns: Sequence[float], benchmark: Sequence[float]) -> None:
 
 
 def beta_alpha(
-    returns: Sequence[float], benchmark_returns: Sequence[float], periods_per_year: int = 252
+    returns: Sequence[float],
+    benchmark_returns: Sequence[float],
+    periods_per_year: int = 252,
+    risk_free: float | Sequence[float] = 0.0,
 ) -> tuple[float, float] | None:
-    """OLS ``(beta, annualized alpha)`` of returns on benchmark returns."""
+    """OLS ``(beta, annualized alpha)`` of returns on benchmark returns.
+
+    ``risk_free`` (an annual rate, or one simple risk-free return per period) is subtracted from
+    both series first, so alpha is Jensen's alpha ``(mean(r - rf) - beta * mean(b - rf)) * ppy``;
+    with ``0`` it is the intercept of the regression on raw returns."""
     _check_paired(returns, benchmark_returns)
+    returns = _excess_over(returns, risk_free, periods_per_year)
+    benchmark_returns = _excess_over(benchmark_returns, risk_free, periods_per_year)
     if len(returns) < 2 or _std(benchmark_returns) is None:
         return None
     _finite(returns, "returns")
@@ -468,17 +516,39 @@ def correlation_matrix(
 # --------------------------------------------------------------------------- Sharpe inference
 
 
+def _sr_variance(sr: float, skew: float, kurtosis: float, rho: float) -> float:
+    """``n`` times the asymptotic variance of a per-period Sharpe estimate ``sr``.
+
+    López de Prado, Lipton & Zoonekynd (2025, "How to use the Sharpe ratio") for AR(1) returns
+    with first-order autocorrelation ``rho``, skewness and non-excess kurtosis::
+
+        (1+ρ)/(1-ρ) - (1+ρ+ρ²)/(1-ρ²)·skew·sr + (1+ρ²)/(1-ρ²)·(kurtosis-1)/4·sr²
+
+    ``rho = 0`` gives the i.i.d. term ``1 - skew·sr + (kurtosis-1)/4·sr²`` of Bailey & López de
+    Prado exactly (every coefficient is 1.0).  A positive ``rho`` widens the variance, because a
+    trending series has fewer independent observations than it has periods.
+    """
+    if not -1.0 < rho < 1.0:
+        raise ValueError(f"rho must lie in (-1, 1), got {rho!r}")
+    rho2 = rho * rho
+    return (
+        (1.0 + rho) / (1.0 - rho)
+        - (1.0 + rho + rho2) / (1.0 - rho2) * skew * sr
+        + (1.0 + rho2) / (1.0 - rho2) * (kurtosis - 1.0) / 4.0 * sr * sr
+    )
+
+
 def probabilistic_sharpe_ratio(
-    sr: float, sr_benchmark: float, n_obs: int, skew: float, kurtosis: float
+    sr: float, sr_benchmark: float, n_obs: int, skew: float, kurtosis: float, rho: float = 0.0
 ) -> float | None:
     """Bailey & López de Prado (2014) PSR with a non-annualized ``sr``.
 
-    ``kurtosis`` is the non-excess kurtosis (3 for a normal).
+    ``kurtosis`` is the non-excess kurtosis (3 for a normal).  ``rho`` is the first-order
+    autocorrelation of the returns (``-1 < rho < 1``); the default ``0`` treats them as
+    independent, and a positive value lowers the PSR (see :func:`_sr_variance`).
     """
-    if n_obs < 2:
-        return None
-    variance = 1.0 - skew * sr + (kurtosis - 1.0) / 4.0 * sr * sr
-    if variance <= 0.0:
+    variance = _sr_variance(sr, skew, kurtosis, rho)
+    if n_obs < 2 or variance <= 0.0:
         return None
     return _NORMAL.cdf((sr - sr_benchmark) * math.sqrt(n_obs - 1) / math.sqrt(variance))
 
@@ -498,11 +568,24 @@ def expected_max_sharpe(n_trials: int, sr_variance: float) -> float:
 
 
 def deflated_sharpe_ratio(
-    sr: float, n_obs: int, skew: float, kurtosis: float, n_trials: int, sr_variance: float
+    sr: float,
+    n_obs: int,
+    skew: float,
+    kurtosis: float,
+    n_trials: int,
+    sr_variance: float,
+    rho: float = 0.0,
 ) -> float | None:
-    """PSR against the expected maximum Sharpe of ``n_trials`` independent trials."""
+    """PSR against the expected maximum Sharpe of ``n_trials`` independent trials.
+
+    ``sr`` and ``sr_variance`` are per period, like every input here: ``sr_variance`` is the
+    variance across the trials of their non-annualized Sharpe ratios.  The variance of annualized
+    ratios is ``periods_per_year`` times larger and silently gives a DSR near 0; it cannot be
+    detected from the value.  ``rho`` is the first-order autocorrelation of the selected trial's
+    returns (see :func:`probabilistic_sharpe_ratio`).
+    """
     benchmark = expected_max_sharpe(n_trials, sr_variance)
-    return probabilistic_sharpe_ratio(sr, benchmark, n_obs, skew, kurtosis)
+    return probabilistic_sharpe_ratio(sr, benchmark, n_obs, skew, kurtosis, rho)
 
 
 def _sharpe_moments(returns: Sequence[float]) -> tuple[float, int, float, float] | None:
@@ -514,21 +597,24 @@ def _sharpe_moments(returns: Sequence[float]) -> tuple[float, int, float, float]
     return sr, len(returns), skew, kurt
 
 
-def psr(returns: Sequence[float], sr_benchmark: float = 0.0) -> float | None:
+def psr(returns: Sequence[float], sr_benchmark: float = 0.0, rho: float = 0.0) -> float | None:
     """PSR of raw ``returns``: skewness, non-excess kurtosis and the per-period Sharpe are
     computed here, so no convention can be passed wrongly.
 
-    ``sr_benchmark`` is a per-period (non-annualized) Sharpe.  ``None`` with fewer than four
-    returns or a flat series.
+    ``sr_benchmark`` is a per-period (non-annualized) Sharpe; ``rho`` the first-order
+    autocorrelation (see :func:`probabilistic_sharpe_ratio`).  ``None`` with fewer than four
+    returns, a flat series or a practically constant one.
     """
     moments = _sharpe_moments(returns)
     if moments is None:
         return None
     sr, n, skew, kurt = moments
-    return probabilistic_sharpe_ratio(sr, sr_benchmark, n, skew, kurt)
+    return probabilistic_sharpe_ratio(sr, sr_benchmark, n, skew, kurt, rho)
 
 
-def dsr(returns: Sequence[float], n_trials: int, sr_variance: float) -> float | None:
+def dsr(
+    returns: Sequence[float], n_trials: int, sr_variance: float, rho: float = 0.0
+) -> float | None:
     """DSR of raw ``returns`` (see :func:`psr`) against ``n_trials`` independent trials.
 
     ``sr_variance`` is the variance, across the trials, of their per-period Sharpe ratios.  It
@@ -538,7 +624,7 @@ def dsr(returns: Sequence[float], n_trials: int, sr_variance: float) -> float | 
     if moments is None:
         return None
     sr, n, skew, kurt = moments
-    return deflated_sharpe_ratio(sr, n, skew, kurt, n_trials, sr_variance)
+    return deflated_sharpe_ratio(sr, n, skew, kurt, n_trials, sr_variance, rho)
 
 
 def min_track_record_length(
@@ -547,17 +633,20 @@ def min_track_record_length(
     skew: float = 0.0,
     kurtosis: float = 3.0,
     confidence: float = 0.95,
+    rho: float = 0.0,
 ) -> int | None:
     """Minimum track record length (Bailey & López de Prado 2012, eq. 13), in observations.
 
     ``1 + [1 - skew*sr + (kurtosis - 1)/4 * sr^2] * (z / (sr - sr_benchmark))^2`` with ``z`` the
     ``confidence`` quantile of the standard normal, rounded up: the number of return periods
     needed for the PSR of ``sr`` against ``sr_benchmark`` to reach ``confidence``.  ``sr`` and
-    ``sr_benchmark`` are non-annualised (per observation); ``kurtosis`` is non-excess.  ``None``
-    when ``sr <= sr_benchmark`` (no length suffices) or the variance term is not positive.
+    ``sr_benchmark`` are non-annualised (per observation); ``kurtosis`` is non-excess.  A nonzero
+    ``rho`` (first-order autocorrelation) replaces the bracket with the AR(1) variance of
+    :func:`probabilistic_sharpe_ratio`.  ``None`` when ``sr <= sr_benchmark`` (no length
+    suffices) or the variance term is not positive.
     """
     _check_open_unit(confidence, "confidence")
-    variance = 1.0 - skew * sr + (kurtosis - 1.0) / 4.0 * sr * sr
+    variance = _sr_variance(sr, skew, kurtosis, rho)
     if sr <= sr_benchmark or variance <= 0.0:
         return None
     z = _NORMAL.inv_cdf(confidence)
@@ -812,39 +901,178 @@ def bootstrap_sharpe_interval(
 # --------------------------------------------------------------------------- trades
 
 
-def round_trips(fills: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+#: A float remainder of a lot or a fill at most this fraction of the quantity just matched is
+#: rounding noise (from lots rescaled by a corporate action), not an open position.
+_DUST = 1e-12
+
+
+class _Lot:
+    """An open FIFO lot: ``fee`` is the entry fee per share, ``income`` the cash received per
+    share while it was held (cash in lieu of a fraction of a share), ``moves`` the events it
+    went through (see :func:`round_trips`)."""
+
+    __slots__ = (
+        "direction",
+        "quantity",
+        "price",
+        "ts",
+        "fee",
+        "multiplier",
+        "symbol",
+        "income",
+        "moves",
+    )
+
+    def __init__(
+        self,
+        direction: float,
+        quantity: float,
+        price: float,
+        ts: int,
+        fee: float,
+        multiplier: float,
+        symbol: str,
+    ) -> None:
+        self.direction = direction
+        self.quantity = quantity
+        self.price = price
+        self.ts = ts
+        self.fee = fee
+        self.multiplier = multiplier
+        self.symbol = symbol
+        self.income = 0.0
+        self.moves: tuple[tuple[str, int, float, float], ...] = ()
+
+
+def round_trips(
+    fills: Sequence[Mapping[str, object]], events: Sequence[Mapping[str, object]] = ()
+) -> list[dict[str, object]]:
     """FIFO-pair fills into closed round trips, per symbol, long and short.
 
     Each fill is ``{ts_ns, symbol, side, quantity, price, fee}`` plus an optional contract
     ``multiplier`` (default 1) that converts price differences into cash.  ``side`` is a
     ``Side`` or its string value.  Fees are apportioned to lots by quantity and deducted
-    from ``pnl``.  Quantity still open at the end is not reported.
+    from ``pnl``.  Quantity still open at the end is not reported.  Each trip names the
+    ``symbol`` it closed in and the ``entry_symbol`` its lot was opened in.  Its ``moves`` are
+    the events (below) the lot went through, each ``(symbol, ts_ns, factor, cash)``: the lot was
+    held in ``symbol`` until ``ts_ns``, a price before it times ``factor`` is per share after
+    it, and ``cash`` per share after it was paid then.
+
+    Fills alone pair wrongly once a position changed without a fill (a seeded position, a
+    split, bonus issue, ticker change, share exchange, rights subscription or reinvested
+    dividend): pass those changes as ``events``, for a backtest
+    ``BacktestResult.event_rows(instruments)``.  Each is
+    ``{ts_ns, symbol, successor, before, after, price, cash}`` plus an optional ``multiplier``,
+    in time order; an event happens before the fills of its timestamp.
+
+    * ``before`` shares of ``symbol`` became ``after`` shares of ``successor`` (``symbol``
+      itself for a split or bonus).  Every open lot of ``symbol`` is rescaled by the effective
+      ratio ``after / before`` (a fraction paid in cash leaves no remainder) at the same cost,
+      entry time and entry fees, and moves to ``successor``: onto its lots in entry-time order,
+      or closing its opposite lots at the moved lots' cost per share at the event's time.
+      ``cash`` paid for a fraction of a share (cash in lieu) is part of the ``pnl`` of the trips
+      that later close those lots; with nothing whole left (``after`` 0) the lots close at that
+      cash.
+    * ``before`` 0: ``after`` shares of ``successor`` (negative: a short) were added at
+      ``price`` without a fee, as a fill would add them.
+
+    Over a run that ends flat, the trips' ``pnl`` then adds up to the account's P&L (against
+    the initial equity, which includes the cost of seeded positions) less cash dividends,
+    rights sold, financing and external cash flows.
     """
-    lots: dict[str, deque[list[float]]] = {}
+    lots: dict[str, deque[_Lot]] = {}
     trips: list[dict[str, object]] = []
+    pending = sorted(events, key=lambda e: int(e["ts_ns"]))  # type: ignore[call-overload]
+    k = 0
     for fill in fills:
-        symbol = str(fill["symbol"])
-        quantity = float(fill["quantity"])  # type: ignore[arg-type]
-        price = float(fill["price"])  # type: ignore[arg-type]
-        multiplier = _multiplier(fill)
-        fee_unit = float(fill.get("fee", 0.0)) / quantity if quantity else 0.0  # type: ignore[arg-type]
         ts = int(fill["ts_ns"])  # type: ignore[call-overload]
+        while k < len(pending) and int(pending[k]["ts_ns"]) <= ts:  # type: ignore[call-overload]
+            _apply_event(lots, trips, pending[k])
+            k += 1
+        quantity = float(fill["quantity"])  # type: ignore[arg-type]
+        fee_unit = float(fill.get("fee", 0.0)) / quantity if quantity else 0.0  # type: ignore[arg-type]
         direction = (
             1.0 if str(getattr(fill["side"], "value", fill["side"])).lower() == _BUY else -1.0
         )
-        queue = lots.setdefault(symbol, deque())
-        remaining = quantity
-        while remaining > 0.0 and queue and queue[0][0] != direction:
-            lot = queue[0]
-            matched = min(remaining, lot[1])
-            trips.append(_trip(symbol, lot, matched, ts, price, fee_unit))
-            lot[1] -= matched
-            remaining -= matched
-            if lot[1] <= 0.0:
-                queue.popleft()
-        if remaining > 0.0:
-            queue.append([direction, remaining, price, float(ts), fee_unit, multiplier])
+        _book(
+            lots,
+            trips,
+            str(fill["symbol"]),
+            _Lot(
+                direction,
+                quantity,
+                float(fill["price"]),  # type: ignore[arg-type]
+                ts,
+                fee_unit,
+                _multiplier(fill),
+                str(fill["symbol"]),
+            ),
+            ts,
+        )
+    for event in pending[k:]:
+        _apply_event(lots, trips, event)
     return trips
+
+
+def _book(
+    lots: dict[str, deque[_Lot]],
+    trips: list[dict[str, object]],
+    symbol: str,
+    new: _Lot,
+    at: int,
+) -> None:
+    """Close ``symbol``'s opposite lots FIFO against ``new`` at time ``at`` (at its price, its
+    fee per share and its income per share as the exit's), then queue what is left of it."""
+    queue = lots.setdefault(symbol, deque())
+    quantity = new.quantity
+    while new.quantity > _DUST * quantity and queue and queue[0].direction != new.direction:
+        lot = queue[0]
+        matched = min(new.quantity, lot.quantity)
+        trips.append(_trip(symbol, lot, matched, new, at))
+        lot.quantity -= matched
+        new.quantity -= matched
+        if lot.quantity <= _DUST * matched:
+            queue.popleft()
+    if new.quantity > _DUST * quantity:
+        queue.append(new)
+
+
+def _apply_event(
+    lots: dict[str, deque[_Lot]], trips: list[dict[str, object]], event: Mapping[str, object]
+) -> None:
+    ts = int(event["ts_ns"])  # type: ignore[call-overload]
+    symbol = str(event["symbol"])
+    successor = str(event.get("successor", symbol))
+    before = float(event["before"])  # type: ignore[arg-type]
+    after = float(event["after"])  # type: ignore[arg-type]
+    cash = float(event.get("cash", 0.0))  # type: ignore[arg-type]
+    if before == 0.0:  # shares bought from cash
+        if after:
+            price = float(event["price"])  # type: ignore[arg-type]
+            direction = 1.0 if after > 0 else -1.0
+            added = _Lot(direction, abs(after), price, ts, 0.0, _multiplier(event), successor)
+            _book(lots, trips, successor, added, ts)
+        return
+    moved = lots.pop(symbol, None)
+    if not moved:
+        return
+    per_share = cash / abs(before)  # cash in lieu per share before the event
+    if after == 0.0:  # every share was paid in cash
+        for lot in moved:
+            exit_price = lot.direction * per_share / lot.multiplier
+            paid = _Lot(0.0, 0.0, exit_price, ts, 0.0, 1.0, "")
+            trips.append(_trip(symbol, lot, lot.quantity, paid, ts))
+        return
+    ratio = abs(after / before)
+    for lot in moved:
+        lot.moves = (*lot.moves, (symbol, ts, 1.0 / ratio, per_share / ratio))
+        lot.income = (lot.income + per_share) / ratio
+        lot.quantity *= ratio
+        lot.price /= ratio
+        lot.fee /= ratio
+        _book(lots, trips, successor, lot, ts)
+    if successor != symbol:  # joined the successor's own lots: first in by entry time
+        lots[successor] = deque(sorted(lots[successor], key=lambda lot: lot.ts))
 
 
 def _multiplier(fill: Mapping[str, object]) -> float:
@@ -854,24 +1082,28 @@ def _multiplier(fill: Mapping[str, object]) -> float:
     return multiplier
 
 
-def _trip(
-    symbol: str, lot: list[float], matched: float, exit_ts: int, exit_price: float, exit_fee: float
-) -> dict[str, object]:
-    direction, _, entry_price, entry_ts, entry_fee, multiplier = lot
-    fees = (entry_fee + exit_fee) * matched
-    gross = direction * (exit_price - entry_price) * matched * multiplier
-    cost = entry_price * matched * multiplier
+def _trip(symbol: str, lot: _Lot, matched: float, exit_: _Lot, at: int) -> dict[str, object]:
+    """``matched`` shares of ``lot`` closed at time ``at`` by ``exit_`` (its price, fee and
+    income per share are the exit's)."""
+    fees = (lot.fee + exit_.fee) * matched
+    gross = (
+        lot.direction * (exit_.price - lot.price) * matched * lot.multiplier
+        + (lot.income + exit_.income) * matched
+    )
+    cost = lot.price * matched * lot.multiplier
     return {
         "symbol": symbol,
-        "direction": "long" if direction > 0 else "short",
+        "entry_symbol": lot.symbol,
+        "direction": "long" if lot.direction > 0 else "short",
         "quantity": matched,
-        "entry_ts_ns": int(entry_ts),
-        "exit_ts_ns": exit_ts,
-        "entry_price": entry_price,
-        "exit_price": exit_price,
+        "entry_ts_ns": lot.ts,
+        "exit_ts_ns": at,
+        "entry_price": lot.price,
+        "exit_price": exit_.price,
         "fees": fees,
         "pnl": gross - fees,
         "return": (gross - fees) / cost if cost else 0.0,
+        "moves": lot.moves,
     }
 
 
@@ -916,12 +1148,20 @@ def performance_summary(
     equity: Sequence[float],
     benchmark: Sequence[float] | None = None,
     *,
-    periods_per_year: int = 252,
-    risk_free: float = 0.0,
+    periods_per_year: int | None = None,
+    risk_free: float | Sequence[float] = 0.0,
     extended: bool = False,
 ) -> dict[str, float | int | None]:
     """Headline statistics for an equity curve, optionally versus a benchmark equity curve.
 
+    ``periods_per_year`` of ``None`` is :func:`resolve_periods_per_year` of ``ts_ns`` (52 for
+    weekly bars, 12 for monthly, 252 for daily, also on every day of the week since an equity
+    curve does not say whether its bars are real); stamps that are not nanoseconds since 1970,
+    such as bar numbers, get 252.  Either case emits its warning as a :class:`UserWarning`.
+    Sharpe and Sortino subtract an annual scalar divided by ``periods_per_year`` or one
+    simple risk-free return per period, and alpha is Jensen's alpha on the strategy and
+    benchmark returns in excess of the same rate (:func:`beta_alpha`). Other headline metrics
+    use the original equity curve.
     ``extended=True`` adds ulcer index, UPI, tail ratio, gain-to-pain, payoff and win/loss ratio,
     longest win/loss streaks, discrete and continuous Kelly, recovery factor, risk of ruin
     (50% loss), adjusted Sortino, average drawdown, omega and stability (and, with a
@@ -932,14 +1172,17 @@ def performance_summary(
         raise ValueError("benchmark must match equity length")
     if not equity:
         raise ValueError("equity must not be empty")
+    if periods_per_year is None:
+        periods_per_year = warn_annualization(resolve_periods_per_year(ts_ns))
     returns = simple_returns(equity)
+    excess = _excess_over(returns, risk_free, periods_per_year)
     depth = max_drawdown(equity)[0]
     summary: dict[str, float | int | None] = {
         "total_return": equity[-1] / equity[0] - 1.0,
         "cagr": annualized_return(returns, periods_per_year),
         "volatility": annualized_volatility(returns, periods_per_year),
-        "sharpe": sharpe_ratio(returns, periods_per_year, risk_free),
-        "sortino": sortino_ratio(returns, periods_per_year, risk_free),
+        "sharpe": _sharpe_of(excess, periods_per_year),
+        "sortino": _sortino_of(excess, periods_per_year),
         "calmar": calmar_ratio(returns, periods_per_year),
         "max_drawdown": depth,
         "max_drawdown_duration": _max_drawdown_duration(equity),
@@ -953,8 +1196,10 @@ def performance_summary(
         "periods": len(returns),
     }
     if benchmark is not None:
-        summary.update(_benchmark_stats(returns, benchmark, periods_per_year))
+        summary.update(_benchmark_stats(returns, benchmark, periods_per_year, risk_free))
     if extended:
+        if not isinstance(risk_free, int | float):
+            raise ValueError("extended performance statistics require a scalar annual risk_free")
         summary.update(_extended_stats(returns, equity, periods_per_year, risk_free))
         if benchmark is not None:
             bench_returns = simple_returns(benchmark)
@@ -987,10 +1232,13 @@ def _extended_stats(
 
 
 def _benchmark_stats(
-    returns: Sequence[float], benchmark: Sequence[float], periods_per_year: int
+    returns: Sequence[float],
+    benchmark: Sequence[float],
+    periods_per_year: int,
+    risk_free: float | Sequence[float],
 ) -> dict[str, float | None]:
     bench_returns = simple_returns(benchmark)
-    fit = beta_alpha(returns, bench_returns, periods_per_year)
+    fit = beta_alpha(returns, bench_returns, periods_per_year, risk_free)
     return {
         "beta": fit[0] if fit else None,
         "alpha": fit[1] if fit else None,
@@ -1451,16 +1699,20 @@ def time_weighted_return(
 
 
 def sessions_per_year(calendar: Any, years: Iterable[int]) -> float:
-    """Average number of trading days per calendar year of ``calendar`` over ``years``.
+    """Average number of trade dates (daily bars) per calendar year of ``calendar`` over
+    ``years``.
 
-    ``calendar`` is a :class:`vietquant.markets.base.TradingCalendar` (anything with
-    ``trading_days(start, end)``).  Use it instead of a hard-coded 252, for example the
-    Vietnamese calendar's own session count.
+    ``calendar`` is a :class:`vietquant.markets.base.TradingCalendar` (or any object with
+    ``trade_dates(start, end)``, else ``trading_days(start, end)``).  Use it instead of a
+    hard-coded 252, for example the Vietnamese calendar's own session count.  Trade dates, not
+    trading days: a CME Globex calendar trades on Sunday evenings and holidays but books them on
+    the next business day, so it has about 251 daily bars a year, not 312.
     """
     ys = list(years)
     if not ys:
         raise ValueError("years must not be empty")
-    total = sum(len(calendar.trading_days(date(y, 1, 1), date(y, 12, 31))) for y in ys)
+    days = getattr(calendar, "trade_dates", None) or calendar.trading_days
+    total = sum(len(days(date(y, 1, 1), date(y, 12, 31))) for y in ys)
     return total / len(ys)
 
 
@@ -1471,36 +1723,200 @@ def annualization_factor(calendar: Any, years: Iterable[int], bars_per_session: 
     return max(1, round(sessions_per_year(calendar, years) * bars_per_session))
 
 
-def infer_periods_per_year(timestamps: Sequence[int], default: int = 252) -> int:
-    """Bars per year of a series stamped in nanoseconds since the epoch (UTC).
+#: Stamps that all fall before 1973 (ns since 1970) are not market times when they are under a
+#: second apart, or under a day apart past the first week of 1970 or by a fraction of a second.
+_FIRST_WEEK_NS = 7 * NS_PER_DAY
+_YEAR_1973_NS = 94_694_400 * NS_PER_SECOND
+#: Below this many gaps the most common gap, not the median one, is the bar spacing.
+_SHORT_SAMPLE = 10
+#: On a sample this long the returns a year it holds replace a count they miss by over 10%.
+_LONG_SAMPLE_NS = 91 * NS_PER_DAY
+_MEASURED_WINS = 0.1
 
-    * Monthly (median gap of 28 days or more): 12.  Weekly (5 days or more): 52.
-    * Daily (median gap of about one day): 365 when the stamps include both a Saturday and a
-      Sunday (a 24/7 market such as crypto), otherwise 252 (a 5-day market).  A sample that
-      only spans weekdays cannot tell the two apart and gets 252.  Both weekend days are
-      required so that sessions stamped at local midnight east of UTC (which land on Sunday
-      evening UTC) are not mistaken for a 7-day market.
-    * Intraday: the observed bars per calendar year (365.25 days), so a 5-hour session market
-      is not inflated to a round-the-clock count; a span below two days scales the day count
-      instead.
-    * Fewer than two distinct stamps: ``default``.
+#: Shown when the stamps cannot be nanoseconds since the epoch and the default is used.
+NOT_NANOSECONDS_WARNING = (
+    "The timestamps do not look like nanoseconds since 1970 (they all fall before 1973 and are "
+    "less than a day apart: seconds, milliseconds, microseconds, day numbers or row numbers?), "
+    "so Sharpe, volatility and CAGR are annualized with the default of 252 periods a year; pass "
+    "nanosecond timestamps or periods_per_year."
+)
+
+
+def infer_periods_per_year(timestamps: Sequence[int], default: int = 252) -> int:
+    """Periods per year of bars stamped in nanoseconds since 1970 (UTC): how many returns a year
+    of such bars holds, the count that annualizes Sharpe ratios, volatility and CAGR.
+
+    1. Stamps.  Duplicates are dropped and the rest sorted; fewer than two give ``default``.
+       Stamps that all fall before 1973 and are under a second apart, or under a day apart
+       after the first week of 1970 or by a gap that is not a whole number of seconds, count
+       seconds, milliseconds, microseconds, days or rows, not nanoseconds (monthly epoch
+       milliseconds are 2.6 "seconds" apart in the first hour of 1970): they give ``default``
+       and :data:`NOT_NANOSECONDS_WARNING` as a :class:`UserWarning`.  Sub-second bars of
+       later years are times.
+    2. Spacing: the median gap between stamps; in a sample of fewer than ten gaps the most
+       common gap, the smaller one on a tie (Friday, Monday and Tuesday are daily bars).
+    3. The calendar count.  A spacing of 1.5 days or more: 52 for 5 to 9 days (weekly), 12 for
+       27 to 33 days (monthly), otherwise the measured count of step 4.  Otherwise the sessions
+       a year are 365 when Saturdays and Sundays (UTC) each hold at least half as many bars as
+       an average weekday (a market that trades every day), else 252 (also a 5-day market with a
+       few special weekend sessions); daily bars (a spacing of about a day) get the sessions a
+       year, intraday bars the mean number of bars on a session day times the sessions a year,
+       rounded.  Session days are cut in a quiet stretch of the 24-hour clock: of the three
+       longest gaps between the times of day that hold bars, the cut that gives the fewest days
+       (on a tie the longest gap, then the one that ends at the first bar's time of day), so a
+       night, a lunch break or a session over midnight UTC stays inside one day; in a sample of
+       three days or more the first and last day, which may be partial, are left out, and of
+       two days the larger counts.  A missing bar's move is inside the next bar's return, so
+       5-minute bars of a 4-hour session give ``48 * 252`` and ``44 * 252`` when one bar in
+       twelve has no trade.
+    4. The measured count: the returns a year the sample holds,
+       ``(bars - 1) * 365.25 / days spanned``.  On a sample of 91 days or more it replaces the
+       calendar count when the two differ by more than 10% in either direction: a file that
+       lacks whole sessions (a stock that trades on 70% of the days, intraday bars of expiry
+       days only, days lost to outages) has fewer returns than the calendar says, and the move
+       over a missing session is inside the next return.  Complete daily, weekly, monthly and
+       intraday data keep 252 or 365, 52, 12 and bars times sessions.
     """
+    periods, warning = _inferred(timestamps, default)
+    if warning is not None:
+        warnings.warn(warning, UserWarning, stacklevel=2)
+    return periods
+
+
+def _inferred(timestamps: Sequence[int], default: int) -> tuple[int, str | None]:
+    """:func:`infer_periods_per_year` and the warning that the stamps are not times."""
     day = NS_PER_DAY
-    gaps = sorted(b - a for a, b in zip(timestamps, timestamps[1:], strict=False) if b > a)
-    if not gaps:
-        return default
-    median = gaps[len(gaps) // 2]
-    if median >= 28 * day:
-        return 12
-    if median >= 5 * day:
-        return 52
-    if median >= day - 1:
-        weekdays = {(t // day + 3) % 7 for t in timestamps}  # 1970-01-01 was a Thursday
-        return 365 if {5, 6} <= weekdays else 252
-    span = timestamps[-1] - timestamps[0]
-    if span >= 2 * day:
-        return max(1, round((len(timestamps) - 1) * 365.25 * day / span))
-    return max(1, round(252 * day / median))
+    stamps = sorted(set(timestamps))
+    if len(stamps) < 2:
+        return default, None
+    gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
+    if len(gaps) < _SHORT_SAMPLE:
+        seen = Counter(gaps)
+        gap = min(seen, key=lambda g: (-seen[g], g))
+    else:
+        gaps.sort()
+        gap = gaps[len(gaps) // 2]
+    if stamps[-1] < _YEAR_1973_NS and (
+        gap < NS_PER_SECOND or (gap < day and (stamps[0] > _FIRST_WEEK_NS or gap % NS_PER_SECOND))
+    ):
+        return default, NOT_NANOSECONDS_WARNING
+    span = stamps[-1] - stamps[0]
+    measured = (len(stamps) - 1) * 365.25 * day / span  # the returns a year the sample holds
+    if 2 * gap >= 3 * day:
+        days = gap / day
+        count = 52 if 5 <= days < 9 else 12 if 27 <= days < 33 else max(1, round(measured))
+    else:
+        sessions = 365 if _trades_every_day(stamps) else 252
+        daily = gap >= day - 1
+        count = sessions if daily else max(1, round(_bars_per_day(stamps) * sessions))
+    if span >= _LONG_SAMPLE_NS and abs(measured / count - 1) > _MEASURED_WINS:
+        return max(1, round(measured)), None
+    return count, None
+
+
+def _trades_every_day(stamps: Sequence[int]) -> bool:
+    """Whether Saturdays and Sundays (UTC) each hold at least half as many bars as an average
+    weekday: a 7-day market, not a 5-day one with a few special weekend sessions."""
+    per_day = [0] * 7
+    for t in stamps:
+        per_day[(t // NS_PER_DAY + 3) % 7] += 1  # Monday is 0; 1970-01-01 was a Thursday
+    weekday = sum(per_day[:5]) / 5
+    return all(n > 0 and 2 * n >= weekday for n in per_day[5:])
+
+
+def _bars_per_day(stamps: Sequence[int]) -> float:
+    """Mean bars of a session day of intraday bars (sorted, distinct stamps), as step 6 of
+    :func:`infer_periods_per_year` defines it.  Linear in the bars, plus a binary search per
+    day for each of three candidate cuts."""
+    day = NS_PER_DAY
+    clock = sorted({t % day for t in stamps})
+    first = stamps[0] % day
+    # gaps of the 24-hour clock: (length, ends at the first bar's time of day, time it ends)
+    quiet = sorted(
+        (
+            ((b - a) % day or day, b == first, b)
+            for a, b in zip(clock[-1:] + clock[:-1], clock, strict=True)
+        ),
+        reverse=True,
+    )[:3]
+    best: list[int] = []
+    for *_, cut in quiet:
+        counts: list[int] = []
+        i = 0
+        while i < len(stamps):
+            j = bisect_left(stamps, stamps[i] - (stamps[i] - cut) % day + day, i)
+            counts.append(j - i)
+            i = j
+        if not best or len(counts) < len(best):
+            best = counts
+    inner = best[1:-1] or [max(best)]
+    return sum(inner) / len(inner)
+
+
+#: Shown when daily bars fall on every day of the week but are annualized with 252 periods
+#: because the caller cannot tell real bars from synthetic ones (``synthetic=None``).
+SEVEN_DAY_WARNING = (
+    "Daily bars fall on every day of the week, but nothing says whether they are real, so "
+    "Sharpe, volatility and CAGR are annualized with 252 periods a year. A market that trades "
+    "every day needs periods_per_year=365; pass periods_per_year=252 for calendar-day "
+    "synthetic bars to silence this warning."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Annualization:
+    """The ``periods_per_year`` a report annualizes with (:func:`resolve_periods_per_year`).
+
+    ``inferred`` is ``False`` when the caller gave the value; ``warning`` is a sentence for the
+    report's warnings, or ``None``."""
+
+    periods_per_year: int
+    inferred: bool
+    warning: str | None = None
+
+
+def resolve_periods_per_year(
+    timestamps: Sequence[int],
+    periods_per_year: int | None = None,
+    *,
+    synthetic: bool | None = None,
+) -> Annualization:
+    """The annualization of statistics on bars stamped ``timestamps`` (ns since the epoch).
+
+    An explicit ``periods_per_year`` always wins.  Without one the value is
+    :func:`infer_periods_per_year` of the stamps (12 monthly, 52 weekly, 252 for daily bars on
+    weekdays, the bars present in a day times the sessions a year for intraday bars).  Daily
+    bars of a market that trades every day depend on what the caller knows about the data:
+
+    * ``synthetic=False``, real bars (a CSV, Parquet, SQL, lake or plugin source): 365, the
+      year of a market that trades every day;
+    * ``synthetic=True``, bars of :func:`vietquant.data.bars.synthetic_universe` or data
+      derived from them, which are calendar days whose year is 252 bars by construction: 252;
+    * ``None``, a caller that cannot tell (a bare series): 252 with :data:`SEVEN_DAY_WARNING`.
+
+    Stamps that cannot be nanoseconds since 1970 give 252 with
+    :data:`NOT_NANOSECONDS_WARNING`.  A caller without a report to show the warning in passes
+    the result to :func:`warn_annualization`.
+    """
+    if periods_per_year is not None:
+        if periods_per_year < 1:
+            raise ValueError("periods_per_year must be a positive integer")
+        return Annualization(periods_per_year, inferred=False)
+    inferred, warning = _inferred(timestamps, 252)
+    if warning is not None:
+        return Annualization(inferred, inferred=True, warning=warning)
+    if inferred != 365 or synthetic is False:
+        return Annualization(inferred, inferred=True)
+    return Annualization(252, inferred=True, warning=None if synthetic else SEVEN_DAY_WARNING)
+
+
+def warn_annualization(clock: Annualization, *, stacklevel: int = 2) -> int:
+    """``clock.periods_per_year``, after emitting ``clock.warning`` (if any) as a
+    :class:`UserWarning`, for a caller that has no report to show it in.  ``stacklevel`` is the
+    one :func:`warnings.warn` would take in the caller (2 names the caller's caller)."""
+    if clock.warning is not None:
+        warnings.warn(clock.warning, UserWarning, stacklevel=stacklevel + 1)
+    return clock.periods_per_year
 
 
 # --------------------------------------------------------------------------- Monte Carlo

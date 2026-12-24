@@ -8,7 +8,17 @@ from decimal import Decimal
 from vietquant.core.domain import Side
 from vietquant.markets import get_market
 from vietquant.markets.vn import price_limits, vn30f_expiry
-from vietquant.training._bankkit import day, num, number_key, pct, t, vnd, whole
+from vietquant.training._bankkit import (
+    HNX_LAST_SESSION,
+    band_rules,
+    day,
+    num,
+    number_key,
+    pct,
+    t,
+    vnd,
+    whole,
+)
 from vietquant.training.records import Answer
 from vietquant.training.tasks import Draft, register
 
@@ -16,10 +26,13 @@ _VENUES = {"vn.hose": "HOSE", "vn.hnx": "HNX", "vn.upcom": "UPCoM"}
 
 
 def _band_draft(rng, venue: str, first_day: bool) -> Draft:
-    rules = get_market(venue)
+    dated = venue == "vn.hnx"
+    rules = band_rules(venue)
     ref = rng.randrange(1_000, 200_000, 100 if venue != "vn.hose" else 50)
     floor, ceiling = price_limits(rules, Decimal(ref), first_day=first_day)
-    band = (rules.wide_band if first_day else rules.band).pct
+    rule = rules.wide_band if first_day else rules.band
+    assert rule is not None  # price_limits refuses a profile without the band
+    band = rule.pct
     name = _VENUES[venue]
     raw_c, raw_f = Decimal(ref) * (1 + band), Decimal(ref) * (1 - band)
     key = {"floor": int(floor), "ceiling": int(ceiling)}
@@ -33,24 +46,39 @@ def _band_draft(rng, venue: str, first_day: bool) -> Draft:
             " Đây là ngày giao dịch đầu tiên của cổ phiếu sau khi niêm yết.",
         )
 
+    def when(L):
+        if not dated:
+            return ""
+        return t(
+            L,
+            f" on {day(HNX_LAST_SESSION, L)}, the last HNX session",
+            f" ngày {day(HNX_LAST_SESSION, L)}, phiên giao dịch cuối cùng của HNX",
+        )
+
+    named_day = dated or first_day  # else the question asks about today
+    inputs = {"venue": venue, "reference": ref, "first_day": first_day}
+    if dated:
+        inputs["date"] = HNX_LAST_SESSION.isoformat()
     return Draft(
-        {"venue": venue, "reference": ref, "first_day": first_day},
+        inputs,
         "vietquant.markets.vn.price_limits",
         Answer("json", key, rel=0.0, abs_tol=0.5, unit="VND"),
         lambda L: [
             t(
                 L,
-                f"A {name} stock has a reference price of {vnd(ref, L)}.{ctx(L)} What are the "
-                'floor and ceiling prices today? Answer as JSON {"floor", "ceiling"} in VND.',
-                f"Một cổ phiếu trên {name} có giá tham chiếu {vnd(ref, L)}.{ctx(L)} Giá sàn và giá "
-                'trần hôm nay là bao nhiêu? Trả lời dạng JSON {"floor", "ceiling"} theo đồng.',
+                f"A {name} stock has a reference price of {vnd(ref, L)}{when(L)}.{ctx(L)} What "
+                f"are the floor and ceiling prices {'that day' if named_day else 'today'}? "
+                'Answer as JSON {"floor", "ceiling"} in VND.',
+                f"Một cổ phiếu trên {name} có giá tham chiếu {vnd(ref, L)}{when(L)}.{ctx(L)} Giá "
+                f"sàn và giá trần {'hôm đó' if named_day else 'hôm nay'} là bao nhiêu? Trả lời "
+                'dạng JSON {"floor", "ceiling"} theo đồng.',
             ),
             t(
                 L,
-                f"Reference price {vnd(ref, L)} on {name}.{ctx(L)} Compute the daily price "
-                "limits after tick rounding (JSON with floor and ceiling).",
-                f"Giá tham chiếu {vnd(ref, L)} trên sàn {name}.{ctx(L)} Tính giá trần, giá sàn "
-                "sau khi làm tròn theo bước giá (JSON gồm floor và ceiling).",
+                f"Reference price {vnd(ref, L)} on {name}{when(L)}.{ctx(L)} Compute the daily "
+                "price limits after tick rounding (JSON with floor and ceiling).",
+                f"Giá tham chiếu {vnd(ref, L)} trên sàn {name}{when(L)}.{ctx(L)} Tính giá trần, "
+                "giá sàn sau khi làm tròn theo bước giá (JSON gồm floor và ceiling).",
             ),
         ],
         lambda L: [
@@ -314,10 +342,22 @@ def _expiry(rng) -> Draft:
 @register("vn30f_margin", "derivatives_vn", 1, "Initial margin of VN30F contracts")
 def _margin(rng) -> Draft:
     rules = get_market("vn.vn30f")
+    assert rules.margin is not None  # a futures profile carries its initial margin
+    rate = float(rules.margin)
     price = round(rng.uniform(1100, 2100), 1)
     n = rng.randrange(1, 20)
     notional = price * float(rules.multiplier) * n
-    im = notional * float(rules.margin)
+    im = notional * rate
+
+    def terms(L):
+        return t(
+            L,
+            f" The multiplier is {vnd(float(rules.multiplier), L)} per index point and the "
+            f"initial margin rate {pct(rate, L, 0)} of notional.",
+            f" Hệ số nhân là {vnd(float(rules.multiplier), L)} mỗi điểm chỉ số và tỷ lệ ký quỹ "
+            f"ban đầu {pct(rate, L, 0)} giá trị danh nghĩa.",
+        )
+
     return Draft(
         {"price": price, "contracts": n},
         "vietquant.markets.get_market('vn.vn30f') multiplier and margin",
@@ -325,25 +365,26 @@ def _margin(rng) -> Draft:
         lambda L: [
             t(
                 L,
-                f"VN30F trades at {num(price, L, 1)} points. What initial margin do "
+                f"VN30F trades at {num(price, L, 1)} points.{terms(L)} What initial margin do "
                 f"{n} contracts require?",
-                f"VN30F đang ở {num(price, L, 1)} điểm. Ký quỹ ban đầu cho {n} hợp đồng là bao "
-                "nhiêu?",
+                f"VN30F đang ở {num(price, L, 1)} điểm.{terms(L)} Ký quỹ ban đầu cho {n} hợp đồng "
+                "là bao nhiêu?",
             ),
             t(
                 L,
                 f"Compute the initial margin in VND for {n} VN30F contracts at "
-                f"{num(price, L, 1)} points.",
-                f"Tính ký quỹ ban đầu (đồng) cho {n} hợp đồng VN30F ở mức {num(price, L, 1)} điểm.",
+                f"{num(price, L, 1)} points.{terms(L)}",
+                f"Tính ký quỹ ban đầu (đồng) cho {n} hợp đồng VN30F ở mức {num(price, L, 1)} "
+                f"điểm.{terms(L)}",
             ),
         ],
         lambda L: [
             t(
                 L,
                 f"Multiplier {vnd(float(rules.multiplier), L)} per point; initial margin "
-                f"{pct(float(rules.margin), L, 0)}.",
+                f"{pct(rate, L, 0)}.",
                 f"Hệ số nhân {vnd(float(rules.multiplier), L)} mỗi điểm; ký quỹ ban đầu "
-                f"{pct(float(rules.margin), L, 0)}.",
+                f"{pct(rate, L, 0)}.",
             ),
             t(
                 L,
@@ -370,6 +411,16 @@ def _pnl(rng) -> Draft:
         Side.SELL, Decimal(n), Decimal(str(exit_)), mult
     )
     net = float(gross - fees)
+
+    def costs(L):
+        return t(
+            L,
+            f"{vnd(float(rules.fees.per_contract), L)} per contract per side plus "
+            f"{num(float(rules.fees.commission_bps), L, 2)} bps of notional per fill",
+            f"{vnd(float(rules.fees.per_contract), L)} mỗi hợp đồng mỗi chiều cộng "
+            f"{num(float(rules.fees.commission_bps), L, 2)} bps giá trị danh nghĩa mỗi lần khớp",
+        )
+
     return Draft(
         {"entry": entry, "exit": exit_, "contracts": n},
         "vietquant.markets.base.FeeSchedule.fee",
@@ -378,20 +429,18 @@ def _pnl(rng) -> Draft:
             t(
                 L,
                 f"Long {n} VN30F contracts at {num(entry, L, 1)}, closed at {num(exit_, L, 1)}. "
-                f"Costs: {vnd(float(rules.fees.per_contract), L)} per contract per side plus "
-                f"{num(float(rules.fees.commission_bps), L, 2)} bps of notional per fill. "
-                "Net P&L in VND?",
+                f"Costs: {costs(L)}. Net P&L in VND?",
                 f"Mua {n} hợp đồng VN30F ở {num(entry, L, 1)}, đóng ở {num(exit_, L, 1)}. Chi phí: "
-                f"{vnd(float(rules.fees.per_contract), L)} mỗi hợp đồng mỗi chiều cộng "
-                f"{num(float(rules.fees.commission_bps), L, 2)} bps giá trị danh nghĩa mỗi lần "
-                "khớp. Lãi/lỗ ròng bằng đồng?",
+                f"{costs(L)}. Lãi/lỗ ròng bằng đồng?",
             ),
             t(
                 L,
-                f"Compute the net result of buying {n} VN30F at {num(entry, L, 1)} and selling "
-                f"at {num(exit_, L, 1)} after the default VietQuant cost schedule.",
-                f"Tính kết quả ròng khi mua {n} VN30F ở {num(entry, L, 1)} và bán ở "
-                f"{num(exit_, L, 1)} sau biểu phí mặc định của VietQuant.",
+                f"Compute the net result in VND of buying {n} VN30F at {num(entry, L, 1)} and "
+                f"selling at {num(exit_, L, 1)}, the multiplier being "
+                f"{vnd(float(mult), L)} per point and the costs {costs(L)}.",
+                f"Tính kết quả ròng (đồng) khi mua {n} VN30F ở {num(entry, L, 1)} và bán ở "
+                f"{num(exit_, L, 1)}, với hệ số nhân {vnd(float(mult), L)} mỗi điểm và chi phí "
+                f"{costs(L)}.",
             ),
         ],
         lambda L: [

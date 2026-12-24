@@ -35,6 +35,7 @@ import os
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -57,6 +58,7 @@ from vietquant.adapters.base import (
     AdapterError,
     OrderRequest,
     ProviderInfo,
+    RestoredOrder,
     UnknownOutcome,
     credential,
 )
@@ -73,6 +75,8 @@ from vietquant.adapters.binance_usdm_wire import (
 )
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
+    NO_MATCH,
+    WOULD_TAKE,
     AccountEvent,
     Event,
     FillEvent,
@@ -128,6 +132,10 @@ _MARKET_SLIPPAGE = Decimal("0.03")
 _ALLOW_MAINNET = "VIETQUANT_ALLOW_MAINNET"
 #: HTTP 4xx codes that mean "the request itself is wrong" and not "the order was refused".
 _NOT_REJECTIONS = {-1002, -1003, -1015, -1021, -1022, -1099, -2014, -2015}
+#: Refusals that are the order's own conditions (error codes page, "50xx"): -5021
+#: FOK_ORDER_REJECT (a FOK order that cannot fill at once), -5022 GTX_ORDER_REJECT (a post-only
+#: order that would take liquidity).  ``OrderEvent.reason_code``.
+_ORDER_ANSWERS = {-5021: NO_MATCH, -5022: WOULD_TAKE}
 _CLOSED = object()
 _KEEP_FINISHED = 1000  # finished orders whose symbol the broker still remembers
 _KEEP_ORDER_IDS = 4096  # venue order id -> client order id pairs kept for missed-fill recovery
@@ -565,14 +573,24 @@ class BinanceUsdmBroker:
     a keepalive.  ``submit`` returns after Binance acknowledges the HTTP request; acceptance,
     fills and cancels arrive as events.  A refused order (filter, balance, bad symbol) becomes an
     ``OrderEvent`` ``REJECTED`` with the venue's code and message; authentication, clock and
-    rate-limit errors raise ``AdapterError``.  An HTTP 503 "Unknown error" (execution status
-    unknown) raises an ``AdapterError`` that says so: check ``open_orders()`` before retrying.
+    rate-limit errors raise ``AdapterError``.  A timeout, an HTTP 503 "Unknown error" (execution
+    status unknown) or a success reply that cannot be read raises ``UnknownOutcome``: check
+    orders and executions; do not resubmit blindly.  A failure before the order is posted (the
+    mark price of the cap, the dead man's switch of a new symbol) raises a plain
+    ``AdapterError`` that says the order was not sent.
 
     ``max_order_notional`` caps ``quantity x price`` at the worst expected price (a buy limit at its
     price, a sell limit at ``max(limit, mark)``, a market order at the mark plus 3 %) and is
     checked before signing; an order above it becomes a ``REJECTED`` event and is never sent, and
     one that cannot be priced raises.  ``base_url`` / ``ws_url`` must be documented testnet hosts
-    unless ``network="mainnet"`` (see :func:`check_hosts`).
+    unless ``network="mainnet"`` (see :func:`check_hosts`).  A mainnet broker's ``info`` says
+    ``paper_trading=False``.
+
+    After a gap in the user stream the fills of the gap are fetched (``userTrades``) per symbol,
+    from the last trade id seen; for a symbol without one, from just after the first
+    ``positions()`` snapshot after ``connect`` (the node seeds its ledger from it), so a trade
+    that snapshot already holds is not reported again.  ``restore_orders`` adds the symbols of
+    an earlier run's open orders to that recovery and to the dead man's switch.
     """
 
     info = ProviderInfo(
@@ -589,6 +607,9 @@ class BinanceUsdmBroker:
         docs_url="https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/general-info",
         env=NETWORKS["testnet"]["env"],
         extras=("live",),
+        reduce_only=True,
+        time_in_force=("gtc", "ioc", "fok"),
+        post_only=True,
         verified=(
             "2026-12-08: request signing equals the documented example signature; the public "
             "testnet endpoints (time) answer. Order placement, account reads and the user data "
@@ -596,7 +617,8 @@ class BinanceUsdmBroker:
         ),
         notes=(
             "orders: market, limit; time_in_force gtc/ioc/fok/post_only (GTX); "
-            "a reduce-only order (tag reduce_only 1/true/yes/on) sets reduceOnly=true",
+            "a reduce-only order (tag reduce_only 1/true/yes/on) sets reduceOnly=true; "
+            "a post-only order (tag post_only) is sent as GTX",
             "one-way position mode only: connect() refuses Hedge Mode",
             "network='mainnet' needs VIETQUANT_ALLOW_MAINNET=1 and max_order_notional > 0",
         ),
@@ -623,6 +645,8 @@ class BinanceUsdmBroker:
         self._base = (base_url or config["rest"]).rstrip("/")
         self._ws_base = (ws_url or config["ws"]).rstrip("/")
         check_hosts(network, self._base, self._ws_base)
+        if network == "mainnet":
+            self.info = replace(type(self).info, paper_trading=False)
         self.network = network
         self.max_order_notional = cap
         self._env: tuple[str, str] = config["env"]
@@ -639,9 +663,11 @@ class BinanceUsdmBroker:
         self._symbols: dict[str, str] = {}  # client_order_id -> symbol, finished ones pruned
         self._finished: OrderedDict[str, None] = OrderedDict()  # LRU of finished client ids
         self._order_ids: OrderedDict[str, str] = OrderedDict()  # venue order id -> client id
+        self._unmapped: set[str] = set()  # order statuses already logged as unmapped
         self._traded: set[str] = set()  # symbols with an order or a fill (missed fills, countdown)
         self._last_trade: dict[str, int] = {}  # symbol -> highest trade id seen
         self._started_ms = 0
+        self._seeded_ms = 0  # server time of the first positions() after connect; 0 = none yet
         self._dead_man_ms = 0  # countdownCancelAll time; 0 = off
         self._armed: set[str] = set()  # symbols with a running countdown
         self._recovery: set[asyncio.Task[None]] = set()
@@ -670,8 +696,8 @@ class BinanceUsdmBroker:
             _REST.observe(time.perf_counter_ns() - started)
         try:
             return json.loads(raw, parse_float=Decimal) if raw else None
-        except json.JSONDecodeError as exc:
-            raise AdapterError(f"{method} {path} returned invalid JSON: {exc}") from None
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise _http.InvalidResponse(f"{method} {path} returned invalid JSON: {exc}") from None
 
     def _listen_key(self, method: str) -> str:
         """POST starts (or returns and extends) the key, PUT extends it (USER_STREAM: key only)."""
@@ -717,6 +743,7 @@ class BinanceUsdmBroker:
         )
         self._offset_ms = int(server["serverTime"]) - int(time.time() * 1000)
         self._started_ms = self._timestamp()
+        self._seeded_ms = 0
         mode = await self._get("/fapi/v1/positionSide/dual")
         if isinstance(mode, dict) and mode.get("dualSidePosition") is True:
             raise AdapterError(
@@ -800,10 +827,13 @@ class BinanceUsdmBroker:
 
     async def _recover_symbol(self, symbol: str) -> None:
         last = self._last_trade.get(symbol)
+        # Without a trade id of the symbol: the trades after the start snapshot (the node's
+        # ledger already holds the ones up to it), or since connect when none was taken.
+        start = self._seeded_ms + 1 if self._seeded_ms else self._started_ms
         for _ in range(_TRADES_PAGES):
             params = {"symbol": symbol, "limit": str(_TRADES_LIMIT)}
             if last is None:
-                params["startTime"] = str(self._started_ms)
+                params["startTime"] = str(start)
             else:
                 params["fromId"] = str(last + 1)
             rows = await self._get("/fapi/v1/userTrades", params) or []
@@ -934,7 +964,7 @@ class BinanceUsdmBroker:
     def _handle(self, message: Any) -> bool:
         """Decode one user-data message and queue its events; true when the listenKey expired."""
         try:
-            events, expired = wire.decode_user_event(message, now_ns())
+            events, expired = wire.decode_user_event(message, now_ns(), self._unmapped)
         except AdapterError as exc:
             diag.record_error(__name__, "decode_user", exc)
             self._put(log_event(self._label, "error", f"undecodable user event: {exc}"))
@@ -965,12 +995,18 @@ class BinanceUsdmBroker:
             raise self._explain(exc) from None
 
     async def _mark_price(self, symbol: str) -> Decimal:
-        payload = await asyncio.to_thread(
-            _http.get_json,
-            f"{self._base}/fapi/v1/premiumIndex",
-            params={"symbol": symbol},
-            limiter=self._limiter,
-        )
+        try:
+            payload = await asyncio.to_thread(
+                _http.get_json,
+                f"{self._base}/fapi/v1/premiumIndex",
+                params={"symbol": symbol},
+                limiter=self._limiter,
+            )
+        except AdapterError as exc:  # a timeout here is not an unknown order outcome
+            raise AdapterError(
+                f"{self._label}: the mark price of {symbol} for the notional cap could not be "
+                f"read ({exc}); the order was not sent"
+            ) from None
         try:
             mark = Decimal(str(payload["markPrice"]))
             if not mark.is_finite() or mark <= 0:
@@ -1000,7 +1036,7 @@ class BinanceUsdmBroker:
             return order.quantity * max(order.price, mark)
         return order.quantity * mark * (1 + _MARKET_SLIPPAGE)
 
-    def _reject(self, order: OrderRequest, reason: str) -> OrderEvent:
+    def _reject(self, order: OrderRequest, reason: str, code: str = "") -> OrderEvent:
         ts = now_ns()
         return OrderEvent(
             ts_event=ts,
@@ -1013,6 +1049,7 @@ class BinanceUsdmBroker:
             order_type=order.order_type.lower(),
             price=order.price,
             reason=reason,
+            reason_code=code,
         )
 
     async def submit(self, order: OrderRequest) -> None:
@@ -1032,7 +1069,13 @@ class BinanceUsdmBroker:
                 return
         symbol = params["symbol"]
         if self._dead_man_ms and symbol not in self._armed:  # no order rests unprotected
-            await self._countdown(symbol, self._dead_man_ms)
+            try:
+                await self._countdown(symbol, self._dead_man_ms)
+            except AdapterError as exc:
+                raise AdapterError(
+                    f"{self._label}: the dead man's switch of {symbol} could not be armed "
+                    f"({exc}); the order was not sent"
+                ) from None
         self._symbols[order.client_order_id] = symbol
         self._traded.add(symbol)
         started = time.perf_counter_ns()
@@ -1041,18 +1084,36 @@ class BinanceUsdmBroker:
         except AdapterError as exc:
             _SUBMIT_ACK.observe(time.perf_counter_ns() - started)
             status, code, message = parse_error(exc)
+            lost = isinstance(exc, (_http.TransportError, _http.InvalidResponse))
+            if lost or code in (-1006, -1007):
+                raise UnknownOutcome(
+                    f"{self._label}: execution status UNKNOWN; check open_orders() and fills "
+                    f"before retrying: {exc}"
+                ) from None
             if status == 400 and code is not None and code not in _NOT_REJECTIONS:
                 diag.count(__name__, "rejects")
                 self._symbols.pop(order.client_order_id, None)
-                self._put(self._reject(order, f"{code}: {message}"))
+                answer = _ORDER_ANSWERS.get(code, "")
+                self._put(self._reject(order, f"{code}: {message}", answer))
                 return
-            if isinstance(exc, _http.TransportError):  # timeout, reset, HTTP 5xx
-                raise UnknownOutcome(
-                    f"{self._label}: execution status UNKNOWN (it may have succeeded): {exc}"
-                ) from None
             raise self._explain(exc) from None
         _SUBMIT_ACK.observe(time.perf_counter_ns() - started)
         diag.count(__name__, "orders_submitted")
+
+    def restore_orders(self, orders: Sequence[RestoredOrder]) -> None:
+        """Remember the symbol and venue order id of each order an earlier run left working:
+        ``cancel`` addresses it without a lookup, missed-fill recovery and the dead man's switch
+        cover its symbol, and a recovered trade of it is named by its client id."""
+        for order in orders:
+            venue, symbol = split_instrument(order.instrument)
+            if venue != VENUE:
+                raise ValueError(
+                    f"restored order {order.client_order_id}: instrument {order.instrument!r} is "
+                    f"not a {VENUE} instrument"
+                )
+            self._symbols[order.client_order_id] = normalize_symbol(symbol)
+            if order.venue_order_id:
+                self._order_ids[order.venue_order_id] = order.client_order_id
 
     async def _symbol_of(self, client_order_id: str) -> str:
         symbol = self._symbols.get(client_order_id)
@@ -1203,8 +1264,12 @@ class BinanceUsdmBroker:
         return wire.decode_account(payload, now_ns(), self.quote_currency)
 
     async def positions(self) -> list[PositionEvent]:
-        """Non-zero positions, signed (``GET /fapi/v3/positionRisk``)."""
+        """Non-zero positions, signed (``GET /fapi/v3/positionRisk``).  The server time just
+        before the first call after ``connect`` bounds missed-fill recovery: trades up to it are
+        in that snapshot."""
         self._require_connected()
+        if not self._seeded_ms:
+            self._seeded_ms = self._timestamp()
         rows = await self._get("/fapi/v3/positionRisk") or []
         return wire.decode_position_risk(rows, now_ns())
 

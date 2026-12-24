@@ -22,7 +22,12 @@ One experiment run
 }
 \examples{
 \dontrun{
-run <- vq_experiment(vq_experiments(limit = 1)$id)
+path <- tempfile(fileext = ".db")
+reticulate::py_run_string(sprintf(paste(
+  "import vietquant.experiments as e",
+  "with e.track('backtest', {'fast': 10}, name='sma', store=e.ExperimentStore(\%s)) as t:",
+  "    t.log_metrics(sharpe=0.8)", sep = "\n"), jsonlite::toJSON(path, auto_unbox = TRUE)))
+run <- vq_experiment(vq_experiments(path, limit = 1)$id, path)
 run$metrics$sharpe
 }
 }

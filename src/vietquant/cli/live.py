@@ -20,6 +20,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from vietquant.distribution import extra_install_command
+
 
 def add_live_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``live`` and its subcommands on the top-level parser."""
@@ -46,7 +48,10 @@ def add_live_parser(commands: argparse._SubParsersAction) -> None:
         "kill", help="trip, inspect or reset the kill switch of the node that runs a config"
     )
     kill.add_argument("config", type=Path)
-    kill.add_argument("--reason", default="vietquant live kill", help="why (recorded in the state)")
+    kill.add_argument(
+        "--reason",
+        help="why (recorded in the state file for a kill, in the audit file for --reset)",
+    )
     kill.add_argument(
         "--mode",
         choices=("backtest", "paper", "testnet", "live"),
@@ -57,7 +62,12 @@ def add_live_parser(commands: argparse._SubParsersAction) -> None:
     group.add_argument(
         "--status", action="store_true", help="print the state file; exit 3 if armed"
     )
-    group.add_argument("--reset", action="store_true", help="clear state and trigger file")
+    group.add_argument(
+        "--reset",
+        action="store_true",
+        help="clear state and trigger file after checking the account (appended to the audit "
+        "file first; nothing is cleared when it cannot be written)",
+    )
 
     replay = actions.add_parser("replay", help="run the config's replay section as a backtest")
     replay.add_argument("config", type=Path)
@@ -85,6 +95,11 @@ def add_live_parser(commands: argparse._SubParsersAction) -> None:
         default=0.0,
         metavar="S",
         help="seconds a paper venue may stamp a fill after its market event (paper: 0.25)",
+    )
+    audit.add_argument(
+        "--match-clock",
+        choices=("exchange", "arrival"),
+        help="clock the venue matched on (default: the config's, else told from the recording)",
     )
     audit.add_argument("--json", action="store_true", help="print the report as JSON")
 
@@ -150,7 +165,7 @@ def run_live(args: argparse.Namespace) -> int:
         return _LIVE_HANDLERS[args.live_command](args)
     except ModuleNotFoundError as exc:
         return _fail(
-            f"this command needs the optional package {exc.name!r}: install vietquant[live]"
+            f"this command needs the optional package {exc.name!r}: {extra_install_command('live')}"
         )
     except (NodeConfigError, AdapterError, ValueError, OSError) as exc:
         return _fail(str(exc))
@@ -163,7 +178,7 @@ def run_feed(args: argparse.Namespace) -> int:
         return _FEED_HANDLERS[args.feed_command](args)
     except ModuleNotFoundError as exc:
         return _fail(
-            f"this command needs the optional package {exc.name!r}: install vietquant[live]"
+            f"this command needs the optional package {exc.name!r}: {extra_install_command('live')}"
         )
     except (AdapterError, ValueError, OSError) as exc:
         return _fail(str(exc))
@@ -201,7 +216,7 @@ class _PriceSink:
 
         if isinstance(event, BarEvent):
             self.prices.setdefault(event.instrument, []).append((event.ts_event, event.close))
-        elif isinstance(event, TradeTick):
+        elif isinstance(event, TradeTick) and not event.off_book:
             self.prices.setdefault(event.instrument, []).append((event.ts_event, event.price))
 
     def flush(self) -> None:
@@ -384,14 +399,27 @@ def _tail(args: argparse.Namespace) -> int:
     return 0
 
 
+def _operator() -> str:
+    """Who runs this command, for the audit file (``cli:<login>``)."""
+    import getpass
+
+    try:
+        return f"cli:{getpass.getuser()}"
+    except (OSError, KeyError, ImportError):
+        return "cli"
+
+
 def _kill(args: argparse.Namespace) -> int:
     import time
 
-    from vietquant.runtime.killswitch import read_state, request_kill, reset
-    from vietquant.runtime.nodeconfig import killswitch_paths
+    from vietquant.runtime.killswitch import audit_path, read_state, request_kill, reset
+    from vietquant.runtime.nodeconfig import killswitch_paths, legacy_killswitch_paths
 
     config = _load_config(args.config)
     state_file, trigger_file = killswitch_paths(config, base_dir=args.config.parent, mode=args.mode)
+    legacy_state, legacy_trigger = legacy_killswitch_paths(
+        config, base_dir=args.config.parent, mode=args.mode
+    )
     unaddressed = (
         "this config and mode name no kill-switch files; pass --mode testnet|live if the "
         "node was started in that mode"
@@ -400,22 +428,61 @@ def _kill(args: argparse.Namespace) -> int:
         if state_file is None:
             print(f"kill switch: unknown, {unaddressed}")
             return 0
-        state = read_state(state_file)
-        if state is None:
-            print(f"kill switch: clear ({state_file})")
-        else:
-            label = "ARMED" if state.armed else "clear"
-            print(f"kill switch: {label} [{state.code}] {state.reason}")
-        return 3 if state is not None and state.armed else 0
+        armed = False
+        shared = " (directory-wide file of an earlier version)"
+        for path, label in ((state_file, ""), (legacy_state, shared)):
+            state = None if path is None else read_state(path)
+            if state is None:
+                if not label:
+                    print(f"kill switch: clear ({state_file})")
+                continue
+            armed = armed or state.armed
+            word = "ARMED" if state.armed else "clear"
+            print(f"kill switch: {word} [{state.code}] {state.reason}{label}")
+        for path in (trigger_file, legacy_trigger):
+            if path is not None and path.exists():
+                armed = True
+                print(f"kill request pending: {path}")
+        return 3 if armed else 0
     if args.reset:
         if state_file is None and trigger_file is None:
             print(f"nothing to reset: {unaddressed}")
             return 0
-        previous = reset(state_file, trigger_file, time.time_ns())
+        now, by, why = time.time_ns(), _operator(), args.reason or ""
+        audit = audit_path(state_file, trigger_file)
+        old_state = None if legacy_state is None else read_state(legacy_state)
+        earlier = [
+            str(path)
+            for path, armed in (
+                (legacy_state, old_state is not None and old_state.armed),
+                (legacy_trigger, legacy_trigger is not None and legacy_trigger.exists()),
+            )
+            if armed
+        ]
+        try:
+            previous = reset(
+                state_file,
+                trigger_file,
+                now,
+                by=by,
+                reason=why,
+                more_states=(legacy_state,),
+                more_requests=(legacy_trigger,),
+            )
+        except OSError as exc:
+            print(
+                f"kill switch reset failed ({exc.strerror or exc}); the switch stays armed (the "
+                f"audit line goes first to {audit}, then the request files are removed, then the "
+                "state file is cleared): check with --status",
+                file=sys.stderr,
+            )
+            return 1
+        if earlier:
+            print(f"shared kill-switch files of an earlier version cleared: {', '.join(earlier)}")
         print(
-            f"kill switch reset (was armed: {previous.reason})"
+            f"kill switch reset by {by} (was armed: {previous.reason}); audit: {audit}"
             if previous
-            else "kill switch was not armed; trigger file removed if there was one"
+            else "kill switch was not armed"
         )
         return 0
     if trigger_file is None:
@@ -423,7 +490,7 @@ def _kill(args: argparse.Namespace) -> int:
             "this config has no killswitch.trigger_file: set it, or pass --mode testnet|live "
             "(the mode the node runs in)"
         )
-    created = request_kill(trigger_file, args.reason, time.time_ns())
+    created = request_kill(trigger_file, args.reason or "vietquant live kill", time.time_ns())
     print(
         f"kill requested: {trigger_file}"
         if created
@@ -451,6 +518,8 @@ def _audit(args: argparse.Namespace) -> int:
         options["rules"] = provider_rules(names)
     if args.fill_window < 0:
         raise ValueError("--fill-window must be >= 0")
+    if args.match_clock:
+        options["match_clock"] = args.match_clock
     report = audit_recording(args.recording, fill_window_s=args.fill_window, **options)
     if args.json:
         print(json.dumps(report.to_dict(), indent=2, default=str))

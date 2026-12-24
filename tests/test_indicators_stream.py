@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import math
+import pickle
 import random
+import statistics
 from dataclasses import dataclass
 
 import pytest
@@ -78,9 +80,14 @@ def test_macd_bollinger_stochastic_adx_match_batch():
             assert g is None
         else:
             assert same(g, (k[i], d[i]))
-    adx = ind.adx(H, L, C, 14)
-    got = run(stream.StreamADX(14), BARS)
-    assert all(same(g, e) for g, e in zip(got, adx, strict=True))
+    # bit for bit, on every Python: both add plainly (sum() of floats is compensated from 3.12;
+    # on these two series a compensated seed differs in the last bit)
+    assert run(stream.StreamADX(14), BARS) == list(ind.adx(H, L, C, 14))
+    for window, seed in ((5, 2), (10, 4)):
+        bars = make_bars(300, seed)
+        assert run(stream.StreamADX(window), bars) == list(
+            ind.adx(*zip(*bars, strict=True), window)
+        )
 
 
 @pytest.mark.parametrize(
@@ -114,6 +121,46 @@ def test_warmup_ready_reset_and_replay(make, feed):
     other = make()
     assert other.warm_up(feed[:40]) == values[39]
     assert [other.update(b) for b in feed[40:60]] == values[40:60]
+
+
+@pytest.mark.parametrize(
+    ("make", "hlc"),
+    [
+        (lambda: stream.StreamSMA(20), False),
+        (lambda: stream.StreamEMA(20), False),
+        (lambda: stream.StreamRSI(14), False),
+        (lambda: stream.StreamATR(14), True),
+        (lambda: stream.StreamMACD(12, 26, 9), False),
+        (lambda: stream.StreamBollinger(20), False),
+        (lambda: stream.StreamStochastic(14, 3), True),
+        (lambda: stream.StreamADX(14), True),
+        (lambda: stream.StreamWindow(statistics.fmean, 5), False),
+        (lambda: stream.StreamWindow.from_batch(ind.wma, 9), False),
+    ],
+)
+def test_state_stays_bounded_and_a_snapshot_resumes(make, hlc):
+    bars = make_bars(20_000, seed=4)
+    feed = bars if hlc else [b[2] for b in bars]
+    live = make()
+    run(live, feed[:2_000])
+    small = len(pickle.dumps(live))
+    run(live, feed[2_000:])
+    # months of bars hold no more state than the first 2,000: the window, not the history
+    assert len(pickle.dumps(live)) <= small + 16
+    for cut in (7, 2_000):  # inside the warm-up and long after it
+        original = make()
+        run(original, feed[:cut])
+        restored = pickle.loads(pickle.dumps(original))
+        assert run(restored, feed[cut:3_000]) == run(original, feed[cut:3_000])
+
+
+def test_adx_starts_after_a_flat_start():
+    # 30 bars without range, then a steady climb: TA-Lib 0.8.4 ADX(14) ends at 98.82802324567461
+    # (closed form 100 (1 - (13/14)^60), see tests/test_stats_directional.py).
+    bars = [(100.0, 100.0, 100.0)] * 30 + [(100.0 + i, 99.0 + i, 99.5 + i) for i in range(1, 61)]
+    got = run(stream.StreamADX(14), bars)
+    assert got == list(ind.adx(*([b[k] for b in bars] for k in range(3)), 14))
+    assert got[-1] == pytest.approx(98.82802324567461, rel=1e-12)
 
 
 def test_adx_exposes_directional_indicators():

@@ -23,7 +23,8 @@ here any positive integer).}
 
 \item{seed}{Integer seed. The same seed gives the same bars.}
 
-\item{start}{First bar close, \code{POSIXct} or ISO-8601 text.}
+\item{start}{First bar close, \code{POSIXct}, \code{Date} or text: ISO-8601 or any date that
+\code{as.POSIXct()} reads, such as \code{"2020/01/01"} (UTC when the text has no offset).}
 
 \item{annual_drift, annual_vol, jump_intensity, n_sectors}{Generator options;
 \code{NULL} keeps the default.}

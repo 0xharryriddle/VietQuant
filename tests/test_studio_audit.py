@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from vietquant.markets.vn import hose
 from vietquant.studio.audit import (
     audit,
     audit_article,
@@ -57,6 +58,32 @@ def test_hand_computed_metrics() -> None:
     assert sheet.value("n_trades") is None
 
 
+def test_monthly_returns_meet_a_monthly_benchmark() -> None:
+    dataset = demo_dataset()
+    month_end: dict[tuple[int, int], tuple[date, float]] = {}
+    for day, index, close in sorted(
+        zip(
+            dataset.indices["date"], dataset.indices["index"], dataset.indices["close"], strict=True
+        )
+    ):
+        if index == "VNINDEX":
+            month_end[(day.year, day.month)] = (day, close)
+    ends = [month_end[k] for k in sorted(month_end)]
+    index_moves = [b[1] / a[1] - 1 for a, b in zip(ends, ends[1:], strict=False)]  # month ends
+    rng = random.Random(1)
+    strategy = [0.6 * m + rng.gauss(0.005, 0.02) for m in index_moves]
+    table = Table({"date": [d for d, _ in ends[1:]], "return": strategy}, name="returns")
+    sheet = audit(returns=table, dataset=dataset)
+    # the first month's period start is unknown, so the benchmark starts at the second month
+    assert sheet.value("bench_ann_vol") == pytest.approx(
+        statistics.stdev(index_moves[1:]) * math.sqrt(12), rel=1e-9
+    )
+    assert sheet.value("bench_corr") == pytest.approx(
+        statistics.correlation(strategy[1:], index_moves[1:]), rel=1e-9
+    )
+    assert sheet.value("bench_corr") > 0.9
+
+
 def test_dsr_falls_with_trials() -> None:
     rng = random.Random(1)
     table = _returns_table([rng.gauss(0.001, 0.01) for _ in range(300)])
@@ -85,6 +112,11 @@ def test_loaders_validate(tmp_path: Path) -> None:
         load_trades(Table({**base, "exit_date": ["2026-01-02"]}))
     with pytest.raises(ValueError, match="invalid number"):
         load_trades(Table({**base, "quantity": ["abc"]}))
+    assert load_trades(Table({**base, "quantity": ["1,234,500"]}))["quantity"] == (1_234_500.0,)
+    with pytest.raises(ValueError, match="row 2 entry_price.*not 25,5"):
+        load_trades(Table({**base, "entry_price": ["25,5"]}))  # not 255
+    with pytest.raises(ValueError, match="row 3 return.*takes no comma"):
+        load_returns(Table({"date": ["2026-01-05", "2026-01-06"], "return": ["1%", "1,2%"]}))
     with pytest.raises(ValueError, match="missing column"):
         load_returns(Table({"date": ["2026-01-05"]}))
     with pytest.raises(ValueError, match="duplicate"):
@@ -281,3 +313,121 @@ def test_charts_png(demo: tuple[MarketDataset, Table]) -> None:
     charts = audit_charts(audit(trades=trades, dataset=dataset), langs=("en",))
     assert {"equity.en", "drawdown.en", "card.en"} <= set(charts)
     assert all(data[:8] == b"\x89PNG\r\n\x1a\n" for data in charts.values())
+
+
+@pytest.mark.parametrize("cell", ["0,012", "-0,005", "1,250", "1,234%"])
+def test_return_columns_take_no_comma(cell: str) -> None:
+    table = Table({"date": ["2026-01-05", "2026-01-06"], "return": ["0.01", cell]})
+    with pytest.raises(ValueError, match="returns row 3 return.*takes no comma"):
+        load_returns(table)
+
+
+@pytest.mark.parametrize("period", ["daily", "weekly", "monthly"])
+@pytest.mark.parametrize(("skip", "hole"), [(0, False), (7, False), (0, True)])
+def test_a_series_equal_to_the_index_has_the_figures_of_the_benchmark(
+    period: str, skip: int, hole: bool
+) -> None:
+    dataset = demo_dataset()
+    closes = sorted(
+        (d, c)
+        for d, i, c in zip(
+            dataset.indices["date"],
+            dataset.indices["index"],
+            dataset.indices["close"],
+            strict=True,
+        )
+        if i == "VNINDEX"
+    )
+    key = {
+        "daily": lambda d: d,
+        "weekly": lambda d: d.isocalendar()[:2],
+        "monthly": lambda d: (d.year, d.month),
+    }[period]
+    ends = list({key(d): (d, c) for d, c in closes}.values())[skip:]
+    days = [d for d, _ in ends[1:]]
+    moves = [b[1] / a[1] - 1 for a, b in zip(ends, ends[1:], strict=False)]
+    missing = 0
+    if hole:  # some periods are not listed: the next one still is one period's move
+        missing = {"daily": 5, "weekly": 1, "monthly": 1}[period]
+        middle = len(days) // 2
+        del days[middle : middle + missing], moves[middle : middle + missing]
+    sheet = audit(returns=Table({"date": days, "return": moves}), dataset=dataset)
+    for name in ("total_return", "ann_return", "ann_vol", "max_dd", "sharpe"):
+        assert sheet.value(f"cmp_{name}") == pytest.approx(sheet.value(f"bench_{name}")), name
+    # a daily series is compared over every date; weekly and monthly lack the first one
+    if period == "daily":
+        assert sheet.value("cmp_n") == len(days)
+    else:  # no benchmark for the first date, nor after a gap over 1.5 times the median one
+        gaps = [(b - a).days for a, b in zip(days, days[1:], strict=False)]
+        assert sheet.value("cmp_n") == sum(g <= 1.5 * statistics.median(gaps) for g in gaps)
+    article = audit_article(sheet, "en")
+    assert "is below the VNINDEX benchmark" not in article
+    assert ("Strategy (benchmark's periods)" in article) == (period != "daily")
+
+
+@pytest.mark.parametrize(
+    ("column", "cell", "message"),
+    [
+        ("quantity", "1.000", "whole number of shares"),  # Vietnamese grouping: not 1
+        ("quantity", "1.234", "whole number of shares"),
+        ("entry_price", "25.500", "too small for prices in VND"),  # not 25.5 VND
+    ],
+)
+def test_trade_log_refuses_dot_grouping(column: str, cell: str, message: str) -> None:
+    trade = {"symbol": "AAA", "entry_date": "2026-01-05", "exit_date": "2026-01-09"}
+    trade |= {"side": "long", "quantity": "100", "entry_price": "25500.0", "exit_price": "26000"}
+    assert load_trades(Table({k: [v] for k, v in trade.items()}))["entry_price"] == (25500.0,)
+    trade[column] = cell
+    with pytest.raises(ValueError, match=message):
+        load_trades(Table({k: [v] for k, v in trade.items()}))
+
+
+def _hose_index(start: date, end: date) -> list[tuple[date, float]]:
+    """A made-up index on the real HOSE sessions, holidays included."""
+    calendar, rng, level = hose().calendar, random.Random(5), 1000.0
+    out, day = [], start
+    while day <= end:
+        if calendar.is_trading_day(day):
+            level *= 1 + rng.gauss(0.0002, 0.014)
+            out.append((day, level))
+        day += timedelta(days=1)
+    return out
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["short week missing", "index starts late", "index lacks a day", "tuesdays and fridays"],
+)
+def test_returns_equal_to_the_index_never_differ_from_it(case: str) -> None:
+    index = _hose_index(date(2021, 1, 4), date(2024, 6, 28))
+    weekly = list({d.isocalendar()[:2]: (d, c) for d, c in index}.values())
+    points, listed, missing = weekly, index, None
+    if case == "short week missing":
+        missing = date(2024, 2, 7)  # three sessions, the last before Tet
+    elif case == "index starts late":
+        listed = [p for p in index if p[0] >= date(2023, 9, 1)]
+    elif case == "index lacks a day":
+        points, listed = index, [p for p in index if p[0] != date(2023, 5, 10)]
+    else:
+        points = [p for p in index if p[0].weekday() in (1, 4)]
+    rows = [(b[0], b[1] / a[1] - 1) for a, b in zip(points, points[1:], strict=False)]
+    rows = [r for r in rows if r[0] != missing]
+    dataset = demo_dataset(seed=1, symbols=5, days=60)
+    table = [{"date": d, "index": "VNINDEX", "close": c} for d, c in listed]
+    indices = Table.from_rows(table, ["date", "index", "close"], name="indices")
+    dataset = MarketDataset(dataset.panel, indices, {"source": "test"})
+    returns = Table({"date": [d for d, _ in rows], "return": [r for _, r in rows]})
+    sheet = audit(returns=returns, dataset=dataset)
+    assert sheet.value("cmp_total_return") == pytest.approx(sheet.value("bench_total_return"))
+    assert "is below the VNINDEX benchmark" not in audit_article(sheet, "en")
+
+
+def test_penny_prices_and_three_decimal_volumes_are_read() -> None:
+    trade = {"symbol": ["PVX"], "entry_date": ["2026-01-05"], "exit_date": ["2026-01-09"]}
+    trade |= {"side": ["long"], "quantity": ["500.000"], "entry_price": ["900.0"]}
+    with pytest.raises(ValueError, match="whole number of shares"):  # alone, 500,000 or 500
+        load_trades(Table(trade | {"exit_price": ["800.0"]}))
+    loaded = load_trades(Table(trade | {"quantity": ["500.0"], "exit_price": ["800.00"]}))
+    assert (loaded["quantity"], loaded["entry_price"]) == ((500.0,), (900.0,))
+    with pytest.raises(ValueError, match="a trade log is in VND"):
+        load_trades(Table(trade | {"quantity": ["500"], "exit_price": ["25.500"]}))

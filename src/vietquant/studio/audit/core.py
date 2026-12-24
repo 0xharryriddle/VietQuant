@@ -26,6 +26,7 @@ from vietquant.studio.audit.engine import (
     _index_returns,
     _infer_ppy,
     _inference,
+    _is_daily,
     _lagged,
     _Market,
     _net,
@@ -141,7 +142,16 @@ def audit(
     if basis != "trade" and dataset is not None:
         name, closes = _index_closes(dataset)
         if not bench:
-            bench, bench_name = _index_returns(closes), name
+            bench, bench_name = _index_returns(closes, days), name  # type: ignore[arg-type]
+            if basis == "returns":
+                notes.append(
+                    f"Benchmark: the {name} change on each date from the index session before it."
+                    if _is_daily(days)  # type: ignore[arg-type]
+                    else f"Benchmark: the {name} change over each period of the return series, "
+                    "from the close on or before the previous date to the close on or before the "
+                    "date. The first date and a date after a gap have none, so the two are "
+                    "compared without them."
+                )
     if trade_table is not None and return_table is not None:
         notes.append("Returns were supplied separately: cost sensitivity is skipped.")
 
@@ -164,6 +174,7 @@ def audit(
         "benchmark": [None] * len(rets),
     }
     bench_perf: dict[str, float | int | None] = {}
+    same_perf: dict[str, float | int | None] = {}  # the strategy over the benchmark's dates
     bench_corr = None
     if len(aligned) >= 30 and basis != "trade":
         b_rets = [b for _, _, b in aligned]
@@ -171,7 +182,8 @@ def audit(
         s_rets = [r for _, r, _ in aligned]
         if statistics.pstdev(b_rets) > 0 and statistics.pstdev(s_rets) > 0:
             bench_corr = statistics.correlation(s_rets, b_rets)
-        level = 1.0
+        same_perf = _performance(s_rets, ppy)
+        level = equity[list(days).index(aligned[0][0])]  # both curves start from one level
         by_day = {}
         for d, _, b in aligned:
             level *= 1.0 + b
@@ -241,6 +253,11 @@ def audit(
     for key in ("total_return", "ann_return", "ann_vol", "max_dd"):
         add(f"bench_{key}", bench_perf.get(key), "pct", labels=_label(key))
     add("bench_sharpe", bench_perf.get("sharpe"), "ratio", labels=_label("sharpe"))
+    if bench_perf:
+        add("cmp_n", len(aligned), "int", labels=("Số kỳ so sánh", "Periods compared"))
+        for key in ("total_return", "ann_return", "ann_vol", "max_dd"):
+            add(f"cmp_{key}", same_perf.get(key), "pct", labels=_label(key))
+        add("cmp_sharpe", same_perf.get("sharpe"), "ratio", labels=_label("sharpe"))
     add(
         "bench_corr",
         bench_corr,
@@ -510,7 +527,7 @@ def audit(
     find(
         "bench_underperform",
         "warn",
-        bool(bench_perf) and (perf["ann_return"] or 0) < (bench_perf["ann_return"] or 0),
+        bool(bench_perf) and (same_perf["ann_return"] or 0) < (bench_perf["ann_return"] or 0),
     )  # type: ignore[operator]
     find("bench_corr_high", "info", bench_corr is not None and bench_corr > 0.8)
     find("rules_violated", "warn", checked and hard > 0)

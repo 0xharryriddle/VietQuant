@@ -214,6 +214,33 @@ def test_identical_policies_have_zero_difference_and_pvalue_one():
     assert row["diff_mean"] == 0.0 and row["diff_pvalue"] == 1.0
 
 
+def test_episodes_that_replay_one_path_have_no_interval():
+    from vietquant.rl import make, policies
+
+    # without random_start every seed replays the same 40-bar window of the same data
+    fixed = make("vietquant/Trading-v0", episode_length=40)
+    rules = {
+        "buy_and_hold": policies.buy_and_hold(fixed),
+        "flat": policies.flat(fixed),
+        "random": policies.random_policy(fixed, 0),
+    }
+    rows = {r["policy"]: r for r in compare_policies(fixed, rules, episodes=6, seed=0).rows()}
+    hold, flat, rand = rows["buy_and_hold"], rows["flat"], rows["random"]
+    assert hold["distinct_episodes"] == flat["distinct_episodes"] == 1
+    assert hold["ci_low"] is None and hold["ci_high"] is None
+    # two single paths: the difference is exact for that path, but nothing is tested
+    assert flat["diff_mean"] == pytest.approx(-hold["mean_return"])
+    assert flat["diff_ci_low"] is None and flat["diff_pvalue"] is None
+    # random actions make 6 different paths: the interval is about them, as before
+    assert rand["distinct_episodes"] == 6 and rand["ci_low"] < rand["ci_high"]
+    assert rand["diff_pvalue"] is not None
+    single = evaluate_policy(fixed, rules["buy_and_hold"], episodes=6, seed=0)
+    assert single["distinct_episodes"] == 1 and single["ci_low"] is None
+    moving = make("vietquant/Trading-v0", episode_length=40, random_start=True)
+    result = evaluate_policy(moving, policies.buy_and_hold(moving), episodes=6, seed=0)
+    assert result["distinct_episodes"] == 6 and result["ci_low"] < result["ci_high"]
+
+
 def test_compare_policies_rejects_bad_input():
     env = SignalTrading()
     with pytest.raises(ValueError, match="empty"):

@@ -89,6 +89,16 @@ def test_barrier_closed_form_matches_quantlib():
         assert barrier_knock_out_price(*args) == pytest.approx(expected, abs=1e-11)
 
 
+def test_barrier_closed_form_at_negative_rates_without_rebate():
+    # Option on a future (q = r) at r = -1 %, sigma = 20 %: mu^2 + 2 r / sigma^2 < 0, which only
+    # the rebate term needs.  QuantLib 1.44 AnalyticBarrierEngine (Actual/365, 365 days):
+    # 6.532366263830774.
+    args = (100, 100, 90, 1.0, -0.01, 0.2, -0.01, "call", "down")
+    assert barrier_knock_out_price(*args) == pytest.approx(6.532366263830774, abs=1e-10)
+    with pytest.raises(ValueError, match="rebate"):
+        barrier_knock_out_price(*args, rebate=1.0)
+
+
 def test_barrier_closed_form_limits():
     far_up = barrier_knock_out_price(S0, K, 1e6, T, R, SIG, 0.0, "call", "up")
     far_down = barrier_knock_out_price(S0, K, 1e-6, T, R, SIG, 0.0, "put", "down")

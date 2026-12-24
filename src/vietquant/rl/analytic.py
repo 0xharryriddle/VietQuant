@@ -277,10 +277,9 @@ def ac_continuous(
         def line(t: float) -> float:
             return x * (big_t - t) / big_t
 
-        holdings: Callable[[float], float] = line
         return {
             "kappa": kappa,
-            "holdings": holdings,
+            "holdings": line,
             "expected_cost": base + eta * x * x / big_t,
             "variance": sigma * sigma * x * x * big_t / 3.0,
         }

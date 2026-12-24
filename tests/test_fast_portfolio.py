@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-np = pytest.importorskip("numpy", reason="install the optional fast extra")
+np = pytest.importorskip("numpy")
 
 from vietquant.backtest.config import BacktestConfig  # noqa: E402
 from vietquant.backtest.engine import run_backtest  # noqa: E402

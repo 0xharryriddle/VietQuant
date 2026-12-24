@@ -37,9 +37,55 @@ Semantics shared with the engine (see ``docs/orders.md``)
   at-close order, the label's vertical barrier) or at the open of bar ``k + V``
   (``time_limit_order="open"``, a market order).
 * T+n settlement: exits are reduce-only orders that the venue keeps **pending** until the shares
-  are sellable; the executor stays ``RUNNING`` and reports ``settlement_blocked_until``.
+  are sellable; the executor stays ``RUNNING`` and reports ``settlement_blocked_until`` (the
+  release date of :func:`vietquant.markets.vn_history.share_release` under the rules in force on
+  the fill's trade date, so a 2019 HOSE fill is T+3 like the engine's lot).
+* Dated rules: :class:`ContextPort` sizes and rounds with the rules the engine applies to the
+  symbol on the current bar (the rulebook version of that venue date and the stock status), so a
+  2019 entry rounds to that year's board lot, not to today's.
 * A short executor on a venue whose rules forbid short selling is rejected before any order is
   sent, with the venue's reason (``short selling not allowed on vn.hose``).
+* A venue that does not enforce reduce-only itself (:meth:`ExecutorPort.enforces_reduce_only`
+  false: a broker that ignores the flag) could fill a working exit and a closing order alike and
+  flip the position.  There a time limit or :meth:`Executor.stop` first cancels the executor's
+  other orders and sends the closing market order as soon as the venue has confirmed every
+  cancel, sized by what is still held.  A cancel still unconfirmed is asked again at each bar
+  (at most once a second on ticks); after ``_MAX_CLOSE_TRIES`` rounds the executor fails with a
+  warning and the position stays open.  The bar engine and the simulated venue enforce
+  reduce-only, so their orders do not change.
+* A refused closing order is sent again at the next bar (at most once a second on ticks), up to
+  ``_MAX_CLOSE_TRIES`` times; a time limit whose market exit is refused closes the same way.
+* A venue that cannot keep a stop, stop-limit, market-if-touched or trailing order
+  (:meth:`ExecutorPort.holds_conditional` false: a broker that does not take them) gets no such
+  exit order: the executor keeps the level and watches it on its own symbol's market data made
+  and received after the level was set: on each tick (:meth:`ExecutorPort.tick`: the newest of
+  trade, quote and book; a quote at its mid when it is at most ``_NARROW`` wide, a one-sided
+  or wider one only for a stop it shows passed on two ticks in a row) or on each new bar (the
+  first one that closes after the level was set at its close only, later bars at their low and
+  high), with the trailing arithmetic of :mod:`vietquant.backtest.orders`.  A level reached
+  closes the executor like :meth:`Executor.stop`, with that exit's close type.  A resized exit
+  order the venue cannot amend is cancelled and sent again; where the venue does not enforce
+  reduce-only, once the old one's cancel is confirmed.  The bar engine and the simulated venue
+  keep every conditional order, so their orders do not change.
+* A venue that refuses what it cannot fill yet (:meth:`ExecutorPort.exit_room` not ``None``: a
+  broker) gets an exit only when it can take it: the shares settled, a session that takes the
+  order type, no kill switch, a limit inside today's price band, at most one order's worth at
+  a time.  A wait sends nothing and is noted once (:attr:`Executor.notes`); the host's alarm at
+  :attr:`Executor.wake_ns` sends it.  There a close is never given up while the account holds
+  the position: a refusal is tried again 1, 2, 4, ... up to 60 seconds later (noted as an
+  error at the fifth in a row), and an unconfirmed cancel is asked again the same way.  An exit
+  order the venue refuses or cancels goes again at the next trading day's first session (after
+  the same pauses on a venue that trades around the clock), one the kill switch cancelled once
+  it is re-armed.  A day order that expires (a broker of day orders only) goes again, for its
+  rest, when the session takes it, after a pause when it expired while its session still takes
+  orders: a take profit, a limit entry, DCA and grid levels; any other expiry ends an order
+  like a refusal.  Grid take profits wait and back off like exits.  New entries wait while the
+  kill switch is armed.  There an executor ends only once the venue confirmed the end of every
+  order it cancelled (an order may fill until then) and closes what such a fill bought; a fill
+  that reaches an ended executor takes it up again to close it, as an error.  It refuses to
+  start beside a running executor of the other side of a symbol the account nets, and ends,
+  with a warning, when the account no longer holds its side.  The bar engine and the simulated
+  venue keep such exits, so their orders do not change.
 """
 
 from __future__ import annotations
@@ -47,21 +93,45 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
+from vietquant.backtest.orders import (
+    CondState,
+    init_trail,
+    price_hit,
+    stop_hit,
+    stop_level,
+    touch_hit,
+    trail_tick,
+    update_trail,
+)
 from vietquant.backtest.strategy import Context, Strategy
-from vietquant.core.domain import Fill, Instrument, Side, Trail, TrailKind, from_ns
+from vietquant.core.domain import (
+    NS_PER_SECOND,
+    Bar,
+    Fill,
+    Instrument,
+    Order,
+    OrderType,
+    Side,
+    Trail,
+    TrailKind,
+    from_ns,
+    to_ns,
+)
+from vietquant.markets.base import MarketRules, board_quantity
 from vietquant.tables import Table
 
 if TYPE_CHECKING:
-    from vietquant.markets.base import MarketRules
+    from vietquant.runtime.risk import ExitRoom
 
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
 _BPS = Decimal(10_000)
+_LONG_SHORT = {Side.BUY: "long", Side.SELL: "short"}
 
 Handle = Any  # an order handle: an int on the bar engine, a client order id on the runtime
 
@@ -108,6 +178,9 @@ class ExecFill(NamedTuple):
     price: Decimal
     fee: Decimal
     ts_ns: int
+    #: The part of ``quantity`` the venue kept as its fee (a spot exchange charging the coin
+    #: bought): the executor holds that much less.
+    fee_quantity: Decimal = Decimal(0)
 
 
 # --------------------------------------------------------------------------- validation
@@ -148,15 +221,6 @@ def _pos_int(value: object, name: str, minimum: int = 1) -> int:
 
 def _setf(obj: object, name: str, value: object) -> None:
     object.__setattr__(obj, name, value)
-
-
-def board_quantity(quantity: Decimal, unit: Decimal, board: Decimal, odd_lots: bool) -> Decimal:
-    """Largest tradable size not above ``|quantity|``: whole board lots of ``board`` shares; below
-    one board lot, an odd lot (a multiple of ``unit``) where the venue allows odd lots, else 0."""
-    size = abs(quantity)
-    if size >= board:
-        return (size // board) * board
-    return (size // unit) * unit if odd_lots else _ZERO
 
 
 # --------------------------------------------------------------------------- configs
@@ -514,6 +578,80 @@ class ExecutorPort(Protocol):
 
     def is_open(self, handle: Handle) -> bool: ...
 
+    def enforces_reduce_only(self, symbol: str) -> bool:
+        """Whether the venue of ``symbol`` refuses to let a reduce-only order grow or flip the
+        position.  Where it does not, a close waits until the executor's other orders are gone."""
+        ...
+
+    def holds_conditional(self, symbol: str, kind: str) -> bool:
+        """Whether the venue of ``symbol`` keeps a ``kind`` order (``"stop"``, ``"stop_limit"``,
+        ``"mit"``, ``"trailing_stop"``) until it triggers, natively or by emulation.  Where it
+        does not, the executor watches that exit level itself."""
+        ...
+
+    def bar(self, symbol: str) -> Bar | None:
+        """The newest completed bar of ``symbol`` (``None`` before the first), stamped with the
+        time it closed."""
+        ...
+
+    def tick(
+        self, symbol: str, since_ns: int
+    ) -> tuple[Decimal | None, Decimal | None, int, bool] | None:
+        """What a watched level of ``symbol`` is judged at on a tick: ``(bid, ask, made_ns,
+        trade)`` of the newest market data (by exchange time, then arrival) that was made and
+        received after ``since_ns``, a trade as ``(price, price, made_ns, True)``.  A side the
+        book lacks is ``None``; a trade at no positive price and a crossed quote are not market
+        data.  ``None`` without such data."""
+        ...
+
+    def continuous(self, symbol: str, ts_ns: int) -> bool:
+        """Whether the order book of ``symbol`` matches orders as they come at ``ts_ns`` by the
+        venue's calendar (:meth:`~vietquant.markets.base.TradingCalendar.book_matches_at`; a
+        venue without phases always does)."""
+        ...
+
+    def band(self, symbol: str) -> tuple[Decimal | None, Decimal | None]:
+        """Today's ``(floor, ceiling)`` of ``symbol`` (``None`` for an end not known)."""
+        ...
+
+    def last_trade(self, symbol: str, since_ns: int) -> Decimal | None:
+        """The price of the last trade of ``symbol`` if it was made after ``since_ns`` (at that
+        exchange time only when it arrived later), else ``None``; always ``None`` in the bar
+        engine."""
+        ...
+
+    def exit_room(
+        self,
+        symbol: str,
+        side: Side,
+        quantity: Decimal,
+        kind: str,
+        replacing: Handle | None = None,
+        price: Decimal | None = None,
+    ) -> ExitRoom | None:
+        """How much of an exit (``quantity`` of a ``kind`` order to ``side`` that closes the
+        position) can go out now in one order and why not all of it; ``None`` where the venue
+        keeps an exit it cannot fill yet (the bar engine, a simulated venue).  ``replacing`` is
+        the working exit being resized, ``price`` its limit, else its trigger (``None`` for a
+        market exit).  A pure check: nothing is counted or sent."""
+        ...
+
+    def is_day_order(self, handle: Handle) -> bool:
+        """Whether the order ``handle`` went out as a day order (it expires at the close)."""
+        ...
+
+    def nets(self, symbol: str) -> bool:
+        """Whether the account holds one net position of ``symbol`` (a long and a short of it
+        cancel out), rather than a long and a short leg."""
+        ...
+
+    def opens_at(self, symbol: str, kind: str, price: Decimal | None = None) -> int | None:
+        """When (ns) the venue next takes a ``kind`` order for ``symbol`` (at ``price``, which
+        must be inside the day's price band), if it takes none now; ``None`` when it takes one
+        now or keeps an order until it can work it (the bar engine, a simulated venue).  A pure
+        check."""
+        ...
+
 
 # --------------------------------------------------------------------------- executor base
 
@@ -526,6 +664,79 @@ _ROLE_CLOSE = {
 }
 _EXIT_ROLES = ("take_profit", "stop", "trail", "max_loss")
 _MAX_CLOSE_TRIES = 5
+# A close held up on a tick-fed runtime (an unconfirmed cancel, a refused close) is tried again
+# at most this often; on bars it is tried at each bar.
+_RETRY_GAP_NS = NS_PER_SECOND
+# Exit order kinds a venue may not keep; the executor then watches their level itself.
+_CONDITIONAL_KINDS = {
+    "stop": OrderType.STOP,
+    "stop_limit": OrderType.STOP_LIMIT,
+    "mit": OrderType.MIT,
+    "trailing_stop": OrderType.TRAILING_STOP,
+}
+# Watched levels are checked in this order, so a bar that reaches both a stop and a take profit
+# closes as a stop (the bar engine's pessimistic intrabar rule).
+_WATCH_ORDER = ("stop", "max_loss", "trail", "take_profit")
+# On a venue that refuses what it cannot fill yet, a refused close or an unconfirmed cancel is
+# tried again after 1, 2, 4, ... seconds, at most this far apart, and a wait whose end is not
+# known is checked this often.
+_MAX_GAP_NS = 60 * NS_PER_SECOND
+
+
+def _gap_ns(tries: int) -> int:
+    """The wait after the ``tries``-th refusal in a row (1 s, 2 s, 4 s, ... up to 60 s)."""
+    return min(NS_PER_SECOND << min(tries - 1, 6), _MAX_GAP_NS)
+
+
+# A watched level is judged at the mid of a quote only when its ask is at most this many times
+# its bid; a wider quote (or a one-sided one) says only where one side of the book is.
+_NARROW = Decimal("1.1")
+# A position whose levels are watched and for which no usable price came for this long, while
+# its venue's session takes orders, is logged once as a warning.
+_BLIND_NS = 300 * NS_PER_SECOND
+
+
+def _next_session_ns(rules: MarketRules | None, now_ns: int) -> int | None:
+    """When the first session of the venue's next trading day after ``now_ns`` starts; ``None``
+    for a venue that trades around the clock (no regular sessions) or without rules."""
+    if rules is None or not rules.calendar.regular:
+        return None
+    calendar = rules.calendar
+    day = calendar.next_trading_day(from_ns(now_ns).astimezone(calendar.tz).date())
+    first = calendar.sessions(day)[0].start
+    return to_ns(datetime.combine(day, first, tzinfo=calendar.tz))
+
+
+class _Watch:
+    """An exit the executor watches itself because the venue cannot keep its order: ``order``
+    is the order the venue would have held (side, trigger or trail), ``state`` its trailing
+    state and ``set_ns`` the time when the level was set.  Only market data made and received
+    after ``set_ns`` counts: the first bar that closes after it at its close only (its high and
+    low may predate the level), later bars at their high and low (``opened``: that first bar
+    was seen)."""
+
+    __slots__ = ("opened", "order", "set_ns", "state")
+
+    def __init__(self, order: Order, set_ns: int) -> None:
+        self.order = order
+        self.set_ns = set_ns
+        self.state = CondState()
+        self.opened = False
+
+
+class _Ladder:
+    """The price rounding of an ``Instrument``, taken from a port: all the trailing-stop
+    arithmetic of :mod:`vietquant.backtest.orders` uses for an executor's trail, which is in
+    basis points."""
+
+    __slots__ = ("port", "symbol")
+
+    def __init__(self, port: ExecutorPort, symbol: str) -> None:
+        self.port = port
+        self.symbol = symbol
+
+    def round_price(self, price: Decimal, side: Side) -> Decimal:
+        return self.port.round_price(self.symbol, price, side)
 
 
 class Executor:
@@ -533,6 +744,10 @@ class Executor:
     ``_update`` and react to fills in ``_filled`` and to orders ending in ``_order_closed``."""
 
     kind = "executor"
+    #: Whether the executor closes the position it opened itself.  On an account that nets a
+    #: symbol such an executor needs the account to hold its side: it does not start against the
+    #: other side and ends once its own is gone.
+    closes = True
 
     def __init__(self, config: Any, executor_id: str = "", controller_id: str = "") -> None:
         self.config = config
@@ -556,6 +771,9 @@ class Executor:
         self.opened_ts: int | None = None
         self.closed_ts: int | None = None
         self.settlement_blocked_until: date | None = None
+        #: Venue-local time on ``settlement_blocked_until`` from which the shares are sellable
+        #: (``None``: the whole date), as the venue's release policy fixes it.
+        self.settlement_release_at: time | None = None
         self.bars = 0  # new bars of the symbol seen since start
         self._live: set[Handle] = set()
         self._filled_handles: set[Handle] = set()
@@ -567,7 +785,42 @@ class Executor:
         self._time_fallback = False
         self._closing_type: CloseType | None = None
         self._close_tries = 0
+        # cancelled orders whose end the venue has not confirmed yet: on a venue that refuses
+        # what it cannot fill yet every one (the executor ends only once they have), elsewhere
+        # those a close waits for (a venue that does not enforce reduce-only)
+        self._cancelling: set[Handle] = set()
+        self._cancel_checks = 0
+        self._last_try_ns = 0
         self._multiplier = _ONE
+        # exit levels watched here, by role, because the venue cannot keep their orders
+        self._watched: dict[str, _Watch] = {}
+        # resized exit orders cancelled because the venue cannot amend them: their replacement
+        # goes out once the cancel is confirmed (only on a venue that does not enforce
+        # reduce-only, which would count both together)
+        self._replacing: set[Handle] = set()
+        self._exit_anchor: Decimal | None = None
+        #: When the host should call :meth:`wake` (``None``: no alarm).  Set on a venue that
+        #: refuses what it cannot fill yet (:meth:`ExecutorPort.exit_room`), and by a TWAP.
+        self.wake_ns: int | None = None
+        #: ``(level, message)`` the host logs and empties: a close that waits or keeps being
+        #: refused on such a venue.
+        self.notes: list[tuple[str, str]] = []
+        # the venue refuses what it cannot fill yet (``exit_room`` is not ``None``: a broker):
+        # retries go by the host's alarm and a close is never given up
+        self._broker = False
+        self._waited = ""  # the wait last reported
+        self._waited_ns = 0  # when the close started to wait (the first wait reported)
+        self._blocked = False  # the wait last reported says the close cannot be sent
+        #: what a held-back market close tells the user (the host logs and pushes each once):
+        #: ``(level, message, state, reason)``, state ``waiting``, ``gone`` or ``blocked``
+        self.exit_waits: list[tuple[str, str, str, str]] = []
+        # an order that ended without filling and goes again (an exit leg, a DCA or grid level,
+        # a limit entry), by key: (its ends in a row, the time before which it does not go)
+        self._retry: dict[str, tuple[int, int]] = {}
+        self._leg_ns: dict[str, int] = {}  # when each exit leg working at a broker was sent
+        self._ticked = False  # ticks (trades, quotes, books) of the symbol reach the executor
+        self._priced_ns = 0  # when a watched level last had a usable price
+        self._blind = False  # the lack of a usable price is logged
 
     # -- public state ---------------------------------------------------------------------
 
@@ -613,7 +866,7 @@ class Executor:
             "controller": self.controller_id,
             "kind": self.kind,
             "symbol": self.symbol,
-            "side": "long" if self.side is Side.BUY else "short",
+            "side": _LONG_SHORT[self.side],
             "status": self.status.value,
             "close_type": None if self.close_type is None else self.close_type.value,
             "reason": self.reason,
@@ -634,17 +887,54 @@ class Executor:
 
     # -- lifecycle (called by the orchestrator) --------------------------------------------
 
-    def start(self, port: ExecutorPort) -> None:
+    def start(self, port: ExecutorPort, running: Sequence[Executor] = ()) -> None:
+        """Start: refuse with the reason (``FAILED``) what cannot run here, else send the first
+        orders.  ``running`` are the other executors of the same host."""
         if self.status is not Status.NOT_STARTED:
             raise RuntimeError(f"executor {self.id} already started")
         self.status = Status.RUNNING
         rules = port.rules(self.symbol)
         self._multiplier = port.multiplier(self.symbol)
-        reason = self._reject_reason(port, rules)
+        self._broker = port.exit_room(self.symbol, self.exit_side, _ZERO, "limit") is not None
+        opposed = self._opposed(port, running)
+        if opposed:
+            self._note("warning", f"executor {self.id} not started: {opposed}")
+        reason = self._reject_reason(port, rules) or opposed
         if reason:
             self._fail(port, reason)
             return
         self._start(port)
+
+    def _trades(self) -> tuple[tuple[str, Side], ...]:
+        """``(symbol, side)`` of every position its entries (for an arbitrage or XEMM, both
+        legs) build in the account."""
+        return ((self.symbol, self.side),)
+
+    def _opposed(self, port: ExecutorPort, running: Sequence[Executor]) -> str | None:
+        """Why the executor cannot run beside ``running`` or beside what the account holds, on a
+        venue that refuses what it cannot fill yet: the account nets a symbol that one of them
+        holds on the other side and closes itself, so that its exits would trade the position
+        of the other."""
+        if not self._broker:
+            return None
+        for other in running:
+            if not other.is_active or not (self.closes or other.closes):
+                continue
+            for symbol, side in self._trades():
+                theirs = next((s for name, s in other._trades() if name == symbol), side)
+                if theirs is not side and port.nets(symbol):
+                    return (
+                        f"executor {other.id} is {_LONG_SHORT[theirs]} {symbol} and the account "
+                        f"holds one net position of it: a {_LONG_SHORT[side]} executor beside it "
+                        "would trade its position"
+                    )
+        held = port.position(self.symbol)
+        if self.closes and held * self.direction < 0 and port.nets(self.symbol):
+            return (
+                f"the account holds {held} {self.symbol} as one net position: a "
+                f"{_LONG_SHORT[self.side]} executor would only reduce it and could not exit"
+            )
+        return None
 
     def update(self, port: ExecutorPort, *, tick: bool = False) -> None:
         """Called after every new bar of an engine step (``tick=False``) or on a tick event."""
@@ -654,55 +944,135 @@ class Executor:
             self._scan_closed(port)
         if self.status is Status.TERMINATED:
             return
-        if not tick and port.is_fresh(self.symbol):
-            self.bars += 1
+        if port.is_fresh(self.symbol):
+            if tick:
+                self._ticked = True
+            else:
+                self.bars += 1
         if self.status is Status.RUNNING:
-            self._update(port)
-        elif self.status is Status.SHUTTING_DOWN and not tick:
-            self._retry_close(port)
+            if self._broker and self.closes and self.held > 0 and self._ledger_gone(port):
+                return
+            if self._watched:
+                self._check_watched(port, tick)
+            if self.status is Status.RUNNING:
+                self._update(port)
+            if self._broker and self.status is Status.RUNNING:
+                self._check_blind(port)
+        elif (
+            self.status is Status.SHUTTING_DOWN
+            and not self._broker
+            and (not tick or port.ts_ns - self._last_try_ns >= _RETRY_GAP_NS)
+        ):
+            if self._cancelling:
+                self._chase_cancels(port)
+            if self.status is Status.SHUTTING_DOWN:
+                self._wind_down(port)
+
+    def wake(self, port: ExecutorPort) -> None:
+        """The host's alarm for :attr:`wake_ns` went off: send what waited for its shares, its
+        session or its retry, ask again for an unconfirmed cancel, or try the close again."""
+        self.wake_ns = None
+        if self.status is Status.RUNNING:
+            if self._cancelling:
+                self._chase_cancels(port)
+            self._resume(port)
+            if self.status is Status.RUNNING:
+                self._check_blind(port)
+        elif self.status is Status.SHUTTING_DOWN:
+            if self._cancelling:
+                self._chase_cancels(port)
+            if self.status is Status.SHUTTING_DOWN:
+                self._wind_down(port)
 
     def on_fill(self, port: ExecutorPort, handle: Handle, fill: ExecFill) -> bool:
         role = self.orders.get(handle)
         if role is None:
             return False
+        entering = fill.side is self.side
+        if entering and self.status is Status.TERMINATED and self._broker:
+            self._reopen(port, role, fill)
         self._filled_handles.add(handle)
         self._handle_qty[handle] = self._handle_qty.get(handle, _ZERO) + fill.quantity
         self.fills.append((role, fill))
         self.fees += fill.fee
-        entering = fill.side is self.side
         if entering:
-            total = self.held + fill.quantity
-            self.avg_entry = (self.avg_entry * self.held + fill.price * fill.quantity) / total
+            bought = fill.quantity - fill.fee_quantity
+            total = self.held + bought
+            self.avg_entry = (self.avg_entry * self.held + fill.price * bought) / total
             self.held = total
             if self.opened_ts is None:
                 self.opened_ts = fill.ts_ns
                 self._fill_bar = self.bars + 1
                 self._settlement(port, fill)
         else:
+            if role == "close":
+                self._retry.pop("close", None)
             closed = min(self.held, fill.quantity)
             self.realized += (
                 (fill.price - self.avg_entry) * closed * self.direction * self._multiplier
             )
             done = self.exited + closed
-            self.avg_exit = (self.avg_exit * self.exited + fill.price * closed) / done
+            if done > 0:  # an exit before any entry (an arbitrage's sell leg) closes nothing
+                self.avg_exit = (self.avg_exit * self.exited + fill.price * closed) / done
             self.exited = done
             self.held -= closed
         self._filled(port, role, handle, fill, entering)
+        if entering and self.status is Status.SHUTTING_DOWN and self._broker:
+            self._wind_down(port)  # what an entry filled while the executor stops goes too
         return True
 
-    def on_order(self, port: ExecutorPort, handle: Handle, state: str, reason: str = "") -> None:
+    def _reopen(self, port: ExecutorPort, role: str, fill: ExecFill) -> None:
+        """An entry filled after the executor ended (the venue reported it after the order's
+        end): take the executor up again to close that fill, so that no position is left
+        without an owner, and log it as an error."""
+        ended = self.close_type.value if self.close_type is not None else "ended"
+        self._note(
+            "error",
+            f"executor {self.id} had ended ({ended}) when {fill.quantity} {fill.symbol} filled on "
+            f"its {role} order; it closes them",
+        )
+        self.status = Status.SHUTTING_DOWN
+        self._closing_type = self.close_type
+        self.close_type = None
+        self.closed_ts = None
+        self._retry.pop("close", None)
+        self._waited = ""
+
+    def on_order(
+        self,
+        port: ExecutorPort,
+        handle: Handle,
+        state: str,
+        reason: str = "",
+        *,
+        as_asked: bool = False,
+    ) -> None:
         """An order left the book: ``state`` is ``"filled"``, ``"rejected"``, ``"canceled"``,
-        ``"expired"`` or ``"closed"`` (the engine only tells that it is gone)."""
+        ``"expired"`` or ``"closed"`` (the engine only tells that it is gone).  ``as_asked``:
+        the venue ended it as the order's own terms asked (a post-only order that would have
+        taken liquidity, an immediate-or-cancel order that found nothing, self-trade
+        prevention), not as a refusal."""
+        if handle in self._cancelling or handle in self._replacing:  # a cancel of ours ended
+            self._cancelling.discard(handle)
+            if handle in self._replacing:  # a resized exit waits for it: send that exit now
+                self._replacing.discard(handle)
+                if self.status is Status.RUNNING and self._exit_anchor is not None:
+                    self._sync_exits(port, self._exit_anchor)
+            elif not self._cancelling and self.status is Status.SHUTTING_DOWN:
+                self._wind_down(port)  # the close, or the end, waited for every cancel
+            return
         role = self.orders.get(handle)
         if role is None or handle not in self._live:
             return
         self._live.discard(handle)
-        if state != "filled" and handle not in self._filled_handles:
+        again = self._day_order_ended(port, handle, state)
+        killed = self._kill_cancelled(port, state)
+        if state != "filled" and (again or handle not in self._filled_handles):
             text = f"{role} order {state}" + (f": {reason}" if reason else "")
             sibling = state == "canceled" and "sibling" in reason
-            if not sibling and (state != "canceled" or self.status is Status.RUNNING):
+            if not again and not sibling and (state != "canceled" or self.status is Status.RUNNING):
                 self.warnings.append(text)
-            self._order_closed(port, role, handle, state, reason)
+            self._order_closed(port, role, handle, state, reason, as_asked=as_asked)
             if (
                 role == "time_limit"
                 and state != "canceled"
@@ -713,7 +1083,33 @@ class Executor:
                 self._time_fallback = True
                 quantity = port.round_quantity(self.symbol, self.held)
                 self._send(port, "time_limit", self.exit_side, quantity, "market", reduce_only=True)
+            elif (
+                role == "time_limit"
+                and state != "canceled"
+                and self.status is Status.RUNNING
+                and self.held > 0
+            ):  # the market exit was refused too: close like a stop, with bounded retries
+                self._shutdown(port, CloseType.TIME_LIMIT)
+        if (
+            self._broker
+            and role in _EXIT_ROLES
+            and self.status is Status.RUNNING
+            and self.held > 0
+            and self._leg.get(role) == handle
+            and self._exit_anchor is not None
+        ):  # what is still held keeps its exit: the rest of a filled piece goes at once, an
+            # expired day order when the session takes it, a refused or cancelled one later
+            if again:
+                self._again(port, role)
+            elif state != "filled" and not killed:
+                self._leg_ended(port, role, state, reason)
+            self._sync_exits(port, self._exit_anchor)
         self._ended(port, role, handle)
+        if role == "close" and self._broker and self.status is Status.SHUTTING_DOWN:
+            if state == "filled":
+                self._retry_close(port)  # the rest waited for its shares, or is not held
+            else:
+                self._close_refused(port, reason or state)
 
     def stop(self, port: ExecutorPort, close_type: CloseType = CloseType.EARLY_STOP) -> None:
         """Cancel every working order and close the position at market (a controller's stop)."""
@@ -739,12 +1135,184 @@ class Executor:
         raise NotImplementedError
 
     def _order_closed(
-        self, port: ExecutorPort, role: str, handle: Handle, state: str, reason: str
+        self,
+        port: ExecutorPort,
+        role: str,
+        handle: Handle,
+        state: str,
+        reason: str,
+        *,
+        as_asked: bool = False,
     ) -> None:
         pass
 
     def _ended(self, port: ExecutorPort, role: str, handle: Handle) -> None:
         """Any order of this executor left the book (filled, cancelled, rejected, gone)."""
+
+    def _wind_down(self, port: ExecutorPort) -> None:
+        """A stopping executor can go on: the venue confirmed the cancels its close or its end
+        waited for, an entry filled while it stops, or its alarm came.  The default closes what
+        is held and ends once nothing is held and no order can fill any more."""
+        self._retry_close(port)
+
+    def _resume(self, port: ExecutorPort) -> None:
+        """:attr:`wake_ns` came while running: send the exits that waited for their shares or
+        their session."""
+        if self._exit_anchor is not None:
+            self._sync_exits(port, self._exit_anchor)
+
+    def _kill_cancelled(self, port: ExecutorPort, state: str) -> bool:
+        """Whether an order that ended in ``state`` was cancelled while the kill switch is armed
+        or the node shuts down, on a venue that refuses what it cannot fill yet.  Both cancel
+        every working order, so a cancel that comes then counts as theirs: a running executor
+        sends such an exit again as soon as the switch is re-armed."""
+        return (
+            state == "canceled"
+            and self.status is Status.RUNNING
+            and self._broker
+            and self._killed(port)
+        )
+
+    def _killed(self, port: ExecutorPort) -> bool:
+        """Whether no order may go out, on a venue that refuses what it cannot fill yet: the
+        kill switch is armed or the node is shutting down."""
+        room = port.exit_room(self.symbol, self.exit_side, _ZERO, "limit")
+        return room is not None and room.level == "error"
+
+    def _day_order_ended(self, port: ExecutorPort, handle: Handle, state: str) -> bool:
+        """Whether the order ``handle`` that ended in ``state`` is a day order the broker let
+        expire.  Only a venue that refuses what it cannot fill yet works day orders for an
+        executor; a running executor sends such an order again, for what is left of it
+        (:meth:`_again`).  Any other expiry (an immediate-or-cancel order, self-trade
+        prevention, a liquidation) ends the order like a refusal."""
+        return (
+            state == "expired"
+            and self.status is Status.RUNNING
+            and self._broker
+            and port.is_day_order(handle)
+        )
+
+    def _again(self, port: ExecutorPort, key: str) -> None:
+        """The day order ``key`` expired: it goes again when the session takes it.  One that
+        expired while the session still takes orders (an early expiry, or a node whose clock is
+        behind the venue's close) waits 1, 2, 4, ... up to 60 seconds first."""
+        if port.opens_at(self.symbol, "limit") is None:
+            self._backoff(port, key)
+
+    def _backoff(self, port: ExecutorPort, key: str, at_ns: int | None = None) -> int:
+        """The order ``key`` ended without filling: it goes again no earlier than ``at_ns``,
+        else 1, 2, 4, ... up to 60 seconds later for each such end in a row.  Returns that
+        count."""
+        tries = self._retry.get(key, (0, 0))[0] + 1
+        when = port.ts_ns + _gap_ns(tries) if at_ns is None else at_ns
+        self._retry[key] = (tries, when)
+        self._wake_at(port, when)
+        return tries
+
+    def _hold(self, port: ExecutorPort, key: str, at_ns: int | None) -> None:
+        """The order ``key`` cannot go before ``at_ns`` (``None``: not known; it is asked
+        again after the longest retry gap)."""
+        at = port.ts_ns + _MAX_GAP_NS if at_ns is None else at_ns
+        self._retry[key] = (self._retry.get(key, (0, 0))[0], at)
+        self._wake_at(port, at)
+
+    def _waits(self, port: ExecutorPort, key: str) -> bool:
+        """Whether the order ``key`` must not go yet; the alarm is set for when it may."""
+        retry = self._retry.get(key)
+        if retry is None or port.ts_ns >= retry[1]:
+            return False
+        self._wake_at(port, retry[1])
+        return True
+
+    def _leg_ended(self, port: ExecutorPort, role: str, state: str, reason: str) -> None:
+        """An exit order of a position still held was refused or ended at the venue: it goes
+        again at the next session (1, 2, 4, ... up to 60 seconds later on a venue that trades
+        around the clock).  The first such end in a row is logged as a warning, the fifth as
+        an error; an order that had worked at the venue for ``_MAX_GAP_NS`` or longer starts
+        a new row."""
+        sent = self._leg_ns.pop(role, None)
+        if sent is not None and port.ts_ns - sent >= _MAX_GAP_NS:
+            self._retry.pop(role, None)
+        ready = _next_session_ns(port.rules(self.symbol), port.ts_ns)
+        tries = self._backoff(port, role, ready)
+        if tries not in (1, _MAX_CLOSE_TRIES):
+            return
+        when = "at the next session" if ready is not None else "after a pause"
+        times = "" if tries == 1 else f" {tries} times in a row"
+        why = f" ({reason})" if reason else ""
+        self._note(
+            "warning" if tries == 1 else "error",
+            f"executor {self.id}: its {role} order for {self.held} {self.symbol} was {state}"
+            f"{times}{why}; it goes again {when}",
+        )
+
+    def _entries_wait(self, port: ExecutorPort, kind: str = "limit") -> bool:
+        """Whether a new entry order waits: the session takes no ``kind`` order, or the kill
+        switch is armed (on a venue that refuses what it cannot fill yet).  The alarm is set
+        for when it may go (after the longest retry gap while the switch stays armed)."""
+        ready = port.opens_at(self.symbol, kind)
+        if ready is not None:
+            self._wake_at(port, ready)
+            return True
+        if self._broker and self._killed(port):
+            self._wake_at(port, None)
+            return True
+        return False
+
+    def _ledger_gone(self, port: ExecutorPort) -> bool:
+        """End the executor, with a warning, when the account no longer holds its side of the
+        symbol (closed outside it, by hand), so that its exits never trade what another
+        strategy holds.  Returns whether it ended."""
+        if port.position(self.symbol) * self.direction > 0:
+            return False
+        room = port.exit_room(self.symbol, self.exit_side, _ZERO, "limit")
+        if room is None or room.held > 0:
+            return False
+        side = _LONG_SHORT[self.side]
+        self._note(
+            "warning",
+            f"executor {self.id}: the account holds no {side} {self.symbol} position any more "
+            f"while it held {self.held} (closed outside it); it ends and sends no exit",
+        )
+        self._terminate(port, CloseType.EARLY_STOP, f"no {side} {self.symbol} position any more")
+        return True
+
+    def watched_levels(self) -> list[str]:
+        """The exit levels this executor watches itself, as text (``"stop at 95"``)."""
+        out = []
+        for role in _WATCH_ORDER:
+            watch = self._watched.get(role)
+            if watch is None:
+                continue
+            trail = watch.order.trail is not None
+            level = watch.state.level if trail else watch.order.trigger_price
+            out.append(f"{role} (not active yet)" if level is None else f"{role} at {level}")
+        return out
+
+    def _check_blind(self, port: ExecutorPort) -> None:
+        """On a feed of ticks of the symbol, log once, as a warning, that the position is held,
+        its levels are watched here and no usable price came for ``_BLIND_NS`` while the
+        venue's session takes orders; again once a price came back and went away.  On bars
+        alone a level is judged at each bar."""
+        if not self._ticked or not self._watched or self.held <= 0 or self._blind:
+            return
+        ready = port.opens_at(self.symbol, "limit")
+        if ready is not None:  # no price is due before the session opens
+            self._priced_ns = max(self._priced_ns, ready)
+            self._wake_at(port, ready + _BLIND_NS)
+            return
+        due = self._priced_ns + _BLIND_NS
+        if port.ts_ns < due:
+            self._wake_at(port, due)
+            return
+        self._blind = True
+        quiet = (port.ts_ns - self._priced_ns) // NS_PER_SECOND
+        self._note(
+            "warning",
+            f"executor {self.id}: {self.held} {self.symbol} held and no usable price of it for "
+            f"{quiet} s, so its watched levels ({', '.join(self.watched_levels())}) are not "
+            "checked; check the market data",
+        )
 
     def _reject_reason(self, port: ExecutorPort, rules: MarketRules | None) -> str | None:
         """Why the executor cannot run on this venue (``None``: it can).  The default rejects a
@@ -782,16 +1350,23 @@ class Executor:
         return handle
 
     def _cancel(self, port: ExecutorPort, handle: Handle | None) -> None:
+        """Cancel a working order.  On a venue that refuses what it cannot fill yet the order
+        is followed until the venue confirms its end: it may fill until then."""
         if handle is not None and handle in self._live:
             self._live.discard(handle)
+            if self._broker:  # asked again until the venue confirms it (:meth:`_chase_cancels`)
+                if not self._cancelling:
+                    self._cancel_checks = 0
+                self._cancelling.add(handle)
+                self._wake_at(port, port.ts_ns + _gap_ns(self._cancel_checks + 1))
             port.cancel(handle)
 
     def _cancel_all(self, port: ExecutorPort) -> None:
         for handle in list(self._live):
-            self._live.discard(handle)
-            port.cancel(handle)
+            self._cancel(port, handle)
         self._leg.clear()
         self._leg_state.clear()
+        self._watched.clear()
 
     def _scan_closed(self, port: ExecutorPort) -> None:
         for handle in list(self._live):
@@ -801,7 +1376,19 @@ class Executor:
                     return
 
     def _terminate(self, port: ExecutorPort, close_type: CloseType, reason: str = "") -> None:
+        """End the executor: cancel what works.  On a venue that refuses what it cannot fill
+        yet it ends only once the venue confirmed the end of every order it cancelled (until
+        then it is ``SHUTTING_DOWN`` and closes what such an order still fills)."""
         self._cancel_all(port)
+        self._replacing.clear()
+        if self._broker and self._cancelling:
+            self.status = Status.SHUTTING_DOWN
+            self._closing_type = close_type
+            self.reason = reason or self.reason
+            self._wake_at(port, port.ts_ns + _gap_ns(self._cancel_checks + 1))
+            return
+        self._cancelling.clear()
+        self.wake_ns = None
         self.status = Status.TERMINATED
         self.close_type = close_type
         self.reason = reason or self.reason
@@ -812,11 +1399,14 @@ class Executor:
         self._terminate(port, CloseType.FAILED, reason)
 
     def _settlement(self, port: ExecutorPort, fill: ExecFill) -> None:
-        rules = port.rules(self.symbol)
+        rules = port.rules(self.symbol)  # the rules in force on the fill's bar: its trade date
         if rules is None or rules.settlement_days <= 0 or self.side is not Side.BUY:
             return
-        day = from_ns(fill.ts_ns).astimezone(rules.calendar.tz).date()
-        self.settlement_blocked_until = rules.calendar.add_trading_days(day, rules.settlement_days)
+        from vietquant.markets.vn_history import share_release
+
+        release = share_release(rules, from_ns(fill.ts_ns).astimezone(rules.calendar.tz).date())
+        self.settlement_blocked_until = release.day
+        self.settlement_release_at = release.at
 
     def settlement_blocked(self, port: ExecutorPort) -> bool:
         """True while the position cannot yet be sold (T+n) and exits are pending."""
@@ -846,8 +1436,28 @@ class Executor:
             move = fraction if (away == (sign > 0)) else -fraction
             return rp(self.symbol, anchor * (_ONE + move), self.exit_side)
 
+        ladder = self._ladder(port)
+
+        def stop_at(raw: Decimal, asked: str) -> Decimal:
+            """A stop trigger on the price grid, never on or past the entry (``anchor``); one
+            that rounding moves by more than a fifth of the asked distance is logged once."""
+            trigger = stop_level(self.exit_side, raw, ladder, anchor)  # type: ignore[arg-type]
+            if abs(trigger - raw) * 5 > abs(anchor - raw):
+                away = abs(anchor - trigger) / anchor * 100
+                step = abs(rp(self.symbol, raw, Side.BUY) - rp(self.symbol, raw, Side.SELL))
+                where = "below" if sign > 0 else "above"
+                note = (
+                    f"executor {self.id}: {asked} is at {trigger:,}, "
+                    f"{away.quantize(Decimal('0.1')).normalize():f}% {where} the entry: one "
+                    f"price step is {step:,}"
+                )
+                if note not in self.warnings:
+                    self._note("warning", note)
+            return trigger
+
         if b.stop_loss is not None:
-            trigger = level(b.stop_loss, away=False)
+            pct = (b.stop_loss * 100).normalize()
+            trigger = stop_at(anchor * (_ONE - b.stop_loss * sign), f"a stop of {pct:f}%")
             if trigger > 0:
                 if b.stop_loss_order == "stop_limit":
                     beyond = trigger * (_ONE - b.stop_limit_offset * sign)
@@ -860,7 +1470,7 @@ class Executor:
                     legs["stop"] = {"kind": "stop", "trigger": trigger}
         if b.max_loss is not None and quantity > 0:
             gap = b.max_loss / (quantity * self._multiplier)
-            trigger = rp(self.symbol, anchor - gap * sign, self.exit_side)
+            trigger = stop_at(anchor - gap * sign, f"a max loss of {b.max_loss}")
             if trigger > 0:
                 legs["max_loss"] = {"kind": "stop", "trigger": trigger}
         if b.take_profit is not None:
@@ -883,21 +1493,48 @@ class Executor:
 
     def _sync_exits(self, port: ExecutorPort, anchor: Decimal) -> None:
         """Create the exit legs for the held quantity, or amend the ones that exist (new size and
-        levels).  Legs created together form one OUO group."""
+        levels).  Legs created together form one OUO group.  A leg whose order the venue cannot
+        keep is watched here instead (:meth:`_check_watched`).  A leg the venue cannot amend is
+        cancelled and sent again; on a venue that does not enforce reduce-only the new one goes
+        out once the venue confirms the cancel.  Where the venue refuses what it cannot fill yet,
+        a leg is sized to what :meth:`ExecutorPort.exit_room` allows now (settled shares, one
+        order's worth) and grown when :attr:`wake_ns` comes, and a leg the venue refused or
+        ended goes again when its retry time has come (:meth:`_leg_ended`)."""
+        self._exit_anchor = anchor
         quantity = port.round_quantity(self.symbol, self.held)
         if quantity <= 0:
             return
         created: list[Handle] = []
         for role, spec in self._plan_legs(port, anchor, quantity).items():
-            state = (spec.get("limit"), spec.get("trigger"), quantity)
+            kind = spec["kind"]
+            if kind in _CONDITIONAL_KINDS and not port.holds_conditional(self.symbol, kind):
+                self._watch(port, role, spec, quantity, anchor)
+                continue
             handle = self._leg.get(role)
-            if handle is not None and handle in self._live:
+            if handle is not None and handle in self._replacing:
+                continue  # sent with the current size once the old one's cancel is confirmed
+            live = handle is not None and handle in self._live
+            if not live and self._waits(port, role):
+                continue  # refused or ended at the venue: it goes again at its retry time
+            size = quantity
+            price = spec.get("limit") or spec.get("trigger")
+            room = port.exit_room(
+                self.symbol, self.exit_side, quantity, kind, handle if live else None, price
+            )
+            if room is not None and room.quantity < quantity:
+                size = port.round_quantity(self.symbol, room.quantity)
+                if room.reason:
+                    self._wake_at(port, room.ready_ns)
+                if size <= 0:
+                    continue  # nothing of it can go yet; a working one keeps its size
+            state = (spec.get("limit"), spec.get("trigger"), size)
+            if live:
                 old = self._leg_state.get(role)
                 if old == state:
                     continue
                 changes: dict[str, Any] = {}
-                if old is None or old[2] != quantity:
-                    changes["quantity"] = quantity
+                if old is None or old[2] != size:
+                    changes["quantity"] = size
                 if spec["kind"] == "limit" and (old is None or old[0] != spec.get("limit")):
                     changes["price"] = spec["limit"]
                 if spec["kind"] in ("stop", "mit", "stop_limit") and (
@@ -908,11 +1545,15 @@ class Executor:
                     self._leg_state[role] = state
                     continue
                 self._cancel(port, handle)
+                if not port.enforces_reduce_only(self.symbol):
+                    # the venue would let the old order and its replacement fill together
+                    self._replacing.add(handle)
+                    continue
             handle = self._send(
                 port,
                 role,
                 self.exit_side,
-                quantity,
+                size,
                 spec["kind"],
                 limit=spec.get("limit"),
                 trigger=spec.get("trigger"),
@@ -923,8 +1564,155 @@ class Executor:
                 self._leg[role] = handle
                 self._leg_state[role] = state
                 created.append(handle)
+                if self._broker:
+                    self._leg_ns[role] = port.ts_ns
+            elif self._broker:
+                self._leg_ended(port, role, "not sent", port.last_error)
         if len(created) > 1:
-            port.link("ouo", created)
+            try:
+                port.link("ouo", created)
+            except NotImplementedError as exc:  # a broker without OCO / OUO orders
+                self.warnings.append(f"exit orders not linked: {exc}")
+
+    def _ladder(self, port: ExecutorPort) -> Instrument:
+        """The symbol's price rounding for the trailing-stop arithmetic, which only rounds an
+        executor's trail (in basis points)."""
+        return _Ladder(port, self.symbol)  # type: ignore[return-value]
+
+    def _watch(
+        self,
+        port: ExecutorPort,
+        role: str,
+        spec: Mapping[str, Any],
+        quantity: Decimal,
+        anchor: Decimal,
+    ) -> None:
+        """Watch the exit ``role`` here, at the levels of ``spec``.  A level that moves (a DCA
+        re-priced at its new average) is set anew, an unchanged one keeps its age; a trailing
+        stop keeps its running state, as an amended trailing order does, and starts from the
+        ``anchor`` (the entry fill price), as a bracket's trailing exit starts from its
+        parent's fill."""
+        watch = self._watched.get(role)
+        if watch is not None and watch.order.trail is not None:
+            return
+        order = Order(
+            0,
+            self.symbol,
+            self.exit_side,
+            quantity,
+            _CONDITIONAL_KINDS[spec["kind"]],
+            spec.get("limit"),
+            trigger_price=spec.get("trigger"),
+            trail=spec.get("trail"),
+            reduce_only=True,
+        )
+        if watch is not None:
+            if (watch.order.trigger_price, watch.order.limit_price) != (
+                order.trigger_price,
+                order.limit_price,
+            ):
+                watch.set_ns, watch.opened = port.ts_ns, False
+            watch.order = order
+            return
+        if not self._watched:  # the wait for a usable price starts now
+            self._priced_ns, self._blind = port.ts_ns, False
+        watch = self._watched[role] = _Watch(order, port.ts_ns)
+        if order.trail is not None:
+            init_trail(order, watch.state, self._ladder(port), anchor)
+
+    def _check_watched(self, port: ExecutorPort, tick: bool) -> None:
+        """Close the position once the price reaches a watched exit level, judged only on an
+        event of the executor's own symbol and only on market data made and received after the
+        level was set.  A tick uses :meth:`ExecutorPort.tick`: a trade, or the mid of a quote
+        whose ask is at most ``_NARROW`` times its bid, in continuous trading.  A one-sided or
+        wider quote counts only for a stop (not a trailing one), and only when the last trade,
+        made after the level was set, is at or past it, or the book is locked limit-down against
+        the exit (:meth:`_locked`): a stray order on one side never fires it.  A bar counts from the
+        first one that closes after the level was set: that one at its close only, since its
+        high and low may predate the level, later ones at their high and low, as an order's.  A
+        level reached goes through :meth:`_shutdown`."""
+        if not port.is_fresh(self.symbol):
+            return
+        bar = None if tick else port.bar(self.symbol)
+        if not tick and bar is None:
+            return
+        ladder = self._ladder(port)
+        for role in _WATCH_ORDER:
+            watch = self._watched.get(role)
+            if watch is None:
+                continue
+            order, state = watch.order, watch.state
+            if bar is None:
+                seen_now = port.tick(self.symbol, watch.set_ns)
+                if seen_now is None:
+                    continue
+                bid, ask, made_ns, trade = seen_now
+                if trade:
+                    assert bid is not None
+                    hit, level = self._touched(order, state, bid, ladder)
+                    seen = f"price {bid}"
+                elif not port.continuous(self.symbol, made_ns):
+                    continue  # an auction, a break or a closed market: its book is no price
+                elif bid is not None and ask is not None and ask <= bid * _NARROW:
+                    price = (bid + ask) / 2
+                    hit, level = self._touched(order, state, price, ladder)
+                    seen = f"price {price}"
+                elif order.trail is None:
+                    level = order.trigger_price
+                    last = port.last_trade(self.symbol, watch.set_ns)
+                    hit = last is not None and self._touched(order, state, last, ladder)[0]
+                    if not hit and order.type is not OrderType.MIT:
+                        hit = self._locked(port, order.side, bid, ask)
+                    if not hit:
+                        continue  # such a quote proves nothing of the price
+                    seen = f"bid {bid}, ask {ask}, last trade {last}"
+                else:
+                    continue
+            elif bar.ts_ns <= watch.set_ns:
+                continue  # it closed before the level was set
+            elif not watch.opened:
+                watch.opened = True
+                hit, level = self._touched(order, state, bar.close, ladder)
+                seen = f"bar close {bar.close}"
+            else:
+                side, level = order.side, order.trigger_price
+                if order.trail is not None:
+                    level = state.level if state.active else None
+                    hit = level is not None and stop_hit(side, level, bar) is not None
+                    if not hit:
+                        update_trail(order, state, bar, ladder)
+                else:
+                    assert level is not None
+                    stop = order.type in (OrderType.STOP, OrderType.STOP_LIMIT)
+                    hit = (stop_hit if stop else touch_hit)(side, level, bar) is not None
+                seen = f"bar low {bar.low}, high {bar.high}"
+            self._priced_ns, self._blind = port.ts_ns, False
+            if hit:
+                self._shutdown(port, _ROLE_CLOSE[role], f"{role} level {level} reached ({seen})")
+                return
+
+    def _locked(
+        self, port: ExecutorPort, side: Side, bid: Decimal | None, ask: Decimal | None
+    ) -> bool:
+        """Whether a book in continuous trading is locked against an exit to ``side``: for a
+        sell (a long's stop) no bid at all and the best offer at today's floor, a limit-down
+        market; for a buy no offer and the best bid at the ceiling."""
+        floor, ceiling = port.band(self.symbol)
+        if side is Side.SELL:
+            return bid is None and ask is not None and floor is not None and ask <= floor
+        return ask is None and bid is not None and ceiling is not None and bid >= ceiling
+
+    @staticmethod
+    def _touched(
+        order: Order, state: CondState, price: Decimal, ladder: Instrument
+    ) -> tuple[bool, Decimal | None]:
+        """Whether one ``price`` reaches the watched ``order``, and its level; a trailing stop
+        first folds the price into its state."""
+        if order.trail is not None:
+            return trail_tick(order.side, order.trail, state, price, ladder), state.level
+        level = order.trigger_price
+        assert level is not None
+        return price_hit(order.side, level, price, stop=order.type is not OrderType.MIT), level
 
     def _check_time_limit(
         self, port: ExecutorPort, since_bar: int | None, since_ts: int | None
@@ -948,22 +1736,54 @@ class Executor:
         if quantity <= 0:
             return
         self._time_armed = True
+        if not port.enforces_reduce_only(self.symbol):
+            # the working take profit or stop would fill alongside the exit: cancel them first
+            self._shutdown(port, CloseType.TIME_LIMIT)
+            return
         kind = "atc" if mode == "close" else "market"
         handle = self._send(port, "time_limit", self.exit_side, quantity, kind, reduce_only=True)
         if handle is None and mode == "close":
             self._send(port, "time_limit", self.exit_side, quantity, "market", reduce_only=True)
 
     def _exit_filled(self, port: ExecutorPort, role: str) -> bool:
-        """After an exit fill: finish when flat.  Returns True if the executor terminated."""
+        """After an exit fill: finish when flat (:meth:`_flat`).  Returns True if the executor
+        terminated."""
         if self.held > 0:
-            return False
+            if not self._flat(port):
+                return False
+            self.held = _ZERO  # less than one lot: it cannot be sold
         close = self._closing_type if role == "close" else _ROLE_CLOSE.get(role)
         self._terminate(port, close or CloseType.COMPLETED)
         return True
 
+    def _flat(self, port: ExecutorPort) -> bool:
+        """Whether what the executor still holds after one of its exits filled is less than one
+        lot, on a venue that refuses what it cannot fill yet: it cannot be sold, so the executor
+        is flat.  More than that while the account holds less than one lot of its side (another
+        strategy traded against it) is logged once as a warning; the executor stays open, and
+        its close finds the account without that position."""
+        if not self._broker:
+            return False
+        if port.round_quantity(self.symbol, self.held) <= 0:
+            return True
+        room = port.exit_room(self.symbol, self.exit_side, _ZERO, "limit")
+        if room is not None and port.round_quantity(self.symbol, room.held) <= 0:
+            side = _LONG_SHORT[self.side]
+            note = (
+                f"executor {self.id}: it holds {self.held} {self.symbol} after its exit filled, "
+                f"but the account holds less than one lot of a {side} position"
+            )
+            if note not in self.warnings:
+                self._note("warning", note)
+        return False
+
     # -- shutdown -------------------------------------------------------------------------
 
     def _shutdown(self, port: ExecutorPort, close_type: CloseType, reason: str = "") -> None:
+        if not port.enforces_reduce_only(self.symbol):
+            # the venue would fill a working order and the close alike: wait for its cancels
+            self._cancelling.update(h for h in self._live | self._replacing if port.is_open(h))
+            self._replacing.clear()
         self._cancel_all(port)
         if self.held <= 0:
             self._terminate(port, close_type, reason)
@@ -972,10 +1792,57 @@ class Executor:
         self._closing_type = close_type
         self.reason = reason or self.reason
         self._close_tries = 0
+        self._cancel_checks = 0
+        self._retry.pop("close", None)
+        self._waited = ""
+        self._last_try_ns = port.ts_ns
+        if self._broker and self._cancelling:  # a venue that refuses what it cannot fill yet
+            self._wake_at(port, port.ts_ns + _gap_ns(1))  # asks again for unconfirmed cancels
         self._retry_close(port)
 
+    def _chase_cancels(self, port: ExecutorPort) -> None:
+        """Cancels are not confirmed yet: forget the orders the venue no longer lists and ask
+        again for the others (the caller goes on with :meth:`_wind_down`).  After
+        ``_MAX_CLOSE_TRIES`` rounds the executor fails, or on a venue that refuses what it
+        cannot fill yet logs one error and keeps asking, 1, 2, 4, ... up to 60 seconds apart,
+        while the executor runs as while it closes."""
+        self._cancelling = {h for h in self._cancelling if port.is_open(h)}
+        if not self._cancelling:
+            self._cancel_checks = 0
+            return
+        self._cancel_checks += 1
+        roles = ", ".join(sorted({self.orders.get(h, "?") for h in self._cancelling}))
+        if self._broker:
+            if self._cancel_checks == _MAX_CLOSE_TRIES:
+                closing = self.status is Status.SHUTTING_DOWN
+                what = self._what() if closing else f"executor {self.id}"
+                held = f"{self.held} {self.symbol} still held; " if self.held > 0 else ""
+                self._note(
+                    "error",
+                    f"{what}: {held}the venue has not confirmed the cancel of the "
+                    f"{roles} order(s) after {self._cancel_checks + 1} requests"
+                    f"{' and the executor waits for it' if closing else ''}; asking again; "
+                    "check the orders at the broker",
+                )
+            self._wake_at(port, port.ts_ns + _gap_ns(self._cancel_checks + 1))
+        elif self._cancel_checks >= _MAX_CLOSE_TRIES:
+            self._fail(
+                port,
+                f"close order not sent: the venue has not confirmed the cancel of the {roles} "
+                "order(s) and does not enforce reduce-only; check the position and the orders "
+                "at the broker",
+            )
+            return
+        self._last_try_ns = port.ts_ns
+        for handle in self._cancelling:
+            port.cancel(handle)
+
     def _retry_close(self, port: ExecutorPort) -> None:
-        if any(self.orders.get(h) == "close" for h in self._live):
+        waits = self._cancelling and not port.enforces_reduce_only(self.symbol)
+        if waits or any(self.orders.get(h) == "close" for h in self._live):
+            return
+        if self._broker:
+            self._close_now(port)
             return
         if self._close_tries >= _MAX_CLOSE_TRIES:
             self._fail(port, "close order could not be placed")
@@ -985,7 +1852,124 @@ class Executor:
         if quantity <= 0:
             self._terminate(port, self._closing_type or CloseType.EARLY_STOP)
             return
+        self._last_try_ns = port.ts_ns
         self._send(port, "close", self.exit_side, quantity, "market", reduce_only=True)
+
+    def _close_now(self, port: ExecutorPort) -> None:
+        """Send what the venue takes of the close now (:meth:`ExecutorPort.exit_room`).  A wait
+        known in advance (kill switch, a session without market orders, unsettled shares) sends
+        nothing and is logged once; the rest goes when :attr:`wake_ns` comes, a refused one at
+        its retry time (:meth:`_close_refused`).  With no position left in the account the
+        executor ends."""
+        if self._waits(port, "close"):
+            return
+        quantity = port.round_quantity(self.symbol, self.held)
+        closing = self._closing_type or CloseType.EARLY_STOP
+        if quantity <= 0:
+            self._terminate(port, closing)
+            return
+        room = port.exit_room(self.symbol, self.exit_side, quantity, "market")
+        assert room is not None
+        if room.held <= 0:
+            side = _LONG_SHORT[self.side]
+            self._terminate(
+                port,
+                closing,
+                f"{self._what()}: the account holds no {side} {self.symbol} position any more "
+                f"(closed outside this executor) while {self.held} were still to close",
+            )
+            return
+        size = port.round_quantity(self.symbol, room.quantity)
+        held_back = bool(room.reason) and size < min(quantity, room.held)
+        # the wait the close is told to be in ("" when none): its level and its end, or what its
+        # reason says before the first ":" (the rest can carry a price that changes), so a halt
+        # after a close the venue announced is told.  One that ends within a second (the order
+        # rate window) is not told: a wait already told stays told
+        wait = ""
+        if held_back:
+            if room.ready_ns is None:
+                wait = f"{room.level} {room.reason.split(':')[0]}"
+            elif room.ready_ns - port.ts_ns > NS_PER_SECOND:
+                wait = f"{room.level} {room.ready_ns}"
+        if size > 0:
+            self._last_try_ns = port.ts_ns
+            handle = self._send(port, "close", self.exit_side, size, "market", reduce_only=True)
+            if handle is None:
+                self._close_refused(port, port.last_error or "rounds to zero")
+                return
+            # the end of a wait that was reported goes the same way, once the order was not
+            # refused as it was sent (that refusal comes back as its end: tried again); a part
+            # sent while the same wait holds the rest (one order at a time) ends nothing
+            if self._waited and wait != self._waited and port.is_open(handle):
+                rules = port.rules(self.symbol)  # none: an instrument without market rules
+                since = from_ns(self._waited_ns).astimezone(
+                    UTC if rules is None else rules.calendar.tz
+                )
+                self._waited = ""
+                gone = f"it waited since {since:%Y-%m-%d %H:%M}"
+                self._exit_wait(
+                    "warning",
+                    f"{self._what()}: the close of {size} {self.symbol} goes now; {gone}",
+                    "gone",
+                    gone,
+                )
+        # told once per wait; after one that says the close cannot be sent, a wait that does
+        # not say so is not told (a restricted share between its auctions, the calendar after
+        # the kill switch was re-armed): next comes that the close goes, or another such wait
+        if (
+            wait
+            and wait != self._waited
+            and not (self._waited and self._blocked and room.level != "error")
+        ):
+            if not self._waited:
+                self._waited_ns = port.ts_ns
+            self._waited = wait
+            self._blocked = room.level == "error"
+            self._exit_wait(
+                room.level,
+                f"{self._what()}: {self.held} {self.symbol} still held; the close waits: "
+                f"{room.reason}",
+                "blocked" if room.level == "error" else "waiting",
+                room.reason,
+            )
+        if held_back and size <= 0:  # a partial close sends the rest when it fills
+            self._wake_at(port, room.ready_ns)
+
+    def _close_refused(self, port: ExecutorPort, reason: str) -> None:
+        """A close the venue or the risk engine refused: try again after 1, 2, 4, ... up to 60
+        seconds, whatever wakes the executor before; the fifth refusal in a row is logged as an
+        error."""
+        tries = self._backoff(port, "close")
+        if tries == _MAX_CLOSE_TRIES:
+            self._note(
+                "error",
+                f"{self._what()}: {self.held} {self.symbol} still held; the close was refused "
+                f"{tries} times in a row ({reason}); trying again, at most every "
+                f"{_MAX_GAP_NS // NS_PER_SECOND} s",
+            )
+
+    def _wake_at(self, port: ExecutorPort, at_ns: int | None) -> None:
+        """Ask the host to call :meth:`wake` at ``at_ns`` (``None``: when the longest retry gap
+        has passed); an earlier request stands."""
+        at = port.ts_ns + _MAX_GAP_NS if at_ns is None else max(at_ns, port.ts_ns)
+        if self.wake_ns is None or at < self.wake_ns:
+            self.wake_ns = at
+
+    def _note(self, level: str, message: str) -> None:
+        """A message the host logs at ``level``; it also goes to :attr:`warnings`."""
+        self.warnings.append(message)
+        self.notes.append((level, message))
+
+    def _exit_wait(self, level: str, message: str, state: str, reason: str) -> None:
+        """A held-back market close starts to wait (``waiting``; ``blocked`` when nothing may
+        go), or goes after a wait (``gone``): the host logs it and pushes it to the user."""
+        self.warnings.append(message)
+        self.exit_waits.append((level, message, state, reason))
+
+    def _what(self) -> str:
+        """What the close is for: the level reached, or the close type."""
+        closing = self._closing_type or CloseType.EARLY_STOP
+        return self.reason or f"{closing.value} of executor {self.id}"
 
 
 # --------------------------------------------------------------------------- position executor
@@ -1029,19 +2013,47 @@ class PositionExecutor(Executor):
         if handle is None:
             self._fail(port, port.last_error or "entry order not sent")
             return
-        self._entry = handle
+        self._entry: Handle | None = handle
         self._anchor: Decimal | None = None
+        self._entry_limit = limit
+        self._entry_left = quantity  # what the limit entry has still to buy (or sell)
+        self._entry_due = False  # an expired limit entry waits for the next session
+
+    def _resume(self, port: ExecutorPort) -> None:
+        super()._resume(port)
+        if self._entry_due and self.status is Status.RUNNING:
+            self._enter_again(port)
+
+    def _enter_again(self, port: ExecutorPort) -> None:
+        """Send the rest of a limit entry the broker let expire, once the session takes it, its
+        retry time has come and no kill switch is armed."""
+        self._entry_due = True
+        if self._waits(port, "entry") or self._entries_wait(port):
+            return
+        self._entry_due = False
+        self._entry = self._send(
+            port,
+            "entry",
+            self.side,
+            self._entry_left,
+            "limit",
+            limit=self._entry_limit,
+            post_only=self.config.entry == "limit_maker",
+        )
+        if self._entry is None and self.held == 0:
+            self._fail(port, port.last_error or "entry order not sent")
 
     def _update(self, port: ExecutorPort) -> None:
         cfg: PositionConfig = self.config
         timeout = cfg.entry_timeout
         if (
             timeout is not None
-            and self._entry in self._live
+            and (self._entry in self._live or self._entry_due)
             and self.bars >= timeout
             and self.status is Status.RUNNING
         ):
             self._cancel(port, self._entry)
+            self._entry_due = False
             self.warnings.append(f"entry cancelled after {timeout} bars")
             if self.held == 0:
                 self._terminate(port, CloseType.ENTRY_TIMEOUT)
@@ -1052,21 +2064,41 @@ class PositionExecutor(Executor):
         self, port: ExecutorPort, role: str, handle: Handle, fill: ExecFill, entering: bool
     ) -> None:
         if entering:
+            self._retry.pop("entry", None)
             if self._anchor is None:
                 self._anchor = fill.price
-            if self._barriers().any:
+            if self._barriers().any and self.status is Status.RUNNING:  # not while closing
                 self._sync_exits(port, self._anchor)
             return
         self._exit_filled(port, role)
 
     def _order_closed(
-        self, port: ExecutorPort, role: str, handle: Handle, state: str, reason: str
+        self,
+        port: ExecutorPort,
+        role: str,
+        handle: Handle,
+        state: str,
+        reason: str,
+        *,
+        as_asked: bool = False,
     ) -> None:
         if role == "entry":
+            timeout = self.config.entry_timeout
+            if (
+                self._entry_limit is not None
+                and (timeout is None or self.bars < timeout)
+                and self._day_order_ended(port, handle, state)
+            ):  # a day entry the broker let expire: its rest goes again at the next session
+                left = self._entry_left - self._handle_qty.get(handle, _ZERO)
+                self._entry_left = port.round_quantity(self.symbol, left)
+                if self._entry_left > 0:
+                    self._again(port, "entry")
+                    self._enter_again(port)
+                    return
             if self.held == 0 and self.status is Status.RUNNING:
                 self._fail(port, reason or f"entry order {state}")
         elif role == "close":
-            pass  # _retry_close places it again on the next bar
+            pass  # _retry_close places it again at the next bar (a second later on ticks)
 
 
 # --------------------------------------------------------------------------- DCA executor
@@ -1121,26 +2153,66 @@ class DcaExecutor(Executor):
         return abs(rung.price - last) / last <= bounds
 
     def _place_makers(self, port: ExecutorPort) -> None:
+        """Place the pending levels inside the activation bounds (when the session takes orders
+        at their price, no kill switch is armed and their retry time has come); cancel placed
+        ones that left the bounds unfilled.  On a venue that refuses what it cannot fill yet a
+        cancelled level goes again, for what its old order did not fill, only once the venue
+        confirmed that order's end, and a level outside the day's price band waits for the
+        next session's band."""
         last = port.price(self.symbol)
-        for rung in self.rungs:
-            inside = self._in_bounds(rung, last)
-            if rung.state == "pending" and inside:
+        due = {
+            i
+            for i, rung in enumerate(self.rungs)
+            if rung.state == "pending"
+            and (rung.handle is None or rung.handle not in self._cancelling)
+            and self._in_bounds(rung, last)
+            and not self._waits(port, f"level{i}")
+        }
+        go = bool(due) and not self._entries_wait(port)
+        for i, rung in enumerate(self.rungs):
+            if i in due and go:
+                if rung.handle is not None:  # its old order's end is confirmed: what it left
+                    filled = self._handle_qty.get(rung.handle, _ZERO)
+                    rung.quantity = port.round_quantity(self.symbol, rung.quantity - filled)
+                    rung.handle = None
+                ready = port.opens_at(self.symbol, "limit", rung.price)
+                if ready is not None:
+                    self._hold(port, f"level{i}", ready)
+                    continue
                 rung.handle = self._send(
                     port, "level", self.side, rung.quantity, "limit", limit=rung.price
                 )
                 rung.state = "placed" if rung.handle is not None else "dead"
-            elif rung.state == "placed" and not inside and not self._handle_qty.get(rung.handle):
+            elif (
+                rung.state == "placed"
+                and not self._in_bounds(rung, last)
+                and not self._handle_qty.get(rung.handle)
+            ):
                 self._cancel(port, rung.handle)
-                rung.state, rung.handle = "pending", None
+                rung.state = "pending"
+                if not self._broker:
+                    rung.handle = None
+
+    def _resume(self, port: ExecutorPort) -> None:
+        super()._resume(port)
+        if self.config.mode == "maker" and self.status is Status.RUNNING:
+            self._place_makers(port)
 
     def _update(self, port: ExecutorPort) -> None:
         last = port.price(self.symbol)
         if self.config.mode == "maker":
             self._place_makers(port)
         elif last is not None:
-            for rung in self.rungs:
-                crossed = last <= rung.price if self.side is Side.BUY else last >= rung.price
-                if rung.state == "pending" and crossed and self._in_bounds(rung, last):
+            buy = self.side is Side.BUY
+            crossed = [
+                rung
+                for rung in self.rungs
+                if rung.state == "pending"
+                and (last <= rung.price if buy else last >= rung.price)
+                and self._in_bounds(rung, last)
+            ]
+            if crossed and not self._entries_wait(port, "market"):
+                for rung in crossed:
                     rung.handle = self._send(port, "level", self.side, rung.quantity, "market")
                     rung.state = "placed" if rung.handle is not None else "dead"
         self._check_time_limit(port, self._fill_bar, self.opened_ts)
@@ -1154,21 +2226,40 @@ class DcaExecutor(Executor):
         self, port: ExecutorPort, role: str, handle: Handle, fill: ExecFill, entering: bool
     ) -> None:
         if entering:
-            for rung in self.rungs:
-                if rung.handle == handle and self._handle_qty[handle] >= rung.quantity:
-                    rung.state = "filled"
-            if self._barriers().any:
+            for i, rung in enumerate(self.rungs):
+                if rung.handle == handle:
+                    self._retry.pop(f"level{i}", None)
+                    if self._handle_qty[handle] >= rung.quantity:
+                        rung.state = "filled"
+            if self._barriers().any and self.status is Status.RUNNING:  # not while closing
                 self._sync_exits(port, self.avg_entry)
             return
         self._exit_filled(port, role)
 
     def _order_closed(
-        self, port: ExecutorPort, role: str, handle: Handle, state: str, reason: str
+        self,
+        port: ExecutorPort,
+        role: str,
+        handle: Handle,
+        state: str,
+        reason: str,
+        *,
+        as_asked: bool = False,
     ) -> None:
         if role == "level":
-            for rung in self.rungs:
+            again = self.config.mode == "maker" and self._day_order_ended(port, handle, state)
+            for i, rung in enumerate(self.rungs):
                 if rung.handle == handle and rung.state == "placed":
-                    rung.state = "filled" if self._handle_qty.get(handle) else "dead"
+                    filled = self._handle_qty.get(handle, _ZERO)
+                    rest = (
+                        port.round_quantity(self.symbol, rung.quantity - filled) if again else _ZERO
+                    )
+                    if rest > 0:  # a day order expired: its rest goes at the next session
+                        rung.quantity, rung.state, rung.handle = rest, "pending", None
+                        self._again(port, f"level{i}")
+                        self._place_makers(port)
+                    else:
+                        rung.state = "filled" if filled else "dead"
 
     @property
     def average_price(self) -> Decimal:
@@ -1182,11 +2273,15 @@ _MAX_LEVEL_REJECTS = 3
 
 
 class GridLevel:
-    """One level of a :class:`GridExecutor`; ``state`` is a :class:`LevelState`."""
+    """One level of a :class:`GridExecutor`; ``state`` is a :class:`LevelState`.  ``rejects``
+    counts the refusals of its entry in a row (a would-cross refusal does not count, an order
+    the venue took starts the count again); at ``_MAX_LEVEL_REJECTS`` the level is given up.
+    ``close_size`` is the size of its working take profit, which may be one piece of what the
+    level holds."""
 
     __slots__ = (
-        "close_handle", "close_price", "entry_price", "filled", "index", "open_handle", "pnl",
-        "price", "quantity", "rejects", "round_trips", "state",
+        "close_handle", "close_price", "close_size", "entry_price", "filled", "index",
+        "open_handle", "pnl", "price", "quantity", "rejects", "round_trips", "state",
     )  # fmt: skip
 
     def __init__(self, index: int, price: Decimal, close_price: Decimal, quantity: Decimal) -> None:
@@ -1197,6 +2292,7 @@ class GridLevel:
         self.state = LevelState.NOT_ACTIVE
         self.open_handle: Handle | None = None
         self.close_handle: Handle | None = None
+        self.close_size = _ZERO
         self.filled = _ZERO
         self.entry_price = _ZERO
         self.pnl = _ZERO  # gross PnL of the completed round trips
@@ -1253,6 +2349,10 @@ class GridExecutor(Executor):
                 self._fail(port, f"grid level {i} at {price} has no usable size or take profit")
                 return
             self.levels.append(GridLevel(i, price, close, quantity))
+        if self._broker and cfg.stop_price is not None:  # judged like any watched stop
+            total = sum((level.quantity for level in self.levels), _ZERO)
+            spec = {"kind": "stop", "trigger": cfg.stop_price}
+            self._watch(port, "stop", spec, total, cfg.stop_price)
         self._manage(port)
 
     @property
@@ -1265,7 +2365,8 @@ class GridExecutor(Executor):
     def _update(self, port: ExecutorPort) -> None:
         cfg: GridConfig = self.config
         last = port.price(self.symbol)
-        if last is not None and cfg.stop_price is not None:
+        # on a broker the stop price is a watched level (:meth:`_check_watched`)
+        if not self._broker and last is not None and cfg.stop_price is not None:
             hit = last <= cfg.stop_price if self.side is Side.BUY else last >= cfg.stop_price
             if hit:
                 self._shutdown(port, CloseType.STOP_LOSS, f"close {last} through {cfg.stop_price}")
@@ -1279,9 +2380,18 @@ class GridExecutor(Executor):
         bounds = self.config.activation_bounds
         return bounds is None or abs(level.price - last) / last <= bounds
 
+    def _resume(self, port: ExecutorPort) -> None:
+        super()._resume(port)
+        if self.status is Status.RUNNING:
+            self._manage(port)
+
     def _manage(self, port: ExecutorPort) -> None:
         last = port.price(self.symbol)
         if last is None:
+            return
+        ready = port.opens_at(self.symbol, "limit")
+        if ready is not None:  # the levels and take profits go when the session takes orders
+            self._wake_at(port, ready)
             return
         buy = self.side is Side.BUY
         for level in self.levels:  # a filled level whose take profit is not on the book yet
@@ -1303,9 +2413,17 @@ class GridExecutor(Executor):
             and level.rejects < _MAX_LEVEL_REJECTS
             and (level.price < last if buy else level.price > last)
             and self._in_bounds(level, last)
+            and not self._waits(port, f"level{level.index}")
         ]
         candidates.sort(key=lambda level: abs(last - level.price))
-        for level in candidates[: max(0, self.config.max_open_orders - placed)]:
+        chosen = candidates[: max(0, self.config.max_open_orders - placed)]
+        if chosen and self._entries_wait(port):  # the kill switch is armed
+            return
+        for level in chosen:
+            ready = port.opens_at(self.symbol, "limit", level.price)
+            if ready is not None:  # outside the day's price band: the next session's band
+                self._hold(port, f"level{level.index}", ready)
+                continue
             handle = self._send(
                 port,
                 "level",
@@ -1316,23 +2434,71 @@ class GridExecutor(Executor):
                 post_only=self.config.post_only,
             )
             if handle is None:
-                level.rejects += 1
+                self._level_refused(port, level, port.last_error or "not sent")
                 continue
             level.open_handle = handle
             level.state = LevelState.OPEN_ORDER_PLACED
             self._by_handle[handle] = level
 
+    def _level_refused(self, port: ExecutorPort, level: GridLevel, reason: str) -> None:
+        """The entry of ``level`` was refused: it is sent again (on a venue that refuses what it
+        cannot fill yet after 1, 2, 4, ... up to 60 seconds) until ``_MAX_LEVEL_REJECTS``
+        refusals in a row, when the level is given up and that is logged."""
+        level.rejects += 1
+        if level.rejects >= _MAX_LEVEL_REJECTS:
+            self._note(
+                "warning",
+                f"grid {self.id}: level {level.index} at {level.price} is given up after "
+                f"{level.rejects} refusals in a row ({reason})",
+            )
+        elif self._broker:
+            self._backoff(port, f"level{level.index}")
+
     def _place_close(self, port: ExecutorPort, level: GridLevel) -> None:
+        """Send the take profit of a filled level, sized to what the venue takes now
+        (:meth:`ExecutorPort.exit_room`: settled shares, one order's worth): a level that waits
+        (unsettled shares, a kill switch, a session without orders, a target outside today's
+        band) sends nothing until then, and a refused one goes again 1, 2, 4, ... up to 60
+        seconds later."""
+        key = f"tp{level.index}"
+        if self._broker and self.status is not Status.RUNNING:
+            return  # a stopping grid's close sells what a level still bought
+        if self._waits(port, key):
+            return
         quantity = port.round_quantity(self.symbol, level.filled) or level.filled
+        room = port.exit_room(
+            self.symbol, self.exit_side, quantity, "limit", None, level.close_price
+        )
+        if room is not None and room.quantity < quantity:
+            size = port.round_quantity(self.symbol, room.quantity)
+            if size <= 0:
+                self._hold(port, key, room.ready_ns)
+                return
+            quantity = size
         handle = self._send(
             port, "tp", self.exit_side, quantity, "limit", limit=level.close_price, reduce_only=True
         )
         if handle is None:
-            level.rejects += 1
+            self._tp_refused(port, level, port.last_error or "not sent")
             return
         level.close_handle = handle
+        level.close_size = quantity
         level.state = LevelState.CLOSE_ORDER_PLACED
         self._by_handle[handle] = level
+
+    def _tp_refused(self, port: ExecutorPort, level: GridLevel, reason: str) -> None:
+        """The take profit of ``level`` was refused or ended at the venue: on a venue that
+        refuses what it cannot fill yet it goes again 1, 2, 4, ... up to 60 seconds later, the
+        fifth refusal in a row logged as an error."""
+        if not self._broker:
+            return
+        if self._backoff(port, f"tp{level.index}") == _MAX_CLOSE_TRIES:
+            self._note(
+                "error",
+                f"grid {self.id}: the take profit of level {level.index} ({level.filled} "
+                f"{self.symbol} at {level.close_price}) was refused {_MAX_CLOSE_TRIES} times in a "
+                f"row ({reason}); trying again, at most every {_MAX_GAP_NS // NS_PER_SECOND} s",
+            )
 
     def _filled(
         self, port: ExecutorPort, role: str, handle: Handle, fill: ExecFill, entering: bool
@@ -1348,12 +2514,17 @@ class GridExecutor(Executor):
                 level.filled + fill.quantity
             )
             level.filled += fill.quantity
+            level.rejects = 0  # the venue took the order
             if self._handle_qty[handle] >= level.quantity:
                 level.state = LevelState.OPEN_ORDER_FILLED
                 self._place_close(port, level)
         elif role == "tp":
             level.pnl += (fill.price - level.entry_price) * fill.quantity * self.direction
-            if self._handle_qty[handle] >= level.filled:
+            self._retry.pop(f"tp{level.index}", None)
+            flat = self._handle_qty[handle] < level.filled and self._flat(port)
+            if flat:
+                self.held = _ZERO  # what is left cannot be sold
+            if flat or self._handle_qty[handle] >= level.filled:
                 level.state = LevelState.COMPLETE
                 level.round_trips += 1
                 if self.config.recycle:
@@ -1362,24 +2533,55 @@ class GridExecutor(Executor):
                     level.filled = _ZERO
                 elif all(lv.state is LevelState.COMPLETE for lv in self.levels):
                     self._terminate(port, CloseType.COMPLETED)
+            elif self._handle_qty[handle] >= level.close_size:  # one piece: the rest goes now
+                level.filled -= self._handle_qty[handle]
+                level.close_handle = None
+                level.state = LevelState.OPEN_ORDER_FILLED
+                self._place_close(port, level)
 
     def _order_closed(
-        self, port: ExecutorPort, role: str, handle: Handle, state: str, reason: str
+        self,
+        port: ExecutorPort,
+        role: str,
+        handle: Handle,
+        state: str,
+        reason: str,
+        *,
+        as_asked: bool = False,
     ) -> None:
         level = self._by_handle.get(handle)
         if level is None:
             return
+        # a day order the broker let expire goes again when the session takes it, and an order
+        # cancelled by the kill switch once it is re-armed: neither is a refusal
+        again = self._day_order_ended(port, handle, state)
+        killed = self._kill_cancelled(port, state)
+        why = reason or state
         if role == "level" and level.state is LevelState.OPEN_ORDER_PLACED:
             level.open_handle = None
             if self._handle_qty.get(handle):  # partly filled, then gone: manage what we have
                 level.state = LevelState.OPEN_ORDER_FILLED
             else:
                 level.state = LevelState.NOT_ACTIVE
-                level.rejects += 1
+                if state in ("rejected", "closed") and not as_asked:  # "closed": the bar engine
+                    self._level_refused(port, level, why)  # only tells that it is gone
+                else:  # its own terms ended it (a would-cross refusal), or the venue took it
+                    if not as_asked:
+                        level.rejects = 0
+                    if again:
+                        self._again(port, f"level{level.index}")
+                    elif self._broker and not killed:
+                        self._backoff(port, f"level{level.index}")
         elif role == "tp" and level.state is LevelState.CLOSE_ORDER_PLACED:
             level.close_handle = None
-            level.state = LevelState.OPEN_ORDER_FILLED  # retried by _manage on the next update
-            level.rejects += 1
+            level.filled -= self._handle_qty.get(handle, _ZERO)  # the rest is still to close
+            level.state = LevelState.OPEN_ORDER_FILLED  # sent again by _manage
+            if again:
+                self._again(port, f"tp{level.index}")
+            elif not killed:
+                self._tp_refused(port, level, why)
+        if self._broker:
+            self._manage(port)  # what may go now; the rest at its time, by the alarm
 
     def row(self, price: Decimal | None = None) -> dict[str, object]:
         out = super().row(price)
@@ -1423,6 +2625,11 @@ class ExecutorOrchestrator:
         self.executors: dict[str, Executor] = {}
         self._seq: Counter[str] = Counter()
         self._last_price: dict[str, Decimal] = {}
+        # the executors events go to: every active one and those that ended since the last
+        # :meth:`settle` (in the order they were created), and the symbols of all of them
+        self._running: dict[str, Executor] = {}
+        self._symbols: dict[str, None] = {}
+        self._owner: dict[Handle, Executor] = {}  # the orders of the executors settled as ended
 
     def create(
         self, port: ExecutorPort, config: Any, *, controller: str = "", executor_id: str = ""
@@ -1441,8 +2648,11 @@ class ExecutorOrchestrator:
         if executor.id in self.executors:
             raise ValueError(f"duplicate executor id {executor.id!r}")
         executor.controller_id = controller or executor.controller_id
+        running = self.active()
         self.executors[executor.id] = executor
-        executor.start(port)
+        self._running[executor.id] = executor
+        self._symbols.setdefault(executor.symbol)
+        executor.start(port, running)
         return executor
 
     def get(self, executor_id: str) -> Executor:
@@ -1460,9 +2670,32 @@ class ExecutorOrchestrator:
     def active(self, controller: str | None = None) -> list[Executor]:
         return [
             e
-            for e in self.executors.values()
+            for e in self._running.values()
             if e.is_active and (controller is None or e.controller_id == controller)
         ]
+
+    def running(self) -> list[Executor]:
+        """The active executors and those that ended since the last :meth:`settle`."""
+        return list(self._running.values())
+
+    def settle(self) -> None:
+        """Forget the executors that ended: events no longer go through them (a late fill of
+        one of their orders still finds it)."""
+        for executor_id, executor in list(self._running.items()):
+            if not executor.is_active:
+                del self._running[executor_id]
+                for handle in executor.orders:
+                    self._owner[handle] = executor
+
+    def owner(self, handle: Handle) -> Executor | None:
+        """The executor that sent the order ``handle``, if any."""
+        found = self._owner.get(handle)
+        if found is not None:
+            return found
+        for executor in self._running.values():
+            if handle in executor.orders:
+                return executor
+        return None
 
     def finished(self, controller: str | None = None) -> list[Executor]:
         return [
@@ -1472,23 +2705,48 @@ class ExecutorOrchestrator:
         ]
 
     def update(self, port: ExecutorPort, *, tick: bool = False) -> None:
-        for executor in list(self.executors.values()):
+        for executor in list(self._running.values()):
             executor.update(port, tick=tick)
-            price = port.price(executor.symbol)
+        for symbol in self._symbols:
+            price = port.price(symbol)
             if price is not None:
-                self._last_price[executor.symbol] = price
+                self._last_price[symbol] = price
 
     def on_fill(self, port: ExecutorPort, handle: Handle, fill: ExecFill) -> bool:
-        for executor in self.executors.values():
-            if handle in executor.orders:
-                return executor.on_fill(port, handle, fill)
-        return False
+        executor = self.owner(handle)
+        if executor is None:
+            return False
+        known = executor.on_fill(port, handle, fill)
+        self._routed(executor)
+        return known
 
-    def on_order(self, port: ExecutorPort, handle: Handle, state: str, reason: str = "") -> None:
-        for executor in self.executors.values():
-            if handle in executor.orders:
-                executor.on_order(port, handle, state, reason)
-                return
+    def _routed(self, executor: Executor) -> None:
+        """After an event of a settled executor: a late fill reopens it, or makes it send an
+        order (a filled grid level's take profit); either is followed again."""
+        if executor.id in self._running:
+            return
+        if executor.is_active or executor.notes:  # its notes are still to be logged
+            self._running = {
+                k: e for k, e in self.executors.items() if k in self._running or e is executor
+            }
+        else:
+            for handle in executor.orders:
+                self._owner[handle] = executor
+
+    def on_order(
+        self,
+        port: ExecutorPort,
+        handle: Handle,
+        state: str,
+        reason: str = "",
+        *,
+        as_asked: bool = False,
+    ) -> None:
+        """Hand the end of an order to its executor (:meth:`Executor.on_order`)."""
+        executor = self.owner(handle)
+        if executor is not None:
+            executor.on_order(port, handle, state, reason, as_asked=as_asked)
+            self._routed(executor)
 
     def apply(
         self, port: ExecutorPort, actions: Sequence[Action], controller: str = ""
@@ -1657,9 +2915,15 @@ def as_controllers(controllers: Any) -> list[Controller]:
 class ContextPort:
     """:class:`ExecutorPort` on a strategy ``Context`` (one instance per bar callback).
 
-    ``rules`` optionally maps symbols to their ``MarketRules`` (the same mapping as
-    ``BacktestConfig.markets``) so the executors can reject a short sale up front and round to the
-    venue's tick ladder and lot; ``fresh`` is the set of symbols with a new bar this step."""
+    ``rules`` optionally maps symbols to their ``MarketRules`` or ``Rulebook`` (the same mapping
+    as ``BacktestConfig.markets``) so the executors can reject a short sale up front and round to
+    the venue's tick ladder and lot; ``fresh`` is the set of symbols with a new bar this step.
+
+    :meth:`rules` returns the rules the engine applies to a ruled symbol on this bar (the
+    context's order sink exposes them as ``rules_in_force``): the dated version and any stock
+    status, exactly what the engine checks the orders against.  Without that (a context that is
+    not the bar engine's, or a symbol the engine does not rule) a rulebook resolves to its version
+    on the venue-local date of ``ts_ns``."""
 
     def __init__(
         self,
@@ -1673,6 +2937,7 @@ class ContextPort:
         self._rules = rules or {}
         self._fresh = fresh
         self._open: set[int] | None = None
+        self._in_force = getattr(getattr(ctx, "sink", None), "rules_in_force", None)
 
     def price(self, symbol: str) -> Decimal | None:
         return self.ctx.price(symbol)
@@ -1693,15 +2958,22 @@ class ContextPort:
         source = self._rules.get(symbol)
         if source is None:
             return None
-        from vietquant.markets.rulebook import Rulebook, latest_rules
+        if self._in_force is not None:
+            engine = self._in_force(symbol)
+            if engine is not None:
+                return engine
+        from vietquant.markets.rulebook import Rulebook
 
-        return latest_rules(source) if isinstance(source, Rulebook) else source
+        if not isinstance(source, Rulebook):
+            return source
+        tz = source.latest.rules.calendar.tz
+        return source.at(from_ns(self.ts_ns).astimezone(tz).date()).rules
 
     def round_price(self, symbol: str, price: Decimal, side: Side) -> Decimal:
         rules = self.rules(symbol)
         if rules is not None:
             return rules.ticks.round(price, side)
-        return self._instrument(symbol).round_price(price, side)
+        return self.ctx.priced(symbol).round_price(price, side)
 
     def round_quantity(self, symbol: str, quantity: Decimal) -> Decimal:
         rules = self.rules(symbol)
@@ -1771,6 +3043,59 @@ class ContextPort:
         if self._open is None:
             self._open = {o.id for o in self.ctx.open_orders()}
         return handle in self._open
+
+    def enforces_reduce_only(self, symbol: str) -> bool:
+        """The bar engine trims and cancels reduce-only orders itself."""
+        return True
+
+    def holds_conditional(self, symbol: str, kind: str) -> bool:
+        """The bar engine holds every conditional order, emulating those the venue lacks."""
+        return True
+
+    def bar(self, symbol: str) -> Bar | None:
+        return self.ctx.bar(symbol)
+
+    def tick(
+        self, symbol: str, since_ns: int
+    ) -> tuple[Decimal | None, Decimal | None, int, bool] | None:
+        """The bar engine has no ticks."""
+        return None
+
+    def continuous(self, symbol: str, ts_ns: int) -> bool:
+        """The bar engine judges bars only."""
+        return True
+
+    def band(self, symbol: str) -> tuple[Decimal | None, Decimal | None]:
+        """The bar engine judges bars only."""
+        return None, None
+
+    def last_trade(self, symbol: str, since_ns: int) -> Decimal | None:
+        """The bar engine has no trades."""
+        return None
+
+    def exit_room(
+        self,
+        symbol: str,
+        side: Side,
+        quantity: Decimal,
+        kind: str,
+        replacing: int | None = None,
+        price: Decimal | None = None,
+    ) -> ExitRoom | None:
+        """The bar engine keeps an exit it cannot fill yet (unsettled shares, a locked bar)."""
+        return None
+
+    def is_day_order(self, handle: int) -> bool:
+        """The bar engine keeps an executor's order until it fills or is cancelled."""
+        return False
+
+    def nets(self, symbol: str) -> bool:
+        """The bar engine holds one net position per symbol."""
+        return True
+
+    def opens_at(self, symbol: str, kind: str, price: Decimal | None = None) -> int | None:
+        """The bar engine keeps an order until its session can work it."""
+        return None
 
 
 class ExecutorStrategy(Strategy):

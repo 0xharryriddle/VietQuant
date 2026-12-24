@@ -50,6 +50,10 @@ pub const M_INCREASED: u8 = 15;
 pub const M_REDUCED: u8 = 16;
 pub const M_UNCHANGED: u8 = 17;
 
+/// Largest price (ticks) and quantity (lots) the Python bindings accept, as the Python book: a
+/// price level or an auction side then holds 2^23 such orders before its total leaves `i64`.
+pub const MAX_UNITS: i64 = 1 << 40;
+
 /// Reason strings indexed by reason code; identical to the Python book's constants.
 pub const REASONS: [&str; 18] = [
     "",

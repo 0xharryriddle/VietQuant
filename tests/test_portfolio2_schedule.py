@@ -170,6 +170,89 @@ def test_date_rule_specs() -> None:
         resolve_calendar("mars.exchange")
 
 
+def test_date_rules_follow_trade_dates_and_accept_plain_calendar_objects() -> None:
+    # CME books the Sunday evening on the next business day: April 2023 ends on Friday the 28th
+    # for daily bars, though Globex trades on Sunday the 30th.
+    cme = resolve_calendar("futures.cme")
+    assert month_end().dates(date(2023, 4, 1), date(2023, 4, 30), cme) == [date(2023, 4, 28)]
+
+    class Weekdays:  # a calendar object with trading days only
+        tz = UTC
+
+        def is_trading_day(self, day: date) -> bool:
+            return day.weekday() < 5
+
+        def trading_days(self, start: date, end: date) -> list[date]:
+            days = (start + timedelta(days=k) for k in range((end - start).days + 1))
+            return [d for d in days if self.is_trading_day(d)]
+
+    plain = Schedule(month_end(), calendar=Weekdays())
+    assert len(plain.dates(date(2023, 1, 1), date(2023, 12, 31))) == 12
+
+
+def test_time_rules_fire_once_per_instant_across_clock_changes() -> None:
+    """CME crypto trades through the Sunday clock changes (from 2026-05-29, SER-9740R).  Events
+    are instants: 01:30 on the autumn day is the first 01:30 (CDT) only, minutes are elapsed
+    time, and a time the spring change skips falls on the jump (03:00 CDT)."""
+    from zoneinfo import ZoneInfo
+
+    from vietquant.core.domain import from_ns
+    from vietquant.markets import futures
+
+    btc, ct = futures.calendar("crypto"), ZoneInfo("America/Chicago")
+    # half-hour bars from 00:30 CDT to 03:30 CST on 1 November 2026
+    start = datetime(2026, 11, 1, 5, 30, tzinfo=UTC)
+    stamps = [to_ns(start + timedelta(minutes=30 * i)) for i in range(9)]
+    fired = Schedule(every_day(), at("01:30"), calendar=btc).bar_indices(stamps)
+    assert [from_ns(stamps[i]).astimezone(ct) for i in fired] == [
+        datetime(2026, 11, 1, 1, 30, tzinfo=ct)
+    ]
+    assert Schedule(every_day(), every(30), calendar=btc).bar_indices(stamps) == list(range(9))
+    # every 60 minutes from the Friday 16:02 open: one event an hour, the repeated hour included
+    monday = date(2026, 11, 2)
+    hourly = Schedule(every_day(), every(60), calendar=btc).events(monday, monday)
+    utc = [t.astimezone(UTC) for t in hourly]  # same-zone datetimes subtract by wall clock
+    steps = {b - a for a, b in zip(utc, utc[1:], strict=False)}
+    assert steps == {timedelta(hours=1), timedelta(hours=3)}  # 3 h over the Saturday maintenance
+    # spring: 35 hours after the Friday 16:02 CST open is Sunday 04:02 CDT; 02:30 does not exist
+    spring = date(2027, 3, 15)
+    opened = Schedule(every_day(), after_open(35 * 60), calendar=btc).events(spring, spring)
+    assert opened == [datetime(2027, 3, 14, 4, 2, tzinfo=ct)]
+    skipped = Schedule(every_day(), at("02:30"), calendar=btc).events(spring, spring)
+    assert datetime(2027, 3, 14, 3, tzinfo=ct) in skipped
+    assert all(t.astimezone(UTC) != datetime(2027, 3, 14, 8, 30, tzinfo=UTC) for t in skipped)
+
+
+def test_time_rules_cover_the_sessions_of_a_trade_date() -> None:
+    """Globex books the Sunday evening on Monday: Monday's events start on Sunday at 17:00, end
+    with Monday's 16:00 close, and fire on Sunday evening bars."""
+    from zoneinfo import ZoneInfo
+
+    from vietquant.markets import futures
+
+    ct, ny = ZoneInfo("America/Chicago"), ZoneInfo("America/New_York")
+    monday = date(2026, 6, 29)
+    hourly = Schedule(every_day(), every(60), calendar="futures.cme").events(monday, monday)
+    assert hourly[0] == datetime(2026, 6, 28, 17, tzinfo=ct) and len(hourly) == 7 + 16
+    assert hourly[-1] == datetime(2026, 6, 29, 15, tzinfo=ct)
+    fx = Schedule(every_day(), every(60), calendar="fx.spot").events(monday, monday)
+    assert fx[0] == datetime(2026, 6, 28, 17, tzinfo=ny) and len(fx) == 24
+    sunday_bar = Schedule(every_day(), every(60), calendar="futures.cme")
+    sunday = to_ns(datetime(2026, 6, 28, 18, tzinfo=ct))
+    assert sunday_bar.fires(sunday, sunday + 3600 * 10**9)
+    # CME crypto trades around the clock from 2026-05-29 (SER-9740R): Saturday has events
+    # outside its 02:00-04:00 maintenance, and they belong to Monday's trade date.
+    btc = Schedule(every_day(), every(60), calendar=futures.calendar("crypto"))
+    saturday = [t for t in btc.events(monday, monday) if t.date() == date(2026, 6, 27)]
+    assert len(saturday) == 22 and not any(2 <= t.hour < 4 for t in saturday)
+    month_end_close = Schedule(month_end(), before_close(60), calendar="futures.cme")
+    assert month_end_close.events(date(2026, 4, 1), date(2026, 4, 30)) == [
+        datetime(2026, 4, 30, 15, tzinfo=ct)
+    ]
+    evening = Schedule(every_day(), at("18:00"), calendar="futures.cme")
+    assert evening.events(monday, monday) == [datetime(2026, 6, 28, 18, tzinfo=ct)]
+
+
 def test_time_rules_on_hose_sessions() -> None:
     day = date(2025, 3, 3)
 
@@ -292,6 +375,21 @@ def test_scale_to_vol_hits_the_target_exactly_in_sample() -> None:
     assert sum(abs(v) for v in capped) <= 1.0 + 1e-12 and f2 <= factor
     with pytest.raises(ValueError, match="zero volatility"):
         scale_to_vol([1.0], [[0.0], [0.0], [0.0]], 0.1)
+
+
+def test_scale_to_vol_reads_a_mapping_in_its_own_order() -> None:
+    # column 0 is volatile, column 1 quiet; the mapping lists them in that order but its keys
+    # sort the other way, so a sorted reading would put 0.9 on the quiet column
+    rows = [[0.03 * math.sin(t), 0.001 * math.cos(t)] for t in range(50)]
+    weights = {"b": 0.9, "a": 0.1}
+    _, factor = scale_to_vol(weights, rows, 0.10)
+    series = [0.9 * r[0] + 0.1 * r[1] for r in rows]
+    mean = sum(series) / len(series)
+    vol = math.sqrt(sum((v - mean) ** 2 for v in series) / (len(series) - 1) * 252)
+    assert factor == pytest.approx(0.10 / vol, rel=1e-12)
+    assert scale_to_vol(weights, rows, 0.10, names=["b", "a"])[1] == pytest.approx(factor)
+    with pytest.raises(ValueError, match="names"):
+        scale_to_vol({"b": 1.0}, rows, 0.10)
 
 
 def test_rebalance_over_glide() -> None:

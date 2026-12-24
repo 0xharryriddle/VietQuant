@@ -14,7 +14,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from vietquant.analytics import sessions_per_year
 from vietquant.core.domain import Side
+from vietquant.fund.universe import cme_rules
 from vietquant.markets import Phase, crypto, futures, fx, get_market, holidays, us
 
 D = Decimal
@@ -433,23 +435,241 @@ def test_globex_week_and_maintenance_break() -> None:
 
 
 def test_globex_holidays_and_early_halts() -> None:
-    cal = get_market("futures.cme").calendar
-    assert not cal.is_trading_day(date(2026, 4, 3))  # Good Friday
+    cal = get_market("futures.cme").calendar  # the equity_index group
+
+    def at(y: int, m: int, d: int, hh: int, mm: int = 0) -> Phase:
+        return cal.phase_at(datetime(y, m, d, hh, mm, tzinfo=CT))
+
+    # CME Good Friday 2026 clearing advisory: "Equities are open for an abbreviated session on
+    # April 3rd"; CME 2027 notes: "No trading for Friday March 26th trade date".
+    assert cal.sessions(date(2026, 4, 3))[-1].end == time(8, 15)
+    assert not cal.is_trading_day(date(2027, 3, 26))
     # Labor Day 2026: halts at 12:00 CT and reopens at 17:00 CT.
-    labor = date(2026, 9, 7)
-    assert cal.phase_at(datetime(2026, 9, 7, 11, 59, tzinfo=CT)) is Phase.CONTINUOUS
-    assert cal.phase_at(datetime(2026, 9, 7, 12, 0, tzinfo=CT)) is Phase.CLOSED
-    assert cal.phase_at(datetime(2026, 9, 7, 17, 0, tzinfo=CT)) is Phase.CONTINUOUS
-    assert labor in cal.special
-    # Christmas: closed until the evening reopening.  December 24 halts at noon, no reopening.
-    assert cal.phase_at(datetime(2026, 12, 25, 10, 0, tzinfo=CT)) is Phase.CLOSED
-    assert cal.phase_at(datetime(2026, 12, 25, 17, 0, tzinfo=CT)) is Phase.CONTINUOUS
-    assert cal.phase_at(datetime(2026, 12, 24, 12, 0, tzinfo=CT)) is Phase.CLOSED
-    assert cal.phase_at(datetime(2026, 12, 24, 18, 0, tzinfo=CT)) is Phase.CLOSED
-    # A Sunday December 24 keeps its normal evening open (no weekday-only special applied).
-    assert cal.phase_at(datetime(2028, 12, 24, 18, 0, tzinfo=CT)) is Phase.CONTINUOUS
+    assert at(2026, 9, 7, 11, 59) is Phase.CONTINUOUS
+    assert at(2026, 9, 7, 12) is Phase.CLOSED
+    assert at(2026, 9, 7, 17) is Phase.CONTINUOUS
+    # Christmas 2026 is a Friday: December 24 closes at 12:15 with no evening session and
+    # Globex reopens on Sunday (as in CME's Christmas 2015 schedule, same weekdays).
+    assert at(2026, 12, 24, 12, 14) is Phase.CONTINUOUS
+    assert at(2026, 12, 24, 12, 15) is Phase.CLOSED
+    assert at(2026, 12, 24, 18) is Phase.CLOSED
+    assert at(2026, 12, 25, 17) is Phase.CLOSED
+    assert at(2026, 12, 27, 17) is Phase.CONTINUOUS
+    # A Monday Christmas closes the Sunday evening before it (CME's 2023 schedule).
+    assert at(2028, 12, 24, 18) is Phase.CLOSED
     # Juneteenth only from 2022.
     assert date(2021, 6, 18) not in cal.special and date(2026, 6, 19) in cal.special
+
+
+# One row per class of wrong date found by the 2026-12-23 review: (moment in Chicago, group,
+# trading).  The comment quotes the source; "(R)" marks a secondary source.
+_CME_NOTICE_CASES = [
+    # The code was open, the market closed.  CME New Year's 2016 schedule: "Thursday, Dec 31
+    # 1600 CT ... Regular close", "Sunday, Jan 3 1700 CT ... Regular open".
+    (datetime(2015, 12, 31, 18), "equity_index", False),
+    # CME Christmas 2015 schedule: "Friday, Dec 25 Christmas Day Observed – Globex closed".
+    (datetime(2015, 12, 25, 18), "energy", False),
+    # CME New Year's 2016 schedule: "Friday, Jan 1 New Year's Observed – Globex closed".
+    (datetime(2016, 1, 1, 18), "rates", False),
+    # CME New Year's Day 2024 schedule: trading resumes Monday 1 January 17:00 (OPEN).
+    (datetime(2023, 12, 31, 18), "equity_index", False),
+    # CME 2027 Good Friday notes: "Thursday March 25th all markets have a regular close."
+    (datetime(2027, 3, 25, 18), "fx", False),
+    # CME Good Friday 2023 schedule: ENERGY "THURS 6 APR 16:00 (CLOSED)", nothing on Friday.
+    (datetime(2023, 4, 6, 18), "energy", False),
+    # DTN Christmas 2022 hours (R): "Monday, December 26, 2022 ... CME Globex ... No daytime
+    # session".
+    (datetime(2022, 12, 26, 10), "equity_index", False),
+    # CME 2021 settlement times: "Christmas Day Holiday (12/25/2021) will be observed on
+    # 12/24/2021"; DTN (R): "Thursday, December 23, 2021 ... No Overnight session".
+    (datetime(2021, 12, 24, 10), "fx", False),
+    (datetime(2021, 12, 23, 18), "metals", False),
+    # The code was closed, the market open.  CME Good Friday 2023 schedule: EQUITIES "FRI 7 APR
+    # 08:15 (CLOSED)", FX "FRI 7 APR 10:15 (CLOSED)"; CME Good Friday 2026 advisory: "FX &
+    # Interest Rate markets will be settled on April 3rd".
+    (datetime(2023, 4, 7, 8), "equity_index", True),
+    (datetime(2023, 4, 7, 10), "fx", True),
+    (datetime(2026, 4, 3, 10), "rates", True),
+    # Wrong halt time.  CME Christmas 2015 schedule: equity "Thursday, Dec 24 1215 CT – Early
+    # close", energy and metals "1245 CT"; CME Thanksgiving 2015: Interest Rate & FX "Friday,
+    # Nov 27 1215 CT"; CME Thanksgiving 2023: METALS "FRI 24 NOV 12:45 (CLOSED)".
+    (datetime(2015, 12, 24, 12, 5), "equity_index", True),
+    (datetime(2015, 12, 24, 12, 30), "energy", True),
+    (datetime(2015, 11, 27, 12, 5), "fx", True),
+    (datetime(2023, 11, 24, 12, 30), "metals", True),
+    # DTN July 4th 2025 hours (R): Equities "Early close at 12:15 p.m.".
+    (datetime(2025, 7, 3, 12, 30), "equity_index", False),
+    # CME Memorial Day 2023: ENERGY "13:30 (PREOPEN)"; Juneteenth 2023: FX and
+    # CRYPTOCURRENCIES "16:00 (PREOPEN) 17:00 (OPEN)", no midday halt.
+    (datetime(2023, 5, 29, 13), "energy", True),
+    (datetime(2023, 6, 19, 14), "fx", True),
+    (datetime(2023, 6, 19, 14), "crypto", True),
+    # Discount Trading 2027 schedule (R): July 5 "rates, energy and metals 1:30 PM CT".
+    (datetime(2027, 7, 5, 13), "rates", True),
+    # One-off closures.  CME release of 2018-12-02: equity "closing after overnight trading at
+    # 8:30 a.m.", rates "will close at their regular times on Dec. 4 and will not reopen until
+    # their regularly scheduled times for the trade date of Dec. 6".
+    (datetime(2018, 12, 5, 9), "equity_index", False),
+    (datetime(2018, 12, 4, 18), "rates", False),
+    # CME day-of-mourning schedule: "US EQUITIES CLOSE at 8:30 AM CT", "INTEREST RATE EARLY
+    # CLOSE – 12:15 PM CT", "CME AND CBOT AGS* EARLY CLOSE – 12:15 PM CT".
+    (datetime(2025, 1, 9, 9), "equity_index", False),
+    (datetime(2025, 1, 9, 12, 30), "rates", False),
+    (datetime(2025, 1, 9, 12, 30), "agriculture", False),
+    # CME submission 12-363 to the CFTC: equity futures closed "at 8:15 AM Central Time ... on
+    # Monday, October 29, 2012".
+    (datetime(2012, 10, 29, 9), "equity_index", False),
+    # The grain week.  CME Juneteenth 2023 schedule: GRAINS "07:45 (PAUSED) 08:00 (PREOPEN)
+    # 08:30 (OPEN) 13:20 (PAUSED)".
+    (datetime(2023, 6, 20, 8), "agriculture", False),
+    (datetime(2023, 6, 20, 14), "agriculture", False),
+]
+
+
+@pytest.mark.parametrize(("local", "group", "trading"), _CME_NOTICE_CASES)
+def test_globex_calendar_follows_cme_notices(local: datetime, group: str, trading: bool) -> None:
+    phase = futures.calendar(group).phase_at(local.replace(tzinfo=CT))
+    assert (phase is Phase.CONTINUOUS) is trading
+
+
+def test_grain_holidays_follow_cme_schedules() -> None:
+    cal = futures.calendar("agriculture")
+
+    def trading(y: int, m: int, d: int, hh: int, mm: int = 0) -> bool:
+        return cal.phase_at(datetime(y, m, d, hh, mm, tzinfo=CT)) is Phase.CONTINUOUS
+
+    # CME Memorial Day 2023: GRAINS Sunday "16:00 (PREOPEN)" only, Monday "19:00 (OPEN)".
+    assert not trading(2023, 5, 28, 19, 30) and trading(2023, 5, 29, 19, 30)
+    # CME Thanksgiving 2023: Wednesday's day session is the last; Friday "08:30 (OPEN) 12:05
+    # (CLOSED)".
+    assert not trading(2023, 11, 22, 19, 30) and not trading(2023, 11, 24, 8)
+    assert trading(2023, 11, 24, 12) and not trading(2023, 11, 24, 12, 5)
+    # CME Christmas 2023: nothing on Monday 25; Tuesday "06:00 (PREOPEN) 08:30 (OPEN)".
+    assert not trading(2023, 12, 25, 19, 30) and not trading(2023, 12, 26, 7)
+    assert trading(2023, 12, 26, 8, 30)
+    # CME Christmas 2015: "Thursday, Dec 24 1205 CT – Early close", "Sunday, Dec 27 1900 CT –
+    # Regular open".
+    assert trading(2015, 12, 24, 12) and not trading(2015, 12, 24, 12, 5)
+    assert trading(2015, 12, 27, 19)
+    # CME Good Friday 2023: GRAINS close Thursday at 13:20 and stay closed (jobs report or not).
+    assert not trading(2023, 4, 6, 19, 30) and not trading(2023, 4, 7, 9)
+    # DTN July 4th 2022 hours (R): grains closed Monday, "Regular open at 8:30 a.m." Tuesday.
+    assert not trading(2022, 7, 4, 19, 30) and trading(2022, 7, 5, 8, 30)
+
+
+# Regular weeks before and after CME's hours changes: (moment in Chicago, group, phase).
+_CME_WEEK_CASES = [
+    # CME submission 15-384: "Beginning on Sunday, September 20, 2015 for trade date Monday,
+    # September 21, 2015, CME Globex ... will close 15 minutes earlier ... at 16:00 CT for all
+    # products currently subject to a 16:15 CT closing time".
+    (datetime(2015, 9, 18, 16, 10), "equity_index", Phase.CONTINUOUS),
+    (datetime(2015, 9, 21, 16, 10), "equity_index", Phase.CLOSED),
+    (datetime(2015, 9, 18, 16, 10), "energy", Phase.CONTINUOUS),
+    (datetime(2015, 9, 21, 16, 10), "metals", Phase.CLOSED),
+    # Globex notice 20210614: "Effective Sunday, June 27 (trade date Monday, June 28), CME Group
+    # will eliminate the 15 minute market pause from 3:15-3:30 with ... (Pre-Open)".
+    (datetime(2021, 6, 25, 15, 20), "equity_index", Phase.PRE_OPEN),
+    (datetime(2021, 6, 28, 15, 20), "equity_index", Phase.CONTINUOUS),
+    # SER-7395R: grains "Monday – Friday, 8:30 a.m. – 1:15 p.m. CT", then "8:30 a.m. – 1:20 p.m.
+    # CT" "as of trade date July 6, 2015".
+    (datetime(2015, 7, 2, 13, 17), "agriculture", Phase.CLOSED),
+    (datetime(2015, 7, 6, 13, 17), "agriculture", Phase.CONTINUOUS),
+    # SER-9740R, effective Friday, May 29, 2026: "24/7 with the exception of the following
+    # maintenance windows: Saturday 2:00 a.m. to 4:00 a.m. CT ... Monday-Friday 4:00p.m. to 4:02
+    # p.m. CT"; before it, the Globex week.
+    (datetime(2026, 5, 23, 10), "crypto", Phase.CLOSED),
+    (datetime(2026, 5, 27, 16, 30), "crypto", Phase.CLOSED),
+    (datetime(2026, 5, 29, 16, 30), "crypto", Phase.CONTINUOUS),
+    (datetime(2026, 5, 30, 3), "crypto", Phase.CLOSED),
+    (datetime(2026, 5, 30, 5), "crypto", Phase.CONTINUOUS),
+    (datetime(2026, 6, 1, 16, 1), "crypto", Phase.CLOSED),
+    (datetime(2026, 6, 1, 16, 3), "crypto", Phase.CONTINUOUS),
+    # CME crypto FAQ: "Cryptocurrency futures and options trade continuously on Globex. All
+    # holiday or weekend trading ... has a trade date of the following business day."
+    (datetime(2026, 12, 25, 12), "crypto", Phase.CONTINUOUS),
+    (datetime(2027, 3, 26, 12), "crypto", Phase.CONTINUOUS),
+]
+
+
+@pytest.mark.parametrize(("local", "group", "phase"), _CME_WEEK_CASES)
+def test_globex_weeks_change_on_the_dates_of_cme_notices(
+    local: datetime, group: str, phase: Phase
+) -> None:
+    assert futures.calendar(group).phase_at(local.replace(tzinfo=CT)) is phase
+
+
+def test_weekly_calendar_changes_must_be_in_date_order() -> None:
+    week = {0: (fx.Session(Phase.CONTINUOUS, time(9), time(17)),)}
+    with pytest.raises(ValueError, match="increasing date order"):
+        fx.WeeklyCalendar(
+            "bad", NY, week, changes=((date(2026, 2, 1), week), (date(2026, 1, 1), week))
+        )
+
+
+def test_trade_dates_are_the_days_of_daily_bars() -> None:
+    years = (2023, 2024, 2025)
+    # a calendar object with trading days only counts them
+    weekdays = type("Weekdays", (), {"trading_days": staticmethod(us.calendar().trading_days)})()
+    assert sessions_per_year(weekdays, years) == pytest.approx(250.67, abs=0.01)
+    equity = futures.calendar("equity_index")
+    # The NYSE and CME equity both have about 251 daily bars a year (CME also on the jobs-report
+    # Good Friday of 2023 and the day of mourning of 2025), spot FX one per weekday.
+    assert sessions_per_year(get_market("us.equity").calendar, years) == pytest.approx(
+        250.67, abs=0.01
+    )
+    assert sessions_per_year(equity, years) == pytest.approx(251.33, abs=0.01)
+    assert sessions_per_year(fx.calendar(), years) == 261
+    # The Sunday evening and Martin Luther King Jr. Day trade but are booked on the next day
+    # (CME Juneteenth 2023 schedule, Monday 19 June: "TRADE DATE: TUES 20 JUNE").
+    sunday, mlk = date(2025, 1, 19), date(2025, 1, 20)
+    assert equity.is_trading_day(sunday) and not equity.is_trade_date(sunday)
+    assert equity.is_trading_day(mlk) and not equity.is_trade_date(mlk)
+    assert equity.next_trade_date(date(2025, 1, 17)) == date(2025, 1, 21)
+    assert not futures.calendar("fx").is_trade_date(date(2023, 6, 19))
+    # Friday holidays clear on Monday (CME 2020 Independence Day advisory: "will be for trade
+    # date Monday, July 6th"); December 24 and Good Friday 2023 keep their own trade date.
+    assert not equity.is_trade_date(date(2020, 7, 3))
+    assert equity.is_trade_date(date(2024, 12, 24)) and equity.is_trade_date(date(2023, 4, 7))
+    assert not futures.calendar("rates").is_trade_date(date(2018, 12, 5))
+    # Crypto trades every day from 2026-05-29 and still books about 251 trade dates a year.
+    btc = futures.calendar("crypto")
+    assert sessions_per_year(btc, years) == pytest.approx(251.33, abs=0.01)
+    assert sessions_per_year(btc, [2027]) == 251
+    assert len(btc.trading_days(date(2027, 1, 1), date(2027, 12, 31))) == 365
+
+
+def test_day_orders_settlement_and_holiday_years_follow_trade_dates() -> None:
+    from vietquant.backtest.venue import SymbolClock, day_order_end
+    from vietquant.core.domain import OrderType, from_ns, to_ns
+    from vietquant.markets.vn_history import share_release
+
+    cme = get_market("futures.cme")
+    clock = SymbolClock(cme, False)
+
+    def ends(*moment: int) -> datetime:
+        sent = to_ns(datetime(*moment, tzinfo=CT))
+        return from_ns(day_order_end(clock, OrderType.LIMIT, sent, None)).astimezone(CT)
+
+    # a DAY order lives until the close of its trade date: Monday 16:00 when sent on Sunday
+    # evening or Monday morning, Tuesday 16:00 when sent on Monday evening
+    assert ends(2025, 3, 9, 18) == ends(2025, 3, 10, 10) == datetime(2025, 3, 10, 16, tzinfo=CT)
+    assert ends(2025, 3, 10, 18) == datetime(2025, 3, 11, 16, tzinfo=CT)
+    # spot FX T+2 of a Friday is the Tuesday, as fx.value_date says
+    friday = date(2025, 3, 7)
+    assert share_release(fx.spot(), friday).day == fx.value_date(friday) == date(2025, 3, 11)
+    # CME closes Good Friday outside 2000-2100 too
+    cal = futures.calendar()
+    assert not cal.is_trading_day(date(1998, 4, 10)) and not cal.is_trading_day(date(2101, 4, 15))
+
+
+def test_cme_groups_are_validated_and_follow_the_fund_sector() -> None:
+    with pytest.raises(ValueError, match="equity_index, rates, energy, metals, fx, crypto"):
+        futures.contract("LE", 400, "0.025", "0.05", group="livestock")
+    # CME Memorial Day 2023: equity halts at 12:00, energy at 13:30, grains are closed.
+    moment = datetime(2023, 5, 29, 13, tzinfo=CT)
+    assert cme_rules("CL").calendar.phase_at(moment) is Phase.CONTINUOUS
+    assert cme_rules("ES").calendar.phase_at(moment) is Phase.CLOSED
+    assert cme_rules("ZC").calendar.phase_at(moment) is Phase.CLOSED
 
 
 def test_cme_generic_and_specific_contracts() -> None:

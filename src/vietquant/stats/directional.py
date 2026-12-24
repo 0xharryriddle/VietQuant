@@ -48,8 +48,10 @@ def adx(
 ) -> tuple[Out, Out, Out]:
     """Wilder's ADX with ``+DI`` and ``-DI``; returns ``(adx, plus_di, minus_di)``.
 
-    ``+DI/-DI`` first appear at index ``window``; ADX at ``2 * window - 1``.  Values are in
-    ``[0, 100]``.  Causal.
+    ``+DI/-DI`` first appear at index ``window``; ADX at ``2 * window - 1``, seeded as TA-Lib
+    does: the sum of the first ``window`` DX values over ``window``, where a bar without a DX
+    (zero smoothed true range, a flat start) counts as 0.  Later bars without a DX keep the
+    previous ADX.  Values are in ``[0, 100]``.  Causal.
     """
     int_at_least(window, "window")
     n = same_length(high=high, low=low, close=close)
@@ -65,28 +67,35 @@ def adx(
         pdm[i] = up if up > down and up > 0.0 else 0.0
         mdm[i] = down if down > up and down > 0.0 else 0.0
         tr[i] = max(h[i] - lo[i], abs(h[i] - c[i - 1]), abs(lo[i] - c[i - 1]))
-    s_tr, s_p, s_m = (sum(v[1 : window + 1]) for v in (tr, pdm, mdm))
-    dx: list[float | None] = [None] * n
-    value: float | None = None
+    # plain running additions, never sum(): Python 3.12+ compensates sum() of floats, and these
+    # are the additions of TA-Lib and of the streaming StreamADX
+    s_tr = s_p = s_m = 0.0
+    for i in range(1, window + 1):
+        s_tr += tr[i]
+        s_p += pdm[i]
+        s_m += mdm[i]
+    value = 0.0  # the sum of the first ``window`` DX values until the seed bar
     for i in range(window, n):
         if i > window:
             s_tr += tr[i] - s_tr / window
             s_p += pdm[i] - s_p / window
             s_m += mdm[i] - s_m / window
+        dx: float | None = None
         if s_tr <= 0.0:
             plus[i] = minus[i] = 0.0
-            dx[i] = None
         else:
-            plus[i], minus[i] = 100.0 * s_p / s_tr, 100.0 * s_m / s_tr
-            total = plus[i] + minus[i]  # type: ignore[operator]
-            dx[i] = 100.0 * abs(plus[i] - minus[i]) / total if total > 0.0 else 0.0  # type: ignore[operator]
-        if i == 2 * window - 1:
-            seed = [v for v in dx[window : i + 1] if v is not None]
-            value = sum(seed) / len(seed) if seed else None
-        elif i > 2 * window - 1 and value is not None and dx[i] is not None:
-            value = (value * (window - 1) + dx[i]) / window  # type: ignore[operator]
-        if i >= 2 * window - 1:
-            adx_out[i] = value
+            p, m = 100.0 * s_p / s_tr, 100.0 * s_m / s_tr
+            plus[i], minus[i] = p, m
+            dx = 100.0 * abs(p - m) / (p + m) if p + m > 0.0 else 0.0
+        if i <= 2 * window - 1:
+            if dx is not None:
+                value += dx
+            if i < 2 * window - 1:
+                continue
+            value /= window
+        elif dx is not None:
+            value = (value * (window - 1) + dx) / window
+        adx_out[i] = value
     return adx_out, plus, minus
 
 

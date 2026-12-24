@@ -32,11 +32,14 @@ historical mean is substituted silently.}
 
 \item{constraints}{Named list of weight constraints: \code{long_only} (default
 \code{TRUE}), \code{lower}, \code{upper}, \code{budget} (default 1), \code{cash}, \code{max_gross},
-\code{current} and \code{turnover_penalty}.}
+\code{current} and \code{turnover_penalty}. A named vector for \code{lower}, \code{upper} or
+\code{current} is matched to the assets by name (an unknown or missing name is an
+error); an unnamed one is in column order.}
 
 \item{...}{Optimiser options: \code{risk_aversion} or \code{target_return}
 (\code{"mean_variance"}), \code{risk_free} (\code{"max_sharpe"}), \code{budgets}
-(\code{"risk_parity"}), \code{linkage} (\code{"hrp"}), \code{tol}.}
+(\code{"risk_parity"}, named by asset or in column order), \code{linkage} (\code{"hrp"}),
+\code{tol}.}
 }
 \value{
 A data frame with \code{asset} and \code{weight} and the attribute

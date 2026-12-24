@@ -161,6 +161,33 @@ def test_latency_wrapper_delays_actions_exactly():
         LatencyWrapper(base, -1)
 
 
+def test_latency_wrapper_replaces_a_delayed_action_the_mask_no_longer_allows():
+    from vietquant.rl.optimal_stopping import AmericanOptionEnv
+
+    # "continue" chosen at date 9 arrives at maturity, where only "exercise" is allowed: the
+    # neutral action (continue) is not allowed either, so the first allowed one is played, and
+    # the episode is the European option of the same path
+    plain = AmericanOptionEnv(n_dates=10)
+    delayed = LatencyWrapper(AmericanOptionEnv(n_dates=10), 1)
+    for seed in range(5):
+        plain.reset(seed=seed)
+        delayed.reset(seed=seed)
+        done, flags = False, []
+        while not done:
+            _, expected, _, _, _ = plain.step(0 if plain.action_mask()[0] else 1)
+            _, reward, done, _, info = delayed.step(0)
+            flags.append(info["latency_replaced"])
+        assert reward == expected and info["exercised"] and info["step"] == 10
+        assert flags == [False] * 10 + [True]
+    # no delay: the action is the agent's own choice of now, so a forbidden one is an error
+    undelayed = LatencyWrapper(AmericanOptionEnv(n_dates=3), 0)
+    undelayed.reset(seed=0)
+    for _ in range(3):
+        undelayed.step(0)
+    with pytest.raises(ValueError, match="'continue' is not allowed"):
+        undelayed.step(0)
+
+
 # ---------------------------------------------------------------------- robustness table
 
 

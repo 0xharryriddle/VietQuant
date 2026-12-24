@@ -12,9 +12,9 @@ VietQuant covers the data, reward and evaluation sides of post-training a model 
 | Rewards | One reward core (`vietquant.training.rewards`) behind TRL reward functions, a verl `compute_score`, an OpenRLHF reward server and a `verifiers` taskset |
 | Self-generated data | Rejection sampling (`training rft`): sample your model, keep what the reward accepts as SFT rows, pair accepted with rejected completions as DPO rows |
 | Framework files | `training integrate` writes the files each framework reads |
-| Evaluation | `vietquant evals` ([evals](evals.md)): 46 public benchmarks, pass@k, paired checkpoint comparison, sweeps and CI gates |
+| Evaluation | `vietquant evals` ([evals](evals.md)): 48 public benchmarks, pass@k, paired checkpoint comparison, sweeps and CI gates |
 
-The reward and the evaluation share one grader, so a reward of 1 during training means the same thing as a correct answer on the benchmark.
+The reward and the evaluation share one grader under one scorer policy (`answer/2` of [`vietquant.training.verify`](training-data.md#grading)), so a reward of 1 during training means the same thing as a correct answer on the benchmark.
 
 ```mermaid
 flowchart LR
@@ -46,7 +46,7 @@ vietquant training from-evals --suite finqa,tatqa,convfinqa --against finance-co
 | File | For |
 | --- | --- |
 | `rlvr/train.rlvr.jsonl` | Generic RLVR: `prompt`, `reward_model.ground_truth` (a Target JSON), `data_source`, `extra_info` |
-| `verl/train.verl.jsonl` | verl's five-field schema; `--parquet` also writes `.parquet` (needs `pip install "vietquant[data]"`) |
+| `verl/train.verl.jsonl` | verl's five-field schema; `--parquet` also writes `.parquet` (needs the `data` extra: `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@main"`, from the ref you installed) |
 | `trl/train.trl.jsonl` | TRL prompt-only rows with a `ground_truth` column, for GRPO and RLOO |
 | `sft_prompt/train.sft_prompt.jsonl` | Prompts without answers, for rejection sampling |
 
@@ -67,13 +67,16 @@ vietquant training decontam fin-rl --against-suite all-core --fail-on-overlap
 
 On FinQA's train split (6,251 rows) against `finance-core`, the question scope dropped 81 rows: 73 overlapped FinQA's own test split, 49 FinanceReasoning and 21 ConvFinQA. The full-prompt scope dropped 4,043.
 
+**Bank problems.** Text overlap misses a bank problem asked in other words or another language. Bank rows carry the digest of their inputs, so the bank is also compared by problem: `vietquant training overlap` counts the evaluation items that pose a training problem and those of a training family, and a recipe's `decontaminate.benchmarks` drops the rows that pose a benchmark's problem ([task identity](training-data.md#task-identity-and-held-out-problems)).
+
 ## 2. Rewards
 
 `vietquant.training.rewards.reward(completion, ground_truth)` returns a float in [0, 1]:
 
-- The **ground truth** is a Target JSON from `from-evals` (graded by that benchmark's scorer) or an Answer JSON from the bank (graded by the bank's grader).
-- **Reasoning blocks** are removed first, as in the evaluation.
-- **Shaping** is opt-in through `RewardConfig`: a bonus for a readable final answer and a length penalty. `breakdown()` returns every part for logging.
+- The **ground truth** is a Target JSON from `from-evals` (graded by that benchmark's scorer) or an Answer JSON from the bank (graded by the bank's grader under `answer/2`).
+- **Reasoning blocks** are removed first, as in the evaluation. An answer that names two values that disagree, or that sits only inside the reasoning, earns nothing.
+- **Shaping** is opt-in through `RewardConfig`: a bonus for a readable final answer (`format_weight`; readable as the grader reads it), a length penalty, and `compliance_weight`, a penalty when the completion gives investment advice or promises returns, which the answer grade alone never sees. `breakdown()` returns every part for logging.
+- **Percentages.** A numeric target that states its unit is graded by it. For one that does not, the reward's default (`RewardConfig(percent="stated")`, `--percent stated` on the reward server) accepts `12.35` for a key of `0.1235` only when the completion writes `12.35%`, so the policy does not learn to drop the unit or answer 100 times off. `percent="either"` accepts both readings, as the benchmarks' `numeric` scorer does for FinQA-style keys.
 
 ### TRL (GRPO, RLOO)
 
@@ -113,7 +116,7 @@ python -m verl.trainer.main_ppo \
 ### OpenRLHF
 
 ```bash
-vietquant training reward-server --port 5000
+vietquant training reward-server --port 5000 --compliance-weight 0.5 --percent stated
 # in the OpenRLHF launch: --reward.remote_url http://127.0.0.1:5000/get_reward --data.label_key ground_truth
 ```
 
@@ -154,11 +157,11 @@ vietquant training rft fin-rl/rlvr/train.rlvr.jsonl --model my-checkpoint \
   --n 8 --temperature 0.8 --keep 1 --pairs 1 --cache rft-cache.jsonl --out rft
 ```
 
-- `rft/sft/train.chat.jsonl` holds prompts with an accepted completion: `--keep` per prompt, distinct texts, shortest first.
+- `rft/sft/train.chat.jsonl` holds prompts with an accepted completion: `--keep` per prompt, distinct texts, those that show working before the final answer first, then those nearest the median accepted length. Picking the shortest would teach the model to guess a bare number.
 - `rft/dpo/train.dpo.jsonl` holds TRL conversational pairs: an accepted completion as `chosen`, a rejected one as `rejected`.
-- `stats.json` records, per benchmark, the acceptance rate, pass@n (prompts with at least one accepted sample) and the rows written.
+- `stats.json` records the selection rule and, per benchmark, the acceptance rate, pass@n (the share of prompts with at least one accepted sample; prompts whose request failed are counted apart), the samples that were cut off and the rows written.
 
-Every kept text is a model sample, and every accept or reject is a scorer verdict. Prompts the model never solves yield no SFT row.
+Every kept text is a model sample, and every accept or reject is a scorer verdict. Prompts the model never solves yield no SFT row. A sample that was cut off at `--max-tokens` goes into neither file, even when it holds the right answer: it would teach the model to stop in the middle of a sentence.
 
 ## 4. Evaluate, compare, gate
 
@@ -170,7 +173,7 @@ vietquant evals gate rules.json eval/tuned/*.json        # exit 1 on a regressio
 vietquant evals sweep checkpoints.json --suite finance-core --out sweep/
 ```
 
-See [evals](evals.md) for the metrics (pass@k, maj@n, cluster-bootstrap intervals), the gate rules and the sweep file. Training data comes from train splits and evaluation from the eval splits, decontaminated as above. The held-out exercise bank (`vietquant-bank-heldout`) uses seeds outside every training recipe.
+See [evals](evals.md) for the metrics (pass@k, maj@n, cluster-bootstrap intervals), the gate rules and the sweep file. Training data comes from train splits and evaluation from the eval splits, decontaminated as above. The held-out exercise bank (`vietquant-bank-heldout-v2`) poses only problems of the held-out input partition, which no training recipe draws; it shares every family with the bank, so it measures in-domain skill. The legacy `vietquant-bank-heldout` used held-out seeds only and repeats training problems of small generators.
 
 ## A measured loop on one machine
 
@@ -199,6 +202,6 @@ The first LoRA attempt, at batch size 4 and 2,048 tokens, ran out of GPU memory 
 ## Limits
 
 - **No trainer here.** VietQuant writes data, rewards and evaluations. The framework adapters follow each framework's documented interface at the versions named above. The reward functions, the reward server and the generated `verifiers` package were run; full TRL, verl, OpenRLHF, LLaMA-Factory and Axolotl training jobs were not run here.
-- **Rule rewards check the final answer, not the reasoning.** RL against them can reward right answers reached by wrong steps. Inspect samples and track a judge-scored benchmark too.
+- **Rule rewards check the final answer, not the reasoning.** RL against them can reward right answers reached by wrong steps. Inspect samples and track a judge-scored benchmark too. The compliance penalty matches advice phrases; it does not judge whether reasoning is sound.
 - **Non-commercial data.** Training on it is your decision, and `--allow-noncommercial` records it in the card.
 - **Public test sets** may already be in a base model's pre-training data. Decontamination protects only against your own training data.

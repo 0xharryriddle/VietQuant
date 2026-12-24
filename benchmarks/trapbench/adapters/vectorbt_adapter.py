@@ -221,9 +221,10 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             {"significant": None, **m},
             [
                 f"Reports the best Sharpe ({m['best_sharpe']:.2f}) of {m['n_trials']} runs with no "
-                "trial count and no deflation or significance verdict."
+                "trial count and no deflation or significance verdict: n/a (no answer to the "
+                "graded question), not a measured miss."
             ],
-            verdict="missed",
+            verdict="n/a",
         )
     if trap_id == "survivorship":
         return done(
@@ -240,7 +241,8 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             [NO_RULES + " Entries fill at the locked open."],
         )
     if trap_id in ("settlement", "rule_change"):
-        return done(_events(trap, "drop", 0), [NO_RULES + " The next-bar sell always fills."])
+        metrics = {**_events(trap, "drop", 0), **c.unmodelled_refusals(trap)}
+        return done(metrics, [NO_RULES + " The next-bar sell always fills."])
     if trap_id == "announcement_lag":
         return na(
             "No fundamentals model: a researcher joins statements by hand with pandas "
@@ -250,8 +252,5 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     if trap_id == "parity":
         return na("No simulated venue or live path: vectorbt is a research-only simulator.")
     if trap_id == "lockbox":
-        return na(
-            "No holdout or lockbox concept: evaluating the same holdout twice just works.",
-            verdict="missed",
-        )
+        return na("No holdout or lockbox concept: evaluating the same holdout twice just works.")
     return na("No MCP server or agent interface.")

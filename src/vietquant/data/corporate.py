@@ -3,7 +3,9 @@
 A :class:`CorporateAction` is keyed by ``(symbol, ex_date)``.  Value conventions (all exact
 ``Decimal``; ``P`` is the last close before the ex-date):
 
-* ``CASH_DIVIDEND``: ``value`` = cash per share.  Price factor ``(P - value) / P``.
+* ``CASH_DIVIDEND``: ``value`` = cash per share.  Price factor ``(P - value) / P``.  An optional
+  ``payment_date`` is when the cash is paid; the engine books a receivable on the ex-date and
+  pays it then (without it, the cash is credited on the ex-date).
 * ``STOCK_DIVIDEND`` (bonus shares): ``value`` = new shares per held share (``0.1`` = 10:1).
   Price factor ``1 / (1 + value)``.
 * ``SPLIT``: ``value`` = new shares per old share (``2`` = 2-for-1, ``0.5`` = 1-for-2 reverse).
@@ -33,17 +35,22 @@ the adjusted series agree on total return (exactly for splits and bonus; for cas
 from __future__ import annotations
 
 import csv
+import warnings
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, tzinfo
+from datetime import UTC, date, timedelta, tzinfo
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 from pathlib import Path
-from typing import TextIO
+from typing import TYPE_CHECKING, TextIO
 
 from vietquant.core.domain import Bar, from_ns
 from vietquant.data.bars import MarketData
+
+if TYPE_CHECKING:
+    from vietquant.markets.base import TradingCalendar
 
 _ONE = Decimal(1)
 
@@ -79,12 +86,15 @@ class CorporateAction:
     the bar engine credits them on the ex-date (rights: on the payment date) but does not let
     them be sold before ``listing_date``.  ``None`` means they are sellable at once.
 
+    ``payment_date`` (cash dividends and rights; default: the ex-date) is when a cash dividend
+    is paid, or when a rights subscription is paid or the rights are sold.  The entitlement is
+    fixed by the holding at the close before the ex-date either way: a cash dividend paid later
+    is a receivable from the ex-date to ``payment_date``, in equity but not in cash.
+
     Rights issues only: ``policy`` is what the holder does with the entitlement (``subscribe``
     pays ``price`` per new share on ``payment_date``; ``sell`` sells the rights at their
     theoretical value on ``payment_date``; ``lapse`` lets them expire); ``None`` takes the
-    engine's ``rights_policy``.  ``payment_date`` (default: the ex-date) is when the subscription
-    is paid or the rights are sold; ``record_date`` is informational (entitlement is fixed by the
-    holding at the close before the ex-date).  Dates must satisfy
+    engine's ``rights_policy``.  ``record_date`` is informational.  Dates must satisfy
     ``ex_date <= payment_date <= listing_date``."""
 
     symbol: str
@@ -115,7 +125,10 @@ class CorporateAction:
         elif self.price is not None:
             raise ValueError(f"{self.type.value} actions do not take a price")
         if not rights:
-            for name in ("policy", "record_date", "payment_date"):
+            names: tuple[str, ...] = ("policy", "record_date")
+            if self.type is not ActionType.CASH_DIVIDEND:
+                names += ("payment_date",)
+            for name in names:
                 if getattr(self, name) is not None:
                     raise ValueError(f"{self.type.value} actions do not take {name}")
         if self.policy is not None and self.policy not in RIGHTS_POLICIES:
@@ -139,7 +152,8 @@ class CorporateAction:
 
     @property
     def pays_on(self) -> date:
-        """Payment date of a rights issue (the ex-date unless ``payment_date`` is set)."""
+        """Payment date of a cash dividend or rights issue (the ex-date unless ``payment_date``
+        is set)."""
         return self.payment_date or self.ex_date
 
     @property
@@ -308,12 +322,18 @@ def adjust_bars(
     method: str = "backward",
     *,
     tz: tzinfo = UTC,
+    calendar: TradingCalendar | None = None,
 ) -> tuple[MarketData, dict[str, tuple[Decimal, ...]]]:
     """Adjusted bars plus, per symbol, the cumulative price factor applied to each bar.
 
     ``method="backward"`` (default) scales bars before each ex-date; ``"forward"`` scales bars on
     or after it by the inverse factor, anchoring the first bar.  Factors use the raw close of
     the last bar before the ex-date, applied sequentially for several actions on one day.
+
+    When a session lies between that bar and the ex-date (a missing bar), the factor rests on a
+    stale close and a ``UserWarning`` names the first such ex-date, once per symbol.  Sessions are
+    the trade dates of ``calendar`` (the venue's), else the dates on which any symbol of
+    ``data`` has a bar.
     """
     if method not in ("backward", "forward"):
         raise ValueError("method must be 'backward' or 'forward'")
@@ -321,10 +341,30 @@ def adjust_bars(
     grouped = _by_symbol(actions)
     out: list[Bar] = []
     factors: dict[str, tuple[Decimal, ...]] = {}
+    sessions: list[date] = []
+    if calendar is None and grouped:
+        sessions = sorted({from_ns(t).astimezone(tz).date() for t in data.timeline})
+
+    def missed(after: date, before: date) -> list[date]:
+        """Sessions strictly between two dates."""
+        if calendar is not None:
+            return calendar.trade_dates(after + timedelta(days=1), before - timedelta(days=1))
+        return sessions[bisect_right(sessions, after) : bisect_left(sessions, before)]
+
     for symbol in data.symbols:
         stamps, closes = data.series(symbol, "close")
         dates = [from_ns(t).astimezone(tz).date() for t in stamps]
-        events = _events(grouped.get(symbol, []), dates, closes)
+        events, stale = _events(grouped.get(symbol, []), dates, closes, missed)
+        if stale:
+            action, used, skipped = stale[0]
+            more = f"; {len(stale) - 1} later ex-date(s) likewise" if len(stale) > 1 else ""
+            warnings.warn(
+                f"{symbol} {action.type.value} {action.ex_date}: the factor uses the close of "
+                f"{used}, not of the previous session {skipped} (no bar), so it rests on a stale "
+                f"close{more}",
+                UserWarning,
+                stacklevel=2,
+            )
         series: list[Decimal] = []
         for i, ts in enumerate(stamps):
             raw = data.bar(symbol, ts)
@@ -358,17 +398,27 @@ def adjust_bars(
 
 
 def _events(
-    actions: Sequence[CorporateAction], dates: Sequence[date], closes: Sequence[Decimal]
-) -> list[tuple[CorporateAction, Decimal]]:
-    """Actions with at least one earlier bar, paired with their price factor."""
+    actions: Sequence[CorporateAction],
+    dates: Sequence[date],
+    closes: Sequence[Decimal],
+    missed: Callable[[date, date], Sequence[date]],
+) -> tuple[list[tuple[CorporateAction, Decimal]], list[tuple[CorporateAction, date, date]]]:
+    """Actions with at least one earlier bar, paired with their price factor; and the ex-dates
+    whose earlier bar is not on the previous session, as ``(first action, date of that bar,
+    latest session without a bar)`` (``missed(a, b)`` lists the sessions strictly between)."""
     events: list[tuple[CorporateAction, Decimal]] = []
+    stale: list[tuple[CorporateAction, date, date]] = []
     running: dict[date, Decimal] = {}
     for action in actions:
         prior = [i for i, d in enumerate(dates) if d < action.ex_date]
         if not prior:
             continue
+        if action.ex_date not in running:
+            skipped = missed(dates[prior[-1]], action.ex_date)
+            if skipped:
+                stale.append((action, dates[prior[-1]], skipped[-1]))
         previous = running.get(action.ex_date, closes[prior[-1]])
         factor = price_factor(action, previous)
         running[action.ex_date] = previous * factor
         events.append((action, factor))
-    return events
+    return events, stale

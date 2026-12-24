@@ -291,7 +291,8 @@ def _sprite(name: str, ch: str, f: float) -> tuple[float, tuple[tuple[int, int, 
 class _Canvas:
     def __init__(self, width: int, height: int, bg: tuple[int, int, int]) -> None:
         self.w, self.h = width, height
-        self.planes = tuple(bytearray(bytes((bg[k],)) * (width * height)) for k in range(3))
+        red, green, blue = (bytearray(bytes((c,)) * (width * height)) for c in bg)
+        self.planes = (red, green, blue)
         self._luts: dict[int, bytes] = {}
 
     def _lut(self, c: int, a: int) -> bytes:

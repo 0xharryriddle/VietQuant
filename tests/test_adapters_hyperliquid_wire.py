@@ -746,6 +746,17 @@ def test_a_partially_filled_open_order_and_an_unknown_status() -> None:
     assert isinstance(event, LogEvent) and "somethingNew" in event.message
 
 
+def test_post_only_and_self_trade_statuses_are_the_orders_own_answers() -> None:
+    item = copy.deepcopy(_user_rows("orderUpdates")[0][1]["data"][0])
+    codes = {}
+    for status in ("badAloPxRejected", "selfTradeCanceled", "iocCancelRejected", "marginCanceled"):
+        event = w.decode_order_update({**item, "status": status}, 5, w.OrderIndex())
+        assert isinstance(event, OrderEvent)
+        codes[status] = event.reason_code
+    assert codes == {"badAloPxRejected": "would_take", "selfTradeCanceled": "self_trade",
+                     "iocCancelRejected": "", "marginCanceled": ""}  # fmt: skip
+
+
 def test_user_fills_snapshot_is_history_on_first_connect_and_gap_fill_after_reconnect() -> None:
     snapshot = next(m for _, m in user() if m["channel"] == "userFills")
     assert snapshot["data"]["isSnapshot"] is True

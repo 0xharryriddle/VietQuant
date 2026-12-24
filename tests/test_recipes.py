@@ -74,6 +74,31 @@ def test_lookup_listing_and_unknown_ids():
         run_recipe("january-effect", lang="de")
 
 
+def test_a_market_must_be_registered_and_recipes_run_refuses_one_it_ignores(capsys):
+    from vietquant.cli.main import main
+
+    sma = get_recipe("sma-20-50")
+    with pytest.raises(AskError, match="unknown market 'us.nyse'"):
+        sma.plan(lang="en", seed=7, data={"market": "us.nyse"})
+    with pytest.raises(AskError, match="unknown market 'us.nyse'"):
+        run_recipe("sma-20-50", data={"market": "us.nyse"})
+    planned = sma.plan(lang="en", seed=7, data={"market": "us.equity"})
+    assert planned.steps[0][1]["market"] == "us.equity"
+    # a calendar analysis of synthetic bars applies no market rules, so a market changes nothing
+    january = get_recipe("january-effect")
+    assert not january.uses_market() and sma.uses_market()
+    # planning, asking and replaying old cards keep a valid market that changes nothing
+    assert january.plan(lang="en", seed=7, options={"market": "vn.hose"}).data.market == "vn.hose"
+    assert plan_question(january.question["en"], market="us.equity").recipe == "january-effect"
+    weekday = plan_question("Does the day of the week matter for returns?", market="vn.hose")
+    assert weekday.data.market == "vn.hose"
+    # only the recipes run command refuses it instead of recording a market that changed nothing
+    assert main(["recipes", "run", "january-effect", "--market", "vn.hose"]) == 2
+    assert "january-effect gives the same steps for every market" in capsys.readouterr().err
+    assert main(["recipes", "run", "january-effect", "--market", "us.nyse"]) == 2
+    assert "unknown market 'us.nyse'" in capsys.readouterr().err
+
+
 def test_docs_table_matches_the_catalogue():
     text = DOC.read_text(encoding="utf-8")
     assert recipes_table() in text, "regenerate the table in docs/recipes.md from recipes_table()"
@@ -121,7 +146,7 @@ def test_plugged_in_recipe_is_listed_asked_and_run(monkeypatch: pytest.MonkeyPat
         assert recipe in list_recipes("seasonality")
         assert plan_question(recipe.question["en"]).recipe == recipe.id
         card = check_recipe(recipe.id)
-        assert card.title == recipe.title["en"]
+        assert card.title.endswith(recipe.title["en"]) and "Synthetic" in card.title
     finally:
         layers.unplug("recipes", recipe.id)
     assert list_recipes() == RECIPES

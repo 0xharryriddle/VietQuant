@@ -231,7 +231,8 @@ def test_rejections_locks_and_the_kill_switch_are_notified(monkeypatch):
         monkeypatch.setenv("VQ_TEST_HOOK", server.base + "/hook")
         node, _ = _webhook_events(
             server,
-            notify={"settings": {"fill": "off"}},
+            # delivered in the caller: the kill switch below comes after the run closed it
+            notify={"settings": {"fill": "off"}, "background": False},
             protections=[{"method": "CooldownPeriod", "stop_duration": "1h"}],
         )
         node.runtime.kill_switch("test")

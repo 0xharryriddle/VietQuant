@@ -208,6 +208,7 @@ class SessionMonitor:
             pair: (deque(maxlen=lead_samples), deque(maxlen=lead_samples)) for pair in self.pairs
         }
         self._alerted: dict[str, float] = {}
+        self._exits: list[LogEvent] = []  # held-back market closes since the last alerts()
         self._kill_reported = False
         self.account: AccountEvent | None = None
 
@@ -299,6 +300,8 @@ class SessionMonitor:
     def _on_log(self, event: LogEvent) -> None:
         if event.level in ("warning", "error"):
             self.logs.append(event)
+        if event.data.get("exit_waits"):  # an executor's close waits, goes or is blocked
+            self._exits.append(event)
 
     def _on_account(self, event: AccountEvent) -> None:
         self.account = event
@@ -536,6 +539,27 @@ class SessionMonitor:
                     return f"{reason} ({log.message})"
         return reason
 
+    def exit_alerts(self, cfg: AlertConfig) -> list[Alert]:
+        """One alert per held-back market close logged since the last call (an executor's
+        close that waits, goes after a wait, or cannot be sent: urgent), no cooldown; none with
+        ``alerts.exits`` off.  :meth:`alerts` includes them; the bot also takes them when a
+        session ends, so a close the stopping node gives up is told."""
+        exits, self._exits = self._exits, []
+        if not cfg.exits:
+            return []
+        out = []
+        for event in exits:
+            state = event.data["exit_waits"]
+            out.append(
+                Alert(
+                    f"exit:{event.data.get('executor', '')}:{state}",
+                    f"exit_{state}",
+                    {k: event.data.get(k, "") for k in ("symbol", "reason", "executor")},
+                    urgent=state == "blocked",
+                )
+            )
+        return out
+
     def alerts(self, cfg: AlertConfig, now_ns: int | None = None) -> list[Alert]:
         now = self.rt.clock.now_ns if now_ns is None else now_ns
         out: list[Alert] = []
@@ -545,6 +569,7 @@ class SessionMonitor:
             out.append(Alert("kill", "kill", {"reason": self._kill_reason()}, urgent=True))
         elif not risk.killed:
             self._kill_reported = False
+        out.extend(self.exit_alerts(cfg))
 
         def fire(
             kind: str,

@@ -55,7 +55,13 @@ from pathlib import Path
 from typing import TextIO
 
 from vietquant.markets.base import MarketRules, Phase, Session
-from vietquant.markets.rulebook import Rulebook, RuleVersion
+from vietquant.markets.rulebook import (
+    Rulebook,
+    RulebookCoverageError,
+    RuleVersion,
+    as_rulebook,
+    rule_fields,
+)
 from vietquant.markets.vn import SOURCES as _VN_SOURCES
 from vietquant.markets.vn_calendar import vn_trading_calendar
 
@@ -70,7 +76,22 @@ SOURCES: dict[str, str] = {
         "niem-yet-va-giao-dich-chung-khoan-niem-yet-do-so-giao-dich-chung-khoan-viet-nam-ban-"
         "hanh-1222606.html"
     ),  # Vietnam Exchange Decision 22/QD-HDTV, 2025-04-18: art. 38, 45(5), annex III 1(a)
+    # HOSE restricted stocks traded in the afternoon session only from 2022-05-25 (news report
+    # of the HOSE decision; the HOSE text itself was not read)
+    "vietnamplus_restricted_2022": (
+        "https://www.vietnamplus.vn/hose-quy-dinh-thoi-gian-giao-dich-voi-co-phieu-thuoc-dien-"
+        "bi-han-che-post792581.vnp"
+    ),
 }
+
+#: KRX go-live on HOSE: restricted stocks trade in periodic call auctions from this date on.
+PERIODIC_AUCTIONS_FROM = date(2025, 5, 5)
+#: Why a restricted spell before :data:`PERIODIC_AUCTIONS_FROM` cannot be simulated.
+RESTRICTED_BEFORE_KRX = (
+    "HOSE restricted stocks before 2025-05-05 traded in the afternoon session only (from "
+    "2022-05-25; earlier arrangements not read); that schedule is not encoded, and the periodic "
+    "call auctions of the KRX rules did not exist yet"
+)
 
 #: Length of one periodic call auction of a restricted stock.
 PERIODIC_MINUTES = 15
@@ -175,31 +196,83 @@ class StatusTimeline:
                 return spell.status
         return Status.NORMAL
 
-    def rulebook(self, symbol: str, base: MarketRules, id: str | None = None) -> Rulebook:
-        """Symbol-level :class:`Rulebook`: ``base`` while normal, restricted-stock rules during
-        ``RES``/``C&R`` spells (:func:`rules_for_status`).  Suspended days keep ``base`` (a
-        suspended stock has no bars; the engine's wide-band return rule handles the way back)."""
-        points = sorted(
-            {s.start for s in self.spells(symbol)}
-            | {s.end for s in self.spells(symbol) if s.end is not None}
-        )
-        versions: list[RuleVersion] = [RuleVersion(date.min, base, (), "normal trading")]
-        last = base
-        for point in points:
+    def rulebook(
+        self, symbol: str, base: MarketRules | Rulebook, id: str | None = None
+    ) -> Rulebook:
+        """Symbol-level :class:`Rulebook`: ``base``'s version in force while normal,
+        restricted-stock rules during ``RES``/``C&R`` spells (:func:`rules_for_status`).
+
+        ``base`` may be dated (``get_rulebook("vn.hose")``): the book starts at its first
+        version, keeps its coverage and strictness, and a restricted spell before
+        :data:`PERIODIC_AUCTIONS_FROM` is a version marked not simulable
+        (:data:`RESTRICTED_BEFORE_KRX`).  Status versions over an unsourced ``base`` (a plain
+        profile) carry every field the status sources do not set.  Suspended days keep
+        ``base`` (a suspended stock has no bars; the engine's wide-band return rule handles the
+        way back)."""
+        book = as_rulebook(base)
+        spells = self.spells(symbol)
+        points = {v.effective for v in book.versions}
+        for spell in spells:
+            points.add(spell.start)
+            if spell.end is not None:
+                points.add(spell.end)
+            if (
+                spell.status in RESTRICTED_STATUSES
+                and spell.start < PERIODIC_AUCTIONS_FROM
+                and (spell.end is None or spell.end > PERIODIC_AUCTIONS_FROM)
+            ):
+                points.add(PERIODIC_AUCTIONS_FROM)
+        status_sources = (SOURCES["hose_rules"], SOURCES["vndirect_krx"])
+        versions: list[RuleVersion] = []
+        was_restricted = False
+        for point in sorted(p for p in points if p >= book.versions[0].effective):
+            held = [v for v in book.versions if v.effective <= point][-1]
             status = self.status_on(symbol, point)
-            rules = rules_for_status(base, status) or base
-            if rules is last:
+            restricted = status in RESTRICTED_STATUSES
+            if not restricted and held.effective == point:
+                versions.append(held)
+                was_restricted = False
                 continue
+            if not restricted and not was_restricted:
+                continue  # a status that trades under the base rules: nothing changes
+            was_restricted = restricted
+            summary = f"status {status.value}"
+            if restricted and point < PERIODIC_AUCTIONS_FROM:
+                rules = held.rules
+                documented: frozenset[str] = frozenset()
+                sources = (SOURCES["vietnamplus_restricted_2022"],)
+                unsupported = (*held.unsupported, RESTRICTED_BEFORE_KRX)
+                simulable = False
+            else:
+                rules = rules_for_status(held.rules, status, on=point) or held.rules
+                documented = (
+                    frozenset({"calendar", "order_types", "odd_lot_allowed"})
+                    if restricted
+                    else frozenset()
+                )
+                sources = status_sources
+                unsupported, simulable = held.unsupported, held.simulable
+            if held.sources:
+                carried = held.carried
+                sources = (*held.sources, *sources)
+            else:  # the base rules are unsourced: only the status fields are documented
+                undocumented = rule_fields(rules) - {"currency", "multiplier"} - documented
+                carried = tuple(sorted(undocumented))
             versions.append(
-                RuleVersion(
-                    point,
-                    rules,
-                    (SOURCES["hose_rules"], SOURCES["vndirect_krx"]),
-                    f"status {status.value}",
+                replace(
+                    held,
+                    effective=point,
+                    rules=rules,
+                    sources=sources,
+                    summary=summary,
+                    carried=carried,
+                    unsupported=unsupported,
+                    simulable=simulable,
                 )
             )
-            last = rules
-        return Rulebook(id or f"{symbol}:{base.id}", versions)
+        return Rulebook(
+            id or f"{symbol}:{book.id}", versions, strict=book.strict, before=book.before
+        )
 
 
 _CSV_HEADER = ["symbol", "start", "end", "status"]
@@ -290,13 +363,18 @@ def can_amend(at: time) -> bool:
     return False
 
 
-def rules_for_status(rules: MarketRules, status: Status) -> MarketRules | None:
+def rules_for_status(
+    rules: MarketRules, status: Status, *, on: date | None = None
+) -> MarketRules | None:
     """The venue rules a stock in ``status`` trades under; ``None`` if it cannot trade.
 
     * ``SUSPENDED`` -> ``None``.
     * ``RESTRICTED`` / ``CONTROL_RESTRICTED`` -> ``rules`` with the periodic-auction sessions of
       :func:`restricted_schedule`, ``order_types=("LO", "ATO", "ATC")`` and no odd lots.  Only
-      the HOSE profile is sourced: other venues raise ``ValueError``.
+      the HOSE profile is sourced: other venues raise ``ValueError``.  The auctions exist from
+      the KRX go-live (:data:`PERIODIC_AUCTIONS_FROM`): a day ``on`` before it, or HOSE rules of
+      that era (they list ``MP``, renamed ``MTL`` at the go-live), raise
+      :class:`~vietquant.markets.rulebook.RulebookCoverageError` (:data:`RESTRICTED_BEFORE_KRX`).
     * everything else (``NORMAL``, ``WARNING``, ``CONTROL``, ``DELISTING_PENDING``) -> ``rules``.
     """
     if status is Status.SUSPENDED:
@@ -306,6 +384,12 @@ def rules_for_status(rules: MarketRules, status: Status) -> MarketRules | None:
     if not rules.id.startswith("vn.hose"):
         raise ValueError(
             f"restricted-stock periodic auctions are sourced for HOSE only, not {rules.id!r}"
+        )
+    if (on is not None and on < PERIODIC_AUCTIONS_FROM) or "MTL" not in rules.order_types:
+        when = f"on {on}" if on is not None else "under pre-KRX HOSE rules"
+        raise RulebookCoverageError(
+            f"restricted-stock rules {when} cannot be simulated: {RESTRICTED_BEFORE_KRX} "
+            f"({SOURCES['vietnamplus_restricted_2022']})"
         )
     sessions: list[Session] = []
     for window in restricted_schedule():
@@ -336,8 +420,10 @@ def rules_for_status(rules: MarketRules, status: Status) -> MarketRules | None:
 __all__ = [
     "AMEND_LOCK_MINUTES",
     "HOSE_STATUS_CODES",
+    "PERIODIC_AUCTIONS_FROM",
     "PERIODIC_MINUTES",
     "PERIODIC_PHASE",
+    "RESTRICTED_BEFORE_KRX",
     "RESTRICTED_STATUSES",
     "SOURCES",
     "AuctionWindow",

@@ -207,14 +207,14 @@ def test_transient_impact_follows_the_decay_closed_form(native: bool) -> None:
     bt.elapse(3 * tau)
     bt.submit_buy_ticks(3, 0, 1, otype=OrderType.MARKET)  # t=4001: S = (2 e^-1 + 2) e^-3
     bt.elapse(60 * tau)
-    bt.submit_sell_ticks(4, 0, 1, otype=OrderType.MARKET)  # decayed away: floor(-1 + .5) = -1
+    bt.submit_sell_ticks(4, 0, 1, otype=OrderType.MARKET)  # decayed away: -floor(-0 + 1 + .5) = -1
     bt.elapse(10)
     s2 = 2.0 * math.exp(-1.0)
     want = [
         101 + math.floor(0 + 1.0 + 0.5),
         101 + math.floor(s2 + 1.0 + 0.5),
         101 + math.floor((s2 + 2.0) * math.exp(-3.0) + 1.0 + 0.5),
-        100 + math.floor(((s2 + 2.0) * math.exp(-3.0) + 2.0) * math.exp(-60.0) - 1.0 + 0.5),
+        100 - math.floor(-((s2 + 2.0) * math.exp(-3.0) + 2.0) * math.exp(-60.0) + 1.0 + 0.5),
     ]
     assert [f.price for f in bt.fills] == want == [102, 103, 102, 99]
 
@@ -227,11 +227,30 @@ def test_opposite_side_trade_gets_a_better_price_and_limits_cap_the_shift(native
     bt.elapse(1)
     bt.submit_buy_ticks(1, 0, 3, otype=OrderType.MARKET)  # S = 6; fill 101 + floor(3 + .5)
     bt.elapse(2)
-    bt.submit_sell_ticks(2, 0, 1, otype=OrderType.MARKET)  # 100 + floor(6 - 1 + .5) = 105
+    bt.submit_sell_ticks(2, 0, 1, otype=OrderType.MARKET)  # 100 - floor(-6 + 1 + .5) = 105
     bt.elapse(2)
     bt.submit_buy_ticks(3, 101, 1)  # marketable limit: never worse than its 101
     bt.elapse(2)
     assert [f.price for f in bt.fills] == [104, 105, 101]
+
+
+@pytest.mark.parametrize("native", NATIVE)
+@pytest.mark.parametrize("lots", [1, 3])
+def test_a_sell_slips_as_far_as_the_mirrored_buy(native: bool, lots: int) -> None:
+    """From rest, g = 1: half the impact of the slice is ``lots / 2`` ticks, which rounds half a
+    tick away from the touch on both sides (1 lot: 1 tick, 3 lots: 2 ticks)."""
+    tape = [depth_event(0, 0, 1, 100, 500), depth_event(0, 0, -1, 102, 500)]
+    imp = ImpactModel(consume=False, shift_ticks_per_lot=1.0, decay_ns=10**9)
+    slips = []
+    for side in (1, -1):
+        bt = _bt(tape, native, impact=imp)
+        bt.elapse(1)
+        submit = bt.submit_buy_ticks if side > 0 else bt.submit_sell_ticks
+        submit(1, 0, lots, otype=OrderType.MARKET)
+        bt.elapse(2)
+        (fill,) = bt.fills
+        slips.append(side * (fill.price - (102 if side > 0 else 100)))
+    assert slips == [(lots + 1) // 2] * 2
 
 
 @pytest.mark.parametrize("native", NATIVE)

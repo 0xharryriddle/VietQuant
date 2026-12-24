@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
+import subprocess
 import threading
 from copy import deepcopy
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from vietquant import lab
 from vietquant.cli.exp import add_exp_parser, run_exp
+from vietquant.core.domain import Bar
+from vietquant.data.bars import MarketData
 from vietquant.experiments import (
     ExperimentError,
     ExperimentStore,
@@ -95,6 +101,45 @@ def test_rejects_bad_input(store: ExperimentStore, tmp_path: Path) -> None:
         store.get("../etc")
 
 
+def test_fingerprints_preserve_field_and_input_boundaries() -> None:
+    def data(close: int, volume: int) -> MarketData:
+        bar = Bar("A", 1, Decimal(100), Decimal(200), Decimal(1), Decimal(close), Decimal(volume))
+        return MarketData.from_bars([bar])
+
+    assert fingerprint(data(12, 34)) != fingerprint(data(123, 4))
+    assert fingerprint(data(12, 34)) == fingerprint(data(12, 34))
+    assert fingerprint(b"one\x00bytestwo") != fingerprint(b"one", b"two")
+    assert fingerprint(b'one\x00json"two"') != fingerprint(b"one", "two")
+    assert fingerprint(b"a") == fingerprint(bytearray(b"a"))
+    assert fingerprint(Table({"x|[1]|y": [2]})) != fingerprint(Table({"x": [1], "y": [2]}))
+    day = date(2026, 1, 1)
+    assert fingerprint(Table({"t": [day]})) != fingerprint(Table({"t": [day.isoformat()]}))
+    with pytest.raises(ExperimentError, match="JSON-serialisable"):
+        fingerprint(Table({"value": [float("nan")]}))
+
+
+def test_equal_numbers_hash_alike_whatever_their_written_form() -> None:
+    # A CSV writes volume 1000 and a close of 12.30; its Parquet copy reads back 1000.0 or 1E+3
+    # and 12.3.  The bars are the same, so the fingerprint is too.
+    def data(close: str, volume: str) -> MarketData:
+        bar = Bar(
+            "A", 1, Decimal("12"), Decimal("13"), Decimal("11"), Decimal(close), Decimal(volume)
+        )
+        return MarketData.from_bars([bar])
+
+    same = {
+        fingerprint(data(c, v))
+        for c in ("12.30", "12.3", "1.23E+1")
+        for v in ("1000", "1000.0", "1E+3")
+    }
+    assert len(same) == 1
+    assert fingerprint(data("12.3", "1000")) != fingerprint(data("12.3", "1001"))
+    assert fingerprint(data("12.3", "0.00")) == fingerprint(data("12.3", "-0"))
+    assert fingerprint(data("12.3", "1000")) != fingerprint(data("12.30000001", "1000"))
+    assert fingerprint(Table({"v": [1000, 2]})) == fingerprint(Table({"v": [1000.0, 2.0]}))
+    assert fingerprint(Table({"v": [1000.5]})) != fingerprint(Table({"v": [1000]}))
+
+
 def test_hashing_and_fingerprints(tmp_path: Path) -> None:
     assert config_hash({"a": 1, "b": [1, 2]}) == config_hash({"b": [1, 2], "a": 1})
     assert config_hash({"a": 1}) != config_hash({"a": 2})
@@ -110,7 +155,30 @@ def test_hashing_and_fingerprints(tmp_path: Path) -> None:
     assert fingerprint(1, 2) != fingerprint(2, 1)
     with pytest.raises(ExperimentError, match="not a file"):
         fingerprint(tmp_path / "nope.csv")
-    assert code_version().startswith(("0.", "unknown"))
+    assert code_version().startswith(("0.", "0+source"))
+
+
+def test_code_version_names_a_commit_only_for_its_own_checkout(tmp_path: Path) -> None:
+    from vietquant.experiments.registry import _git_suffix
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "repo"
+    own = repo / "src" / "vietquant"
+    own.mkdir(parents=True)
+    (own / "x.py").write_text("x = 1\n")
+    # a wheel installed in a virtual environment inside an unrelated repository
+    foreign = repo / ".venv" / "lib" / "site-packages" / "vietquant"
+    foreign.mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
+    head = ["git", "rev-parse", "--short=12", "HEAD"]
+    sha = subprocess.run(head, cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    assert _git_suffix(own.resolve()) == f"+g{sha}"
+    assert _git_suffix(foreign.resolve()) == ""
+    (own / "x.py").write_text("x = 2\n")
+    assert _git_suffix(own.resolve()) == f"+g{sha}.dirty"
 
 
 def test_concurrent_writers(store: ExperimentStore) -> None:
@@ -249,6 +317,263 @@ def test_log_rl_and_regime(store: ExperimentStore) -> None:
     assert reg.kind == "regime" and reg.metrics["bars"] == 800
     assert any(k.startswith("regimes.share.") for k in reg.metrics)
     assert reproduce(reg.id, store=store).ok
+
+
+def _write_bars(path: Path, seed: int, days: int) -> None:
+    import random
+    from datetime import UTC, datetime, timedelta
+
+    rng, price, start = random.Random(seed), 100.0, datetime(2020, 1, 1, 7, 45, tzinfo=UTC)
+    lines = ["symbol,timestamp,open,high,low,close,volume"]
+    for i in range(days):
+        close = price * (1 + rng.gauss(0, 0.01))
+        high, low = max(price, close) * 1.001, min(price, close) * 0.999
+        stamp = (start + timedelta(days=i)).isoformat()
+        lines.append(f"SYN,{stamp},{price:.4f},{high:.4f},{low:.4f},{close:.4f},1000")
+        price = close
+    path.write_text("\n".join(lines) + "\n")
+
+
+REGIME_CSV = {
+    "title": "regimes on a csv",
+    "data": {"csv": "bars.csv"},
+    "symbol": "SYN",
+    "seed": 1,
+    "spec": {"vol_window": 20, "dir_window": 20, "percentile_window": 60},
+}
+
+
+def test_regime_and_rl_fingerprints_cover_the_bars_they_read(
+    store: ExperimentStore, tmp_path: Path
+) -> None:
+    from vietquant.regimes.study import run_regime_study
+    from vietquant.rl.experiment import run_rl_experiment
+
+    bars = tmp_path / "bars.csv"
+    _write_bars(bars, seed=1, days=400)
+    reg = log_regime(
+        run_regime_study(REGIME_CSV, base_dir=tmp_path), REGIME_CSV, base_dir=tmp_path, store=store
+    )
+    rl_config = {
+        "seed": 1,
+        "env": {
+            "id": "vietquant/Trading-v0",
+            "config": {
+                "data": {"csv": "bars.csv"},
+                "features": ["returns:1"],
+                "episode_length": 20,
+                "random_start": True,
+            },
+        },
+        "split": {"train_end": "2020-10-01T00:00:00Z"},
+        "agent": {"name": "q_learning", "params": {"bins": 3}},
+        "train": {"episodes": 4, "eval_every": 2, "eval_episodes": 2},
+        "evaluate": {"episodes": 2, "n_boot": 100},
+    }
+    rl = log_rl(
+        run_rl_experiment(rl_config, base_dir=tmp_path), rl_config, base_dir=tmp_path, store=store
+    )
+    for run in (reg, rl):
+        same = reproduce(run.id, store=store)
+        assert same.ok and same.data_match is True
+
+    _write_bars(bars, seed=2, days=400)  # same file name and settings, other prices
+    for run in (reg, rl):
+        changed = reproduce(run.id, store=store)
+        assert changed.config_hash_match and changed.data_match is False
+
+
+def test_reproduce_cannot_compare_a_fingerprint_of_the_data_settings(
+    store: ExperimentStore, tmp_path: Path
+) -> None:
+    from vietquant.regimes.study import run_regime_study
+
+    _write_bars(tmp_path / "bars.csv", seed=1, days=400)
+    reg = log_regime(
+        run_regime_study(REGIME_CSV, base_dir=tmp_path), REGIME_CSV, base_dir=tmp_path, store=store
+    )
+    # what older versions stored: the hash of {"csv": "bars.csv"}, the same for any prices
+    store.update(reg.id, data_fingerprint=fingerprint(REGIME_CSV["data"]))
+    report = reproduce(reg.id, store=store)
+    assert report.ok and report.data_match is None
+    assert report.data_note.startswith("unknown") and report.to_dict()["data_match"] is None
+
+
+RL_TRAIN = {"episodes": 2, "eval_every": 1, "eval_episodes": 2}
+RL_EVALUATE = {"episodes": 2, "n_boot": 100}
+BAR_EPISODES = {"episode_length": 20, "random_start": True}
+
+
+def test_regime_and_rl_fingerprints_hash_the_bars_of_the_run_from_one_fetch(
+    store: ExperimentStore,
+) -> None:
+    from datetime import UTC, datetime
+
+    from vietquant import plugins
+    from vietquant.data.bars import synthetic_universe
+    from vietquant.regimes.study import run_regime_study
+    from vietquant.rl.experiment import run_rl_experiment
+
+    fetched: list[MarketData] = []
+
+    def live_feed(params: object) -> MarketData:  # a vendor whose last bar is still forming
+        start = datetime(2020, 1, 1, tzinfo=UTC)
+        _, bars = synthetic_universe(["SYN"], start=start, periods=400, seed=len(fetched))
+        fetched.append(MarketData.from_bars(bars))
+        return fetched[-1]
+
+    source = {"source": {"name": "test_live_feed"}}
+    regime_config = {**REGIME_CSV, "data": source}
+    rl_config = {
+        "env": {"id": "vietquant/Trading-v0", "config": {"data": source, **BAR_EPISODES}},
+        "split": {"train_end": "2020-10-01T00:00:00Z"},
+        "agent": {"name": "q_learning", "params": {"bins": 3}},
+        "train": RL_TRAIN,
+        "evaluate": RL_EVALUATE,
+    }
+    plugins.data_sources.register("test_live_feed", live_feed)
+    try:
+        reg = log_regime(run_regime_study(regime_config), regime_config, store=store)
+        rl = log_rl(run_rl_experiment(rl_config), rl_config, store=store)
+        assert len(fetched) == 2  # one fetch per run, none to log it
+        assert reg.data_fingerprint == fingerprint(fetched[0])
+        assert rl.data_fingerprint == fingerprint(rl_config["env"], fingerprint(fetched[1]))
+        for run in (reg, rl):  # every later fetch gives other bars
+            assert reproduce(run.id, store=store).data_match is False
+    finally:
+        plugins.data_sources.unregister("test_live_feed")
+
+
+def test_rl_fingerprints_cover_the_lake_window_and_the_recordings_read(
+    store: ExperimentStore, tmp_path: Path
+) -> None:
+    pytest.importorskip("pyarrow")
+    pytest.importorskip("duckdb")
+    from datetime import UTC, datetime
+
+    from vietquant.data.bars import synthetic_universe
+    from vietquant.lake import Lake
+    from vietquant.rl.experiment import run_rl_experiment
+    from vietquant.runtime.recorder import JsonlSink
+    from vietquant.runtime.replay import bar_events
+
+    def bars(year: int, periods: int, seed: int) -> list[Bar]:
+        start = datetime(year, 1, 1, tzinfo=UTC)
+        return synthetic_universe(["AAA"], start=start, periods=periods, seed=seed)[1]
+
+    def config(env_config: dict[str, object]) -> dict[str, object]:
+        return {
+            "env": {
+                "id": "vietquant/RuntimeTrading-v0",
+                "config": {**env_config, "interval": "1d"},
+            },
+            "agent": {"name": "linear_q"},
+            "train": RL_TRAIN,
+            "evaluate": RL_EVALUATE,
+        }
+
+    lake = Lake(tmp_path / "lake")
+    lake.write_bars(MarketData.from_bars(bars(2020, 300, 1)), venue="SIM", interval="1d")
+    window = config(
+        {
+            "lake": {
+                "root": str(tmp_path / "lake"),
+                "instruments": ["SIM:AAA"],
+                "start": "2020-01-01T00:00:00+00:00",
+                "end": "2020-10-01T00:00:00+00:00",
+            }
+        }
+    )
+    sink = JsonlSink(tmp_path / "recordings")
+    for event in bar_events(bars(2020, 300, 1), venue="SIM", interval="1d"):
+        sink.write(event)
+    sink.close()
+    replay = config(
+        {"node": {"replay": {"files": [str(tmp_path / "recordings")]}}, "instrument": "SIM:AAA"}
+    )
+    lake_run, replay_run = [log_rl(run_rl_experiment(c), c, store=store) for c in (window, replay)]
+
+    lake.write_bars(MarketData.from_bars(bars(2024, 50, 2)), venue="SIM", interval="1d")
+    (tmp_path / "recordings" / ".DS_Store").write_bytes(b"x")  # not a recording
+    for run in (lake_run, replay_run):  # neither is data the run reads
+        report = reproduce(run.id, store=store)
+        assert report.ok and report.data_match is True
+
+    lake.write_bars(MarketData.from_bars(bars(2020, 300, 3)), venue="SIM", interval="1d")
+    assert reproduce(lake_run.id, store=store).data_match is False  # other bars in the window
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        {
+            "env": {"id": "vietquant/Trading-v0", "config": {"data": None, **BAR_EPISODES}},
+            "split": {"train_end": "2022-01-01T00:00:00Z"},
+        },
+        {"env": {"id": "vietquant/RuntimeTrading-v0", "config": {"node": None}}},
+    ],
+)
+def test_rl_runs_with_a_null_data_or_node_log_and_reproduce(
+    store: ExperimentStore, setup: dict[str, object]
+) -> None:
+    from vietquant.rl.experiment import run_rl_experiment
+
+    config = {**setup, "agent": {"name": "linear_q"}, "train": RL_TRAIN, "evaluate": RL_EVALUATE}
+    report = reproduce(log_rl(run_rl_experiment(config), config, store=store).id, store=store)
+    assert report.ok and report.data_match is True
+
+
+def test_concurrent_tag_appends_keep_every_tag(store: ExperimentStore, tmp_path: Path) -> None:
+    from vietquant.experiments.registry import Tracker
+
+    artifact = tmp_path / "a.txt"
+    artifact.write_text("x")
+    with track("custom", {"a": 1}, store=store) as t:
+        run_id = t.id
+
+    def worker(prefix: str) -> None:
+        tracker = Tracker(ExperimentStore(store.path), run_id)  # a store per thread, one file
+        for i in range(40):
+            tracker.add_tags(f"{prefix}{i}")
+            tracker.log_artifact(artifact, name=f"{prefix}{i}")
+
+    threads = [threading.Thread(target=worker, args=(p,)) for p in ("a", "b")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    run = store.get(run_id)
+    assert len(run.tags) == 80 and len(run.artifacts) == 80
+
+
+def test_invalid_search_and_tolerance_raise_registry_errors(store: ExperimentStore) -> None:
+    with track("backtest", {"n": 1}, store=store) as r:
+        r.log_metrics(sharpe=1.0)
+    assert [x.id for x in search({"metrics": ["sharpe>=1e0"]}, store=store)] == [r.id]
+    with pytest.raises(ExperimentError, match="sharpe>1"):
+        search({"metrics": ["sharpe>1.2.3"]}, store=store)
+    run = lab.run_backtest_config(deepcopy(CONFIG))
+    logged = log_backtest(run, CONFIG, store=store)
+    with pytest.raises(ExperimentError, match="non-negative"):
+        reproduce(logged.id, store=store, rel_tol=-1e-9)
+
+
+def test_cli_read_commands_refuse_a_missing_registry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "typo.db"
+    for argv in (["ls"], ["show", "abc123"], ["reproduce", "abc123"], ["rm", "abc123"]):
+        assert _cli("--db", str(missing), *argv) == 2
+        assert f"no experiment registry at {missing}" in capsys.readouterr().err
+    assert not missing.exists()
+
+
+def test_cli_reproduce_rejects_a_negative_tolerance(
+    store: ExperimentStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    logged = log_backtest(lab.run_backtest_config(deepcopy(CONFIG)), CONFIG, store=store)
+    assert _cli("--db", str(store.path), "reproduce", logged.id, "--rel-tol", "-1") == 2
+    assert "non-negative" in capsys.readouterr().err
 
 
 def test_default_path_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -56,19 +56,27 @@ chiến lược chỉ so sánh được trên cùng một khoảng thời gian.
 
 **VaR** lịch sử mức 95% là mức lỗ bị vượt trong khoảng 5% số ngày. Với `T` quan sát, sắp xếp các
 khoản lỗ và lấy giá trị nhỏ thứ `ceil(0,95 T)`. **Thiếu hụt kỳ vọng** (expected shortfall, CVaR) là
-trung bình của các khoản lỗ vượt ngưỡng đó, nên cho thấy những ngày xấu tệ đến đâu.
+mức lỗ trung bình trong 5% số ngày tệ nhất, nên cho thấy những ngày xấu tệ đến đâu. Khi `0,05 T`
+là số nguyên, nó là trung bình cộng của `0,05 T` khoản lỗ lớn nhất; ở đây `0,05 × 756 = 37,8`, nên
+khoản lỗ lớn thứ 38 được tính với trọng số 0,8. Công thức `VaR + trung bình((L - VaR)+) / 0,05`
+(Rockafellar và Uryasev) làm việc này trong một dòng; đó là định nghĩa của `historical_cvar` và
+của các bài tập.
 
 ```python
+from vietquant.portfolio.risk import historical_cvar
+
 losses = sorted(-r for r in returns)  # các khoản lỗ tăng dần
 t = len(losses)
 k = math.ceil(0.95 * t)
 var95 = losses[k - 1]
-cvar95 = sum(losses[k - 1 :]) / len(losses[k - 1 :])
+cvar95 = var95 + sum(max(loss - var95, 0.0) for loss in losses) / (0.05 * t)
 print(f"VaR 95%: {var95:.2%}   CVaR 95%: {cvar95:.2%}")
+print(f"historical_cvar: {historical_cvar(returns, 0.95):.2%}")
 ```
 
 ```output
 VaR 95%: 2.06%   CVaR 95%: 2.52%
+historical_cvar: 2.52%
 ```
 
 VaR không nói gì về các khoản lỗ vượt ngưỡng, và một giai đoạn lịch sử yên ắng cho VaR nhỏ ngay

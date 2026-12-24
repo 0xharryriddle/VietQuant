@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import statistics
 from collections import Counter
-from collections.abc import Hashable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -30,8 +30,8 @@ class RegimePersistence:
     n_switches: int
 
 
-def _order(labels: Sequence[Hashable]) -> list[Hashable]:
-    return sorted(set(labels), key=lambda x: (str(type(x)), str(x)))
+def _order(labels: Iterable[str]) -> list[str]:
+    return sorted(set(labels))
 
 
 def regime_persistence(

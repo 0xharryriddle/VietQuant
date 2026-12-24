@@ -25,9 +25,17 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
-from vietquant.viz.builders import _frontier, _json_safe, _metric, _opt, _stamp
+from vietquant.viz.builders import (
+    _frontier,
+    _frontier_targets,
+    _json_safe,
+    _metric,
+    _never_falling,
+    _opt,
+    _stamp,
+)
 
 if TYPE_CHECKING:
     from vietquant.features.factors import FactorReport
@@ -43,6 +51,7 @@ __all__ = [
     "hft_payload",
     "optimization_payload",
     "portfolio_opt_payload",
+    "study_eligibility",
 ]
 
 SEARCH_WARNING = (
@@ -65,6 +74,9 @@ EVENT_WARNING = (
 ALLOCATION_WARNING = (
     "Allocations are fitted in sample on the supplied returns: they are not forecasts. Risk "
     "numbers use the historical scenarios of the same sample."
+)
+LEGACY_ELIGIBILITY_REASON = (
+    "This study report predates eligibility labels, so its verdict is read as limited."
 )
 _NS_PER_MS = 1_000_000
 MAX_BINS = 5
@@ -108,7 +120,7 @@ def _span_label(t0: int | None, t1: int | None) -> str:
 # ---------------------------------------------------------------------------- optimisation
 
 
-def _is_number(value: Any) -> bool:
+def _is_number(value: Any) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -186,12 +198,25 @@ def _param_columns(
     return columns, kinds
 
 
+def study_eligibility(report: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """``(eligibility, reasons)`` of a study report's dict: ``blocked``, ``limited`` or
+    ``eligible_within_record`` says how far the numerical ``verdict`` may be relied on.  A report
+    written before eligibility labels existed reads as ``limited``, with a reason saying so."""
+    eligibility = report.get("eligibility")
+    if eligibility is None:
+        return "limited", [LEGACY_ELIGIBILITY_REASON]
+    return str(eligibility), [str(r) for r in report.get("eligibility_reasons") or ()]
+
+
 def _study_block(study: Any) -> dict[str, Any] | None:
+    """The study's search-adjusted figures; ``verdict`` stays the report's numerical label and
+    ``eligibility`` with its reasons sits next to it (:func:`study_eligibility`)."""
     if study is None:
         return None
     report = study.report() if hasattr(study, "report") else study
     data = report.to_dict() if hasattr(report, "to_dict") else dict(report)
     best = data.get("best") or {}
+    eligibility, reasons = study_eligibility(data)
     return {
         "name": str(data.get("name", "")),
         "n_trials": int(data["n_trials"]),
@@ -202,6 +227,8 @@ def _study_block(study: Any) -> dict[str, Any] | None:
         "pbo": _opt(data.get("pbo")),
         "pbo_reason": data.get("pbo_reason"),
         "verdict": str(data["verdict"]),
+        "eligibility": eligibility,
+        "eligibility_reasons": reasons,
         "notes": [str(n) for n in data.get("notes", [])],
     }
 
@@ -518,7 +545,7 @@ def factor_payload(
         _metric("t_stat", f"IC t-statistic, {first}-period", first_row.get("t_stat"), "ratio"),
         _metric("n_dates", "Dates", report.summary["n_dates"], "int"),
     ]
-    stamps = [_ms(t) for t in _col(ic, "ts")]
+    stamps = [s for t in _col(ic, "ts") if (s := _ms(t)) is not None]
     span = _span_label(min(stamps), max(stamps)) if stamps else ""
     loss = report.summary.get("data_loss") or {}
     warnings = [FACTOR_WARNING]
@@ -796,34 +823,46 @@ def _scenario_frontier(
     periods: float,
     names: Sequence[str],
 ) -> tuple[dict[str, Any], list[str]]:
-    """Minimum-risk portfolios for return targets between the minimum-risk portfolio and the best
-    single asset; risk in per-period units of the measure."""
+    """Minimum-risk portfolios for ``points`` return targets from the minimum-risk portfolio to the
+    highest return the constraints allow; risk in per-period units of the measure."""
+    from vietquant.portfolio import sample_covariance
     from vietquant.portfolio.meanrisk import mean_risk
     from vietquant.portfolio.riskmeasures import portfolio_risk
 
+    label = MEASURE_LABELS[measure]
     base = mean_risk(rows, measure, "min_risk", mu=mu, constraints=constraints, names=names)
     lo = sum(w * m for w, m in zip(base.weights, mu, strict=True))
-    hi = max(mu)
-    targets = [lo] if hi <= lo else [lo + (hi - lo) * k / (points - 1) for k in range(points)]
+    # a tracking-error limit of a scenario measure is about the scenario covariance
+    targets, top = _frontier_targets(sample_covariance(rows), mu, constraints, lo, points, names)
+    warnings: list[str] = []
+    if top < max(mu) - 1e-9 * abs(max(mu)):
+        warnings.append(
+            f"The {label} frontier ends at {top * periods:.1%} expected return, the highest the "
+            "constraints allow."
+        )
     risk: list[float] = []
     ret: list[float] = []
-    warnings: list[str] = []
+    failed = ""
     for target in targets:
         try:
             alloc = mean_risk(
                 rows, measure, "min_risk", mu=mu, min_return=target, constraints=constraints,
                 names=names,
             )  # fmt: skip
-        except ValueError:
-            warnings.append(
-                f"The {MEASURE_LABELS[measure]} frontier stops at {ret[-1] * periods:.1%} "
-                "expected return: higher targets are not attainable under the constraints."
-                if ret
-                else f"The {MEASURE_LABELS[measure]} frontier could not be computed."
-            )
-            break
+        except ValueError as exc:
+            failed = str(exc)
+            continue
+        if not alloc.converged:
+            failed = "; ".join(alloc.notes) or "the solver did not converge"
+            continue
         risk.append(portfolio_risk(measure, alloc.weights, rows))
         ret.append(sum(w * m for w, m in zip(alloc.weights, mu, strict=True)))
+    if failed:
+        warnings.append(
+            f"The {label} frontier: {len(targets) - len(ret)} of {len(targets)} points could not "
+            f"be computed: {failed}"
+        )
+    _never_falling(risk, ret)
     return {"risk": risk, "return": [r * periods for r in ret]}, warnings
 
 
@@ -935,7 +974,7 @@ def portfolio_opt_payload(
     warnings = [ALLOCATION_WARNING]
     for measure in frontier_measures:
         if measure == "variance":
-            line, notes = _frontier(cov, mean, constraints, frontier_points, ppy)
+            line, notes = _frontier(cov, mean, constraints, frontier_points, ppy, names)
             line = {"risk": line["volatility"], "return": line["return"]}
             points = [(e["name"], e["volatility"], e["expected_return"]) for e in entries]
         else:

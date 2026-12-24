@@ -48,7 +48,7 @@ perpetuals: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'] | FX majors: ('EURUSD', 'GBPUSD', 
 
 ### Verification status of the futures specifications
 
-`verified="search-snippet"` means a cmegroup.com snippet returned by a web search (checked 2026-11-30) displayed the contract unit, and for some contracts the tick. Those are the 11 roots with `search-snippet` above. **The other 13 roots are the standard published figures but were not individually confirmed**; their multiplier, tick and tick value agree with the usual CME tables, but check each `source_url` before relying on one. Initial margins are sector placeholders (`SECTOR_MARGIN`, for example 6 % of notional for equity index and 2 % for rates) and the perpetual tick and lot sizes are placeholders of exchange symbol filters; neither is a margin or filter schedule. cmegroup.com blocks scripted fetches, so nothing is scraped. A `FutureSpec` is a frozen record with `root`, `name`, `exchange`, `sector`, `multiplier`, `tick`, `source_url`, `verified`, `currency` and `months`; `future_spec(root)`, `cme_rules`, `future_member`, `fx_member`, `perp_member`, `etf_member`, `vietnam_member` and `member(symbol)` turn catalogue entries into engine `Instrument` and `MarketRules` objects.
+`verified="search-snippet"` means a cmegroup.com snippet returned by a web search (checked 2026-11-30) displayed the contract unit, and for some contracts the tick. Those are the 11 roots with `search-snippet` above. **The other 13 roots are the standard published figures but were not individually confirmed**; their multiplier, tick and tick value agree with the usual CME tables, but check each `source_url` before relying on one. Initial margins are sector placeholders (`SECTOR_MARGIN`, for example 6 % of notional for equity index and 2 % for rates) and the perpetual tick and lot sizes are placeholders of exchange symbol filters; neither is a margin or filter schedule. cmegroup.com blocks scripted fetches, so nothing is scraped. A `FutureSpec` is a frozen record with `root`, `name`, `exchange`, `sector`, `multiplier`, `tick`, `source_url`, `verified`, `currency` and `months`; `future_spec(root)`, `cme_rules`, `future_member`, `fx_member`, `perp_member`, `etf_member`, `vietnam_member` and `member(symbol)` turn catalogue entries into engine `Instrument` and `MarketRules` objects. `cme_rules` passes the spec's `sector` as the `group` of `futures.contract`, so each root gets its CME week and holiday rules (the grains their 19:00-07:45 and 08:30-13:20 week; see [markets](markets.md#crypto-fx-and-futures)).
 
 ## Synthetic global universe
 
@@ -102,9 +102,9 @@ target correlation ES-ZN -0.09000000000000001 | ESZ6 expiry 2026-12-18
 
 Conventions:
 
-- **`periods` is calendar days** from `start` (UTC). Weekday-only members skip Saturday and Sunday; perps trade seven days; there is no holiday calendar. Bars close at 00:00 UTC, open equals the previous close (the first bar is flat). Panels (`carry`, `funding`, `rates`, `returns`) share `GlobalUniverse.timestamps` (days on which any member trades), `None` meaning the member was closed.
+- **`periods` is calendar days** from `start` (UTC). Each member has a bar only on the trade dates of its venue's calendar (`markets[symbol].calendar.is_trade_date`: CME Globex for futures, which books its US-holiday sessions on the next business day, the NYSE for ETFs, Monday to Friday for FX, every day for perps). The path is drawn on every weekday (every day for perps); a closed day gets no bar and its move shows in the next bar's return, so the remaining bars keep their random draws. Bars close at 22:00 UTC (`day_ns`, `CLOSE_UTC`): at or after the close of every catalogue venue (NYSE 16:00 New York, CME Globex 16:00 Chicago, the 17:00 New York FX roll, on either side of DST) and inside the same date in New York, Chicago and UTC, so each venue dates a bar on its own trading day; perp funding settles at the next 00:00, 08:00 and 16:00 UTC. Open equals the previous close (the first bar is flat). Panels (`carry`, `funding`, `rates`, `returns`) share `GlobalUniverse.timestamps` (days on which any member trades), `None` meaning the member was closed.
 - **Model:** `r = sigma / sqrt(A) * c_s * (L.z + sqrt(1 - |L|^2) e) + carry_{t-1} / A` with `A` = 252 (365 for perps), five factors (equity, rates, commodity, USD weakness, crypto) and a two-state Markov regime (stress: volatility times 2, risk-off loadings, equity drift -0.1 sd) normalised so unconditional volatility equals the target (`regime=None` disables it). Each symbol's stream derives from `(seed, name)`, so its path does not depend on which others are requested; symbols on one underlying (ES and SPY, BTC and BTCUSDT) share idiosyncratic noise. Hard-coded dividend yields, volatilities and loadings are order-of-magnitude figures, not calibrated.
-- **Carry in the price or in cash flows.** Futures bars are back-adjusted continuous prices, so annualised carry `(S - F) / S` is earned inside the price (`carry_in_price`). FX spot carry (the rate differential) and perp funding are cash flows outside the price: use `carry["EURUSD"]` as rollover and `funding_schedules(u)` (a daily rate becomes three 8-hour settlements) with `Financing(funding=...)`. Futures run margined (`futures=FuturesConfig()`, set by `u.backtest_config()`).
+- **Carry in the price or in cash flows.** Futures bars are back-adjusted continuous prices, so annualised carry `(S - F) / S` is earned inside the price (`carry_in_price`). FX spot carry (the rate differential) and perp funding are cash flows outside the price: use `carry["EURUSD"]` as rollover and `funding_schedules(u)` (a daily rate becomes three 8-hour settlements) with `Financing(funding=...)`. Futures run margined (`futures=FuturesConfig()`, set by `u.backtest_config()`). The fund runner books the perp funding but no FX spot rollover; each pod reports what it books in its [carry scope](hedge-fund.md#carry-scope).
 - **Weekends.** Weekday assets get no weekend return; crypto-versus-equity correlations are measured on common weekdays.
 
 The fund runner uses this generator as its `synthetic_global` source and the equity-curve identity `sum(q * (last - fill) * multiplier)` is tested on a mixed ES, ZN, GC, 6E and BTC-perp book.
@@ -155,7 +155,20 @@ A fill carries a `stale` flag, and the return over the gap is booked once on the
 
 ## Continuous futures
 
-`quarterly_expiry(root, year, month)` approximates the last trading day with weekends only and no holiday calendar: the third Friday for equity-index futures, the second business day before the third Wednesday for FX, and the seventh business day before the last business day for Treasuries (ZN and ZB; ZF and ZT are a documented approximation). These are recalled rules: check each product, or pass `expiry` explicitly to `ContractSeries`. `quarterly_contracts` lists the contracts, `continuous_front` wraps `vietquant.data.continuous` (`adjust="difference"` is P&L-faithful for a multiplier book, `"ratio"` percentage-faithful) and `continuous_to_bars` makes engine bars. `difference` adjustment can make old prices negative; `Bar` rejects those.
+`quarterly_expiry(root, year, month)` gives the last trading day in exchange business days, which are weekdays on which the NYSE is open, so Good Friday, Juneteenth and the other NYSE holidays do not count:
+
+- Equity-index futures: the third Friday, or the business day before it. ESM6 stopped on Thursday 2026-06-18 because 19 June was Juneteenth.
+- FX: the second business day before the third Wednesday.
+- ZN and ZB: the seventh business day before the last business day of the month.
+- ZF and ZT: the last business day of the month.
+
+The rules do not know an exchange's ad hoc change. Pass `expiry` explicitly to `ContractSeries` for one, or for any other product.
+
+`first_position_day(root, year, month)` gives the start of a Treasury contract's delivery period: the second business day before the first business day of the delivery month (2024-02-28 for ZNH4). Equity-index and FX contracts return `None`.
+
+`quarterly_contracts` lists the contracts. `continuous_front` wraps `vietquant.data.continuous`: `adjust="difference"` is P&L-faithful for a multiplier book, and `"ratio"` is percentage-faithful. A contract named with a Treasury symbol such as `ZNH4` is never held into its delivery period. The stitch ends it on the business day before its first position day, so `roll="expiry"` leaves it `days_before` sessions before that day, not near its last trading day.
+
+`continuous_to_bars` makes engine bars. Signed prices are not supported: the engines refuse a price at or below zero, so a contract that settled below zero (WTI on 2020-04-20) cannot be simulated. A `difference` adjustment can push old prices below zero; use `"ratio"` for those series.
 
 ```python
 from vietquant.fund.data import continuous_front, synthetic_contract_chain
@@ -213,7 +226,7 @@ print(format_french_csv(parsed).splitlines()[2:5])
 
 - The synthetic generator's loadings, volatilities and yields are not calibrated; do not draw market conclusions from it.
 - `difference` back-adjustment can make old prices negative; `Bar` rejects those. Use `ratio` when only returns matter.
-- The expiry rules ignore exchange holidays.
+- `quarterly_expiry` takes NYSE holidays as the exchange's closed days; an ad hoc change by the exchange needs `ContractSeries(expiry=...)`. The generic `vietquant.markets.futures.expiry_date` applies no holiday adjustment.
 - Vietnam: price limits (about ±7 % on HOSE), foreign room, lot sizes and no practical short selling of cash equities change what a strategy can do; see [markets](markets.md) and [tutorial 9](tutorials/09-vietnamese-market.md).
 
 ## Validation

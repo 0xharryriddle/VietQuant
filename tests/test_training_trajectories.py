@@ -52,6 +52,30 @@ def test_answers_trace_to_tools_and_are_clean(trajs) -> None:
         assert "/var/" not in text and "/tmp/" not in text and "created_at" not in text
 
 
+def test_hnx_rules_answer_says_when_hnx_stops_taking_orders() -> None:
+    # the HNX rules hold up to its last share session; the first refused day comes from the
+    # dated rulebook, and the date in the answer is traced to the tool output like any number
+    from datetime import date, timedelta
+
+    from vietquant.markets import get_rulebook
+    from vietquant.markets.rulebook import halt_on
+    from vietquant.studio.facts import format_value
+
+    book = get_rulebook("vn.hnx")
+    first = date(2026, 12, 1)
+    while halt_on(book, first) is None:
+        first += timedelta(days=1)
+    seen = 0
+    for traj in trajectories.generate_trajectories(n=16, seed=0, scenarios=["vn_rules"]):
+        if "vn.hnx" not in traj.messages[1]["content"]:
+            continue
+        seen += 1
+        final = traj.messages[-1]["content"]
+        assert format_value(first, "date", traj.lang) in final
+        assert untraced_numbers(final, traj.lang, traj.meta["outputs"]) == []
+    assert seen
+
+
 def test_untraced_number_is_reported() -> None:
     assert untraced_numbers("Sharpe 1.23", "en", [{"sharpe": 0.5}]) == ["1.23"]
     assert untraced_numbers("Sharpe 0.50", "en", [{"sharpe": 0.5}]) == []

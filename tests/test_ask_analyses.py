@@ -90,6 +90,36 @@ def test_autocorrelation_signs_and_significance():
         analyses.autocorr([0.1] * 10, transform="cube", lag=1)
 
 
+def test_two_large_days_in_a_row_are_not_autocorrelation_evidence():
+    # Demeaned, the series is a = 0.0496 on days 100 and 101 and b = -0.0004 elsewhere, so the
+    # lag-1 products are a*a once, a*b twice and b*b 246 times.
+    x = [0.0] * 250
+    x[100] = x[101] = 0.05
+    a, b = 0.0496, -0.0004
+    t = (a * a + 2 * a * b + 246 * b * b) / math.sqrt(a**4 + 2 * (a * b) ** 2 + 246 * b**4)
+    res = analyses.autocorr(x, transform="level", lag=1)
+    assert res["t"] == pytest.approx(t, rel=1e-9) and t == pytest.approx(0.9998, abs=1e-4)
+    assert res["p_two_sided"] == pytest.approx(0.3174, abs=1e-4)
+    assert res["rho"] == pytest.approx(
+        (a * a + 2 * a * b + 246 * b * b) / (2 * a * a + 248 * b * b)
+    )
+
+
+def test_autocorrelation_test_keeps_its_size_under_volatility_clustering():
+    # GARCH(1,1) with Student-t(6) shocks: no autocorrelation in returns, strong in volatility.
+    rng = random.Random(3)
+    rejected = 0
+    for _ in range(600):
+        variance, returns = 1.0, []
+        for _ in range(1000):
+            shock = rng.gauss(0, 1) / math.sqrt(rng.gammavariate(3, 2) / 6) / math.sqrt(1.5)
+            e = math.sqrt(variance) * shock
+            returns.append(0.01 * e)
+            variance = 0.03 + 0.09 * e * e + 0.88 * variance
+        rejected += analyses.autocorr(returns, transform="level", lag=1)["p_two_sided"] < 0.05
+    assert 0.02 <= rejected / 600 <= 0.08
+
+
 def test_regime_split_uses_only_past_volatility_and_reports_groups():
     rng = random.Random(5)
     st = stamps(400)
@@ -139,19 +169,95 @@ def test_metric_functions():
     assert analyses.volatility([0.01, -0.01], 365) == pytest.approx(sample_std * math.sqrt(365))
 
 
-def test_limit_hits_counts_events_at_the_band_and_forward_returns():
-    closes = [100.0] * 40
-    closes[10] = 107.0  # +7% (limit-up at a 7% band)
-    for i in range(11, 40):
-        closes[i] = closes[i - 1] * 1.01  # continues up after the hit
-    px = [Decimal(str(round(c, 6))) for c in closes]
-    bars = [Bar("AAA", START + i * DAY, p, p, p, p, Decimal(1000)) for i, p in enumerate(px)]
-    data = MarketData.from_bars(bars)
-    res = analyses.limit_hits(data, band=0.07, side="up", horizon=1)
-    assert res["n_events"] == 1 and res["mean_after"] == pytest.approx(0.01)
-    assert res["mean_other"] < res["mean_after"]
-    none = analyses.limit_hits(data, band=0.07, side="down", horizon=1)
-    assert none["n_events"] == 0 and none["min_group"] == 0
+def _bars(closes: dict[str, list[float]]) -> MarketData:
+    return MarketData.from_bars(
+        Bar(symbol, START + i * DAY, p, p, p, p, Decimal(1000))
+        for symbol, path in closes.items()
+        for i, p in enumerate(Decimal(str(round(c, 9))) for c in path)
+    )
+
+
+def test_limit_hits_compare_each_event_day_with_the_other_names_that_day():
+    # AAA hits +7% on bars 1, 4, ..., 28; the next day it gains 2% after even events and 0% after
+    # odd ones.  BBB gains 0.5% on each of those next days, so every event day contributes
+    # 0.015 or -0.005: mean 0.005, standard error 0.01 / 3, t = 1.5.
+    aaa, bbb = [100.0], [100.0]
+    for k in range(10):
+        aaa += [aaa[-1] * 1.07, aaa[-1] * 1.07 * (1.02 if k % 2 == 0 else 1.0)]
+        aaa.append(aaa[-1])
+        bbb += [bbb[-1], bbb[-1] * 1.005, bbb[-1] * 1.005]
+    aaa.append(aaa[-1])
+    bbb.append(bbb[-1])
+    res = analyses.limit_hits(_bars({"AAA": aaa, "BBB": bbb}), band=0.07, side="up", horizon=1)
+    assert res["n_events"] == res["n_hit_days"] == res["n_event_days"] == res["min_group"] == 10
+    assert res["mean_after"] == pytest.approx(0.01, abs=1e-8)
+    assert res["mean_other"] == pytest.approx(0.005, abs=1e-8)
+    assert res["t"] == pytest.approx(1.5, rel=1e-5)
+    assert res["p_one_sided"] == pytest.approx(0.5 - math.erf(1.5 / math.sqrt(2)) / 2, rel=1e-4)
+    none = analyses.limit_hits(_bars({"AAA": aaa, "BBB": bbb}), band=0.07, side="down", horizon=1)
+    assert none["n_events"] == none["n_hit_days"] == none["min_group"] == 0
+    assert none["mean_after"] is None and none["mean_other"] is None and none["p_one_sided"] is None
+
+
+def test_one_market_wide_limit_up_day_is_one_observation_at_most():
+    from vietquant.ask.run import _p_verdict
+
+    rng = random.Random(1)
+    closes: dict[str, list[float]] = {}
+    for k in range(30):
+        path = [100.0]
+        for i in range(1, 250):
+            if i == 120:
+                move = 0.069
+            else:
+                move = 0.02 + rng.gauss(0, 0.005) if i == 121 else rng.gauss(0, 0.01)
+            path.append(path[-1] * (1 + move))
+        closes[f"S{k:02d}"] = path
+    every = analyses.limit_hits(_bars(closes), band=0.07, side="up", horizon=1)
+    assert every["n_events"] == 30 and every["n_hit_days"] == 1 and every["n_event_days"] == 0
+    # no day to compare: no means and no test, rather than 0.00% against 0.00%
+    assert every["mean_after"] is None and every["mean_other"] is None
+    assert every["t"] is None and every["p_one_sided"] is None
+    assert _p_verdict(every["p_one_sided"], every["min_group"]) == "inconclusive"
+    closes["S00"][120:] = [c / 1.069 for c in closes["S00"][120:]]  # one name stays flat
+    most = analyses.limit_hits(_bars(closes), band=0.07, side="up", horizon=1)
+    assert most["n_events"] == 29 and most["n_hit_days"] == most["n_event_days"] == 1
+    # one day gives the two means; a test needs two days
+    assert most["mean_after"] is not None and most["p_one_sided"] is None
+    assert _p_verdict(most["p_one_sided"], most["min_group"]) == "inconclusive"
+
+
+class _Panel:
+    """Close series by symbol, as ``MarketData.series`` returns them."""
+
+    def __init__(self, closes: dict[str, list[float]]) -> None:
+        self.symbols = list(closes)
+        self._closes = closes
+
+    def series(self, symbol: str, field: str) -> tuple[list[int], list[float]]:
+        return stamps(len(self._closes[symbol])), self._closes[symbol]
+
+
+def test_limit_hit_test_keeps_its_size_with_a_common_market_factor():
+    # No continuation: every name loads 0.7 on one fat-tailed market factor and moves are capped
+    # at the band.  A nominal 5% test must reject about 5% of these worlds.
+    rejected = runs = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        market = [rng.gauss(0, 1) * math.sqrt(3.0 / rng.gammavariate(2.5, 2)) for _ in range(400)]
+        closes = {}
+        for k in range(12):
+            path, price = [], 100.0
+            for m in market:
+                x = 0.03 * (0.7 * m + math.sqrt(0.51) * rng.gauss(0, 1))
+                price *= 1 + max(-0.07, min(0.07, x))
+                path.append(price)
+            closes[f"S{k}"] = path
+        res = analyses.limit_hits(_Panel(closes), band=0.07, side="up", horizon=3)
+        if res["min_group"] >= analyses.MIN_GROUP:
+            runs += 1
+            rejected += res["p_one_sided"] < 0.05
+    assert runs > 250 and 0.02 <= rejected / runs <= 0.08
 
 
 def test_kelly_fraction_and_growth_peak_at_the_fraction():

@@ -19,8 +19,10 @@ def load_numpy() -> Any:
     try:
         import numpy
     except ModuleNotFoundError:
+        from vietquant.distribution import extra_install_command
+
         raise ModuleNotFoundError(
-            "engine='numpy' needs numpy; install vietquant[fast]", name="numpy"
+            f"engine='numpy' needs numpy; {extra_install_command('fast')}", name="numpy"
         ) from None
     return numpy
 
@@ -270,34 +272,32 @@ def _k_rank(np: Any, win: Any, m: Any, idx: Any, w: int, q: float) -> Any:
     return np.where(np.isfinite(cur), res, np.nan)
 
 
-def _regress(np: Any, win: Any, m: Any) -> tuple[Any, Any, Any, Any, Any, Any, Any]:
+def _regress(np: Any, win: Any, m: Any) -> tuple[Any, Any, Any, Any, Any, Any]:
+    """Finite values regressed on their column in the window (a missing value keeps its slot)."""
     cnt = m.sum(axis=1)
     cf = cnt.astype(np.float64)
+    pos = np.arange(win.shape[1], dtype=np.float64)
+    xm = np.where(m, pos, 0.0).sum(axis=1) / cf
     ym = np.where(m, win, 0.0).sum(axis=1) / cf
-    xm = (cf - 1) / 2
-    xi = np.cumsum(m, axis=1) - 1
-    dx = np.where(m, xi - xm[:, None], 0.0)
+    dx = np.where(m, pos - xm[:, None], 0.0)
     dy = np.where(m, win - ym[:, None], 0.0)
-    sxy = (dx * dy).sum(axis=1)
-    syy = (dy * dy).sum(axis=1)
-    sxx = cf * (cf * cf - 1) / 12
-    return cnt, cf, ym, xm, sxy, syy, sxx
+    return cnt, xm, ym, (dx * dx).sum(axis=1), (dx * dy).sum(axis=1), (dy * dy).sum(axis=1)
 
 
 def _k_slope(np: Any, win: Any, m: Any, idx: Any, w: int, q: float) -> Any:
-    cnt, _, _, _, sxy, _, sxx = _regress(np, win, m)
+    cnt, _, _, sxx, sxy, _ = _regress(np, win, m)
     return np.where(cnt >= 2, sxy / sxx, np.nan)
 
 
 def _k_rsquare(np: Any, win: Any, m: Any, idx: Any, w: int, q: float) -> Any:
-    cnt, _, _, _, sxy, syy, sxx = _regress(np, win, m)
+    cnt, _, _, sxx, sxy, syy = _regress(np, win, m)
     return np.where(cnt >= 2, np.divide(sxy * sxy, sxx * syy), np.nan)
 
 
 def _k_resi(np: Any, win: Any, m: Any, idx: Any, w: int, q: float) -> Any:
-    cnt, cf, ym, xm, sxy, _, sxx = _regress(np, win, m)
+    cnt, xm, ym, sxx, sxy, _ = _regress(np, win, m)
     cur = win[:, -1]
-    fitted = ym + sxy / sxx * (cf - 1 - xm)
+    fitted = ym + sxy / sxx * (win.shape[1] - 1 - xm)
     return np.where((cnt >= 2) & np.isfinite(cur), cur - fitted, np.nan)
 
 

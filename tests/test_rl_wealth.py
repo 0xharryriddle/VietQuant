@@ -187,6 +187,31 @@ def test_goal_mode_browne_policy_reaches_analytic_probability():
     assert goal_fraction(3.0, 3.0, 1.0, 0.1, 0.02, 0.2) == 0.0
 
 
+def test_goal_policy_is_short_when_the_asset_drifts_below_the_rate():
+    # mu < r: the best bet is short, and its success probability is that of the mirrored drift
+    # 2r - mu = 0.14 (only |theta| = 0.6 matters); a long bet would lose the drift instead
+    p_star = goal_probability(1.0, 1.3, 1.0, -0.10, 0.02, 0.2)
+    assert p_star == pytest.approx(goal_probability(1.0, 1.3, 1.0, 0.14, 0.02, 0.2))
+    assert p_star > 0.9
+    short = goal_fraction(1.0, 1.3, 1.0, -0.10, 0.02, 0.2)
+    assert short == pytest.approx(-goal_fraction(1.0, 1.3, 1.0, 0.14, 0.02, 0.2)) and short < 0
+    env = WealthEnv(
+        mode="goal",
+        mu=-0.10,
+        sigma=0.2,
+        r=0.02,
+        horizon=1.0,
+        steps_per_year=100,
+        target=1.3,
+        max_leverage=100.0,
+        allow_short=True,
+    )
+    hits = returns(env, baseline_policies(env)["browne_goal"], range(400))
+    mean, se = mean_se(hits)
+    # Monte Carlo of the env itself; discrete rebalancing costs a few points of the optimum
+    assert p_star - 0.08 < mean < p_star + 4 * se
+
+
 def test_leverage_ruin_terminates():
     env = WealthEnv(max_leverage=50.0, sigma=0.5, steps_per_year=4, horizon=5.0)
     env.reset(seed=1)

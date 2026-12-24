@@ -31,15 +31,14 @@ và khi chạy chỉ cần thư viện chuẩn của Python.</p>
 <p class="vq-example-label">Ví dụ một kết quả nghiên cứu: kết luận về một ý tưởng giao dịch, không phải về VietQuant. Thẻ do <code>vietquant quickstart --lang vi</code> in ra</p>
 <p class="vq-question">Câu hỏi: Chiến lược giao cắt SMA 20/50 có hiệu quả không?</p>
 <p class="vq-statement">Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe
-0,72 và sụt giảm tối đa −15,0%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình
-tốt nhất là 86% và xác suất quá khớp backtest (PBO) là 88%, vượt ngưỡng 50%, nên giả thuyết không
-được ủng hộ.</p>
+0,72 và sụt giảm tối đa −15,0%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát là 84% và xác
+suất quá khớp backtest (PBO) là 88%, vượt ngưỡng 50%, nên giả thuyết không được ủng hộ.</p>
 <p class="vq-verdict"><span class="vq-dot" aria-hidden="true"></span><strong>Kết luận: dữ liệu không ủng hộ ý tưởng giao dịch này.</strong>
 Hai ngưỡng được đặt trước khi chạy: xác suất Sharpe giảm phát (deflated Sharpe) tối thiểu 95% sau
-khi đếm cả 3 cấu hình, và xác suất quá khớp backtest (PBO) tối đa 50%. Lần chạy này đạt 86% và
+khi đếm cả 3 cấu hình, và xác suất quá khớp backtest (PBO) tối đa 50%. Lần chạy này đạt 84% và
 88%, nên không qua cả hai ngưỡng.</p>
 <p class="vq-provenance">vietquant quickstart --lang vi · recipe sma-20-50 · seed 7 · 756 ngày (755 lợi suất ngày) ·
-3 lần thử · result_sha256 a46f82a1ebfc… · <a href="../research/vi/cards/recipe-a46f82a1ebfc.html">mở thẻ đầy đủ</a></p>
+3 lần thử · result_sha256 d6818d4c1d8f… · <a href="../research/vi/cards/recipe-d6818d4c1d8f.html">thẻ đã công bố</a></p>
 </div>
 
 Kết luận nói về ý tưởng giao dịch, không nói về VietQuant. Tỷ lệ Sharpe 0,72 nhìn riêng thì
@@ -142,7 +141,7 @@ VietQuant cần Python 3.11 trở lên. Gói chưa có trên PyPI; hãy cài b�
 | Toán tài chính | Định giá quyền chọn bằng hàm đặc trưng, SVI và SABR, biến động thực hiện và kiểm định bước nhảy, quá trình Hawkes, tạo lập thị trường và khớp lệnh tối ưu, copula và rủi ro đuôi, trái phiếu và đường cong lãi suất, mô hình lãi suất ngắn hạn, rủi ro tín dụng, kiểm định VaR, quyền chọn exotic và FX, ARIMA và VAR | [Quant mathematics](quant-math.md) |
 | Mô phỏng quỹ | Các pod chiến lược, nền tảng có thang sụt giảm, điều khoản nhà đầu tư, phí, equalisation, gate và báo cáo nhà đầu tư | [Hedge fund](hedge-fund.md) |
 | AI agent và dữ liệu cho mô hình | Server MCP 47 tool, agent skill, Evalbench, bộ dựng dữ liệu huấn luyện LLM, ví dụ fine-tune, xuất bản lên Hugging Face | [MCP](mcp.md), [Evalbench](evalbench.md), [Training data](training-data.md) |
-| Post-training và eval | 46 benchmark công khai về quant, tài chính và kinh doanh, có pass@k, so sánh checkpoint theo cặp và gate cho CI; một hàm reward dùng chung cho TRL, verl, OpenRLHF và `verifiers`; rejection sampling; dữ liệu RL đã khử nhiễm từ tập train của benchmark | [Post-training](post-training.md), [Evals](evals.md) |
+| Post-training và eval | 48 benchmark công khai về quant, tài chính và kinh doanh, có pass@k, so sánh checkpoint theo cặp và gate cho CI; một hàm reward dùng chung cho TRL, verl, OpenRLHF và `verifiers`; rejection sampling; dữ liệu RL đã khử nhiễm từ tập train của benchmark | [Post-training](post-training.md), [Evals](evals.md) |
 | Sản phẩm từ bằng chứng | Thread, bài viết, brief video, cấu hình paper trading và pitch từ một thẻ; signal feed nối chuỗi băm kèm track record; bốn cẩm nang kinh doanh cho người làm một mình | [Products](products.md), [Signal feed](signal-feed.md) |
 | Tin cậy | Sổ đăng ký nghiên cứu có site tĩnh, huy hiệu cấp theo quy tắc kiểm tra tự động, chỉ mục plugin kiểm bằng mã băm và chữ ký SSH | [Registry](registry.md), [Badges](badges.md), [Marketplace](marketplace.md) |
 | Học | Khóa học mười tám bài tiếng Việt và tiếng Anh có bài tập chấm điểm; 30 hướng dẫn chạy từ đầu đến cuối | [Khóa học](learn.md), [Hướng dẫn](tutorials/01-first-backtest.md) |
@@ -159,7 +158,7 @@ VietQuant cần Python 3.11 trở lên. Gói chưa có trên PyPI; hãy cài b�
 | Recipe | 76 | `vietquant recipes list` |
 | Thẻ trong sổ đăng ký công khai | 154 | `vietquant registry verify --registry public/registry` |
 | Tool MCP | 41 | `tools/list` của `vietquant mcp` |
-| Câu hỏi Evalbench v1 | 316 | `vietquant evalbench info` |
+| Câu hỏi Evalbench v1 | 316 | `vietquant evalbench info --set v1` |
 | Nguồn dữ liệu trong catalog | 76 | `vietquant data catalog` |
 | Hướng dẫn từng bước | 30 | website này |
 

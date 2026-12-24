@@ -10,8 +10,9 @@ Every function works on plain ``list[float]`` and follows the operator semantics
   ``Skew`` / ``Kurt`` are the bias-corrected sample statistics (NaN below 3 / 4 observations or
   for a constant window);
 * ``Rank`` is the average-tie percentile ``rank / n`` of the current value in its window;
-* ``Slope`` / ``Resi`` / ``Rsquare`` regress on ``0 .. n - 1`` (the finite observations
-  renumbered); ``Rsquare`` and ``Corr`` are NaN where a rolling input std is ``<= 2e-5``;
+* ``Slope`` / ``Resi`` / ``Rsquare`` regress the finite values on their positions in the window
+  (a missing value keeps its slot, as in Qlib's ``rolling.pyx``); ``Rsquare`` and ``Corr`` are
+  NaN where a rolling input std is ``<= 2e-5``;
 * division follows IEEE (``x / 0`` is ``+-inf`` or NaN), ``Log`` of a negative is NaN.
 
 The NumPy twin in :mod:`vietquant.features.expr_numpy` must return the same numbers.
@@ -243,30 +244,43 @@ def k_wma(v: Floats) -> float:
     return math.fsum((j + 1) * t for j, t in enumerate(v)) / (n * (n + 1) / 2)
 
 
-def _regression(v: Floats) -> tuple[int, float, float, float, float]:
-    """``(n, mean y, slope, Sxy, Syy)`` of ``v`` regressed on ``0 .. n - 1``."""
-    n = len(v)
-    xm = (n - 1) / 2
-    ym = math.fsum(v) / n
-    sxx = n * (n * n - 1) / 12
-    sxy = math.fsum((i - xm) * (t - ym) for i, t in enumerate(v))
-    syy = math.fsum((t - ym) ** 2 for t in v)
-    return n, ym, sxy / sxx, sxy, syy
-
-
-def k_slope(v: Floats) -> float:
-    return _regression(v)[2] if len(v) > 1 else NAN
-
-
-def k_rsquare(v: Floats) -> float:
-    if len(v) < 2:
-        return NAN
-    n, _, _, sxy, syy = _regression(v)
-    sxx = n * (n * n - 1) / 12
-    return div(sxy * sxy, sxx * syy)
-
-
 # ------------------------------------------------------------------ raw-window kernels
+def _regression(w: Floats) -> tuple[int, float, float, float, float, float]:
+    """``(n, mean x, mean y, Sxx, Sxy, Syy)`` of the finite values of the raw window ``w``
+    regressed on their positions in it, so a missing value keeps its slot (Qlib's
+    ``rolling.pyx``).  A window without a missing value takes the closed form on ``0 .. n - 1``,
+    which gives the same numbers."""
+    if all(map(math.isfinite, w)):
+        n = len(w)
+        if n < 2:
+            return n, NAN, NAN, NAN, NAN, NAN
+        xm = (n - 1) / 2
+        ym = math.fsum(w) / n
+        sxy = math.fsum((j - xm) * (t - ym) for j, t in enumerate(w))
+        syy = math.fsum((t - ym) ** 2 for t in w)
+        return n, xm, ym, n * (n * n - 1) / 12, sxy, syy
+    pts = [(j, t) for j, t in enumerate(w) if math.isfinite(t)]
+    n = len(pts)
+    if n < 2:
+        return n, NAN, NAN, NAN, NAN, NAN
+    xm = math.fsum(j for j, _ in pts) / n
+    ym = math.fsum(t for _, t in pts) / n
+    sxx = math.fsum((j - xm) ** 2 for j, _ in pts)
+    sxy = math.fsum((j - xm) * (t - ym) for j, t in pts)
+    syy = math.fsum((t - ym) ** 2 for _, t in pts)
+    return n, xm, ym, sxx, sxy, syy
+
+
+def k_slope(w: Floats) -> float:
+    n, _, _, sxx, sxy, _ = _regression(w)
+    return sxy / sxx if n >= 2 else NAN
+
+
+def k_rsquare(w: Floats) -> float:
+    n, _, _, sxx, sxy, syy = _regression(w)
+    return div(sxy * sxy, sxx * syy) if n >= 2 else NAN
+
+
 def k_idxmax(w: Floats) -> float:
     best, pos = -INF, -1
     for j, t in enumerate(w):
@@ -295,14 +309,10 @@ def k_rank(w: Floats) -> float:
 
 def k_resi(w: Floats) -> float:
     cur = w[-1]
-    if not math.isfinite(cur):
+    n, xm, ym, sxx, sxy, _ = _regression(w)
+    if not math.isfinite(cur) or n < 2:
         return NAN
-    v = [t for t in w if math.isfinite(t)]
-    if len(v) < 2:
-        return NAN
-    n, ym, slope, _, _ = _regression(v)
-    xm = (n - 1) / 2
-    return cur - (ym + slope * (n - 1 - xm))
+    return cur - (ym + sxy / sxx * (len(w) - 1 - xm))
 
 
 # ------------------------------------------------------------------ pair kernels

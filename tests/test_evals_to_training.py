@@ -307,6 +307,21 @@ def test_decontaminate_a_built_dataset_directory(fake, tmp_path: Path) -> None:
         to_training.decontaminate_dir(dataset, reference, out_dir=dataset)
 
 
+def test_decontaminate_keeps_json_lines_that_are_not_objects(fake, tmp_path: Path) -> None:
+    dataset = tmp_path / "ds"
+    dataset.mkdir()
+    lines = [{"id": "r1", "text": TRAIN_OK[0]}, ["a", "list"], "a string", 7]
+    (dataset / "mixed.jsonl").write_text(
+        "".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"
+    )
+    out = tmp_path / "clean"
+    report = to_training.decontaminate_dir(dataset, to_training.build_reference("fin"), out_dir=out)
+    stats = report["files"]["mixed.jsonl"]
+    assert (stats["rows"], stats["flagged"], stats["unreadable"]) == (4, 0, 3)
+    assert report["by_benchmark"] == {"?": {"rows": 4, "flagged": 0}}
+    assert [json.loads(x) for x in (out / "mixed.jsonl").read_text().splitlines()] == lines
+
+
 def test_unavailable_reference_is_an_error_unless_skipped(
     fake, monkeypatch, tmp_path: Path
 ) -> None:

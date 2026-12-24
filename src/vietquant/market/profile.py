@@ -43,12 +43,13 @@ def _decimal(value: object, field: str, *, positive: bool = False) -> Decimal:
         number = Decimal(value)
     except DecimalException:
         raise SimulationError(f"{field} must be a finite decimal string") from None
+    _, digits, exponent = number.as_tuple()
     if (
-        not number.is_finite()
+        not isinstance(exponent, int)  # a NaN or an infinity
         or number < 0
         or (positive and number == 0)
-        or len(number.as_tuple().digits) > 18
-        or not -12 <= number.as_tuple().exponent <= 12
+        or len(digits) > 18
+        or not -12 <= exponent <= 12
     ):
         raise SimulationError(f"{field} is outside the supported nonnegative decimal range")
     return number

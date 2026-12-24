@@ -11,13 +11,15 @@ layers, and the second always wins for the years it covers:
    what the government and exchanges later announce: the exact bridging days of Tet and
    National Day change from year to year.
 2. **Official closures** (:data:`OFFICIAL_HOLIDAYS`) transcribed from the exchanges' and the
-   State Securities Commission's announcements for 2023-2026, each year with source URLs in
+   State Securities Commission's announcements for 2023-2027, each year with source URLs in
    :data:`OFFICIAL_SOURCES`.  A year listed there uses *only* its official list.
 
-Years without an official list (before 2023 or after 2026) use the baseline; check
-:func:`holiday_source` to see which one applies.  The baseline reproduces the official 2023-2026
-Tet closures exactly; for other holidays treat it as a best guess and register the official list
-when the exchange publishes it (add the year to the two dicts below).
+Years without an official list (before 2023 or after 2027) use the baseline; check
+:func:`holiday_source` to see which one applies.  The baseline reproduces the official 2023-2027
+Tet closures exactly and the National Day closures of 2016-2022 checked against the notices in
+:data:`NATIONAL_DAY_SOURCES`; it cannot know announced bridge days (for example 31 December 2018
+and 29 April 2019, closed by the HNX 2019 notice), so treat it as a best guess and register the
+official list when the exchange publishes it (add the year to the two dicts below).
 
 Saturday make-up working days are *not* trading days: the exchanges stay closed on them.
 """
@@ -87,8 +89,13 @@ def _new_moon(k: int) -> float:
     return jd1 + c1 - delta_t
 
 
+# Every ``INT`` of Ho Ngoc Duc's algorithm is a floor (JavaScript ``Math.floor``), not a
+# truncation: before J2000 the mean sun longitude below is negative, and truncating it put the
+# winter solstice in the wrong month (``tet_date(1985)`` came out 1985-02-20, not 1985-01-21).
+
+
 def _new_moon_day(k: int, tz: float) -> int:
-    return int(_new_moon(k) + 0.5 + tz / 24)
+    return math.floor(_new_moon(k) + 0.5 + tz / 24)
 
 
 def _sun_longitude(jdn: int, tz: float) -> int:
@@ -101,14 +108,14 @@ def _sun_longitude(jdn: int, tz: float) -> int:
     dl = (1.914600 - 0.004817 * t - 0.000014 * t2) * math.sin(dr * m)
     dl += (0.019993 - 0.000101 * t) * math.sin(dr * 2 * m) + 0.000290 * math.sin(dr * 3 * m)
     longitude = (l0 + dl) * dr
-    longitude -= _PI * 2 * int(longitude / (_PI * 2))
-    return int(longitude / _PI * 6)
+    longitude -= _PI * 2 * math.floor(longitude / (_PI * 2))
+    return math.floor(longitude / _PI * 6)
 
 
 def _lunar_month_11(year: int, tz: float) -> int:
     """Julian day number of the new moon starting lunar month 11 of ``year``."""
     off = _jdn(date(year, 12, 31)) - 2415021
-    k = int(off / _SYNODIC)
+    k = math.floor(off / _SYNODIC)
     nm = _new_moon_day(k, tz)
     if _sun_longitude(nm, tz) >= 9:
         nm = _new_moon_day(k - 1, tz)
@@ -116,7 +123,7 @@ def _lunar_month_11(year: int, tz: float) -> int:
 
 
 def _leap_month_offset(a11: int, tz: float) -> int:
-    k = int((a11 - _EPOCH) / _SYNODIC + 0.5)
+    k = math.floor((a11 - _EPOCH) / _SYNODIC + 0.5)
     i = 1
     arc = _sun_longitude(_new_moon_day(k + i, tz), tz)
     while True:
@@ -131,9 +138,10 @@ def _leap_month_offset(a11: int, tz: float) -> int:
 def solar_to_lunar(day: date, tz: float = UTC_PLUS_7) -> LunarDate:
     """Gregorian date to the Vietnamese lunar date (UTC+7 by default)."""
     number = _jdn(day)
-    k = int((number - _EPOCH) / _SYNODIC)
-    month_start = _new_moon_day(k + 1, tz)
-    if month_start > number:
+    k = math.floor((number - _EPOCH) / _SYNODIC) + 1
+    month_start = _new_moon_day(k, tz)
+    while month_start > number:  # the mean-moon index can be one ahead (2054-05-07, 2062-04-09)
+        k -= 1
         month_start = _new_moon_day(k, tz)
     a11 = _lunar_month_11(day.year, tz)
     b11 = a11
@@ -144,7 +152,7 @@ def solar_to_lunar(day: date, tz: float = UTC_PLUS_7) -> LunarDate:
         lunar_year = day.year + 1
         b11 = _lunar_month_11(day.year + 1, tz)
     lunar_day = number - month_start + 1
-    diff = int((month_start - a11) / 29)
+    diff = math.floor((month_start - a11) / 29)
     leap = False
     lunar_month = diff + 11
     if b11 - a11 > 365:
@@ -174,7 +182,7 @@ def lunar_to_solar(
     else:
         a11 = _lunar_month_11(year, tz)
         b11 = _lunar_month_11(year + 1, tz)
-    k = int(0.5 + (a11 - _EPOCH) / _SYNODIC)
+    k = math.floor(0.5 + (a11 - _EPOCH) / _SYNODIC)
     off = month - 11
     if off < 0:
         off += 12
@@ -274,6 +282,21 @@ OFFICIAL_HOLIDAYS: dict[int, dict[date, str]] = {
         (date(2026, 9, 2), "National Day"),
         (date(2026, 11, 24), "Vietnam Culture Day"),
     ),
+    2027: _days(
+        (date(2027, 1, 1), "New Year"),
+        (date(2027, 2, 4), "Tet"),
+        (date(2027, 2, 5), "Tet"),
+        (date(2027, 2, 8), "Tet"),
+        (date(2027, 2, 9), "Tet"),
+        (date(2027, 2, 10), "Tet"),
+        (date(2027, 4, 16), "Hung Kings"),
+        (date(2027, 4, 30), "Reunification Day"),
+        (date(2027, 5, 3), "Labour Day (compensation for Saturday 1 May)"),
+        (date(2027, 7, 27), "War Invalids and Martyrs Day"),
+        (date(2027, 9, 2), "National Day"),
+        (date(2027, 9, 3), "National Day (adjacent day)"),
+        (date(2027, 11, 24), "Vietnam Culture Day"),
+    ),
 }
 
 OFFICIAL_SOURCES: dict[int, tuple[str, ...]] = {
@@ -298,6 +321,32 @@ OFFICIAL_SOURCES: dict[int, tuple[str, ...]] = {
         "https://tinhieuviet.com/lich-giao-dich",  # incl. HNX notice of 25 Dec 2025 (2 Jan closed)
         "http://en.stockbiz.vn/News/2026/11/11/1923761/hose-notice-of-the-2026-vietnam-culture-day-trading-holiday.aspx",
     ),
+    2027: (
+        # HOSE notice 2356/TB-SGDHCM of 11 Dec 2026, HNX notice 5288/TB of 15 Dec 2026 and the
+        # VSDC settlement holidays of 11 Dec 2026; 27 Jul and 24 Nov from Law 52/2026/QH16
+        "https://static2.vietstock.vn/vietstock/2026/12/11/20261211___hose___thong_bao_thi_truong_ve_lich_nghi_giao_dich_nam_2027.pdf",
+        "https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60024060.html",
+        "https://vsdc.vn/vi/ad/203867",
+    ),
+}
+
+#: Notices or reports confirming the baseline's National Day closure of years without an
+#: official list: one day (2 September, or the next weekday) until 2020, two days from 2021.
+NATIONAL_DAY_SOURCES: dict[int, str] = {
+    # government schedule (Labour Code 2012 art. 115): Friday 2 Sep only; exchange notice not read
+    2016: "https://thuvienphapluat.vn/chinh-sach-phap-luat-moi/vn/ho-tro-phap-luat/tu-van-phap-luat/13955/lich-nghi-le-quoc-khanh-nam-2016",
+    # HOSE 2017 schedule: Monday 4 Sep (compensation for Saturday 2 Sep)
+    2017: "https://bnews.vn/hose-len-lich-nghi-giao-dich-nam-2017/16487.html",
+    # MBS, citing the SSC and the exchanges: Monday 3 Sep closed, trading again Tuesday 4 Sep
+    2018: "https://www.mbs.com.vn/vi/goc-truyen-thong/tin-tuc-mbs/thong-bao-nghi-le-quoc-khanh-2-9/",
+    # HNX 2019 schedule: Monday 2 Sep only
+    2019: "https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60002874.html",
+    # Yuanta: Wednesday 2 Sep closed, trading again Thursday 3 Sep
+    2020: "https://yuanta.com.vn/tin-tuc/thong-bao-nghi-le-quoc-khanh-02-09-2020",
+    # VSD notice as reported: Thursday 2 and Friday 3 Sep closed (first year of two days)
+    2021: "https://vietnambiz.vn/thi-truong-chung-khoan-nghi-hai-ngay-le-quoc-khanh-2-9-chi-giao-dich-3-ngay-trong-tuan-toi-2021082916011963.htm",
+    # BSC, citing the HNX and HOSE schedules: Thursday 1 and Friday 2 Sep closed
+    2022: "https://www.bsc.com.vn/tin-tuc/tin-chi-tiet/31598-thong-bao-nghi-giao-dich-nhan-dip-quoc-khanh-2-9",
 }
 
 
@@ -326,31 +375,42 @@ def _observed(fixed: Iterable[date]) -> set[date]:
     return taken
 
 
+#: First year of the second National Day holiday (Labour Code 45/2019/QH14 art. 112, in force
+#: from 2021-01-01; the Labour Code 2012 gave 2 September only).
+_NATIONAL_DAY_SECOND_FROM = 2021
 #: Years in which the government announced the second National Day holiday as the day *after*
-#: 2 September instead of the day before (the baseline default).  2027: leave 2-5 September
+#: 2 September instead of the day before (the baseline default).  2021: 2-3 September
+#: (NATIONAL_DAY_SOURCES); 2027: leave 2-5 September
 #: (https://xaydungchinhsach.chinhphu.vn/lich-nghi-tet-nghi-le-2027-119261115134738791.htm).
-_NATIONAL_DAY_AFTER = frozenset({2027})
+_NATIONAL_DAY_AFTER = frozenset({2021, 2027})
+#: First year of War Invalids and Martyrs Day (27 July) as a public holiday: Law 52/2026/QH16 of
+#: 2026-11-21 amending the Labour Code, in force from 2027-03-01 (cited by the 2027 notices).
+_MARTYRS_DAY_FROM = 2027
 
 
 def computed_holidays(year: int) -> frozenset[date]:
     """Baseline closures for ``year`` from the Labour Code and the lunar calendar.
 
-    * 1 Jan; 30 Apr and 1 May; 2 Sep and the day before (the day after in
-      ``_NATIONAL_DAY_AFTER`` years); the Hung Kings day (lunar 10/3);
-      from 2026 also 24 Nov (Vietnam Culture Day).  Weekend dates move to the next free weekday.
+    * 1 Jan; 30 Apr and 1 May; 2 Sep, and from 2021 also the day before (the day after in
+      ``_NATIONAL_DAY_AFTER`` years); the Hung Kings day (lunar 10/3); from 2026 also 24 Nov
+      (Vietnam Culture Day) and from 2027 27 Jul (War Invalids and Martyrs Day).  Weekend dates
+      move to the next free weekday.
     * Tet: five weekdays starting at the first weekday on or after ``Tet - 2 days``.  This
-      reproduces the announced closures of 2023, 2024, 2025 and 2026.
+      reproduces the announced closures of 2023 to 2027.
     """
     fixed = [
         date(year, 1, 1),
         date(year, 4, 30),
         date(year, 5, 1),
-        date(year, 9, 3 if year in _NATIONAL_DAY_AFTER else 1),
         date(year, 9, 2),
         hung_kings_day(year),
     ]
+    if year >= _NATIONAL_DAY_SECOND_FROM:
+        fixed.append(date(year, 9, 3 if year in _NATIONAL_DAY_AFTER else 1))
     if year >= 2026:
         fixed.append(date(year, 11, 24))
+    if year >= _MARTYRS_DAY_FROM:
+        fixed.append(date(year, 7, 27))
     days = _observed(fixed)
     cursor = tet_date(year) - timedelta(days=2)
     tet: list[date] = []

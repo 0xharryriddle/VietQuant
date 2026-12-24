@@ -41,7 +41,9 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any
 
 from vietquant.studio.textcheck import DISCLAIMER, number_tokens
@@ -53,6 +55,7 @@ from vietquant.video.narration import (
     onscreen_reading_seconds,
 )
 from vietquant.video.storyboard import PLATFORMS, Fact, Scene, Storyboard, VideoError
+from vietquant.viz.svg import decimate
 
 __all__ = [
     "SHORT_PLATFORMS",
@@ -190,22 +193,6 @@ def _sentence(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def _decimate(points: list[Any], limit: int, keep: set[int]) -> list[int]:
-    """Indices of at most ``limit`` points: evenly spaced, plus first, last and ``keep``."""
-    n = len(points)
-    forced = {0, n - 1} | {i for i in keep if 0 <= i < n}
-    if n <= limit:
-        return list(range(n))
-    room = max(limit - len(forced), 2)
-    step = (n - 1) / (room - 1)
-    chosen = {round(i * step) for i in range(room)} | forced
-    ordered = sorted(chosen)
-    while len(ordered) > limit:  # trim evenly spaced extras, never forced ones
-        extras = [i for i in ordered if i not in forced]
-        ordered.remove(extras[len(extras) // 2])
-    return ordered
-
-
 def _direction(sign: int) -> str:
     return "up" if sign > 0 else "down" if sign < 0 else "flat"
 
@@ -225,6 +212,7 @@ class _Planner:
         self.lang = brief.lang
         self.vi = brief.lang == "vi"
         self.limit = headline_limit(brief.format)
+        self.narrow = brief.format != "landscape"  # the 1080 px wide canvases
         self.subject = brief.subject()
         self.benchmark = brief.benchmark()
         self.sid = self.subject.id
@@ -438,14 +426,28 @@ class _Planner:
             )
         ]
 
+    def _shared_dates(self, ids: list[str]) -> tuple[str, str] | None:
+        """The comparison window's dates, when a series of ``ids`` (those a scene shows) covers
+        other dates than it."""
+        window, stats = self.A.series_stats["_window"], self.A.series_stats
+        ends = (window["start"], window["end"])
+        if all((stats[s]["first_date"], stats[s]["last_date"]) == ends for s in ids):
+            return None
+        return self.f("cmp_start"), self.f("cmp_end")
+
     def _series_payload(
-        self, series: Series, *, rebase: bool, keep_dates: set[str]
+        self, series: Series, *, window: tuple[date, date] | None, keep_dates: set[str]
     ) -> dict[str, Any]:
+        """Chart points of ``series``; with a ``window`` they run from the last observation on
+        or before its start to its end and are rebased to 100 at that first point."""
         pts = list(series.points)
+        if window is not None:
+            dates = [d for d, _ in pts]
+            pts = pts[bisect_right(dates, window[0]) - 1 : bisect_right(dates, window[1])]
         keep = {i for i, (d, _) in enumerate(pts) if d.isoformat() in keep_dates}
-        idx = _decimate(pts, _MAX_POINTS, keep)
+        idx = decimate([[v for _, v in pts]], _MAX_POINTS, keep)
         base = pts[0][1]
-        ys = [round(pts[i][1] / base * 100.0, 4) if rebase else pts[i][1] for i in idx]
+        ys = [round(pts[i][1] / base * 100.0, 4) if window else pts[i][1] for i in idx]
         return {
             "name": series.name,
             "x": [pts[i][0].isoformat() for i in idx],
@@ -461,18 +463,30 @@ class _Planner:
             and A.has(f"{sid}_vs_{bench.id}_rel")
             and self.A.series_stats[sid]["mode"] == "return"
         )
+        window = None
+        if compare:
+            span = A.series_stats["_window"]
+            window = (date.fromisoformat(span["start"]), date.fromisoformat(span["end"]))
         news = [] if "news" in self.exclude else self.news
         chart = [self.subject] + ([bench] if compare and bench else [])
         chart_ids = {s.id for s in chart}
-        marked = [n for n in news if n["series"] in chart_ids]
+        marked = [
+            n
+            for n in news
+            if n["series"] in chart_ids
+            and (window is None or window[0] <= date.fromisoformat(n["obs_date"]) <= window[1])
+        ]
         keep = {n["obs_date"] for n in marked}
-        series = [self._series_payload(s, rebase=compare, keep_dates=keep) for s in chart]
-        data: dict[str, Any] = {
-            "series": series,
-            "unit": self.t("quy đổi về cùng mốc đầu kỳ", "rebased to a common start")
-            if compare
-            else self.subject.unit,
-        }
+        series = [self._series_payload(s, window=window, keep_dates=keep) for s in chart]
+        dates = self._shared_dates([s.id for s in chart]) if compare else None
+        unit = self.subject.unit
+        if compare:  # the dates alone fit a narrow canvas; with the words they do not
+            unit = (
+                f"{dates[0]} – {dates[1]}"
+                if dates
+                else self.t("quy đổi về cùng mốc đầu kỳ", "rebased to a common start")
+            )
+        data: dict[str, Any] = {"series": series, "unit": unit}
         if compare:
             data["baseline"] = 100.0
         if marked:
@@ -490,21 +504,29 @@ class _Planner:
                     f"Đặt cạnh {b}, {self.sn} gần như ngang bằng.",
                     f"Next to {b}, {self.sn} finished about level.",
                 )
+                if dates:
+                    lead = self.t(
+                        f"Từ {dates[0]} đến {dates[1]}, {self.sn} gần như ngang bằng {b}.",
+                        f"From {dates[0]} to {dates[1]}, {self.sn} finished about level with {b}.",
+                    )
             else:
                 verb = self.t("vượt" if sign > 0 else "kém", "beat" if sign > 0 else "trailed")
                 heads = [
                     self.t(f"{self.sn} {verb} {b} {gap}", f"{self.sn} {verb} {b} by {gap}"),
                     f"{self.sn} {verb} {b}",
                 ]
+                when = self.t("Trong giai đoạn này", "Over this period")
+                if dates:
+                    when = self.t(f"Từ {dates[0]} đến {dates[1]}", f"From {dates[0]} to {dates[1]}")
                 lead = self.t(
-                    f"Trong giai đoạn này, {self.sn} {verb} {b} {gap}.",
-                    f"Over this period, {self.sn} {verb} {b} by {gap}.",
+                    f"{when}, {self.sn} {verb} {b} {gap}.",
+                    f"{when}, {self.sn} {verb} {b} by {gap}.",
                 )
             narration = self.t(
-                f"{lead} {A.move(self.sn, f'{sid}_chg_period')}, còn "
-                f"{A.move(b, f'{bench.id}_chg_period')}.",
-                f"{lead} {A.move(self.sn, f'{sid}_chg_period')}, while "
-                f"{A.move(b, f'{bench.id}_chg_period')}.",
+                f"{lead} {A.move(self.sn, f'{sid}_chg_cmp')}, còn "
+                f"{A.move(b, f'{bench.id}_chg_cmp')}.",
+                f"{lead} {A.move(self.sn, f'{sid}_chg_cmp')}, while "
+                f"{A.move(b, f'{bench.id}_chg_cmp')}.",
             )
             self.used_kinds |= {"relative"}
             used_series = (sid, bench.id)
@@ -526,7 +548,12 @@ class _Planner:
                     f"Biểu đồ {self.sn} cho cả giai đoạn.", f"The chart shows {self.sn}."
                 )
             used_series = (sid,)
-        if marked:
+        if marked and self.narrow:  # a narrow canvas numbers its marks
+            narration += self.t(
+                " Các số trên biểu đồ đánh dấu ngày có tin.",
+                " The numbers on the chart mark the dates of news items.",
+            )
+        elif marked:
             narration += self.t(
                 " Các chữ cái trên biểu đồ đánh dấu ngày có tin.",
                 " The letters on the chart mark the dates of news items.",
@@ -551,27 +578,52 @@ class _Planner:
         items = [
             {
                 "label": _short(r["name"]),
-                "value": round(r["chg_period"] * 100.0, 4),
-                "display": self.f(f"{r['id']}_chg_period", signed=True),
+                "value": round(r["chg_cmp"] * 100.0, 4),
+                "display": self.f(f"{r['id']}_chg_cmp", signed=True),
             }
             for r in rows
         ]
         lead, tail = ranking[0], ranking[-1]
-        ls, ts = _short(lead["name"]), _short(tail["name"])
-        heads = [
-            self.t(f"{ls} dẫn đầu, {ts} đứng cuối", f"{ls} leads, {ts} trails"),
-            self.t(f"{ls} dẫn đầu nhóm", f"{ls} leads the group"),
-        ]
-        narration = self.t(
-            f"Xếp theo thay đổi cả giai đoạn, {ls} dẫn đầu, "
-            f"{self.A.delta(lead['id'] + '_chg_period')}. "
-            f"{ts} đứng cuối, {self.A.delta(tail['id'] + '_chg_period')}.",
-            f"Ranked by change over the period, {ls} leads, "
-            f"{self.A.delta(lead['id'] + '_chg_period')}. {ts} trails, "
-            f"{self.A.delta(tail['id'] + '_chg_period')}.",
-        )
+        shown = [self.f(f"{r['id']}_chg_cmp", signed=True) for r in ranking]
+        top = [_short(r["name"]) for r, v in zip(ranking, shown, strict=True) if v == shown[0]]
+        bottom = [_short(r["name"]) for r, v in zip(ranking, shown, strict=True) if v == shown[-1]]
+        ls = self.t(" và ", " and ").join(top)
+        ts = self.t(" và ", " and ").join(bottom)
+        dates = self._shared_dates([r["id"] for r in rows])
+        how = self.t("Xếp theo thay đổi cả giai đoạn", "Ranked by change over the period")
+        if dates:
+            how = self.t(
+                f"Xếp theo thay đổi từ {dates[0]} đến {dates[1]}",
+                f"Ranked by change from {dates[0]} to {dates[1]}",
+            )
+        best = self.A.delta(lead["id"] + "_chg_cmp")
+        worst = self.A.delta(tail["id"] + "_chg_cmp")
+        if shown[0] == shown[-1]:  # equal as displayed: nobody leads or trails
+            heads = [
+                self.t("Các chỉ số thay đổi như nhau", "The series changed by the same amount"),
+                self.t("Không chỉ số nào dẫn đầu", "No series leads"),
+            ]
+            narration = self.t(
+                f"{how}, không chỉ số nào dẫn đầu: mỗi chỉ số đều {best}.",
+                f"{how}, no series leads: every one is {best}.",
+            )
+        else:
+            leads, trails = (
+                "leads" if len(top) == 1 else "lead",
+                ("trails" if len(bottom) == 1 else "trail"),
+            )
+            heads = [
+                self.t(f"{ls} dẫn đầu, {ts} đứng cuối", f"{ls} {leads}, {ts} {trails}"),
+                self.t(f"{ls} dẫn đầu nhóm", f"{ls} {leads} the group"),
+                self.t("Xếp hạng thay đổi", "How the series rank"),
+            ]
+            narration = self.t(
+                f"{how}, {ls} dẫn đầu, {best}. {ts} đứng cuối, {worst}.",
+                f"{how}, {ls} {leads}, {best}. {ts} {trails}, {worst}.",
+            )
         self.used_kinds |= {"ranking"}
-        data = {"items": items, "unit": "%", "highlight": self.sn}
+        unit = f"%, {dates[0]} – {dates[1]}" if dates else "%"
+        data = {"items": items, "unit": unit, "highlight": self.sn}
         return [
             self.make(
                 "bars",
@@ -812,8 +864,8 @@ class _Planner:
     # ---- explainer / deep dive --------------------------------------------
     def slot_compare(self) -> list[_Entry]:
         bench, sid, A = self.benchmark, self.sid, self.A
-        if bench is None or not (A.has(f"{sid}_chg_period") and A.has(f"{bench.id}_chg_period")):
-            return []
+        if bench is None or not A.has(f"{bench.id}_chg_cmp"):
+            return []  # the benchmark is compared only when it shares the subject's dates
         b = _short(bench.name)
         key = f"{sid}_vs_{bench.id}_rel"
         rel = (
@@ -824,23 +876,29 @@ class _Planner:
             if A.has(key) and A.sign(key) != 0
             else ""
         )
+        dates = self._shared_dates([sid, bench.id])
+        when = self.t("trong cùng giai đoạn", "over the same period")
+        caption = self.t("Cùng giai đoạn", "Same period")
+        if dates:
+            when = self.t(f"từ {dates[0]} đến {dates[1]}", f"from {dates[0]} to {dates[1]}")
+            caption = f"{dates[0]} – {dates[1]}"
         narration = self.t(
-            "Đặt hai chỉ số cạnh nhau trong cùng giai đoạn: "
-            f"{A.move(self.sn, f'{sid}_chg_period')}, "
-            f"còn {A.move(b, f'{bench.id}_chg_period')}.{rel}",
-            f"Side by side over the same period: {A.move(self.sn, f'{sid}_chg_period')}, while "
-            f"{A.move(b, f'{bench.id}_chg_period')}.{rel}",
+            f"Đặt hai chỉ số cạnh nhau {when}: "
+            f"{A.move(self.sn, f'{sid}_chg_cmp')}, "
+            f"còn {A.move(b, f'{bench.id}_chg_cmp')}.{rel}",
+            f"Side by side {when}: {A.move(self.sn, f'{sid}_chg_cmp')}, while "
+            f"{A.move(b, f'{bench.id}_chg_cmp')}.{rel}",
         )
         data = {
             "left": {
                 "label": self.sn,
-                "value": self.f(f"{sid}_chg_period", signed=True),
-                "caption": self.t("Cả giai đoạn", "Whole period"),
+                "value": self.f(f"{sid}_chg_cmp", signed=True),
+                "caption": caption,
             },
             "right": {
                 "label": b,
-                "value": self.f(f"{bench.id}_chg_period", signed=True),
-                "caption": self.t("Cả giai đoạn", "Whole period"),
+                "value": self.f(f"{bench.id}_chg_cmp", signed=True),
+                "caption": caption,
             },
         }
         heads = [
@@ -863,73 +921,112 @@ class _Planner:
 
     def slot_table(self) -> list[_Entry]:
         A = self.A
-        rows_series = [s for s in self.brief.series if A.has(f"{s.id}_chg_period")][:8]
+        rows_series = [s for s in self.brief.series if A.has(f"{s.id}_chg_cmp")][:8]
         if len(rows_series) < 2:
             return []
-        columns = [
-            {"label": self.t("Chỉ số", "Series"), "align": "left"},
-            {"label": self.t("Mức cuối", "Last"), "align": "right"},
-            {"label": self.t("Cả kỳ", "Period"), "align": "right"},
-            {"label": self.t("Một tháng", "One month"), "align": "right"},
-            {"label": self.t("Biến động năm", "Annual vol"), "align": "right"},
-            {"label": self.t("Sụt giảm tối đa", "Max drawdown"), "align": "right"},
+        spans = {
+            (A.series_stats[s.id]["first_date"], A.series_stats[s.id]["last_date"])
+            for s in rows_series
+        }
+        same_dates = len(spans) == 1  # else the period column is the comparison window
+        period = self.t("Cả kỳ", "Period") if same_dates else self.t("Kỳ so sánh", "Same span")
+        # label, fact key, signed
+        shown = [
+            (self.t("Mức cuối", "Last"), "last", False),
+            (period, "chg_cmp", True),
+            (self.t("Một tháng", "One month"), "chg_1m", True),
+            (self.t("Biến động năm", "Annual vol"), "vol", False),
+            (self.t("Sụt giảm tối đa", "Max drawdown"), "maxdd", False),
         ]
+        if self.narrow:  # four short columns fit: the latest level and one-month change go
+            shown = [
+                (self.t("Cả kỳ", "Period"), "chg_cmp", True)
+                if same_dates
+                else (self.t("Cùng kỳ", "Same span"), "chg_cmp", True),
+                (self.t("Biến động", "Vol"), "vol", False),
+                (self.t("Sụt giảm", "Drawdown"), "maxdd", False),
+            ]
+        columns = [{"label": self.t("Chỉ số", "Series"), "align": "left"}]
+        columns += [{"label": label, "align": "right"} for label, _, _ in shown]
 
         def cell(key: str, *, signed: bool = False) -> str:
             return self.f(key, signed=signed) if A.has(key) else "—"
 
         rows = [
-            [
-                _short(s.name),
-                cell(f"{s.id}_last"),
-                cell(f"{s.id}_chg_period", signed=True),
-                cell(f"{s.id}_chg_1m", signed=True),
-                cell(f"{s.id}_vol"),
-                cell(f"{s.id}_maxdd"),
-            ]
+            [_short(s.name), *(cell(f"{s.id}_{key}", signed=signed) for _, key, signed in shown)]
             for s in rows_series
         ]
+        ranked = [s for s in rows_series if A.series_stats[s.id]["mode"] == "return"]
         best = max(
-            (s for s in rows_series if A.series_stats[s.id]["mode"] == "return"),
-            key=lambda s: A.series_stats[s.id]["chg_period"],
+            ranked,
+            key=lambda s: float(A.fact(f"{s.id}_chg_cmp").value),  # type: ignore[arg-type]
             default=None,
         )
-        vols = [s for s in rows_series if A.has(f"{s.id}_vol")]
+        # volatilities over different dates are not compared
+        vols = [s for s in rows_series if A.has(f"{s.id}_vol")] if same_dates else []
         wild = max(vols, key=lambda s: A.series_stats[s.id]["vol_annual"], default=None)
+        # "most" needs something to be more than: no single series, no tie as displayed
+        changes = [self.f(f"{s.id}_chg_cmp", signed=True) for s in ranked]
+        if best and (len(ranked) < 2 or changes.count(changes[ranked.index(best)]) > 1):
+            best = None
+        swings = [self.f(f"{s.id}_vol") for s in vols]
+        if wild and (len(vols) < 2 or swings.count(swings[vols.index(wild)]) > 1):
+            wild = None
         heads = [self.t("Các chỉ số chính trong một bảng", "The key numbers in one table")]
         narration = self.t(
             "Bảng gom các số liệu chính của từng chỉ số.", "The table gathers the key numbers."
         )
-        if best and wild:
-            bs, ws = _short(best.name), _short(wild.name)
-            gain = A.delta(f"{best.id}_chg_period")
-            vol = self.f(f"{wild.id}_vol")
-            if best.id == wild.id:
+        ws = _short(wild.name) if wild else ""
+        vol = self.f(f"{wild.id}_vol") if wild else ""
+        if best:
+            bs = _short(best.name)
+            gain = A.delta(f"{best.id}_chg_cmp")
+            # the best of a falling group fell the least; it did not gain
+            top_vi, top_en, of_vi, of_en = {
+                1: ("tăng nhiều nhất", "gained most", "cao nhất nhóm", "the most in the group"),
+                -1: (
+                    "giảm ít nhất",
+                    "fell least",
+                    "mức giảm ít nhất nhóm",
+                    "the smallest fall in the group",
+                ),
+                0: (
+                    "giữ giá tốt nhất",
+                    "held up best",
+                    "tốt nhất nhóm",
+                    "the best in the group",
+                ),
+            }[A.sign(f"{best.id}_chg_cmp")]
+            clause = self.t(f" {bs} {gain}, {of_vi}", f" {bs} was {gain}, {of_en}")
+            if wild and wild.id == best.id:
+                heads.insert(
+                    0,
+                    self.t(f"{bs} {top_vi}, biến động mạnh nhất", f"{bs} {top_en} and swung most"),
+                )
+                narration += clause + self.t(
+                    f", và cũng biến động mạnh nhất, ở mức {vol} mỗi năm.",
+                    f", and also swung the most, at {vol} a year.",
+                )
+            elif wild:
                 heads.insert(
                     0,
                     self.t(
-                        f"{bs} tăng nhiều và biến động mạnh nhất", f"{bs} gained and swung most"
+                        f"{bs} {top_vi}, {ws} biến động nhất", f"{bs} {top_en}, {ws} swung most"
                     ),
                 )
-                narration += self.t(
-                    f" {bs} {gain}, cao nhất nhóm, và cũng biến động mạnh nhất, ở mức {vol} "
-                    "mỗi năm.",
-                    f" {bs} was {gain}, the most in the group, and also swung the most, at "
-                    f"{vol} a year.",
+                narration += clause + self.t(
+                    f". {ws} biến động mạnh nhất, ở mức {vol} mỗi năm.",
+                    f". {ws} swung the most, at {vol} a year.",
                 )
             else:
-                heads.insert(
-                    0,
-                    self.t(
-                        f"{bs} mạnh nhất, {ws} biến động nhất",
-                        f"{bs} gained most, {ws} swung most",
-                    ),
-                )
-                narration += self.t(
-                    f" {bs} {gain}, cao nhất nhóm. {ws} biến động mạnh nhất, ở mức {vol} mỗi năm.",
-                    f" {bs} was {gain}, the most in the group. {ws} swung the most, at {vol} a "
-                    "year.",
-                )
+                heads.insert(0, self.t(f"{bs} {top_vi}", f"{bs} {top_en}"))
+                narration += clause + "."
+        elif wild:
+            heads.insert(0, self.t(f"{ws} biến động mạnh nhất", f"{ws} swung most"))
+            narration += self.t(
+                f" {ws} biến động mạnh nhất, ở mức {vol} mỗi năm.",
+                f" {ws} swung the most, at {vol} a year.",
+            )
         return [
             self.make(
                 "table",
@@ -1002,7 +1099,7 @@ class _Planner:
         ]
 
     def slot_timeline(self) -> list[_Entry]:
-        links = [n for n in self.A.news_links][:8]
+        links = self.A.news_links[: 3 if self.narrow else 8]
         if len(links) < 2:
             return []
         by_news = {n.id: n for n in self.brief.news}
@@ -1080,7 +1177,7 @@ class _Planner:
                     scene_id=f"{sid}-kpi",
                 )
             )
-            line = self._series_payload(s, rebase=False, keep_dates=set())
+            line = self._series_payload(s, window=None, keep_dates=set())
             if A.has(f"{sid}_maxdd"):
                 dd = self.f(f"{sid}_maxdd", magnitude=True)
                 line_heads = [
@@ -1121,7 +1218,15 @@ class _Planner:
             "drawdown is the largest fall from a peak to the next low. All of it only describes "
             "past data.",
         )
-        data = {"text": narration}
+        shown = narration
+        if self.narrow:  # the whole paragraph does not fit on screen
+            shown = self.t(
+                "Biến động năm: độ lệch chuẩn lợi suất ngày, nhân căn số phiên trong năm. Sụt "
+                "giảm tối đa: từ đỉnh xuống đáy. Chỉ mô tả quá khứ.",
+                "Annual volatility: daily standard deviation times the root of sessions a year. "
+                "Maximum drawdown: peak to low. Past data only.",
+            )
+        data = {"text": shown}
         return [
             self.make(
                 "method",

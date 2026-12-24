@@ -37,8 +37,10 @@ Evaluation discipline
   recomputes the same ones.
 * Every policy is evaluated on the same test seeds (paired); ``agent`` and each baseline are
   compared with a paired bootstrap on the per-episode return.  ``agent_beats`` needs a positive
-  mean difference and a two-sided bootstrap p-value below 0.05; with a handful of episodes,
-  many baselines and a single seed this is weak evidence, which the warnings state.
+  mean difference and a two-sided bootstrap p-value below 0.05.  With a handful of episodes
+  this is weak evidence (the warnings say so below 30 test episodes); the p-values are not
+  adjusted for testing against several baselines, and a single training seed says nothing
+  about the spread across seeds.
 * A wrapped environment may change the reward scale (``scale_reward``); returns are in the
   scale of the wrapped environment for every policy alike.  With ``discretize`` the baselines'
   continuous actions are mapped to the nearest grid point.
@@ -53,13 +55,14 @@ import math
 import statistics
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from vietquant.core.payload import SIMULATION_WARNING
 from vietquant.core.spec import LabConfigError, _int, _number, _object, _text, _timestamp
+from vietquant.distribution import extra_install_command
 from vietquant.rl import book_policies, policies
 from vietquant.rl.agents import (
     SB3_AGENTS,
@@ -69,7 +72,7 @@ from vietquant.rl.agents import (
     make_agent,
 )
 from vietquant.rl.agents import agents as agent_registry
-from vietquant.rl.core import Env, Wrapper
+from vietquant.rl.core import _READ, Env, Wrapper
 from vietquant.rl.evaluate import evaluate_policy, learning_curve, rollout
 from vietquant.rl.execution import ExecutionEnv
 from vietquant.rl.market_making import MarketMakingEnv
@@ -288,12 +291,16 @@ DEMO_RL_EXPERIMENT: dict[str, Any] = {
 
 @dataclass(frozen=True, slots=True)
 class RLExperiment:
-    """``summary`` (JSON-safe), ``tables``, the ``kind = "rl"`` ``payload`` and the ``agent``."""
+    """``summary`` (JSON-safe), ``tables``, the ``kind = "rl"`` ``payload``, the ``agent`` and
+    the ``data_fingerprint`` of the run: its ``env`` config, then the fingerprint of each
+    distinct set of bars and each file its environments read (``data`` bars, the lake files of
+    the window, replay files), in the order first read."""
 
     summary: dict[str, Any]
     tables: dict[str, Table]
     payload: dict[str, Any]
     agent: Agent
+    data_fingerprint: str = ""
 
     def _repr_html_(self) -> str:
         from vietquant.viz.notebook import show
@@ -471,7 +478,7 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
     _guard("agent.name", lambda: agent_registry.require_enabled(name))
     if name in (*SB3_AGENTS, *TORCH_AGENTS) and name not in agent_names():
         raise LabConfigError(
-            f"agent.name {name!r} needs the optional [drl] extra: pip install 'vietquant[drl]'"
+            f"agent.name {name!r} needs the optional [drl] extra: {extra_install_command('drl')}"
         )
     params = _plain_dict(agent.get("params", {}), "agent.params")
     out["agent"] = {"name": agent["name"], "params": {"seed": seed, **params}}
@@ -724,9 +731,15 @@ def _iso(moment: datetime) -> str:
 
 
 def _paired(
-    a: Sequence[float], b: Sequence[float], n_boot: int, seed: int
-) -> tuple[float, float, float, float]:
-    diffs = [x - y for x, y in zip(a, b, strict=True)]
+    a: Mapping[str, Any], b: Mapping[str, Any], n_boot: int, seed: int
+) -> tuple[float, float | None, float | None, float | None]:
+    """Paired difference of two ``evaluate_policy`` results: mean, interval and p-value.
+
+    When both replayed one path in every episode the mean is exact and nothing is tested.
+    """
+    diffs = [x - y for x, y in zip(a["returns"], b["returns"], strict=True)]
+    if a["distinct_episodes"] == 1 and b["distinct_episodes"] == 1:
+        return statistics.fmean(diffs), None, None, None
     low, high = bootstrap_ci(diffs, "mean", n_boot=n_boot, alpha=ALPHA, seed=seed)
     return (
         statistics.fmean(diffs),
@@ -742,6 +755,9 @@ def _counting(policy: Callable[..., Any], sink: list[Any]) -> Callable[..., Any]
         sink.append(action)
         return action
 
+    hook = getattr(policy, "reset_state", None)
+    if hook is not None:  # a stateful policy keeps its per-episode reset
+        counted.reset_state = hook  # type: ignore[attr-defined]
     return counted
 
 
@@ -880,8 +896,8 @@ def _evaluate(
     comparison: dict[str, list[Any]] = {
         k: []
         for k in (
-            "policy", "kind", "episodes", "mean_return", "std_return", "ci_low", "ci_high",
-            "mean_steps", *(f"mean_{k}" for k in info_keys),
+            "policy", "kind", "episodes", "distinct_episodes", "mean_return", "std_return",
+            "ci_low", "ci_high", "mean_steps", *(f"mean_{k}" for k in info_keys),
             "diff_mean", "diff_ci_low", "diff_ci_high", "diff_pvalue",
             "agent_diff_mean", "agent_diff_pvalue", "agent_beats",
         )
@@ -894,6 +910,7 @@ def _evaluate(
             "policy": name,
             "kind": "agent" if name == AGENT else "baseline",
             "episodes": r["episodes"],
+            "distinct_episodes": r["distinct_episodes"],
             "mean_return": r["mean_return"],
             "std_return": r["std_return"],
             "ci_low": r["ci_low"],
@@ -904,11 +921,11 @@ def _evaluate(
             "agent_diff_mean": None, "agent_diff_pvalue": None, "agent_beats": None,
         }  # fmt: skip
         if name != reference:
-            d = _paired(r["returns"], results[reference]["returns"], ev["n_boot"], boot_seed)
+            d = _paired(r, results[reference], ev["n_boot"], boot_seed)
             row.update(diff_mean=d[0], diff_ci_low=d[1], diff_ci_high=d[2], diff_pvalue=d[3])
         if name != AGENT:
-            d = _paired(results[AGENT]["returns"], r["returns"], ev["n_boot"], boot_seed)
-            beats = d[0] > 0.0 and d[3] < ALPHA
+            d = _paired(results[AGENT], r, ev["n_boot"], boot_seed)
+            beats = d[0] > 0.0 and d[3] is not None and d[3] < ALPHA
             row.update(agent_diff_mean=d[0], agent_diff_pvalue=d[3], agent_beats=beats)
             versus[name] = {
                 "diff_mean": d[0], "ci_low": d[1], "ci_high": d[2], "p_value": d[3],
@@ -917,6 +934,7 @@ def _evaluate(
         for key, value in row.items():
             comparison[key].append(value)
         summary_policies[name] = {
+            "distinct_episodes": r["distinct_episodes"],
             "mean_return": r["mean_return"],
             "std_return": r["std_return"],
             "ci_low": r["ci_low"],
@@ -975,6 +993,7 @@ def _stack_rollouts(tables: Mapping[str, Table], env: Env) -> Table:
             if c not in columns:
                 columns.append(c)
     out: dict[str, list[Any]] = {"policy": [], **{c: [] for c in columns}}
+    names_of: dict[object, str] = dict(enumerate(env.action_names))
     if isinstance(env.action_space, Discrete):
         out["action_name"] = []
     for name, table in tables.items():
@@ -983,7 +1002,7 @@ def _stack_rollouts(tables: Mapping[str, Table], env: Env) -> Table:
         for c in columns:
             out[c].extend(table[c] if c in table else [None] * n)
         if isinstance(env.action_space, Discrete):
-            out["action_name"].extend(env.action_names[a] for a in table["action"])
+            out["action_name"].extend(names_of[a] for a in table["action"])
     return Table(out, name="test_rollout")
 
 
@@ -1047,8 +1066,7 @@ def _state_series(cls: type[Env], table: Table) -> list[float | None] | None:
     if cls is MarketMakingEnv:
         return [_fin(v) for v in table["info_inventory"]]
     if cls is PortfolioEnv:
-        weights = [c for c in table.columns if c.startswith("info_weight:")]
-        return [_fin(sum(abs(float(table[c][i])) for c in weights)) for i in range(len(table))]
+        return [_fin(v) for v in table["info_gross_leverage"]]
     return None
 
 
@@ -1262,10 +1280,22 @@ def _warnings(cfg: Mapping[str, Any], test: Mapping[str, Any]) -> list[str]:
             f"Only {test['episodes']} test episodes: confidence intervals are wide and the "
             "p-values weak."
         )
+    same = [n for n, p in test["policies"].items() if p["distinct_episodes"] == 1]
+    if same:
+        out.append(
+            f"The {test['episodes']} test episodes are identical for {', '.join(same)} (1 "
+            "distinct path, e.g. one data window whatever the seed): no confidence interval, "
+            "and no p-value between two such policies."
+        )
     for name, v in test["agent_vs_baselines"].items():
         if v["beats"]:
             continue
-        if v["diff_mean"] > 0:
+        if v["p_value"] is None:
+            out.append(
+                f"The agent's difference from {name} ({v['diff_mean']:+.4g}) is exact for the "
+                "one path both replay, and untested."
+            )
+        elif v["diff_mean"] > 0:
             out.append(
                 f"The agent's mean advantage over {name} ({v['diff_mean']:+.4g}) is not "
                 f"significant (paired p = {v['p_value']:.3f})."
@@ -1283,15 +1313,41 @@ def _prepare(config: object, base_dir: Path | None) -> tuple[dict[str, Any], _Ch
     return cfg, _build_chains(cfg)
 
 
+def _recorded(config: Mapping[str, Any], run: Callable[[], RLExperiment]) -> RLExperiment:
+    """``run()`` with its ``data_fingerprint`` set from what its environments read."""
+    from vietquant.experiments.registry import fingerprint
+
+    read: dict[object, object] = {}
+    token = _READ.set(read)
+    try:
+        experiment = run()
+    finally:
+        _READ.reset(token)
+    inputs: dict[str, object] = {}
+    for item in read.values():
+        if isinstance(item, Path):
+            inputs.setdefault(str(item.resolve()), item)
+        else:
+            digest = fingerprint(item)
+            inputs.setdefault(digest, digest)
+    return replace(
+        experiment, data_fingerprint=fingerprint(config.get("env", {}), *inputs.values())
+    )
+
+
 def run_rl_experiment(config: Mapping[str, Any], *, base_dir: Path | None = None) -> RLExperiment:
     """Train the configured agent on the training data and evaluate it out of sample."""
-    cfg, chains = _prepare(config, base_dir)
-    agent = _guard(
-        "agent",
-        lambda: make_agent(cfg["agent"]["name"], chains.train, **cfg["agent"]["params"]),
-    )
-    records, valid = _train(cfg, chains, agent)
-    return _finish(cfg, chains, agent, records, valid)
+
+    def run() -> RLExperiment:
+        cfg, chains = _prepare(config, base_dir)
+        agent = _guard(
+            "agent",
+            lambda: make_agent(cfg["agent"]["name"], chains.train, **cfg["agent"]["params"]),
+        )
+        records, valid = _train(cfg, chains, agent)
+        return _finish(cfg, chains, agent, records, valid)
+
+    return _recorded(config, run)
 
 
 def run_rl_evaluation(
@@ -1304,7 +1360,11 @@ def run_rl_evaluation(
     """
     if not isinstance(agent, Agent):
         raise LabConfigError("agent must be a vietquant.rl.Agent")
-    cfg, chains = _prepare(config, base_dir)
-    _check_agent_spaces(chains, agent)
-    cfg["agent"] = {**cfg["agent"], "name": agent.name}
-    return _finish(cfg, chains, agent, None, {})
+
+    def run() -> RLExperiment:
+        cfg, chains = _prepare(config, base_dir)
+        _check_agent_spaces(chains, agent)
+        cfg["agent"] = {**cfg["agent"], "name": agent.name}
+        return _finish(cfg, chains, agent, None, {})
+
+    return _recorded(config, run)

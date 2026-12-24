@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import random
 import statistics as st
+import sys
+from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_rl_offline import FirstStepZero, steps_chain
 
 from vietquant.rl.core import Env, check_env
 from vietquant.rl.imitation import behaviour_cloning, dagger, expert_dataset
@@ -156,3 +161,9 @@ def test_dagger_with_box_actions_clones_a_linear_expert():
     for x in (-6.0, -1.0, 0.5, 3.0):
         assert result.agent.act((x,))[0] == pytest.approx(law((x,))[0], abs=1e-6)
     assert list(result.history["agreement"])[1] == pytest.approx(1.0)
+
+
+def test_dagger_resets_a_stateful_expert_every_episode():
+    env = steps_chain()
+    result = dagger(env, FirstStepZero(), make_agent(env), rounds=1, episodes_per_round=3, seed=0)
+    assert list(result.history["mixture_return"]) == [1.0]  # the first round follows the expert

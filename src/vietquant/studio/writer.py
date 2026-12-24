@@ -67,6 +67,11 @@ def _code_version(sheet: FactSheet) -> str:
         return "unknown"
 
 
+#: Notes for whoever publishes a report (images left out, the LLM's trouble).  They stay in
+#: ``facts.json``, out of the article.
+PUBLISHER_NOTES = ("Images skipped", "LLM (")
+
+
 def article_markdown(
     sheet: FactSheet,
     lang: str,
@@ -78,7 +83,8 @@ def article_markdown(
 
     ``sections`` are ``(heading, body)`` with the body already rendered.  ``charts`` are image
     names (``charts/<name>.png``).  The method block (after :data:`METHOD_MARKER`) copies the
-    sheet notes, data hash and code version; the bundle verifier does not number-check it.
+    sheet notes for readers, data hash and code version; the bundle verifier does not
+    number-check it.
     """
     if lang not in DISCLAIMER:
         raise ValueError(f"unsupported language {lang!r}; use 'vi' or 'en'")
@@ -94,7 +100,7 @@ def article_markdown(
         ("Dữ liệu (sha256)", "Phiên bản mã") if lang == "vi" else ("Data (sha256)", "Code version")
     )
     lines += [METHOD_MARKER, f"## {_METHOD_HEADING[lang]}", ""]
-    lines += [f"- {note}" for note in sheet.notes]
+    lines += [f"- {note}" for note in sheet.notes if not note.startswith(PUBLISHER_NOTES)]
     data_hash = sheet.provenance.get("data_sha256")
     if data_hash:
         lines.append(f"- {labels[0]}: `{data_hash}`")

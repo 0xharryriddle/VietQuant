@@ -609,6 +609,9 @@ pub struct Core {
     pub resp_count: i64,
     pub moved_x: i64,
     pub moved_l: i64,
+    /// Exchange time of the latest depth, snapshot or clear event on the local clock (its local
+    /// time when it carries no exchange stamp); `-1` before the first one.
+    pub feed_ts: i64,
     scratch: Vec<usize>,
     /// Market-impact overlay: pending returns in expiry order, per-level generation, transient
     /// price displacement (ticks) as of `imp_t`.
@@ -697,6 +700,7 @@ impl Core {
             resp_count: 0,
             moved_x,
             moved_l,
+            feed_ts: -1,
             scratch: Vec::new(),
             imp_q: VecDeque::new(),
             imp_gen: HashMap::new(),
@@ -890,6 +894,7 @@ impl Core {
         match e.kind {
             DEPTH | SNAPSHOT => {
                 self.l_depth.set_level(e.side, e.price, e.qty);
+                self.feed_ts = if e.other >= 0 { e.other } else { e.ts };
                 if vis {
                     self.vis_feed(e.side, e.price, e.other, e.qty);
                 }
@@ -897,6 +902,7 @@ impl Core {
             TRADE => self.out.trades.push((e.ts, e.side, e.price, e.qty)),
             CLEAR => {
                 self.l_depth.clear(e.side);
+                self.feed_ts = if e.other >= 0 { e.other } else { e.ts };
                 if vis {
                     self.vis_clear(e.side, e.other);
                 }
@@ -1062,7 +1068,10 @@ impl Core {
 
     fn x_rest(&mut self, o: &mut Order, ts: i64) {
         o.status = if o.exec_qty != 0 { S_PARTIAL } else { S_NEW };
-        o.rest_ts = ts;
+        if o.rest_ts < 0 {
+            // a modified order keeps the time it first rested
+            o.rest_ts = ts;
+        }
         self.rest_seq += 1;
         o.rest_seq = self.rest_seq;
         let level = self.x_depth.qty_at(o.side, o.price);
@@ -1250,7 +1259,8 @@ impl Core {
         }
         let s = self.imp_s * exp_neg((ts - self.imp_t) as f64 / c.decay);
         let inst = g * (qty as f64);
-        let shift = (s + (o.side as f64) * (inst * 0.5) + 0.5).floor() as i64;
+        // a sell mirrors a buy: both round half a tick away from the touch
+        let shift = o.side * ((o.side as f64) * s + inst * 0.5 + 0.5).floor() as i64;
         let mut px = price + shift;
         if o.otype == LIMIT {
             px = if o.side > 0 {
@@ -1609,6 +1619,25 @@ mod tests {
             .chunks(XREC_STRIDE)
             .filter(|r| r[0] == XREC_FILL)
             .collect()
+    }
+
+    #[test]
+    fn feed_ts_is_the_exchange_stamp_of_the_latest_local_book_event() {
+        // (kind, exch_ts, local_ts, side, price, qty): a trade does not move the stamp, a depth
+        // event without an exchange stamp uses its local time
+        let rows = [
+            (DEPTH, 1_000, 1_500, 1, 100, 5),
+            (TRADE, 1_200, 1_600, -1, 100, 1),
+            (DEPTH, -1, 3_000, -1, 101, 5),
+        ];
+        let mut c = Core::new(cfg(Queue::RiskAverse, false), &rows);
+        assert_eq!(c.feed_ts, -1);
+        c.run(1_500, false, -1, false);
+        assert_eq!(c.feed_ts, 1_000);
+        c.run(2_000, false, -1, false);
+        assert_eq!(c.feed_ts, 1_000);
+        c.run(3_000, false, -1, false);
+        assert_eq!(c.feed_ts, 3_000);
     }
 
     #[test]

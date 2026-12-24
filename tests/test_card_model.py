@@ -6,6 +6,7 @@ import json
 import math
 import re
 from dataclasses import replace
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from vietquant.card import (
     Meter,
     Metric,
     ResearchCard,
+    check_display,
     format_metric,
     load_card,
     to_html,
@@ -104,6 +106,18 @@ def test_markdown_and_html_embed_the_card(tmp_path: Path, suffix: str):
     assert verify_card(again) == []
     assert again.limits == card.limits
     assert again.result_sha256 == card.result_sha256
+
+
+@pytest.mark.parametrize("lang", ["vi", "en"])
+@pytest.mark.parametrize("suffix", ["md", "html"])
+@pytest.mark.parametrize("wall", [1.0951, 1])
+def test_display_matches_the_recorded_time_after_loading(tmp_path, lang, suffix, wall):
+    # 1.0951 s and 1.095 s would give different two-decimal strings. An integer
+    # duration also has to survive JSON reload as the same representation.
+    card = make_card(lang=lang, cost=Cost(wall_s=wall, cpu_s=0.0049))
+    path = card.write(tmp_path / f"card.{suffix}")
+    assert check_display(path).status == "matches"
+    assert ("0,005 giây" if lang == "vi" else "0.005 s") in path.read_text(encoding="utf-8")
 
 
 def test_editing_the_embedded_json_is_detected(tmp_path: Path):
@@ -219,6 +233,53 @@ def test_evidence_uses_words_never_repeats_the_figures_and_shows_the_rule_under_
     assert "Hộp khóa (lockbox)" in vi and "Mã băm bộ câu hỏi" in vi
 
 
+def test_a_blocked_record_is_visible_even_without_the_app():
+    card = make_card(
+        evidence={"eligibility": "blocked", "eligibility_reasons": ["ledger_gap", "other_reason"]}
+    )
+    for text in (visible(to_html(card)), to_markdown(card).split("<!--")[0]):
+        assert "Blocked" in text and "Trial records are missing or out of sequence." in text
+        assert "other_reason" in text
+
+
+def test_every_eligibility_reason_has_a_sentence_on_cards_and_dashboards():
+    from vietquant.research.study import BLOCKING_REASONS, LIMITING_REASONS
+
+    script = files("vietquant.viz").joinpath("assets/dashboard.js").read_text(encoding="utf-8")
+    table = script[script.index("const STUDY_REASONS = {") :]
+    dashboard = dict(re.findall(r'^  (\w+): "([^"]+)",$', table[: table.index("};")], re.M))
+    codes = BLOCKING_REASONS + LIMITING_REASONS
+    assert set(dashboard) == set(codes)
+    for code in codes:
+        evidence = {"eligibility": "limited", "eligibility_reasons": [code]}
+        assert dashboard[code] in to_markdown(make_card(evidence=evidence))
+        translated = re.search(rf'^  "{re.escape(dashboard[code])}": ("[^"]+"),$', script, re.M)
+        assert translated, f"the dashboards have no Vietnamese sentence for {code}"
+        assert json.loads(translated[1]) in to_markdown(make_card(lang="vi", evidence=evidence))
+
+
+def test_the_extra_overfitting_figures_have_words_and_units():
+    ev = {
+        "pbo": 0.4,
+        "pbo_se": 0.021,
+        "prob_oos_loss": 0.31,
+        "deflated_sharpe_iid": 0.957,
+        "autocorrelation": 0.224,
+    }
+    en = to_markdown(make_card(evidence=ev))
+    for label, value in (
+        ("Standard error of the overfitting probability", "2%"),
+        ("Probability of an out-of-sample loss", "31%"),
+        ("Deflated Sharpe probability if returns were independent", "96%"),
+        ("Return autocorrelation the Sharpe tests allow for", "0.22"),
+    ):
+        assert re.search(rf"{label}\W+{re.escape(value)}", en), label
+    vi = to_markdown(make_card(lang="vi", evidence=ev))
+    assert re.search(r"được tính trong kiểm định Sharpe\W+0,22", vi)
+    metric = Metric("pbo", "Probability of overfitting (PBO)", 0.4, "pct", 0, "±4% from sampling")
+    assert "Standard error" not in to_markdown(make_card(evidence=ev, metrics=(metric,)))
+
+
 def test_provenance_is_a_short_human_line_with_hashes_cut_to_12_characters():
     prov = {
         "data": {
@@ -273,6 +334,17 @@ def test_equity_series_is_drawn_as_a_labelled_inline_svg():
     assert "#" not in svg  # drawn with the page tokens, so it follows the dark theme
     vi = to_html(make_card(lang="vi", artifacts=(series,)))
     assert "Đường vốn: sma 20." in vi and "thấp nhất 90,5, cao nhất 120,0" in vi
+
+
+def test_long_equity_series_draws_the_low_its_label_names():
+    points = [[f"d{i:04d}", 100_000.0 + 10 * i] for i in range(1000)]
+    points[501][1] = 60_000.0  # a one-session crash, recovered the next session
+    series = {"id": "equity", "kind": "series", "role": "equity", "points": points}
+    page = to_html(make_card(artifacts=(series,)))
+    assert "low 60,000.0" in page
+    path = re.search(r'<path class="line" d="([^"]+)"', page).group(1)
+    lowest = max(float(y) for y in re.findall(r"[ML][\d.]+ ([\d.]+)", path))
+    assert lowest == 156.0  # the bottom of the 160 px plot (4 px padding): the low is drawn
 
 
 @pytest.mark.parametrize(

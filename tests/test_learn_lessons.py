@@ -100,6 +100,21 @@ def test_every_lesson_has_runnable_code_and_the_output_it_states(lang, tmp_path)
 
 
 @pytest.mark.parametrize("lang", LANGS)
+def test_lesson_two_computes_cvar_the_way_its_exercises_are_graded(lang, tmp_path):
+    # expected shortfall at 95%: the mean of the worst 5% of T losses; 0.05·T = 37.8 here, so the
+    # 38th worst loss counts with weight 0.8 (the historical_cvar exercises use this definition)
+    lesson = next(x for x in list_lessons(lang) if x.id == "risk_drawdown")
+    namespace: dict = {"__name__": "lesson"}
+    for blk in blocks(lesson.body):
+        execute(blk, namespace, tmp_path)
+    worst = sorted((-r for r in namespace["returns"]), reverse=True)
+    tail = 0.05 * len(worst)
+    whole = int(tail)
+    want = (sum(worst[:whole]) + (tail - whole) * worst[whole]) / tail
+    assert namespace["cvar95"] == pytest.approx(want, rel=1e-12)
+
+
+@pytest.mark.parametrize("lang", LANGS)
 def test_lesson_prose_has_no_advisory_wording(lang):
     for lesson in list_lessons(lang):
         prose = re.sub(r"```.*?```", "", lesson.body, flags=re.DOTALL)

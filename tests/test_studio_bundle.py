@@ -95,6 +95,20 @@ def test_bundle_round_trip_and_tamper(tmp_path: Path) -> None:
     assert verify_bundle(root) == ["missing file: notes/x.txt"]
 
 
+def test_bundle_records_the_commit_of_the_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vietquant.experiments import registry
+
+    # what code_version() returns in a git checkout with uncommitted changes
+    monkeypatch.setattr(registry, "_VERSION", "0.4.0+g0123456789ab.dirty")
+    sheet = _sheet()
+    root = write_bundle(tmp_path / "b", sheet, _draft(sheet))
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["code_version"] == "0.4.0+g0123456789ab.dirty"
+    assert verify_bundle(root) == []
+
+
 def test_verify_rechecks_numbers_and_compliance(tmp_path: Path) -> None:
     sheet = _sheet()
     root = write_bundle(tmp_path / "b", sheet, _draft(sheet))
@@ -188,7 +202,13 @@ def test_rewrite_request_shape_and_key_use() -> None:
 
 @pytest.mark.parametrize(
     "raw",
-    [b"not json", json.dumps({"choices": []}).encode(), _reply(["only one"])],
+    [
+        b"not json",
+        json.dumps({"choices": []}).encode(),
+        _reply(["only one"]),
+        json.dumps({"choices": [{"message": {"content": '{"posts":' * 20_000}}]}).encode(),
+    ],
+    ids=["text", "no choice", "one post", "nested"],
 )
 def test_rewrite_rejects_bad_replies(raw: bytes) -> None:
     with pytest.raises(LLMError):
@@ -217,6 +237,33 @@ def test_polish_falls_back_when_model_invents_number() -> None:
     )
     assert posts == finalize_thread(draft, "en", sheet)
     assert len(notes) == 1 and "7.77%" in notes[0] and "sk-secret" not in notes[0]
+
+
+def test_polish_keeps_the_draft_when_the_model_drops_the_synthetic_label() -> None:
+    sheet = _sheet()
+    sheet.provenance["source"] = "synthetic"
+    draft = ["[Synthetic data] VN30 rose 1.23%.", "More."]
+    posts, notes = polish(
+        draft, sheet, "en", CONFIG, transport=lambda *_: _reply(["VN30 rose 1.23%.", "More."])
+    )
+    assert posts == finalize_thread(draft, "en", sheet)
+    assert posts[0].startswith("[Synthetic data] ")
+    assert len(notes) == 1 and "synthetic" in notes[0]
+
+
+def test_verify_flags_a_synthetic_thread_without_its_label(tmp_path: Path) -> None:
+    sheet = _sheet()
+    sheet.provenance["source"] = "synthetic"
+    threads = {
+        lang: finalize_thread([label + render("VN30 {ret:+}.", sheet, lang), "x"], lang, sheet)
+        for lang, label in (("vi", "[Dữ liệu mô phỏng] "), ("en", "[Synthetic data] "))
+    }
+    root = write_bundle(tmp_path / "b", sheet, Draft(threads, {}))
+    assert verify_bundle(root) == []
+    path = root / "thread.en.txt"
+    path.write_text(path.read_text(encoding="utf-8").replace("[Synthetic data] ", ""), "utf-8")
+    problems = verify_bundle(root)
+    assert any("thread.en.txt post 1" in p and "[Synthetic data]" in p for p in problems)
 
 
 def test_polish_falls_back_on_transport_error_and_advice() -> None:

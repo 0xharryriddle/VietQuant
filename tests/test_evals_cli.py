@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import import_module
@@ -18,31 +20,36 @@ from test_evals_run import make_items, spec
 from vietquant.card import load_card, verify_card
 from vietquant.cli.evals import add_evals_parser, run_evals_command
 from vietquant.evals import fetch as fetch_module
-from vietquant.evals.core import EvalError
+from vietquant.evals.core import EvalError, Target
 
 SPECS = {
     "syn-num": spec("syn-num"),
     "syn-two": replace(spec("syn-two"), domain="finance"),
     "syn-env": replace(spec("syn-env"), tier="adapter", scorer="exact"),
+    "syn-judged": replace(spec("syn-judged"), tier="extended", judge=True),
 }
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Item ``i`` (the number ``i + 1``) is answered right when ``i`` is even, else wrong."""
+    """Item ``i`` (the number ``i + 1``) is answered right when ``server.right(i)``.  The model
+    ``judge`` finds every answer right.  ``fail``: the models whose requests fail."""
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         server = self.server
         server.requests.append({"auth": self.headers.get("Authorization"), "body": body})
-        if server.fail:
-            self.send_response(503)
+        if body["model"] in server.fail:
+            self.send_response(server.fail[body["model"]])
             self.end_headers()
+            self.wfile.write(b'{"error": "out of order"}')
             return
         try:
             number = int(body["messages"][-1]["content"].split()[-1].rstrip("."))
         except ValueError:  # a real benchmark prompt: answer with nothing gradable
             number = 0
-        texts = [f"Final answer: {number if (number - 1) % 2 == 0 else -1}"]
+        texts = [f"Final answer: {number if server.right(number - 1) else -1}"]
+        if body["model"].endswith("judge"):
+            texts = ['{"correct": true, "reason": "same"}']
         data = json.dumps(
             {
                 "choices": [{"message": {"content": t}} for t in texts],
@@ -59,16 +66,23 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-@pytest.fixture
-def endpoint():
+@contextmanager
+def serving(right):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.requests, server.fail = [], False
+    server.requests, server.fail, server.right = [], {}, right
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     server.url = f"http://127.0.0.1:{server.server_address[1]}/v1"
     yield server
     server.shutdown()
     server.server_close()
+
+
+@pytest.fixture
+def endpoint():
+    """Right on every second item."""
+    with serving(lambda i: i % 2 == 0) as server:
+        yield server
 
 
 @pytest.fixture(autouse=True)
@@ -103,6 +117,8 @@ def registry(monkeypatch, tmp_path):
         benchmark_id, *, split=None, limit=None, sample=None, sample_seed=0, offline=False
     ):
         items = [replace(i, benchmark=benchmark_id) for i in make_items(8, per_group=2)]
+        if benchmark_id == "syn-judged":
+            items = [replace(i, target=Target("judge", str(i.target.value))) for i in items]
         if sample is not None:
             return sample_items(items, sample, seed=sample_seed)
         return items[:limit] if limit is not None else items
@@ -220,15 +236,157 @@ def test_run_suite_aggregates_and_skips_adapters(tmp_path, endpoint, capsys) -> 
 
 
 def test_failed_requests_exit_1_but_write_the_result(tmp_path, endpoint, capsys) -> None:
-    endpoint.fail = True
+    endpoint.fail = {"m": 503}
     out_dir = tmp_path / "bad"
     code, _, err = run(
         capsys, "run", "syn-num", "--model", "m", "--base-url", endpoint.url, "--retries", "0",
         "--limit", "2", "--out", str(out_dir),
     )  # fmt: skip
-    assert code == 1 and "failed and scored 0" in err
+    assert code == 1 and "2 item(s) failed and scored 0" in err
+    assert "syn-000: request failed: endpoint answered HTTP 503 after 1 attempt(s)\n" in err
     result = read(out_dir / "syn-num.json")
     assert result["missing"] == 2 and result["metrics"]["mean"] == 0.0
+
+
+def test_a_judged_benchmark_without_a_judge_asks_nothing(tmp_path, endpoint, capsys) -> None:
+    common = ("--model", "m", "--base-url", endpoint.url, "--out", str(tmp_path / "out"))
+    code, _, err = run(capsys, "run", "syn-judged", *common)
+    assert code == 2 and "set --judge-model" in err and endpoint.requests == []
+    # nor does a sweep that would come to it later
+    cps = tmp_path / "cps.json"
+    cps.write_text('[{"label": "a", "model": "m"}, {"label": "b", "model": "m2"}]')
+    code, _, err = run(
+        capsys, "sweep", str(cps), "--benchmark", "syn-num", "--benchmark", "syn-judged",
+        "--base-url", endpoint.url, "--out", str(tmp_path / "sweep"),
+    )  # fmt: skip
+    assert code == 2 and "set --judge-model" in err and endpoint.requests == []
+
+
+def test_a_failing_judge_is_no_wrong_answer_and_its_verdicts_are_kept(
+    tmp_path, endpoint, capsys
+) -> None:
+    replies = tmp_path / "replies.jsonl"
+    replies.write_text(
+        "".join(json.dumps({"id": i.id, "response": "yes"}) + "\n" for i in make_items(8))
+    )
+    out, cache = tmp_path / "judged.json", tmp_path / "cache.jsonl"
+    score = (
+        "score", "syn-judged", str(replies), "--model", "m", "--out", str(out),
+        "--judge-model", "judge", "--judge-base-url", endpoint.url, "--cache", str(cache),
+        "--card", str(tmp_path / "card.json"),
+    )  # fmt: skip
+    endpoint.fail = {"judge": 400}  # it refuses every prompt: no verdict at all, no result
+    code, _, err = run(capsys, *score)
+    assert code == 2 and "judge endpoint refused the request" in err and "out of order" in err
+    assert not out.exists()
+    endpoint.fail = {}
+    assert run(capsys, *score, "--limit", "3", "--ignore-unknown")[0] == 0
+    endpoint.fail = {"judge": 400}  # the three verdicts are kept, the other prompts refused
+    code, text, err = run(capsys, *score)
+    assert code == 1 and "5 item(s) failed and scored 0" in err
+    assert "syn-003: judge failed: endpoint answered HTTP 400: out of order" in err
+    result = read(out)
+    assert result["metrics"]["mean"] == 3 / 8 and len(result["errors"]) == 5
+    card = load_card(tmp_path / "card.json")
+    assert "ungraded_responses" in {f["id"] for f in card.evidence["findings"]}
+    assert "--judge-model judge" in card.provenance["command"]
+
+
+def test_a_sweep_with_failed_requests_says_why_and_exits_1(
+    tmp_path, endpoint, capsys, monkeypatch
+) -> None:
+    cps = tmp_path / "cps.json"
+    cps.write_text('[{"label": "a", "model": "m1"}, {"label": "b", "model": "m2"}]')
+    endpoint.fail = {"m2": 503}
+    sweep = (
+        "sweep", str(cps), "--benchmark", "syn-num", "--base-url", endpoint.url,
+        "--retries", "0", "--out", str(tmp_path / "sweep"),
+    )  # fmt: skip
+    code, out, err = run(capsys, *sweep)
+    assert code == 1 and "0.0% (8 failed)" in out
+    assert "error: b syn-num: 8 item(s) failed and scored 0" in err
+    assert "b syn-num: syn-000: request failed: endpoint answered HTTP 503" in err
+    endpoint.fail = {"m2": 401}
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    code, _, err = run(capsys, *sweep)  # the error does not end up on the progress line
+    assert code == 2 and "\rb syn-num 0/8 answered\nvietquant: error: endpoint answered" in err
+
+
+def test_a_sweep_with_one_cache_keeps_its_servers_apart(tmp_path, endpoint, capsys) -> None:
+    cps = tmp_path / "cps.json"
+    with serving(lambda i: False) as weak:
+        rows = [("a", endpoint.url), ("b", weak.url)]  # both answer to the name default_model
+        cps.write_text(
+            json.dumps([{"label": k, "model": "default_model", "base_url": url} for k, url in rows])
+        )
+        for asked in (8, 0):
+            endpoint.requests.clear()
+            weak.requests.clear()
+            code, out, err = run(
+                capsys, "sweep", str(cps), "--benchmark", "syn-num",
+                "--cache", str(tmp_path / "cache.jsonl"), "--out", str(tmp_path / "sweep"),
+            )  # fmt: skip
+            assert code == 0, err
+            assert (len(endpoint.requests), len(weak.requests)) == (asked, asked)
+            assert "| 50.0% | 0.0% (-50.0" in out
+
+
+def test_a_sweep_refuses_a_cache_that_cannot_tell_its_servers_apart(
+    tmp_path, endpoint, capsys
+) -> None:
+    cache, cps = tmp_path / "cache.jsonl", tmp_path / "cps.json"
+    sweep = ("sweep", str(cps), "--benchmark", "syn-num", "--cache", str(cache))
+    sweep += ("--out", str(tmp_path / "sweep"))
+    rows = [{"label": "a", "model": "m", "base_url": endpoint.url}]
+    cps.write_text(json.dumps(rows))
+    assert run(capsys, *sweep)[0] == 0
+    lines = [json.loads(line) for line in cache.read_text().splitlines()]
+    for line in lines:  # as an earlier version wrote them
+        del line["server"]
+    cache.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    endpoint.requests.clear()
+    assert run(capsys, *sweep)[0] == 0 and endpoint.requests == []  # one server: still of use
+    cps.write_text(json.dumps([*rows, {"label": "b", "model": "m", "base_url": "http://b.test"}]))
+    code, _, err = run(capsys, *sweep)
+    assert code == 2 and "use a new --cache file" in err and endpoint.requests == []
+
+
+def test_the_command_on_a_card_runs_again_and_names_no_directory(
+    tmp_path, endpoint, capsys, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VIETQUANT_LLM_BASE_URL", endpoint.url)
+    monkeypatch.setenv("VIETQUANT_JUDGE_BASE_URL", endpoint.url)
+    replies = tmp_path / "r.jsonl"
+    replies.write_text(
+        "".join(json.dumps({"id": i.id, "response": "yes"}) + "\n" for i in make_items(8))
+    )
+    for argv, result, label in (
+        (("run", "syn-num", "--out", str(tmp_path / "o"), "--card"), "o/syn-num.json", "ckpt-9"),
+        (
+            ("score", "syn-judged", str(replies), "--out", str(tmp_path / "o.json"))
+            + ("--card", str(tmp_path / "o" / "syn-num.card.json"), "--limit", "3")
+            + ("--ignore-unknown", "--judge-model", "/home/me/judge", "--judge-max-tokens", "300")
+            + ("--label", "tuned 9"),
+            "o.json",
+            "tuned 9",
+        ),
+    ):
+        code, _, err = run(capsys, *argv, "--model", "/home/me/ckpt-9")
+        assert code == 0, err
+        first = read(tmp_path / result)
+        card = tmp_path / "o" / "syn-num.card.json"
+        text = card.read_text(encoding="utf-8")
+        assert str(tmp_path) not in text and "/home/me" not in text and f"{label} scores" in text
+        command = load_card(card).provenance["command"]
+        assert run(capsys, *shlex.split(command)[2:])[0] == 0
+        again = read(tmp_path / result)
+        assert again["label"] == label and again["config_hash"] == first["config_hash"]
+    asked = [(r["body"]["model"], r["body"]["max_tokens"]) for r in endpoint.requests]
+    assert {name: limit for name, limit in asked if name.endswith("judge")} == {
+        "/home/me/judge": 300,
+        "judge": 300,
+    }
 
 
 def test_missing_base_url_is_invalid_input(tmp_path, capsys) -> None:
@@ -441,6 +599,7 @@ def test_judge_endpoint_and_votes_for_run_and_score(monkeypatch) -> None:
     cli, args = _parse(*score, "--judge-model", "j", "--judge-base-url", "http://judge/v1")
     judge = cli._judge(args)
     assert (judge.model, judge.n, judge.endpoint.base_url) == ("j", 1, "http://judge/v1")
+    assert judge.endpoint.max_tokens == 1024
     cli, args = _parse(*score)
     assert cli._judge(args) is None
 

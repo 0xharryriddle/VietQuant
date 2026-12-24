@@ -634,9 +634,7 @@ class VnSbv:
         points: tuple[MacroPoint, ...] = ()
         if point is None:
             warnings.append(f"{code} is not on the page today (no operation or row published)")
-        elif (code.startswith("policy_") or (start or "") <= point.period) and (
-            point.period <= (end or "9999-99-99")
-        ):
+        elif common.in_range(point.period, None if code.startswith("policy_") else start, end):
             # A policy rate is a step series: the decision in force at ``start`` is still in force.
             points = (point,)
         else:

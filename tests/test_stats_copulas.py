@@ -466,6 +466,34 @@ def test_gumbel_marshall_olkin_sampler_has_correct_laplace_transform():
         assert abs(emp - theo) < 4 * math.sqrt(theo * (1 - theo) / len(u))
 
 
+def test_frank_inverse_h_function_at_strong_dependence():
+    # mpmath (60 digits): u = -log((b (1 - p) + p e^-th) / (b (1 - p) + p)) / th, b = e^(-th v)
+    assert Copula("frank", 40.0).cond_ppf(0.5, 0.999) == pytest.approx(0.98216632081930, abs=1e-12)
+    assert Copula("frank", -40.0).cond_ppf(0.5, 0.001) == pytest.approx(0.98216632081930, abs=1e-12)
+
+
+@pytest.mark.parametrize(("family", "theta"), [("frank", 60.0), ("gumbel", 100.0), ("joe", 100.0)])
+def test_sampling_works_up_to_the_largest_theta(family, theta):
+    # strongest dependence the class accepts; tau from the closed forms (Gumbel 1 - 1/theta)
+    c = Copula(family, theta)
+    n = 2000
+    se = math.sqrt(2 * (2 * n + 5) / (9 * n * (n - 1)))
+    for seed in range(5):
+        u, v = c.sample(n, seed=seed)
+        assert all(0.0 < a < 1.0 for a in u + v)
+        assert abs(kendall_tau(u, v) - c.kendall_tau()) < 3.5 * se
+
+
+def test_joe_near_upper_corner_at_large_theta():
+    # mpmath (80 digits) of the closed forms with s = (1-u)^th + (1-v)^th - (1-u)^th (1-v)^th,
+    # th = 100, u = 1 - 1e-6, v = 1 - 1e-7: both powers underflow in double precision
+    c = Copula("joe", 100.0)
+    u, v = 1 - 1e-6, 1 - 1e-7
+    assert c.cond_cdf(u, v) == pytest.approx(9.9999994504396178e-100, rel=1e-11)
+    assert c.cdf(u, v) == pytest.approx(0.99999899999999997, abs=1e-15)
+    assert c.logpdf(u, v) == pytest.approx(-209.54529385329645, abs=1e-10)
+
+
 def test_clayton_joint_lower_tail_matches_cdf():
     c = Copula("clayton", 3.0, rotation=180)
     u, v = c.sample(6000, seed=2)
@@ -562,6 +590,16 @@ def test_fit_recovers_parameters_within_standard_errors():
         u, v = true.sample(800, seed=5)
         fit = fit_copula(pseudo_observations(u), pseudo_observations(v), true.family)
         assert abs(fit.copula.theta - true.theta) < 4 * fit.se[0], label(true)
+
+
+def test_frank_fit_reaches_the_largest_theta():
+    # a Clayton(30) sample is more concordant than any Frank copula below theta = 50, so the
+    # Frank MLE lies above it; Frank(60) scores 3199.76 on these pseudo-observations
+    u, v = Copula("clayton", 30.0).sample(1500, seed=1)
+    pu, pv = pseudo_observations(u), pseudo_observations(v)
+    fit = fit_copula(pu, pv, "frank")
+    assert 55.0 < fit.copula.theta < 70.0
+    assert fit.loglik >= Copula("frank", 60.0).loglik(pu, pv)
 
 
 def test_fit_itau_inverts_sample_tau():
@@ -795,6 +833,10 @@ def test_rejected_inputs():
         copula_pairs_signals([0.01] * 60, [0.02] * 60, 80)
     with pytest.raises(ValueError, match="constant"):
         kendall_tau([1, 1, 1], [1, 2, 3])
+    ulp = [0.3 if i % 2 else 0.1 + 0.2 for i in range(6)]  # constant up to an ulp
+    for rank_correlation in (kendall_tau, spearman_rho_sample):
+        with pytest.raises(ValueError, match="constant"):
+            rank_correlation(ulp, [1, 5, 2, 6, 3, 4])
 
 
 # ------------------------------------------------------------------------- review regressions

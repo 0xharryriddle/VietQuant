@@ -219,6 +219,25 @@ def test_recorded_fill_events_become_executions() -> None:
     assert both[1].liquidity == "" and both[1].fee_bps == 0.0 and both[1].side == -1
 
 
+def test_the_fee_of_a_recorded_futures_fill_is_in_bps_of_the_contract_notional() -> None:
+    """VN30F: 1 contract at 1,300.0 points is 1,300.0 * 100,000 = 130,000,000 VND; a fee of
+    39,000 VND is 3 bps of it."""
+    asset = HftAsset("VN30F1M", Decimal("0.1"), Decimal(1), Decimal(100_000))
+    fill = rt.FillEvent(
+        ts_event=1,
+        ts_init=2,
+        client_order_id="a",
+        instrument="HNX:VN30F1M",
+        side=Side.BUY,
+        price=Decimal("1300.0"),
+        quantity=Decimal(1),
+        fee=Decimal(39_000),
+        liquidity="maker",
+    )
+    (x,) = executions_from_runtime([fill], asset)
+    assert x.fee_bps == pytest.approx(3.0)
+
+
 # ------------------------------------------------------------------------- planted tape
 def test_planted_flow_shows_up_as_favourable_drift_for_the_aggressor() -> None:
     _, tape = planted_events(seed=2, duration_s=300, strength=0.4)

@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from vietquant.core.domain import to_ns
+from vietquant import analytics as va
+from vietquant.core.domain import from_ns
 from vietquant.core.payload import SIMULATION_WARNING
 from vietquant.data.spec import LoadedData
 from vietquant.regimes.classify import (
@@ -18,6 +19,7 @@ from vietquant.regimes.study.common import (
     RegimeStudy,
     _classified,
     _fin,
+    _fins,
     _lagged,
     _safe,
     _single,
@@ -46,8 +48,10 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
     symbol, spec, ppy, seed = cfg["symbol"], cfg["spec"], cfg["ppy"], cfg["seed"]
     data = loaded.data
     base = _classified(data, symbol, spec)
-    ts = list(base.table["ts"])
-    ts_ns = [to_ns(t) for t in ts]
+    ts_ns, _ = data.series(symbol, "close")  # the rows of base.table
+    ts = [from_ns(t) for t in ts_ns]
+    clock = va.resolve_periods_per_year(ts_ns, ppy, synthetic=loaded.source == "synthetic")
+    ppy = clock.periods_per_year
     labels = base.labels
     tables: dict[str, Table] = {}
     summary: dict[str, Any] = {
@@ -56,9 +60,12 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
         "bars": len(ts),
         "spec": spec.to_dict(),
         "seed": seed,
+        "periods_per_year": ppy,
+        "periods_per_year_inferred": clock.inferred,
         "warnings": [SIMULATION_WARNING] if loaded.source == "synthetic" else [],
     }
-    ret = [float(x) for x in base.table["ret"][1:]]
+    market_returns = _fins(base.table["ret"])
+    ret = [x for x in market_returns[1:] if x is not None]  # every return after the first bar
     if cfg["acf"] is not None:
         tables["acf"], summary["acf"] = _acf_section(ret, cfg["acf"])
     ind_tables, summary["indicators"], ind_values = _indicator_section(
@@ -67,7 +74,7 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
     tables.update(ind_tables)
     single_labels = _single_threshold(base)
     reg_tables, summary["regimes"] = _regime_section(
-        base, single_labels, spec, summary["indicators"]["lags"]
+        base, ts, single_labels, spec, summary["indicators"]["lags"]
     )
     tables.update(reg_tables)
 
@@ -83,8 +90,6 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
         summary["warnings"].extend(summary["jump"]["warnings"])
 
     single = _single(data, symbol)
-    market_returns: list[float | None] = [None if x is None else float(x)
-                                          for x in base.table["ret"]]  # fmt: skip
     subjects = [
         _Subject(
             "market",
@@ -173,4 +178,4 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
     if summary["lookahead"]["look_ahead"]:
         summary["warnings"].append(LOOK_AHEAD_NOTE + " See the look-ahead comparison.")
     payload["warnings"] = list(summary["warnings"])
-    return RegimeStudy(_safe(summary), tables, _safe(payload))
+    return RegimeStudy(_safe(summary), tables, _safe(payload), data)

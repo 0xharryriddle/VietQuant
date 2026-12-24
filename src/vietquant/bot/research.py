@@ -5,9 +5,10 @@ thread with a deadline, so the event loop that runs the trading sessions never w
 network.  Anything that computes for longer (a Research Card from ``vietquant ask``, an
 order-flow study, a session audit, a recipe) runs as ``python -m vietquant ...`` in a child
 process: it cannot hold the trading loop's GIL, a crash stays in the child, and a deadline
-kills it.  The child gets the bot's environment without the chat token, runs at a lower
-priority with its memory capped (:mod:`vietquant.bot._child`), and leads its own process group,
-so a timeout or a cancel kills it together with anything it started.
+kills it.  The child gets an allowlisted environment (:func:`child_env`: no broker keys, no
+chat token, no ``VIETQUANT_ALLOW_MAINNET``), runs at a lower priority with its memory capped
+(:mod:`vietquant.bot._child`), and leads its own process group, so a timeout or a cancel kills
+it together with anything it started.
 """
 
 from __future__ import annotations
@@ -20,17 +21,82 @@ import shutil
 import signal
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-__all__ = ["Job", "Jobs", "market_snapshot"]
+__all__ = ["Job", "Jobs", "child_env", "market_snapshot"]
 
 _OUTPUT_MAX = 1 << 20  # bytes of stdout kept per job
 _KEEP_DIRS = 100  # job folders kept on disk (newest first)
+# what a research job may see of the bot's environment: paths, locale, time zone, temporary
+# folders, the Python and certificate setup, thread counts (no credentials among them)
+_ENV_ALLOW = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TERM",
+        "LANG",
+        "LANGUAGE",
+        "TZ",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONHASHSEED",
+        "VIRTUAL_ENV",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "MPLBACKEND",
+        "MPLCONFIGDIR",
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "PATHEXT",
+        "WINDIR",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USERPROFILE",
+        "VIETQUANT_PROFILE",
+        "VIETQUANT_CACHE_DIR",
+        "VIETQUANT_DISABLE",
+        "VIETQUANT_EVALS_CACHE",
+        "VIETQUANT_EXPERIMENTS",
+        "VIETQUANT_LAKE",
+        "VIETQUANT_MACRO",
+        "VIETQUANT_NATIVE",
+        "VIETQUANT_TOP_LAYER",
+    }
+)
+
+
+def child_env(
+    environ: Mapping[str, str], *, allow: Sequence[str] = (), hide: Sequence[str] = ()
+) -> dict[str, str]:
+    """Allowlisted settings and operator-approved additions; never the chat token or live switch."""
+    allowed = _ENV_ALLOW.union(allow)
+    hidden = {"VIETQUANT_ALLOW_MAINNET", *hide}
+    return {
+        key: value
+        for key, value in environ.items()
+        if key not in hidden and (key in allowed or key.startswith("LC_"))
+    }
 
 
 @dataclass
@@ -69,6 +135,7 @@ class Jobs:
         timeout_s: float = 900.0,
         max_jobs: int = 1,
         hide_env: Sequence[str] = (),
+        pass_env: Sequence[str] = (),
         python: str = sys.executable,
         on_done: Callable[[Job], None] | None = None,
         keep_dirs: int = _KEEP_DIRS,
@@ -82,6 +149,7 @@ class Jobs:
         self.timeout_s = timeout_s
         self.python = python
         self.hide_env = set(hide_env)
+        self.pass_env = tuple(pass_env)
         self.on_done = on_done or (lambda job: None)
         self._slots = asyncio.Semaphore(max_jobs)
         self._ids = itertools.count(1)
@@ -140,7 +208,7 @@ class Jobs:
         return True
 
     async def _run(self, job: Job) -> None:
-        env = {k: v for k, v in os.environ.items() if k not in self.hide_env}
+        env = child_env(os.environ, allow=self.pass_env, hide=tuple(self.hide_env))
         env["PYTHONUNBUFFERED"] = "1"
         try:
             async with self._slots:

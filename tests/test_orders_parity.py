@@ -3,16 +3,25 @@ must produce identical fills, equity and order outcomes."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import math
+import random
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 import pytest
 
+from vietquant import markets
 from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.engine import run_backtest
-from vietquant.backtest.execution import BpsCommission
+from vietquant.backtest.execution import (
+    BarExecutionModel,
+    BpsCommission,
+    FixedBpsSlippage,
+    NoSlippage,
+    TouchFill,
+)
 from vietquant.backtest.strategy import Context, Strategy
-from vietquant.core.domain import Trail, TrailKind
+from vietquant.core.domain import Bar, Instrument, Trail, TrailKind, to_ns
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.replay import bar_events
@@ -109,10 +118,6 @@ def test_exit_strategies_match_between_engine_and_runtime(mode, seed):
 
 
 def _vn_bars(rows):
-    from datetime import date, time, timedelta
-
-    from vietquant.core.domain import Bar, to_ns
-
     out, day = [], date(2026, 11, 9)
     for row in rows:
         while day.weekday() >= 5:
@@ -181,9 +186,6 @@ class VnStops(Strategy):
     ],
 )
 def test_vn_stop_and_target_exits_match_between_engine_and_runtime(rows):
-    from vietquant import markets
-    from vietquant.core.domain import Instrument
-
     rules = markets.get_market("vn.hose")
     inst = Instrument("AAA", currency="VND", tick_size=D(10), lot_size=D(100))
     bars = _vn_bars(rows)
@@ -203,3 +205,133 @@ def test_vn_stop_and_target_exits_match_between_engine_and_runtime(rows):
     assert len(got) >= 2
     assert [e for _, e in rt.equity_curve] == list(expected.equity)
     assert rt.accounting.cash == expected.cash[-1]
+
+
+# --------------------------------------------------------------------------- random books
+
+
+class RandomBooks(Strategy):
+    """Random brackets, limit orders, OCO exits, market exits and cancels on one symbol."""
+
+    name = "random-books"
+
+    def __init__(self, seed: int, short: bool) -> None:
+        super().__init__(seed=seed, short=short)
+        self.seed, self.short = seed, short
+
+    def on_start(self, ctx: Context) -> None:
+        self.rng = random.Random(self.seed)
+
+    def on_bar(self, ctx: Context) -> None:
+        rng, name = self.rng, "AAA"
+        price, held = ctx.price(name), ctx.portfolio.position(name).quantity
+        working = ctx.open_orders(name)
+        if working and rng.random() < 0.1:
+            ctx.cancel(rng.choice(working).id)
+        if rng.random() < 0.55:
+            return
+        side = -1 if self.short and rng.random() < 0.4 else 1
+        size, kind = D(side * rng.choice([100, 300, 1000, 2500])), rng.random()
+
+        def away(steps: int) -> Decimal:
+            return ctx.priced(name).shift_price(price, steps)
+
+        if kind < 0.55 and len(working) < 6:
+            exits = {
+                "stop": away(-side * rng.randint(3, 40)),
+                "target": away(side * rng.randint(3, 40)),
+                "trail": rng.choice(["2%", "15 ticks", "3%"]),
+                "time_stop_bars": rng.randint(1, 8),
+            }
+            chosen = {k: v for k, v in exits.items() if rng.random() < 0.6} or {"trail": "2%"}
+            ctx.bracket(
+                name,
+                size,
+                release=rng.choice(["on_fill", "on_partial"]),
+                exit_group=rng.choice(["ouo", "oco"]),
+                **chosen,
+            )
+        elif kind < 0.75:
+            tif = rng.choice(["gtc", "day"])
+            ctx.order(name, size, limit=away(-side * rng.randint(0, 6)), tif=tif)
+        elif held:
+            up = 1 if held > 0 else -1
+            if kind < 0.9:
+                stop = ctx.stop(name, -held, away(-up * rng.randint(3, 25)), reduce_only=True)
+                target = away(up * rng.randint(3, 25))
+                limit = ctx.order(name, -held, limit=target, reduce_only=True)
+                if stop and limit:
+                    ctx.oco(stop, limit)
+            else:
+                ctx.order(name, -held, reduce_only=True)
+
+
+def _random_bars(rng: random.Random, rules) -> list[Bar]:
+    """60 daily bars on the venue's ladder, inside its band where it has one, some locked."""
+    price = D(rng.choice([9_800, 25_000, 49_500])) if rules.band else D(rng.choice([25, 400]))
+    day, bars = date(2026, 3, 2), []
+    while len(bars) < 60:
+        if day.weekday() < 5 and rules.calendar.is_trading_day(day):
+            low, high = rules.limits(price) or (price / 2, price * 2)
+            moves = [D(str(round(math.exp(rng.gauss(0, 0.025)), 6))) for _ in range(4)]
+            prints = [min(max(rules.ticks.round(price * m), low), high) for m in moves]
+            if rng.random() < 0.06 and rules.band:
+                prints = [rng.choice([low, high])] * 4
+            stamp = to_ns(datetime.combine(day, time(0), tzinfo=UTC))
+            size = D(rng.choice([3_000, 10_000, 50_000]))
+            bars.append(Bar("AAA", stamp, prints[0], max(prints), min(prints), prints[1], size))
+            price = prints[1]
+        day += timedelta(days=1)
+    return bars
+
+
+@pytest.mark.parametrize("oms", ["netting", "hedging"])
+@pytest.mark.parametrize("market", ["", "vn.hose", "vn.hnx"])
+def test_random_brackets_and_groups_match_between_engine_and_runtime(market, oms):
+    fills = 0
+    for seed in range(8):
+        rng = random.Random(f"{market}/{oms}/{seed}")
+        if market:
+            rules = markets.get_market(market)
+            tick, lot = min(t for _, t in rules.ticks.steps), rules.lot_size
+            inst = Instrument("AAA", currency="VND", tick_size=tick, lot_size=lot)
+        else:
+            inst = Instrument("AAA", tick_size=D("0.01"), lot_size=D(1))
+            rules = rules_from_instrument("SIM", inst, currency="USD")
+        model = {
+            "slippage": rng.choice([NoSlippage(), FixedBpsSlippage(D(20))]),
+            "max_participation": rng.choice([None, D("0.05"), D("0.3")]),
+            "fill": rng.choice([TouchFill(), TouchFill("through", through_ticks=2)]),
+        }
+        cost, cash, bars = BpsCommission(D(10)), D(5 * 10**10), _random_bars(rng, rules)
+        expected = run_backtest(
+            MarketData.from_bars(bars),
+            {"AAA": inst},
+            RandomBooks(seed, short=not market),
+            BacktestConfig(
+                initial_cash=cash,
+                base_currency=inst.currency,
+                markets={"AAA": rules} if market else {},
+                cost=cost,
+                oms=oms,
+                **model,
+            ),
+        )
+        venue = SimulatedVenue(
+            {"SIM:AAA": rules}.__getitem__,
+            bar_model=BarExecutionModel(cost=cost, **model),
+            max_leverage=D(1),
+            oms=oms,
+        )
+        rt = Runtime(
+            rules={"SIM:AAA": rules}, venue=venue, initial_cash=cash, currency=inst.currency
+        )
+        book = RandomBooks(seed, short=not market)
+        rt.add_strategy(BarStrategyAdapter(book, instruments=["SIM:AAA"], specs={"AAA": inst}))
+        rt.run(bar_events(bars))
+        got = [(f.side, f.quantity, f.price, f.ts_init, f.fee) for f in rt.cache.fills()]
+        want = [(f.side, f.quantity, f.price, f.ts_ns, f.fee) for f in expected.fills]
+        assert got == want, f"seed {seed}"
+        assert [e for _, e in rt.equity_curve] == list(expected.equity), f"seed {seed}"
+        fills += len(got)
+    assert fills > 200, "the scenarios must trade"

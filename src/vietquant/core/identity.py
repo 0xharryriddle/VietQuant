@@ -175,9 +175,20 @@ class ResourceRef:
             fields[key] = item
         if set(fields) != {"kind", "namespace", "name", "version"}:
             raise ValueError("resource reference requires exactly kind, namespace, name, version")
-        if any(not isinstance(item, str) for item in fields.values()):
+        kind, namespace, name, version = (
+            fields["kind"],
+            fields["namespace"],
+            fields["name"],
+            fields["version"],
+        )
+        if not (
+            isinstance(kind, str)
+            and isinstance(namespace, str)
+            and isinstance(name, str)
+            and isinstance(version, str)
+        ):
             raise TypeError("resource reference fields must be strings")
-        return cls(fields["kind"], fields["namespace"], fields["name"], fields["version"])
+        return cls(kind, namespace, name, version)
 
 
 def _parse_iso_instant(value: object) -> datetime:

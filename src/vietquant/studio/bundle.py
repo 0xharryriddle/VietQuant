@@ -24,6 +24,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+from vietquant.experiments.registry import code_version
 from vietquant.studio.carousel import (
     MAX_SLIDES,
     Carousel,
@@ -40,6 +41,7 @@ from vietquant.studio.textcheck import (
     ContentError,
     check_numbers,
     compliance_issues,
+    synthetic_label_issue,
     x_length,
 )
 from vietquant.studio.writer import METHOD_MARKER, Draft
@@ -48,15 +50,6 @@ MANIFEST = "manifest.json"
 _SEPARATOR = "-----"
 _HEADER = re.compile(r"^\[(\d+)/(\d+)\] (\d+)/280$")
 _RESERVED = {MANIFEST, "facts.json"}
-
-
-def _code_version() -> str:
-    try:
-        import vietquant
-
-        return str(vietquant.__version__)
-    except Exception:
-        return "unknown"
 
 
 def _sha256(data: bytes) -> str:
@@ -159,7 +152,7 @@ def write_bundle(
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "sheet_sha256": sheet.sha256(),
         "data_sha256": sheet.provenance.get("data_sha256"),
-        "code_version": _code_version(),
+        "code_version": code_version(),  # version plus +g<sha>[.dirty] in a git checkout
         "files": {relpath: _sha256(payload[relpath]) for relpath in sorted(payload)},
     }
     (root / MANIFEST).write_text(
@@ -301,6 +294,8 @@ def _check_thread(path: Path, lang: str, sheet: FactSheet) -> list[str]:
         problems.extend(_check_text(name, post, lang, sheet, post))
     if DISCLAIMER[lang] not in posts[-1][1]:
         problems.append(f"{path.name}: last post lacks the disclaimer")
+    if (label := synthetic_label_issue(posts[0][1], lang, sheet)) is not None:
+        problems.append(f"{path.name} post 1: {label}")
     return problems
 
 

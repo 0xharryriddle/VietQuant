@@ -9,6 +9,7 @@ import sys
 from importlib.metadata import version
 from typing import Any
 
+import vietquant
 from vietquant.cli.common import _MAX_CLI_INPUT_CHARS
 from vietquant.cli.parser import FEED_SIGNAL_COMMANDS, build_parser
 from vietquant.cli.research import run_csv_research, run_manifest
@@ -16,7 +17,7 @@ from vietquant.cli.store import run_store, run_stream_journal
 from vietquant.cli.strategy import run_temporal_strategy
 from vietquant.core.identity import _require_valid_unicode
 from vietquant.core.jsonio import _load_strict_json
-from vietquant.distribution import AgentsNotInstalled
+from vietquant.distribution import AGENTS_DISTRIBUTION, AgentsNotInstalled
 from vietquant.localtool.dispatch import _walk_forward_request, invoke_local_tool
 from vietquant.localtool.session import (
     LocalToolSession,
@@ -41,15 +42,27 @@ from vietquant.sim.stream import (
 
 
 def environment_info() -> dict[str, Any]:
-    """Return non-secret runtime details without accessing the network."""
+    """Return non-secret runtime details without accessing the network; the package version
+    is ``0+source`` when it runs from a source tree that was never installed."""
     return {
-        "package": {"name": "vietquant", "version": version("vietquant")},
+        "package": {"name": "vietquant", "version": vietquant.__version__},
+        "agents": {"name": AGENTS_DISTRIBUTION, "version": _agents_version()},
         "python": {
             "implementation": platform.python_implementation(),
             "version": platform.python_version(),
         },
         "system": {"machine": platform.machine(), "os": platform.system()},
     }
+
+
+def _agents_version() -> str | None:
+    """The installed version of the vietquant-agents distribution, or None."""
+    from importlib.metadata import PackageNotFoundError
+
+    try:
+        return version(AGENTS_DISTRIBUTION)
+    except PackageNotFoundError:
+        return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -432,14 +445,17 @@ def _run(argv: list[str] | None = None) -> int:
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)
 
-    info = environment_info()
-    if args.json:
-        print(json.dumps(info, sort_keys=True))
-    else:
-        print(f"VietQuant {info['package']['version']}")
-        print(f"Python {info['python']['version']} ({info['python']['implementation']})")
-        print(f"System {info['system']['os']} / {info['system']['machine']}")
-    return 0
+    if args.command == "doctor":
+        info = environment_info()
+        if args.json:
+            print(json.dumps(info, sort_keys=True))
+        else:
+            print(f"VietQuant {info['package']['version']}")
+            print(f"{AGENTS_DISTRIBUTION} {info['agents']['version'] or 'not installed'}")
+            print(f"Python {info['python']['version']} ({info['python']['implementation']})")
+            print(f"System {info['system']['os']} / {info['system']['machine']}")
+        return 0
+    raise RuntimeError(f"the parser accepts the command {args.command!r} but nothing runs it")
 
 
 if __name__ == "__main__":

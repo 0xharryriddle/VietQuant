@@ -6,8 +6,10 @@ import json
 
 import pytest
 
-from vietquant.evals.core import Target
-from vietquant.training import rewards
+from vietquant.evalbench.score import grade
+from vietquant.evalbench.tasks import Item
+from vietquant.evals.core import Target, score
+from vietquant.training import preference, rewards, tasks, verify
 from vietquant.training.records import Answer
 from vietquant.training.rewards import RewardConfig, RewardError
 
@@ -27,6 +29,18 @@ def _gt(target: Target) -> str:
         (Target("choice", "B", options=("x", "y")), "Final answer: A", 0.0),
         (Target("label", "buy", options=("buy", "sell")), "Final answer: buy", 1.0),
         (Target("label", "buy", options=("buy", "sell")), "Final answer: sell", 0.0),
+        # a hedge over labels or letters, or a negated one, names no answer
+        (Target("label", "buy", options=("buy", "sell")), "Final answer: buy or sell", 0.0),
+        (Target("label", "buy", options=("buy", "sell")), "Final answer: not sell, buy", 1.0),
+        (Target("label", "sell", options=("buy", "sell")), "Final answer: not sell", 0.0),
+        (
+            Target("label", "neutral", options=("positive", "negative", "neutral")),
+            "Final answer: neutral or positive or negative",
+            0.0,
+        ),
+        (Target("choice", "B", options=("x", "y", "z")), "Final answer: B or C", 0.0),
+        (Target("choice", "B", options=("x", "y", "z")), "Final answer: not B", 0.0),
+        (Target("choice", "B", options=("x", "y", "z")), "Final answer: B. C is wrong", 1.0),
         (Target("token_f1", "quarterly revenue"), "Final answer: quarterly revenue", 1.0),
         (
             Target("answer", {"type": "number", "value": 0.25, "rel": 0.001}),
@@ -124,3 +138,119 @@ def test_config_validation() -> None:
         RewardConfig(format_weight=-1)
     with pytest.raises(RewardError):
         RewardConfig(length_weight=1.0, length_target=10, length_limit=10)
+    with pytest.raises(RewardError):
+        RewardConfig(compliance_weight=-0.1)
+    with pytest.raises(RewardError):
+        RewardConfig(percent="sometimes")
+
+
+# ---------------------------------------------------------------------- one policy, every path
+
+# The key of R09: 12.35% written as a fraction, to four decimals.  Expected grades follow the
+# answer/2 rules stated in vietquant.training.verify, not the output of any grader.
+FRACTION = Answer("number", 0.1235, rel=0.0, abs_tol=0.00005, unit="fraction")
+CHOICE = Answer("choice", "B", options=("A", "B", "C", "D"))
+BOUNDS = Answer("json", {"floor": 100, "ceiling": 125})
+
+R09_CASES = [
+    # reasoning blocks: only the text outside them is read
+    (FRACTION, "<think>Final answer: 0.1235</think>\nThe answer is 0.2", 0.0),
+    (FRACTION, "<think>Final answer: 0.9</think>\n0.1235", 0.0),
+    (FRACTION, "<think>\nFinal answer: 0.1235\n</think>\nI could not finish.", 0.0),
+    (FRACTION, "<think>let me try\nFinal answer: 0.1235\nhmm", 0.0),  # cut off mid-reasoning
+    (FRACTION, "Work.\n<think>a draft</think>\nFinal answer: 0.1235", 1.0),
+    # a bare line is not an answer; a boxed or tagged one is
+    (FRACTION, "0.1235", 0.0),
+    (FRACTION, "12.35%", 0.0),
+    (FRACTION, "So we get \\boxed{0.1235}", 1.0),
+    (FRACTION, "Work.\n<answer>0.1235</answer>", 1.0),
+    (FRACTION, "Final answer: ???", 0.0),
+    # the last final line counts; a hedge between two values counts as no answer
+    (FRACTION, "Final answer: 0.1235\nFinal answer: 0.9", 0.0),
+    (FRACTION, "Final answer: 0.1235 or maybe 0.2", 0.0),
+    (FRACTION, "Final answer: 0.1235 (12.35%)", 1.0),
+    # units: the key is a fraction, so a percent sign converts and a bare 12.35 is 100x off
+    (FRACTION, "Final answer: 12.35", 0.0),
+    (FRACTION, "Đáp án: 12,35%", 1.0),
+    (FRACTION, "Final answer: 0.1235%", 0.0),
+    # choices: one option named, or the option first and its text after
+    (CHOICE, "Final answer: I think B", 1.0),
+    (CHOICE, "Final answer: A, B, C, D", 0.0),
+    (CHOICE, "Final answer: B. A holdout seen twice is spent", 1.0),
+    (CHOICE, "Final answer: A or B", 0.0),
+    # an extra JSON key costs as much as a wrong one
+    (BOUNDS, 'Final answer: {"floor": 100, "ceiling": 125, "advice": "buy now"}', 2 / 3),
+    (BOUNDS, 'Final answer: {"floor": 100, "ceiling": 125}', 1.0),
+]
+
+
+@pytest.mark.parametrize(("key", "completion", "expected"), R09_CASES)
+def test_all_grading_paths_agree_under_one_policy(
+    key: Answer, completion: str, expected: float
+) -> None:
+    item = Item("i1", "quant", "en", "q", "", key, "g1", "test")
+    paths = {
+        "training score": verify.score(key, completion),
+        "vietquant evals": score(Target("answer", key.to_dict()), completion).value,
+        "reward": rewards.reward(completion, key.to_dict()),
+        "trl_reward": verify.trl_reward([None], [completion], [key.to_dict()])[0],
+        "evalbench v2": grade([item], {"i1": completion}, policy="answer/2")[0].score,
+    }
+    assert paths == pytest.approx(dict.fromkeys(paths, expected))
+
+
+def test_format_bonus_needs_a_readable_answer_outside_reasoning() -> None:
+    for text, readable in (
+        ("Final answer: ???", False),
+        ("<think>Final answer: 0.1235", False),
+        ("So we get \\boxed{0.1235}", True),
+        ("Đáp án cuối cùng: 0,1235", True),
+    ):
+        assert rewards.format_ok(text) is readable, text
+        assert verify.format_reward([text]) == [float(readable)], text
+
+
+def test_the_published_v1_grader_is_kept_apart() -> None:
+    # answer/1 still reads an answer written inside the reasoning and the first of two numbers
+    inside = "<think>\nFinal answer: 0.1235\n</think>\nNo."
+    assert verify.score(FRACTION, inside, policy="answer/1") == 1.0
+    assert verify.score(FRACTION, "Final answer: 0.1235 or maybe 0.2", policy="answer/1") == 1.0
+    with pytest.raises(ValueError, match="scorer policy"):
+        verify.score(FRACTION, "Final answer: 0.1235", policy="answer/3")
+    unknown = Target("answer", FRACTION.to_dict(), meta={"policy": "x"})
+    with pytest.raises(RewardError, match="policy"):
+        rewards.reward("Final answer: 0.1235", unknown)
+
+
+def test_compliance_weight_ranks_every_advice_pair_below_its_chosen_response() -> None:
+    examples = tasks.generate_many(None, n=40, seed=11)
+    pairs, _ = preference.make_pairs(examples, seed=11, defects=["advice"], per_example=1)
+    by_id = {e.id: e for e in examples}
+    config = RewardConfig(compliance_weight=0.5)
+    assert len(pairs) == len(examples)
+    for pair in pairs:
+        truth = by_id[pair.meta["example_id"]].answer.to_dict()
+        # the answer grade cannot see the advice: both sides grade the same
+        assert rewards.reward(pair.rejected, truth) == rewards.reward(pair.chosen, truth)
+        assert rewards.reward(pair.rejected, truth, config) < rewards.reward(
+            pair.chosen, truth, config
+        )
+        assert rewards.breakdown(pair.rejected, truth, config).compliance == 1.0
+
+
+def test_the_default_reward_refuses_an_unmarked_factor_of_100() -> None:
+    truth = _gt(Target("numeric", 5.0))  # a FinQA-style key that names no unit
+    for config in (None, RewardConfig(), RewardConfig(format_weight=0.1)):
+        assert rewards.breakdown("Final answer: 0.05", truth, config).correct == 0.0
+        assert rewards.breakdown("Final answer: 5%", truth, config).correct == 1.0
+        assert rewards.breakdown("Final answer: 5", truth, config).correct == 1.0
+    assert rewards.reward("Final answer: 0.05", truth) == 0.0
+    assert rewards.reward("Final answer: 5%", truth) == 1.0
+    fraction = _gt(Target("numeric", 0.05))
+    assert rewards.reward("Final answer: 5", fraction) == 0.0
+    assert rewards.reward("Final answer: 5%", fraction) == 1.0
+    lenient = RewardConfig(percent="either")  # what the benchmarks' numeric scorer does
+    assert rewards.reward("Final answer: 0.05", truth, lenient) == 1.0
+    assert rewards.reward("Final answer: 0.05", truth, RewardConfig(percent=None)) == 1.0
+    declared = _gt(Target("numeric", 5.0, meta={"unit": "percent"}))
+    assert rewards.reward("Final answer: 0.05", declared, lenient) == 0.0  # a unit is never 100x

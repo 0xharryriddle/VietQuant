@@ -644,23 +644,33 @@ def _module_name(path: Path, root: Path) -> str:
     return ".".join(parts)
 
 
-def _targets(node: ast.AST) -> list[str]:
+def _targets(node: ast.Import | ast.ImportFrom | ast.Call, package: list[str]) -> list[str]:
+    """Modules (dotted, below the root) that ``node`` imports; ``package`` is the importer's
+    package below the root, against which a relative import is resolved."""
     if isinstance(node, ast.ImportFrom):
-        if node.level or not node.module or node.module.split(".")[0] != _ROOT:
+        if node.level:
+            up = node.level - 1
+            if up > len(package):
+                return []
+            rest, named = package[: len(package) - up], node.module
+        elif node.module and node.module.split(".")[0] == _ROOT:
+            rest, named = [], node.module.partition(".")[2]
+        else:
             return []
-        rest = node.module.split(".")[1:]
-        return [".".join(rest)] if rest else [alias.name for alias in node.names]
+        if named:
+            return [".".join([*rest, *named.split(".")])]
+        return [".".join([*rest, alias.name]) for alias in node.names]
     if isinstance(node, ast.Import):
         return [
             alias.name.partition(".")[2]
             for alias in node.names
             if alias.name.startswith(_ROOT + ".")
         ]
-    if isinstance(node, ast.Call) and node.args:
+    if node.args:
         func = node.func
         called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
         first = node.args[0]
-        if called == "import_module" and isinstance(first, ast.Constant):
+        if called in ("import_module", "__import__") and isinstance(first, ast.Constant):
             value = first.value
             if isinstance(value, str) and value.startswith(_ROOT + "."):
                 return [value.partition(".")[2]]
@@ -669,16 +679,22 @@ def _targets(node: ast.AST) -> list[str]:
 
 def scan_imports(root: Path | str | None = None) -> list[ImportEdge]:
     """Every import of a VietQuant module by another, read from the source under ``root``
-    (default: the installed package).  Imports under ``if TYPE_CHECKING`` are left out."""
+    (default: the installed package): absolute and relative ``import`` statements and literal
+    ``import_module`` / ``__import__`` calls.  Imports under ``if TYPE_CHECKING`` are left
+    out."""
     base = Path(root) if root is not None else Path(__file__).resolve().parent
     edges: list[ImportEdge] = []
     for path in sorted(base.rglob("*.py")):
         importer = _module_name(path, base)
         relative = path.relative_to(base).as_posix()
+        parts = importer.split(".") if importer else []
+        package = parts if path.name == "__init__.py" else parts[:-1]
 
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node, deferred in _walk(tree, False):
-            for name in _targets(node):
+            if not isinstance(node, ast.Import | ast.ImportFrom | ast.Call):
+                continue
+            for name in _targets(node, package):
                 target = _resolve(name, base)
                 if target and target != importer:
                     edges.append(ImportEdge(importer, target, relative, node.lineno, deferred))
@@ -696,18 +712,32 @@ def _resolve(name: str, base: Path) -> str:
     return exports.get(name, "").removeprefix(_ROOT).lstrip(".")
 
 
+def _is_type_checking(test: ast.expr) -> bool:
+    """``TYPE_CHECKING`` or ``typing.TYPE_CHECKING`` itself."""
+    if isinstance(test, ast.Name):
+        return test.id == "TYPE_CHECKING"
+    return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+
+
+def _is_function(node: ast.AST) -> bool:
+    return isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda)
+
+
 def _walk(node: ast.AST, deferred: bool) -> Iterator[tuple[ast.AST, bool]]:
-    """Every node below ``node`` with whether it sits inside a function; the body of an
-    ``if TYPE_CHECKING`` block is skipped."""
+    """Every node below ``node`` with whether it sits inside a function; the typing-only branch
+    of ``if TYPE_CHECKING`` (its body) or ``if not TYPE_CHECKING`` (its ``else``) is skipped."""
     for child in ast.iter_child_nodes(node):
-        if isinstance(child, ast.If) and "TYPE_CHECKING" in ast.unparse(child.test):
-            for other in child.orelse:
-                yield other, deferred
-                yield from _walk(other, deferred)
-            continue
+        if isinstance(child, ast.If):
+            test, negated = child.test, False
+            if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+                test, negated = test.operand, True
+            if _is_type_checking(test):
+                for other in child.body if negated else child.orelse:
+                    yield other, deferred
+                    yield from _walk(other, deferred or _is_function(other))
+                continue
         yield child, deferred
-        inner = deferred or isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda)
-        yield from _walk(child, inner)
+        yield from _walk(child, deferred or _is_function(child))
 
 
 def upward(edges: Iterable[ImportEdge]) -> list[ImportEdge]:

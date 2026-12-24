@@ -1085,9 +1085,9 @@ def table_card(
         for j, c in enumerate(columns):
             if c.heat and c.kind in ("pct", "number"):
                 nums = [
-                    abs(float(r[j]))  # type: ignore[arg-type]
+                    abs(float(v))
                     for r in shown
-                    if isinstance(r[j], (int, float)) and math.isfinite(float(r[j]))
+                    if isinstance(v := r[j], (int, float)) and math.isfinite(v)
                 ]
                 heat[j] = max(nums, default=0.0) or 1.0
         n = len(shown)
@@ -1510,12 +1510,15 @@ def quilt(
             tx = texts(0)
             widest = max(pg.measure(t, 1.0, "bold") for r in tx for t in r) or 1.0
             px = max(10.0, min(lab_px, cell_h * 0.5, cell_w * 0.92 / widest))
+        # headers shrink to fit ("2023 (từ 03/01)" says which part of the year the total covers)
         for j, name in enumerate(col_labels):
+            wide = pg.measure(name, 1.0, "bold")  # only a header too long for its cell shrinks
+            head_px = max(10.0, min(px, (cell_w - 2) / wide)) if wide else px
             pg.text(
                 x0 + lab_w + cell_w * (j + 0.5),
                 y0 + cell_h / 2,
-                pg.ellipsize(name, px, "bold", cell_w - 2),
-                px,
+                pg.ellipsize(name, head_px, "bold", cell_w - 2),
+                head_px,
                 color=MUTED,
                 weight="bold",
                 ha="center",

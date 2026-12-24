@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
 import threading
+import time
 from decimal import Decimal as D
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -178,6 +180,150 @@ def test_rate_limit_suppresses_then_reports_and_kill_switch_bypasses(server):
         RateLimiter(0)
 
 
+def test_a_close_that_cannot_be_sent_passes_the_rate_limit_and_one_that_waits_does_not(server):
+    fields = {"symbol": "HOSE:AAA", "executor": "position-1", "reason": "r"}
+    built = NotificationManager(
+        [WebhookNotifier("HOOK_URL", environ=env_for(server))],
+        rate_limiter=RateLimiter(1, 10.0, clock=lambda: 0.0),
+    )
+    configured = NotificationManager.from_config(
+        {
+            "channels": [{"type": "webhook", "url_env": "HOOK_URL"}],
+            "rate_limit": {"limit": 1},
+            "background": False,
+        },
+        environ=env_for(server),
+        clock=lambda: 0.0,
+    )
+    for manager in (built, configured):
+        assert manager.notify("error", component="a", message="uses up the limit") == 1
+        assert manager.notify("exit_waits", state="waiting", **fields) == 0
+        assert manager.notify("exit_waits", state="blocked", **fields) == 1
+        assert server.body()["text"] == (
+            "Exit close blocked HOSE:AAA (executor position-1): r (1 earlier messages suppressed)"
+        )
+
+
+class _Gate:
+    """A channel that answers once ``open`` is set, like a webhook that does not answer;
+    ``entered`` is set when a message reaches it."""
+
+    enabled = True
+
+    def __init__(self, name: str = "gate") -> None:
+        self.name = name
+        self.open = threading.Event()
+        self.entered = threading.Event()
+        self.sent: list[str] = []
+
+    def send(self, text, event, *, silent=False) -> bool:
+        self.entered.set()
+        self.open.wait(5)
+        self.sent.append(text)
+        return True
+
+
+def test_a_node_notifier_never_waits_for_a_channel_and_its_flush_is_bounded(caplog):
+    gate = _Gate()
+    manager = NotificationManager.from_config({"channels": []})  # what a node builds
+    manager.channels = (gate,)
+    assert manager.notify("error", component="feed", message="m") == 0  # queued, not sent
+    assert gate.sent == []
+    with caplog.at_level(logging.WARNING, logger="vietquant.notify"):
+        assert manager.flush(timeout=0.05) is False
+    assert "notifications not delivered within 0.05 s" in caplog.text
+    gate.open.set()
+    assert manager.flush() is True and gate.sent == ["Error in feed: m"]
+    manager.close()
+    inline = NotificationManager.from_config({"channels": [], "background": False})
+    inline.channels = (gate,)
+    assert inline.notify("error", component="feed", message="m") == 1  # in the caller
+
+
+def _blocked(manager: NotificationManager, symbol: str) -> None:
+    manager.notify("exit_waits", state="blocked", symbol=symbol, executor="p", reason="r")
+
+
+def test_a_channel_that_hangs_at_the_stop_costs_the_others_nothing(caplog):
+    dead, good = _Gate("webhook"), _Gate("telegram")
+    good.open.set()
+    manager = NotificationManager([dead, good], background=True)
+    for i in range(3):
+        manager.notify("error", component="feed", message=str(i))
+    for i in range(5):
+        _blocked(manager, f"S{i}")
+    with caplog.at_level(logging.WARNING, logger="vietquant.notify"):
+        manager.close(timeout=0.3)  # every channel gets the 0.3 s, side by side
+    assert len(good.sent) == 8
+    assert sum(t.startswith("Exit close blocked") for t in good.sent) == 5
+    assert caplog.messages[-1] == (
+        "notifications not delivered within 0.3 s of the stop, not sent: webhook: 8 (3 error, "
+        "5 exit_waits.blocked)"
+    )
+    hung = [t for t in threading.enumerate() if t.name == "vq-notify-webhook"]
+    dead.open.set()  # the dead channel answers after the stop: its thread ends
+    for thread in hung:
+        thread.join(2)
+    assert hung and not any(t.is_alive() for t in hung)
+    assert len(dead.sent) == 1  # only the message it was sending; the queued ones are dropped
+
+
+def test_a_message_that_is_never_rate_limited_goes_before_older_ones():
+    slow = _Gate("slow")
+    manager = NotificationManager([slow], background=True)
+    manager.notify("error", component="feed", message="0")
+    assert slow.entered.wait(2)  # the first message is being sent
+    for i in (1, 2):
+        manager.notify("error", component="feed", message=str(i))
+    _blocked(manager, "HOSE:AAA")
+    slow.open.set()
+    assert manager.flush() is True
+    assert slow.sent == [
+        "Error in feed: 0",
+        "Exit close blocked HOSE:AAA (executor p): r",
+        "Error in feed: 1",
+        "Error in feed: 2",
+    ]
+    manager.close()
+
+
+def test_a_stopping_node_does_not_hold_up_the_event_loop_for_a_channel(tmp_path, monkeypatch):
+    from test_runtime_reconcile import FakeBroker, FakeFeed, factory, node_config, until
+
+    from vietquant.runtime.node import TradingNode
+
+    monkeypatch.chdir(tmp_path)  # the kill switch's files
+    monkeypatch.setenv("HOOK_URL", "http://127.0.0.1:9/hook")
+    answer = threading.Event()
+
+    def unanswered(self, text, event, *, silent=False):  # a webhook that does not answer
+        answer.wait(5)
+        return False
+
+    monkeypatch.setattr(WebhookNotifier, "send", unanswered)
+    config = node_config(notify={"channels": [{"type": "webhook", "url_env": "HOOK_URL"}]})
+    node = TradingNode(
+        config, provider_factory=factory(FakeFeed([30.0]), **{"fake-broker": FakeBroker()})
+    )
+
+    async def stop_and_beat() -> float:
+        task = asyncio.create_task(node.run_live(install_signal_handlers=False))
+        await until(lambda: node.runtime._started)
+        node.runtime.notifier.notify("error", component="feed", message="m")
+        node.request_stop()
+        gaps, last = [], time.perf_counter()
+        for _ in range(30):  # what any other session on this loop would do meanwhile
+            await asyncio.sleep(0.01)
+            now = time.perf_counter()
+            gaps.append(now - last)
+            last = now
+        answer.set()
+        await task
+        return max(gaps)
+
+    assert asyncio.run(stop_and_beat()) < 0.2
+
+
 def test_failures_never_raise_and_never_leak_secrets(server, caplog):
     server.status = 500
     channel = TelegramNotifier("TG_TOKEN", "TG_CHAT", api_base=server.base, environ=env_for(server))
@@ -239,6 +385,7 @@ def test_from_config_builds_channels_from_env_names(server):
             "settings": {"error": "silent"},
             "templates": {"error": "ERR {message}"},
             "rate_limit": {"limit": 5, "window_s": 1},
+            "background": False,
         },
         environ=env_for(server),
     )
@@ -273,3 +420,25 @@ def test_unknown_event_kinds_render_their_fields(server):
     manager = NotificationManager([WebhookNotifier("HOOK_URL", environ=env_for(server))])
     manager.notify("custom", b=2, a="x")
     assert server.body()["text"] == "custom: a=x, b=2"
+
+
+def test_exit_waits_messages_of_a_slow_channel_keep_their_order() -> None:
+    release = threading.Event()
+    got: list[str] = []
+
+    class Slow:
+        name, enabled = "slow", True
+
+        def send(self, text: str, event: NotifyEvent, *, silent: bool = False) -> bool:
+            release.wait(5)
+            got.append(event.fields.get("state", event.kind))
+            return True
+
+    manager = NotificationManager([Slow()], background=True)
+    manager.notify("fill", symbol="A")
+    states = ["blocked", "gone", "blocked"]
+    for state in states:
+        manager.notify("exit_waits", state=state, symbol="A", executor="e", reason="r")
+    release.set()
+    manager.close()
+    assert [state for state in got if state != "fill"] == states

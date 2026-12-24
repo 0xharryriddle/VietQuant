@@ -230,6 +230,8 @@ def test_discretize_and_dynamic_sizing_roundtrips():
 
 def test_target_position_and_limit_price():
     assert target_position(0.37, 10) == 3 and target_position(-0.37, 10) == -3
+    # 0.29 * 100 is 29 units by hand; the float product is 28.999999999999996.
+    assert target_position(0.29, 100) == 29 and target_position(-0.29, 100) == -29
     one = limit_price(1, 0, 105.0, 4.0, 10)  # one unit: priced where size == 0.1
     assert one == pytest.approx(inverse_price_sigmoid(105.0, 4.0, 0.1))
     avg = limit_price(3, 0, 105.0, 4.0, 10)
@@ -271,5 +273,41 @@ def test_size_to_quantity_truncates_to_lots():
     assert size_to_quantity(0.1, 1_000_000_000, 25_000, 100) == 4_000
     assert size_to_quantity(-0.1, 1_000_000_000, 26_000, 100) == -3_800
     assert size_to_quantity(0.001, 1_000_000, 25_000, 100) == 0
+    # Exact boundaries: 0.29 * 100,000,000 / 10,000 = 2,900 and 0.29 * 1e8 / 29,000 = 1,000
+    # shares by hand; float arithmetic gives 2,899.999... and 999.999... and drops a lot.
+    assert size_to_quantity(0.29, 100_000_000, 10_000, 100) == 2_900
+    assert size_to_quantity(-0.29, 1e8, 29_000.0, 100) == -1_000
     with pytest.raises(ValueError):
         size_to_quantity(0.1, 1e6, 0.0)
+
+
+def test_computed_sizes_on_a_whole_boundary_keep_their_unit_or_lot():
+    # The expected values are exact rational arithmetic (fractions.Fraction) on the size as
+    # meant: 1/k of m*k units is m units, j/100 of m units is floor(j*m/100).
+    from fractions import Fraction
+
+    for k in range(2, 51):
+        for m in range(1, 101):
+            assert target_position(1 / k, m * k) == m and target_position(-1 / k, m * k) == -m
+    for j in range(101):
+        for m in range(1, 301):
+            units = int(Fraction(j, 100) * m)
+            assert target_position(j / 100, m) == units
+            assert target_position(-j / 100, m) == -units
+    for k in range(2, 51):
+        for equity in (100_000_000, 300_000_000, 1_000_000_000):
+            for price in (5_000, 12_500, 25_000, 100_000):
+                for lot in (1, 100):
+                    shares = int(Fraction(equity, k * price) // lot) * lot
+                    assert size_to_quantity(1 / k, equity, price, lot) == shares
+                    assert size_to_quantity(-1 / k, equity, price, lot) == -shares
+    for j in range(101):
+        for price in (10_000, 12_500, 29_000):
+            shares = int(Fraction(j, 100) * 100_000_000 / price // 100) * 100
+            assert size_to_quantity(j / 100, 100_000_000, price, 100) == shares
+            assert size_to_quantity(-j / 100, 100_000_000, price, 100) == -shares
+    # a size really below the boundary (relative 1e-6) is not rounded up
+    assert target_position(0.29 * (1 - 1e-6), 100) == 28
+    assert target_position(-(1 / 3) * (1 - 1e-6), 300) == -99
+    assert size_to_quantity(0.29 * (1 - 1e-6), 100_000_000, 10_000, 100) == 2_800
+    assert size_to_quantity((1 / 3) * (1 - 1e-6), 300_000_000, 10_000, 1) == 9_999

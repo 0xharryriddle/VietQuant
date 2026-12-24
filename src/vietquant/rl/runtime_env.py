@@ -80,7 +80,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from vietquant.core.domain import NS_PER_DAY, Instrument, Side
-from vietquant.rl.core import Action, Env, Info, Observation, StepResult
+from vietquant.rl.core import Action, Env, Info, Observation, StepResult, _note_read
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.rl.spaces import Box, Discrete
 from vietquant.runtime.events import (
     BarEvent,
@@ -267,6 +268,8 @@ class DecisionCore:
             return False
         if event.instrument != spec.instrument:  # type: ignore[attr-defined]
             return False
+        if getattr(event, "off_book", False):  # an odd lot or a put-through trade
+            return False
         return spec.interval is None or event.interval == spec.interval  # type: ignore[attr-defined]
 
     def tick(self) -> bool:
@@ -400,6 +403,22 @@ def _parse_time(value: object, name: str) -> datetime:
     return moment
 
 
+def _replay_files(replay: Mapping[str, Any]) -> list[Path]:
+    """The files a node ``replay`` reads: ``csv.path`` and each of ``files``, a directory by
+    its ``.jsonl``/``.jsonl.gz`` files as :func:`vietquant.runtime.replay.read_jsonl` does
+    (relative paths from the working directory, the node's base)."""
+    csv = replay.get("csv")
+    names = [csv["path"]] if isinstance(csv, Mapping) else []
+    out: list[Path] = []
+    for name in [*names, *replay.get("files", [])]:
+        path = Path(name)
+        if path.is_dir():
+            out.extend(sorted([*path.rglob("*.jsonl"), *path.rglob("*.jsonl.gz")]))
+        else:
+            out.append(path)
+    return out
+
+
 def _synth_events(spec: Mapping[str, Any], seed: int) -> tuple[list[Event], str, Instrument]:
     from vietquant.runtime.replay import bar_events
     from vietquant.synth import gbm_paths, heston_paths, merton_paths, to_market_data
@@ -436,7 +455,7 @@ def _synth_events(spec: Mapping[str, Any], seed: int) -> tuple[list[Event], str,
             params["r"], dt, periods - 1, 1, rng,
         )[0][0]  # fmt: skip
     data = to_market_data(path, [symbol], start, interval_ns, rng=random.Random(seed + 1))
-    events = list(bar_events(data, venue=venue, interval=spec.get("interval", "1d")))
+    events: list[Event] = list(bar_events(data, venue=venue, interval=spec.get("interval", "1d")))
     return events, instrument_id(venue, symbol), Instrument(symbol, venue=venue)
 
 
@@ -545,8 +564,11 @@ class RuntimeTradingEnv(Env):
             syn = replay.get("synthetic") if isinstance(replay, dict) else None
             if isinstance(syn, dict) and "seed" in syn:
                 syn["seed"] = _integer("replay.synthetic.seed", syn["seed"], 0, 2**62) + offset
-            recordings = isinstance(replay, dict) and "files" in replay
-            if recordings and not (replay.get("synthetic") or replay.get("csv")):
+            if (
+                isinstance(replay, dict)
+                and "files" in replay
+                and not (replay.get("synthetic") or replay.get("csv"))
+            ):
                 venue, symbol = split_instrument(self.spec.instrument)
                 inst = Instrument(symbol, venue=venue)
                 rules = self._derived_rules(cfg, [(self.spec.instrument, inst)])
@@ -557,6 +579,8 @@ class RuntimeTradingEnv(Env):
             raise ValueError(
                 f"instrument {self.spec.instrument!r} has no usable rules: {exc}"
             ) from None
+        if events is None:  # the node replays its config's files (validated by the node)
+            _note_read(*_replay_files(cfg["replay"]))
         return node
 
     @staticmethod
@@ -589,14 +613,16 @@ class RuntimeTradingEnv(Env):
             venue, symbol = split_instrument(name)
             pairs.append((name, Instrument(symbol, venue=venue)))
         start, end = spec.get("start"), spec.get("end")
+        lake = Lake(spec.get("root"))
         events = list(
-            Lake(spec.get("root")).events(
+            lake.events(
                 instruments=names,
                 kinds=spec.get("kinds"),
                 start=None if start is None else _parse_time(start, "lake.start"),
                 end=None if end is None else _parse_time(end, "lake.end"),
             )
         )
+        _note_read(*lake.last_scan)  # the files this window's scan planned
         return events, pairs
 
     # -- stepping the runtime --------------------------------------------------------
@@ -801,6 +827,7 @@ class PolicyStrategy(Strategy):
             self.agent = self._load(agent_file, agent)
             self._check_agent(spec)
             self._policy = self.agent.policy()
+        reset_policy_state(self._policy)  # one session: a recurrent policy starts fresh
         self.spec = spec
         self._core = DecisionCore(spec)
         self._flag = False

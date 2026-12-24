@@ -51,6 +51,9 @@ import datetime as dt
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TypeVar
+
+_T = TypeVar("_T")
 
 __all__ = [
     "BABPortfolio",
@@ -109,7 +112,7 @@ def _mean(xs: Sequence[float]) -> float:
     return math.fsum(xs) / len(xs)
 
 
-def _at(table: Mapping[str, Sequence], asset: str, j: int):
+def _at(table: Mapping[str, Sequence[_T]], asset: str, j: int) -> _T | None:
     s = table.get(asset)
     return None if s is None else s[j]
 
@@ -209,7 +212,12 @@ def _held_return(
         r = panel.returns[a][i]
         if r is None:
             continue
-        w = _at(panel.market_cap, a, f) if weighting == "value" else 1.0
+        w = 1.0
+        if weighting == "value":
+            cap = _at(panel.market_cap, a, f)
+            if cap is None:  # never: the sorts draw members from assets with a cap at f
+                continue
+            w = cap
         for k in range(f + 1, i):
             rk = panel.returns[a][k]
             if rk is not None:

@@ -29,10 +29,18 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from functools import cached_property
+from typing import Any, TypeGuard
 
 from vietquant.features.factors import FactorReport, factor_report, spearman
-from vietquant.ml.cv import Split, sample_windows, walk_forward_splits
+from vietquant.ml.cv import (
+    SampleWindows,
+    Split,
+    _end_column,
+    _horizon_windows,
+    sample_windows,
+    walk_forward_splits,
+)
 from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.tables import Table
 
@@ -175,10 +183,14 @@ def _import(module: str, pip_name: str) -> Any:
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] != module.split(".")[0]:
             raise
-        hint = {"torch": "vietquant[drl]", "xgboost": "xgboost", "catboost": "catboost"}
+        from vietquant.distribution import extra_install_command
+
+        if pip_name in ("xgboost", "catboost"):
+            hint = f"pip install {pip_name}"
+        else:
+            hint = extra_install_command("drl" if pip_name == "torch" else "ml")
         raise ModuleNotFoundError(
-            f"{pip_name} is required for this model; install {hint.get(pip_name, 'vietquant[ml]')}",
-            name=exc.name,
+            f"{pip_name} is required for this model; {hint}", name=exc.name
         ) from None
 
 
@@ -460,7 +472,7 @@ class WalkForwardResult:
     importance: Table | None
 
 
-def _finite(value: object) -> bool:
+def _finite(value: object) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -487,7 +499,12 @@ class _Trained:
 
 
 class _Run:
-    """Validated panel columns plus the fit/predict steps shared by every walk-forward driver."""
+    """Validated panel columns plus the fit/predict steps shared by every walk-forward driver.
+
+    Without ``label_end``, the label's window ends at its own per-symbol end: the column
+    ``label_end_<h>`` of a ``fwd_ret_<h>`` label, else the panel's end column for ``horizon``,
+    with ``horizon`` timestamps as a floor; see :func:`vietquant.ml.cv.sample_windows`.
+    """
 
     def __init__(
         self,
@@ -517,10 +534,17 @@ class _Run:
             raise ValueError(f"panel is missing column(s): {', '.join(missing)}")
         if label in features:
             raise ValueError("the label cannot also be a feature")
+        own = label_horizon(label)
         if horizon is None and label_end is None:
-            horizon = label_horizon(label)
+            horizon = own
             if horizon is None:
                 raise ValueError(f"horizon is required: cannot infer it from label {label!r}")
+        if label_end is None and own is not None and horizon is not None and horizon < own:
+            raise ValueError(
+                f"horizon {horizon} is shorter than the {own}-bar window of label {label!r};"
+                f" pass horizon >= {own} (or label_end) so training labels are purged to their end"
+            )
+        own_end = None if label_end is not None else _end_column(panel, own)
         if recency_half_life is not None and not (
             _finite(recency_half_life) and recency_half_life > 0
         ):
@@ -528,10 +552,10 @@ class _Run:
         _make_scaler(scaler)  # validate eagerly
         self.np = _import("numpy", "numpy")
         self.features, self.label, self.factory = list(features), label, factory
-        self.horizon, self.label_end = horizon, label_end
+        self.horizon, self.label_end, self.own_end = horizon, label_end, own_end
         self.min_rows, self.pooled, self.scaler = min_rows, pooled, scaler
         self.half_life = recency_half_life
-        self.windows = sample_windows(panel, horizon=horizon, label_end=label_end)
+        self.panel = panel
         self.x_cols = [panel[f] for f in features]
         self.y, self.symbols, self.stamps = panel[label], panel["symbol"], panel["ts"]
         self.weights: list[float] | None = None
@@ -553,6 +577,19 @@ class _Run:
         self.identity = f"{type(template).__module__}.{type(template).__qualname__}:{template!r}"
         self.scaler_identity = repr(_make_scaler(scaler))
         self.features_ok = [all(_finite(col[i]) for col in self.x_cols) for i in range(len(panel))]
+
+    @cached_property
+    def windows(self) -> SampleWindows:
+        """Label windows of the panel rows, computed on first use.
+
+        A row with a known label but no end, on a panel where a symbol has a gap, raises: its
+        label window is unknown, so it could be neither purged nor trained on safely.
+        """
+        if self.label_end is not None or self.horizon is None:
+            return sample_windows(self.panel, horizon=self.horizon, label_end=self.label_end)
+        return _horizon_windows(
+            self.panel, self.horizon, column=self.own_end, labels=self.y, label=self.label
+        )
 
     def usable(self, i: int) -> bool:
         return self.features_ok[i]
@@ -682,7 +719,6 @@ class _Run:
 
 
 def _walk_forward(
-    panel: Table,
     run: _Run,
     *,
     min_train: int,
@@ -702,13 +738,11 @@ def _walk_forward(
     fold_rows: list[dict[str, Any]] = []
     importances: list[list[float]] = []
     for split in walk_forward_splits(
-        panel,
+        run.windows,
         min_train=min_train,
         test_size=test_size,
-        horizon=run.horizon,
         embargo=embargo,
         train_size=train_size,
-        label_end=run.label_end,
     ):
         if skip is not None and skip(split):
             continue
@@ -797,10 +831,18 @@ def fit_predict_walk_forward(
     """Refit on an expanding (or rolling) window and predict each following block out of sample.
 
     ``horizon`` (label length in bars, default parsed from a ``fwd_ret_<h>`` label name) drives
-    purging; see :func:`vietquant.ml.cv.walk_forward_splits` for the split rule.  Training rows
-    with a missing/non-finite feature, label or weight are dropped; test rows with a missing
-    feature get no prediction.  Folds with fewer than ``min_rows`` usable training rows are
-    skipped and reported with ``trained = False``.
+    purging; see :func:`vietquant.ml.cv.walk_forward_splits` for the split rule.  Without
+    ``label_end``, a ``horizon`` below the ``<h>`` of a ``fwd_ret_<h>`` label raises
+    ``ValueError``: it would purge too little.  A label counts
+    bars of its own symbol, so when ``label_end`` is not given the window of a ``fwd_ret_<h>``
+    label ends at the panel's ``label_end_<h>`` (``compute_features`` adds it; ``horizon`` stays
+    a floor): a halted symbol's training labels are purged to their real end.  On a panel with
+    a halted symbol, a generic ``label_end`` column stands in when there is no such column, and
+    the call is refused without either, or for a row with a known label but no end (see
+    :func:`vietquant.ml.cv.sample_windows`).  Training rows with a
+    missing/non-finite feature, label or weight are dropped; test rows with a missing feature get
+    no prediction.  Folds with fewer than ``min_rows`` usable training rows are skipped and
+    reported with ``trained = False``.
 
     ``pooled=True`` (default) fits one model on the rows of every symbol, the "universal" model
     that Sirignano and Cont (*Quantitative Finance* 2019) found to beat asset-specific ones;
@@ -833,7 +875,6 @@ def fit_predict_walk_forward(
         available_at=None,
     )
     result = _walk_forward(
-        panel,
         run,
         min_train=min_train,
         test_size=test_size,
@@ -855,7 +896,9 @@ class Evaluation:
     """Out-of-sample quality of predictions.
 
     ``ic_pooled``: Spearman over all rows; ``ic_cross_sectional``: mean per-timestamp Spearman
-    (needs >= 3 symbols per timestamp, else ``None``); ``hit_rate``: share of rows with the
+    (needs >= 3 symbols per timestamp, else ``None``); ``hit_rate``: for a 0/1 label with every
+    prediction in ``[0, 1]`` (a classifier's ``P(label = 1)``), the share of all rows where
+    ``prediction > 0.5`` matches ``label == 1``; otherwise the share of rows with the
     prediction's sign equal to the label's sign (zero labels/predictions excluded);
     ``report``: the :func:`~vietquant.features.factors.factor_report` of the predictions (quantile
     returns, IC series, turnover).
@@ -905,15 +948,23 @@ def evaluate_predictions(
         name="evaluation",
     )
     report = factor_report(table, "prediction", horizons=[h], quantiles=quantiles)
-    signed = [(p, v) for p, v in zip(pred, y, strict=True) if p != 0 and v != 0]  # type: ignore[operator]
     return Evaluation(
         n=len(keep),
         ic_pooled=spearman(pred, y),  # type: ignore[arg-type]
         ic_cross_sectional=report.summary["mean_ic"][str(h)],
-        hit_rate=(sum((p > 0) == (v > 0) for p, v in signed) / len(signed)) if signed else None,  # type: ignore[operator]
+        hit_rate=_hit_rate(pred, y),  # type: ignore[arg-type]
         long_short_return=report.summary["long_short_return"][str(h)],
         report=report,
     )
+
+
+def _hit_rate(pred: Sequence[float], y: Sequence[float]) -> float | None:
+    """The ``hit_rate`` of :class:`Evaluation`: the 0.5 rule for classifier probabilities of a
+    0/1 label, else sign agreement over the rows where neither side is zero."""
+    if all(v in (0, 1) for v in y) and all(0.0 <= p <= 1.0 for p in pred):
+        return sum((p > 0.5) == (v == 1) for p, v in zip(pred, y, strict=True)) / len(y)
+    signed = [(p, v) for p, v in zip(pred, y, strict=True) if p != 0 and v != 0]
+    return sum((p > 0) == (v > 0) for p, v in signed) / len(signed) if signed else None
 
 
 __all__ = [

@@ -856,6 +856,27 @@ def test_greeks_on_exotics():
     assert coarse.delta != g_out.delta
 
 
+def test_payment_at_the_hit_with_negative_rates():
+    # mu^2 + 2 r / sigma^2 < 0, so lam is not real: an EURCHF-like one-touch (rd = -0.75 %,
+    # rf = -0.5 %, 6 % vol) and a knock-out rebate.  References: E[e^(-r tau) 1{tau <= t}]
+    # integrated over the first-passage density in time with mpmath (30 digits).
+    assert one_touch(1.0, 1.05, 0.5, -0.0075, 0.06, -0.005) == pytest.approx(
+        0.23631727595696309, abs=1e-13
+    )
+    assert one_touch(100, 110, 1.0, -0.5, 0.2, -0.48) == pytest.approx(
+        0.67284965761096977, abs=1e-13
+    )
+    args = (1.0, 1.0, 0.95, 0.5, -0.0075, 0.06, -0.005, "call")
+    rebate = barrier_price(*args, direction="down", knock="out", rebate=0.01)
+    plain = barrier_price(*args, direction="down", knock="out")
+    assert rebate - plain == pytest.approx(0.01 * 0.24133569003144760, abs=1e-14)
+    # r = q = -sigma^2 / 8 is the boundary lam = 0; the quadrature just below it and the closed
+    # form just above it agree
+    below = one_touch(100, 110, 1.0, -0.005 - 1e-12, 0.2, -0.005 - 1e-12)
+    above = one_touch(100, 110, 1.0, -0.005 + 1e-12, 0.2, -0.005 + 1e-12)
+    assert below == pytest.approx(above, abs=1e-10)
+
+
 # -------------------------------------------------------------------------------- validation
 def test_validation_errors():
     with pytest.raises(ValueError, match="sigma must be positive"):
@@ -874,8 +895,6 @@ def test_validation_errors():
         barrier_price(100, 100, 90, 1.0, 0.05, 0.2, direction="down", knock="out", rebate=-1.0)
     with pytest.raises(ValueError, match="monitoring_dt must not exceed t"):
         barrier_price(100, 100, 90, 1.0, 0.05, 0.2, direction="down", knock="out", monitoring_dt=2)
-    with pytest.raises(ValueError, match="r is too negative"):
-        one_touch(100, 110, 1.0, -0.5, 0.2, -0.48)
     with pytest.raises(ValueError, match="payment must be"):
         one_touch(100, 110, 1.0, 0.05, 0.2, payment="never")
     with pytest.raises(ValueError, match="extreme must be at or below s"):

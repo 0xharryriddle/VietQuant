@@ -25,11 +25,13 @@ LOOK_AHEAD_NOTE = "Look-ahead, for teaching only: these variants use information
 
 @dataclass(frozen=True, slots=True)
 class RegimeStudy:
-    """``summary`` (JSON-safe), ``tables`` by name, and the ``kind = "regime"`` ``payload``."""
+    """``summary`` (JSON-safe), ``tables`` by name, the ``kind = "regime"`` ``payload`` and the
+    ``data`` the study ran on."""
 
     summary: dict[str, Any]
     tables: dict[str, Table]
     payload: dict[str, Any]
+    data: MarketData
 
     def _repr_html_(self) -> str:
         from vietquant.viz.notebook import show
@@ -114,8 +116,7 @@ def _equity(returns: Sequence[float | None]) -> list[float]:
 
 
 def _single(data: MarketData, symbol: str) -> MarketData:
-    stamps, _ = data.series(symbol, "close")
-    return MarketData.from_bars(data.bar(symbol, t) for t in stamps)
+    return MarketData.from_bars(data.rows(symbol))
 
 
 def _classified(data: MarketData, symbol: str, spec: RegimeSpec) -> RegimeResult:

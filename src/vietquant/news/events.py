@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import math
 import statistics
@@ -70,6 +71,7 @@ from typing import Any
 
 from vietquant.card import Cost, Metric, ResearchCard
 from vietquant.core.domain import from_ns, to_ns
+from vietquant.core.jsonio import _json_lines
 from vietquant.data.bars import MarketData
 from vietquant.news.store import NewsError, NewsItem, format_time, parse_time
 
@@ -262,17 +264,16 @@ def events_from_file(path: str | Path, *, tz: Any = None) -> list[Event]:
         raise StudyError(f"{target}: cannot read the events file") from None
     rows: list[Mapping[str, Any]] = []
     if target.suffix.lower() == ".csv":
-        rows = list(csv.DictReader(text.splitlines()))
+        rows = list(csv.DictReader(io.StringIO(text)))
     else:
-        for number, line in enumerate(text.splitlines(), 1):
-            if line.strip():
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    raise StudyError(f"{target.name} line {number}: not valid JSON") from None
-                if not isinstance(row, dict):
-                    raise StudyError(f"{target.name} line {number}: expected an object")
-                rows.append(row)
+        for number, line in _json_lines(text):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                raise StudyError(f"{target.name} line {number}: not valid JSON") from None
+            if not isinstance(row, dict):
+                raise StudyError(f"{target.name} line {number}: expected an object")
+            rows.append(row)
     events = []
     for i, row in enumerate(rows, 1):
         where = f"{target.name} row {i}"
@@ -751,19 +752,16 @@ def event_study_card(
     n_in = int(cfg["events_in"])
     n = primary.n
     a, b = primary.a, primary.b
-    if n < min_events or primary.t_stat is None or primary.p_value is None:
-        verdict = "inconclusive"
-    elif primary.p_value < level:
-        verdict = "supported"
-    else:
-        verdict = "not_supported"
     car_pct = None if primary.mean_car is None else primary.mean_car * 100.0
-    if verdict == "inconclusive":
+    p = primary.p_value
+    if n < min_events or primary.t_stat is None or p is None:
+        verdict = "inconclusive"
         extra = "" if car_pct is None else text["car_part"].format(car=car_pct)
         claim = text["few"].format(n=n, min_events=min_events, a=a, b=b, car=extra)
     else:
+        verdict = "supported" if p < level else "not_supported"
         claim = text[verdict].format(
-            n=n, a=a, b=b, car=car_pct, t=primary.t_stat, p=_p_text(primary.p_value), alpha=level
+            n=n, a=a, b=b, car=car_pct, t=primary.t_stat, p=_p_text(p), alpha=level
         )
     skipped_reasons: dict[str, int] = defaultdict(int)
     for _, _, reason in study.skipped:

@@ -40,6 +40,7 @@ from vietquant.market.flow import (
     simulate_market,
 )
 from vietquant.markets.base import Phase
+from vietquant.markets.vn import HOSE_STOCK_TICKS
 
 # hosted runners are slower and share their cores between test workers
 _TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
@@ -231,6 +232,204 @@ def test_uncross_is_deterministic_and_fast() -> None:
     assert first.volume > 0 and elapsed < 1.0 * _TIME_SCALE  # 10k orders; ~5 ms on a laptop
 
 
+# ---- the VNX price rule for listed stocks in Vietnam ----------------------------------
+
+
+def vnx(bids, asks, ref, floor=None, ceiling=None, tick=HOSE_STOCK_TICKS, **kwargs):
+    return uncross(
+        bids, asks, ref, tick=tick, floor=floor, ceiling=ceiling, price_rule="vnx", **kwargs
+    )
+
+
+def test_the_worked_examples_published_by_hose() -> None:
+    # an opening call with an ATO sell: 125,100 is the price nearest to the reference at which
+    # both sides trade in full
+    bids = [A(1, 500, 125_400), A(3, 400, 125_000)]
+    asks = [A(2, 300, 125_300), A(4, 400, 124_900), A(5, 100)]
+    result = vnx(bids, asks, 125_000)
+    assert (result.price, result.volume, result.imbalance) == (125_100, 500, 0)
+    assert result.fills == (AuctionFill(1, 5, 125_100, 100), AuctionFill(1, 4, 125_100, 400))
+    # a closing call, last price 85,900: 85,600 and 85,700 both trade 200 and leave the orders
+    # at the price with nothing, so the one closer to the last price is taken
+    asks = [A(1, 100, 85_200), A(2, 100, 85_300), A(3, 100, 85_700)]
+    bids = [A(4, 200, 85_700), A(5, 500, 85_600)]
+    result = vnx(bids, asks, 85_900)
+    assert (result.price, result.volume) == (85_700, 200)
+    assert result.fills == (AuctionFill(4, 1, 85_700, 100), AuctionFill(4, 2, 85_700, 100))
+
+
+@pytest.mark.parametrize("tick", [50, 100])
+def test_a_better_priced_order_is_never_left_short(tick: int) -> None:
+    bids = [A(1, 1000, 9_900), A(2, 200, 10_100), A(3, 700, 9_800), A(4, 500, 10_400)]
+    asks = [A(5, 400, 9_600)]
+    result = vnx(bids, asks, 10_000, tick=tick)
+    assert (result.price, result.volume) == (10_400, 400)
+    # the generic rule trades the same 400 at a price where the bid at 10,400 is left 100 short
+    generic = uncross(bids, asks, 10_000, tick=tick)
+    assert generic.volume == 400 and generic.price < 10_400
+
+
+def test_recorded_prices_of_auction_orders() -> None:
+    # the ATO buy is recorded one tick above the best bid, so it outranks that bid and may be
+    # the only one to trade
+    bids = [A(1, 100, 25_500), A(2, 100)]
+    assert vnx(bids, [A(3, 100, 25_000)], 25_000).fills == (AuctionFill(2, 3, 25_550, 100),)
+    # at the ceiling there is no tick above: both rank at 26,750 and the earlier one trades
+    bids = [A(1, 100, 26_750), A(2, 100)]
+    result = vnx(bids, [A(3, 100, 25_000)], 25_000, floor=23_250, ceiling=26_750)
+    assert result.fills == (AuctionFill(1, 3, 26_750, 100),)
+    # a book of ATO orders only: the reference, or one step of the ladder to the larger side
+    assert vnx([A(1, 300)], [A(2, 300)], 50_000).price == 50_000
+    assert vnx([A(1, 300)], [A(2, 200)], 50_000).price == 50_100
+    assert vnx([A(1, 200)], [A(2, 300)], 50_000).price == 49_950
+    assert vnx([A(1, 300)], [A(2, 200)], 50_000, ceiling=50_000).price == 50_000
+
+
+def test_options_of_the_generic_rule_do_not_change_the_vnx_rule() -> None:
+    bids = [A(1, 300, 26_750), A(2, 200)]
+    asks = [A(3, 100, 25_000), A(4, 300)]
+    plain = vnx(bids, asks, 25_000, floor=23_250, ceiling=26_750)
+    for options in ({"priority": "krx"}, {"market_only_shift": True}):
+        assert vnx(bids, asks, 25_000, floor=23_250, ceiling=26_750, **options) == plain
+
+
+@pytest.mark.parametrize(
+    ("bids", "kwargs", "message"),
+    [
+        ([A(1, 100, 25_000)], {"tick": None}, "price_rule='vnx' requires tick"),
+        ([A(1, 100, 26_800)], {"ceiling": 26_750}, "bid order 1: limit price 26800 is outside"),
+        ([A(1, 100, 23_200)], {"floor": 23_250}, "bid order 1: limit price 23200 is outside"),
+        ([A(1, 100, 25_000)], {"price_rule": "hose"}, "price_rule must be one of"),
+    ],
+)
+def test_invalid_input_of_the_vnx_rule_is_rejected(bids, kwargs, message) -> None:
+    options = {"tick": HOSE_STOCK_TICKS, "price_rule": "vnx"} | kwargs
+    for function in (uncross, indicative):
+        with pytest.raises(ValueError, match=message):
+            function(bids, [A(2, 100, 25_000)], 25_000, **options)
+
+
+def _by_the_book(bids, asks, ref, floor, ceiling):
+    """The published rule read literally: allocate order by order at every price of the band and
+    keep the prices that satisfy (a) to (d).  Returns the fills per id at each accepted price."""
+    up = lambda p: HOSE_STOCK_TICKS.step(D(p), True)  # noqa: E731
+    down = lambda p: HOSE_STOCK_TICKS.step(D(p), False)  # noqa: E731
+    bid_limits = [o.price for o in bids if o.price is not None]
+    ask_limits = [o.price for o in asks if o.price is not None]
+    if bid_limits or ask_limits:
+        buy_at = max(
+            [ref, *ask_limits] + ([min(up(max(bid_limits)), ceiling)] if bid_limits else [])
+        )
+        sell_at = min(
+            [ref, *bid_limits] + ([max(down(min(ask_limits)), floor)] if ask_limits else [])
+        )
+    else:
+        bought, sold = sum(o.quantity for o in bids), sum(o.quantity for o in asks)
+        buy_at = sell_at = (
+            min(up(ref), ceiling)
+            if bought > sold
+            else max(down(ref), floor)
+            if bought < sold
+            else ref
+        )
+    queue_bid = sorted(
+        (o if o.price is not None else o._replace(price=buy_at) for o in bids),
+        key=lambda o: -o.price,
+    )
+    queue_ask = sorted(
+        (o if o.price is not None else o._replace(price=sell_at) for o in asks),
+        key=lambda o: o.price,
+    )
+
+    def allocate(queue, volume):
+        filled = {}
+        for order in queue:
+            filled[order.id] = min(order.quantity, volume)
+            volume -= filled[order.id]
+        return filled
+
+    outcomes = []
+    price = D(floor)
+    while price <= ceiling:
+        buyers = [o for o in queue_bid if o.price >= price]
+        sellers = [o for o in queue_ask if o.price <= price]
+        volume = min(sum(o.quantity for o in buyers), sum(o.quantity for o in sellers))
+        fills = {**allocate(buyers, volume), **allocate(sellers, volume)}
+        better = [o for o in (*buyers, *sellers) if o.price != price]
+        if volume and all(fills[o.id] == o.quantity for o in better):  # (a)
+            sides = [
+                (
+                    all(fills[o.id] == o.quantity for o in side),
+                    any(fills[o.id] for o in side if o.price == price)
+                    or not any(o.price == price for o in side),
+                )
+                for side in (buyers, sellers)
+            ]
+            (buy_full, buy_some), (sell_full, sell_some) = sides
+            good = (buy_full and sell_some) or (sell_full and buy_some)  # (b)
+            outcomes.append((price, volume, good, fills))
+        price = up(price)
+    if not outcomes:
+        return {}
+    most = max(volume for _, volume, _, _ in outcomes)
+    kept = [o for o in outcomes if o[1] == most]
+    kept = [o for o in kept if o[2]] or kept  # (d) without a price that meets (b)
+    nearest = min(abs(o[0] - ref) for o in kept)  # (c)
+    return {o[0]: o[3] for o in kept if abs(o[0] - ref) == nearest}
+
+
+@pytest.mark.parametrize(
+    ("seed", "ref", "auction_share", "spread"),
+    [(1, 10_000, 0.2, 14), (2, 50_000, 0.2, 14), (3, 25_000, 0.5, 4), (4, 25_000, 0.05, 2)],
+)
+def test_the_vnx_rule_matches_an_order_by_order_reading(seed, ref, auction_share, spread) -> None:
+    rng = random.Random(seed)
+    band = [D(ref)]
+    for _ in range(16):
+        band.append(HOSE_STOCK_TICKS.step(band[-1], True))
+        band.insert(0, HOSE_STOCK_TICKS.step(band[0], False))
+    traded = 0
+    for case in range(700):
+
+        def side(first: int, rng=rng):
+            return [
+                A(
+                    first + i,
+                    D(rng.randint(1, 5) * 100),
+                    None
+                    if rng.random() < auction_share
+                    else band[16 + max(-16, min(16, round(rng.gauss(0, spread))))],
+                )
+                for i in range(rng.randint(1, 7))
+            ]
+
+        bids, asks = side(1), side(101)
+        last = band[16 + rng.randint(-3, 3)]
+        allowed = _by_the_book(bids, asks, last, band[0], band[-1])
+        got = vnx(bids, asks, last, band[0], band[-1])
+        projected = indicative(
+            bids,
+            asks,
+            last,
+            tick=HOSE_STOCK_TICKS,
+            floor=band[0],
+            ceiling=band[-1],
+            price_rule="vnx",
+        )
+        assert projected == (got.price, got.volume, got.imbalance), case
+        if got.price is None:
+            assert not allowed, case
+            continue
+        traded += 1
+        assert got.price in allowed, (case, bids, asks, last, allowed.keys(), got)
+        filled: dict[int, Decimal] = {}
+        for fill in got.fills:
+            filled[fill.bid_id] = filled.get(fill.bid_id, D(0)) + fill.quantity
+            filled[fill.ask_id] = filled.get(fill.ask_id, D(0)) + fill.quantity
+        assert filled == {k: v for k, v in allowed[got.price].items() if v}, case
+    assert traded > 400
+
+
 # ---- the order book in auction phases -------------------------------------------------
 
 
@@ -415,6 +614,26 @@ def test_auction_clearing_respects_the_band() -> None:
     assert book.uncross(1, D("11.00")).price == D("10.50")  # reference clamped to the ceiling
 
 
+def test_the_vnx_rule_in_the_book_ranks_an_ato_by_arrival_at_the_ceiling() -> None:
+    def filled(price_rule: str, raise_first: bool = False) -> set[int]:
+        book = OrderBook(INST)
+        book.set_price_band(D("9.50"), D("10.50"))
+        book.set_phase(Phase.OPENING_AUCTION)
+        book.submit(limit(1, Side.BUY, "10.50", 5))
+        book.submit(market(2, Side.BUY, 5))
+        book.submit(limit(3, Side.SELL, "9.50", 5))
+        if raise_first:
+            book.modify(1, D(6), 0)  # more shares: the order goes to the back of the queue
+        projected = book.indicative_ticks(1000, price_rule=price_rule)
+        outcome = book.uncross(1, D("10.00"), price_rule=price_rule)
+        assert projected.volume == outcome.volume == 5
+        return {u.order_id for u in outcome.updates if u.filled_quantity} - {3}
+
+    assert filled("generic") == {2}  # an ATO outranks every limit order
+    assert filled("vnx") == {1}  # the limit at the ceiling came first
+    assert filled("vnx", raise_first=True) == {2}
+
+
 def test_default_book_is_unchanged() -> None:
     book = OrderBook(INST)
     assert book.phase is Phase.CONTINUOUS
@@ -522,6 +741,23 @@ def test_auction_trades_print_once_at_one_price_per_auction() -> None:
     assert in_auction == [] and in_break == []
     # the opening reference is the initial price; the auction price stays within the band
     assert abs(opening[0].price - FlowParams().initial_price) < D("5")
+
+
+def test_a_session_can_clear_its_auctions_by_the_vnx_rule() -> None:
+    # about six orders in the call: few enough for the two rules to disagree on the price
+    schedule = [(Phase.OPENING_AUCTION, 30), (Phase.CONTINUOUS, 5)]
+    for seed in (1, 6, 10):
+        opening = []
+        for rule in ("generic", "vnx"):
+            params = AuctionParams(rate=0.2, price_rule=rule)
+            sim = run_session(seed, schedule=schedule, band=BAND, auction=params)
+            start = sim.snapshots[0].ts_ns - 1_000_000_000
+            (price,) = {t.price for t in sim.trades if t.ts_ns == start + 30_000_000_000}
+            assert BAND[0] <= price <= BAND[1]
+            opening.append(price)
+        assert opening[0] != opening[1], seed
+    with pytest.raises(ValueError, match="price_rule"):
+        AuctionParams(price_rule="hose")
 
 
 def test_accumulating_snapshots_may_be_crossed_but_continuous_ones_never_are() -> None:

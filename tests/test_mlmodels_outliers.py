@@ -23,15 +23,20 @@ LABEL = f"fwd_ret_{H}"
 
 
 def test_dissimilarity_index_closed_forms() -> None:
-    train = [[-1.0], [1.0]]  # d_bar = (0 + 2 + 2 + 0) / 4 = 1
+    # FreqAI's compute_distances: mean pairwise distance with the zero diagonal dropped.
+    train = [[-1.0], [1.0]]  # d_bar = (2 + 2) / 2 = 2
     di = dissimilarity_index(train, [[0.0], [1.0], [3.0], [-1.0]])
-    assert di.tolist() == [1.0, 0.0, 2.0, 0.0]
-    # 2-D: unit-square corners, d_bar = (4*0 + 8*1 + 4*sqrt2) / 16 ... checked by brute force
+    assert di.tolist() == [0.5, 0.0, 1.0, 0.0]
+    # 2-D: unit-square corners, d_bar = (8 * 1 + 4 * sqrt2) / 12, checked by brute force
     corners = np.array([[0.0, 0], [1, 0], [0, 1], [1, 1]])
     d = np.sqrt(((corners[:, None] - corners[None]) ** 2).sum(-1))
+    d_bar = d[~np.eye(4, dtype=bool)].mean()
+    assert d_bar == pytest.approx((8 + 4 * np.sqrt(2)) / 12)
     probe = np.array([[0.5, 0.5], [3.0, 0.0]])
-    brute = np.sqrt(((probe[:, None] - corners[None]) ** 2).sum(-1)).min(axis=1) / d.mean()
+    brute = np.sqrt(((probe[:, None] - corners[None]) ** 2).sum(-1)).min(axis=1) / d_bar
     assert np.allclose(dissimilarity_index(corners, probe), brute)
+    with pytest.raises(ValueError, match="at least 2"):
+        dissimilarity_index([[1.0]], [[0.0]])
     with pytest.raises(ValueError, match="identical"):
         dissimilarity_index([[1.0], [1.0]], [[0.0]])
     with pytest.raises(ValueError, match="same number"):

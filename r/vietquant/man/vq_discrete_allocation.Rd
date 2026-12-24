@@ -21,7 +21,9 @@ vq_discrete_allocation(
 
 \item{cash}{Cash to invest, a number or an exact decimal string.}
 
-\item{lots}{Lot size in shares: one number or a named vector (HOSE: 100).}
+\item{lots}{Lot size in shares: one number for every asset, or a vector named
+by asset (matched by name, whatever its length; every weighted asset needs
+one, other names are not used). HOSE: 100.}
 
 \item{method}{\code{"greedy"}, \code{"lp"} or \code{"exact"} (branch and bound).}
 

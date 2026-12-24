@@ -11,7 +11,7 @@ Conventions: paths are path-major lists, `paths[i][t]`, with `t = 0` the initial
 | Function | Process |
 |---|---|
 | `gbm_paths(s0, mu, sigma, dt, n_steps, n_paths, rng)` | Geometric Brownian motion, exact log-Euler step. |
-| `heston_paths(s0, v0, kappa, theta, xi, rho, r, dt, n_steps, n_paths, rng)` | Heston stochastic volatility, full-truncation Euler (Lord et al. 2010). Returns `(prices, variances)`; `exp(-r t) S_t` is an exact discrete martingale. |
+| `heston_paths(s0, v0, kappa, theta, xi, rho, r, dt, n_steps, n_paths, rng)` | Heston stochastic volatility, full-truncation Euler (Lord et al. 2010). Returns `(prices, variances)`; `exp(-r t) S_t` is an exact discrete martingale. Option values from these paths have a bias of first order in the step, large when `2 kappa theta` is far below `xi^2`: see [volatility models](volatility-models.md). |
 | `merton_paths(s0, mu, sigma, jump_intensity, jump_mean, jump_std, dt, n_steps, n_paths, rng)` | Merton (1976) jump diffusion with compensated drift; `log J ~ N(jump_mean, jump_std²)`. |
 | `ou_paths(x0, kappa, theta, sigma, dt, n_steps, n_paths, rng)` | Ornstein–Uhlenbeck through the exact transition (no discretisation bias). |
 | `garch_returns(omega, alpha, beta, n_steps, n_paths, rng, dist="normal", nu=5.0)` | GARCH(1,1) returns and conditional variances; `dist="t"` gives unit-variance Student-t innovations. |
@@ -82,7 +82,7 @@ print({k: round(v, 3) for k, v in fm.to_dict().items()})
 ```text
 GBMParams(mu=0.15324124350239776, sigma=0.25086785424594643, dt=0.003968253968253968)
 7.36 -0.004 0.297 0.0942
-0.91 0.087 0.896
+0.92 0.086 0.896
 {'mu': 0.118, 'sigma': 0.146, 'jump_intensity': 2.315, 'jump_mean': -0.02, 'jump_std': 0.067, 'dt': 0.004, 'loglik': 8109.982}
 ```
 

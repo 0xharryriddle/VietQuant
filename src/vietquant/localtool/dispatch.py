@@ -415,7 +415,7 @@ _LAB_BACKTEST_KEYS = frozenset(
     {
         "title", "data", "strategy", "account", "costs", "slippage", "execution", "exits",
         "market", "instruments", "financing", "margin", "cash_flows", "initial_positions",
-        "futures", "foreign", "benchmark", "analysis", "sweep",
+        "futures", "foreign", "universe", "benchmark", "analysis", "sweep",
     }
 )  # fmt: skip
 
@@ -424,8 +424,9 @@ def _lab_backtest(params: dict[str, Any]) -> dict[str, Any]:
     """Run a lab backtest on synthetic data only; the tool never opens caller paths.
 
     Only the documented config keys are accepted (never ``study`` or ``macro``) and any
-    file-bearing key anywhere in the config (``*_file``, ``path``, ``csv``, ``sql``, a nested
-    strategy's, ``execution.detail.bars``...) is refused."""
+    file-bearing key anywhere in the config (``*_file``, such as ``universe.listings_file``,
+    ``path``, ``csv``, ``sql``, a nested strategy's, ``execution.detail.bars``...) is refused;
+    a ``universe`` is given inline."""
     from vietquant import lab
 
     data = params.get("data")

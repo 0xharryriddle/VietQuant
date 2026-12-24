@@ -1,11 +1,13 @@
 """Trap Bench: does a framework report a realistic result when the researcher walks into a trap?
 
-Fifteen seeded synthetic worlds, each with an independent oracle
-(:mod:`~vietquant.trapbench.oracle`) and a naive baseline that falls into the trap.
-``run_all`` grades VietQuant on all of them;
-``Trap.export`` writes a trap directory (``bars.csv``, ``task.json``, ``truth.json``, ...) that
-other frameworks can be graded on (see ``benchmarks/trapbench/``).  A top layer like ``studio``:
-nothing below imports it, and importing it loads no engine code.
+Fifteen seeded synthetic worlds, each with a reference simulator, the oracle
+(:mod:`~vietquant.trapbench.oracle`: implemented separately from the engine, by the same author
+and from the same task statement), and a naive baseline that falls into the trap.  ``run_all``
+grades VietQuant on all of them, with its opt-in settings (profile ``guarded``) or without them
+(``default``); :mod:`~vietquant.trapbench.grading` gives each miss a direction (inflated,
+conservative, no trade).  ``Trap.export`` writes a trap directory (``bars.csv``, ``task.json``,
+``truth.json``, ...) that other frameworks can be graded on (see ``benchmarks/trapbench/``).  A
+top layer like ``studio``: nothing below imports it, and importing it loads no engine code.
 """
 
 from __future__ import annotations

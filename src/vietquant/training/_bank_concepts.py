@@ -170,6 +170,7 @@ def _multiple(rng) -> Draft:
 def _selling(rng) -> Draft:
     rules = get_market("vn.hose")
     n = rules.settlement_days
+    assert rules.band is not None  # HOSE has a daily band
     band = rules.band.pct
     return _choice(
         rng,

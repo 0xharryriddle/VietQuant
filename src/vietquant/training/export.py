@@ -83,6 +83,7 @@ def _meta(example: Example) -> dict[str, Any]:
         "difficulty": example.difficulty,
         "lang": example.lang,
         "group": example.group,
+        "input_digest": example.meta.get("input_digest"),
     }
 
 
@@ -129,7 +130,13 @@ def format_example(example: Example, fmt: str, *, reasoning: bool = True) -> dic
 
 def format_pair(pair: PreferencePair, fmt: str) -> list[dict[str, Any]]:
     """One :class:`PreferencePair` as rows of ``fmt`` (``dpo``: one row, ``kto``: two)."""
-    meta = {"task": pair.task, "lang": pair.lang, "group": pair.group, "defect": pair.defect}
+    meta = {
+        "task": pair.task,
+        "lang": pair.lang,
+        "group": pair.group,
+        "defect": pair.defect,
+        "input_digest": pair.meta.get("input_digest"),
+    }
     prompt = [dict(m) for m in pair.prompt]
     if fmt == "dpo":
         return [

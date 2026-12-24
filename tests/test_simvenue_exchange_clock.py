@@ -535,6 +535,22 @@ def test_bar_fills_do_not_depend_on_the_match_clock():
     assert results[0] == results[1] and len(results[0]) == 2
 
 
+def test_a_modify_processed_after_a_fill_stamped_ahead_of_the_local_clock_keeps_its_quantity():
+    """The local clock is 60 ms behind: a fill is stamped 80 ms while the node reads 20 ms, and a
+    modify sent at 22 ms reaches the venue after that fill.  Its reports must not be dated before
+    the fill's, or the OMS keeps the old quantity and the next fill overfills the order."""
+    rt, probe, _ = build(latency_ns=0)
+    feed(rt, q(0, 0, bid="9.9"))
+    cid = send_buy(rt, qty=3)  # inside the spread: nothing ahead of it
+    feed(rt, t(80, 20, "10", "2"))
+    feed(rt, q(81, 22, bid="9.9"))
+    rt.modify_order(cid, quantity=D(4), strategy_id="probe")
+    feed(rt, t(100, 100, "10", "2"))
+    assert [f.quantity for f in probe.fills] == [D(2), D(2)]
+    order = rt.oms.get(cid)
+    assert (order.quantity, order.state) == (D(4), S.FILLED)
+
+
 # -- the clock offset ----------------------------------------------------------------------------
 
 

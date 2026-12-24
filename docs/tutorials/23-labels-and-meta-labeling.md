@@ -6,7 +6,7 @@ description: "Build CUSUM events and HOSE triple-barrier labels, train a meta-mo
 
 A model that predicts "up or down" is fed labels, and the label is where most backtests quietly cheat. This tutorial follows the AFML recipe on a synthetic HOSE stock: sample events with a CUSUM filter, label them with triple barriers that respect the HOSE tick ladder, price band and T+2, then train a **meta-model** that decides whether to act on a primary SMA-crossover signal. It weights the samples by label overlap and evaluates the result with combinatorial purged cross-validation (CPCV), against a no-information null.
 
-**Prerequisites:** [Tutorial 11](11-ml-pipeline.md) helps; the `[ml]` extra (NumPy and scikit-learn) is needed for the classifier. About 25 minutes. All data is synthetic. Run from the repository root:
+**Prerequisites:** [Tutorial 11](11-ml-pipeline.md) helps; the `[ml]` extra (NumPy and scikit-learn) is needed for the classifier. The outputs below were made with scikit-learn 1.9.1. About 25 minutes. All data is synthetic. Run from the repository root:
 
 ```bash
 python examples/labels/meta_labeling.py
@@ -26,7 +26,7 @@ Because the drift is hidden but persistent, a trend-following primary model has 
 
 ## 2. Events: CUSUM instead of every bar
 
-Labelling every bar produces heavily overlapping labels. The symmetric CUSUM filter emits an event only when the cumulative log move since the last event exceeds 3%. The primary model is long-only (HOSE retail cannot short): keep events where `SMA10 > SMA30`.
+Labelling every bar produces heavily overlapping labels. The symmetric CUSUM filter emits an event only when the cumulative log move since the last event exceeds 3%. The primary model is long-only (HOSE retail cannot short): keep events where `SMA10 > SMA30`. In `examples/labels/meta_labeling.py`:
 
 ```python
 vol = daily_vol(c, ts, span=50)
@@ -40,12 +40,25 @@ CUSUM events with the primary long: 139
 
 ## 3. Triple-barrier labels under HOSE rules
 
-Each event enters at its close with barriers sized by the stock's own EWM volatility `vol`: take profit at 2×`vol`, stop at 1×`vol`, and a vertical barrier after 10 bars. `side=1` makes it a meta-label: 1 if the long trade made money, else 0.
+Each event enters at its close with barriers sized by the stock's own EWM volatility `vol`: take profit at 2×`vol`, stop at 1×`vol`, and a vertical barrier after 10 bars. `side=1` makes it a meta-label: 1 if the long trade made money, else 0. In `examples/labels/meta_labeling.py`:
 
 ```python
+hose = get_market("vn.hose")
 labels = triple_barrier(
-    c, ts, events, target=vol, pt_sl=(2, 1), vertical_bars=10, side=1,
-    open=o, high=h, low=lw, rules=hose, min_hold_bars=2, min_ret=0.005, symbol="AAA",
+    c,
+    ts,
+    events,
+    target=vol,
+    pt_sl=(2, 1),
+    vertical_bars=10,
+    side=1,
+    open=o,
+    high=h,
+    low=lw,
+    rules=hose,
+    min_hold_bars=2,
+    min_ret=0.005,
+    symbol="AAA",
 )
 ```
 
@@ -87,15 +100,15 @@ CPCV cuts the timeline into 6 groups and tests every pair (15 splits). Training 
 
 ```text
 mean return per trade, every primary signal: 0.00014
-logistic               paths [0.0018, 0.0005, 0.0027, 0.0012, 0.0031]  mean 0.00185  std 0.00105
-logistic (no weights)  paths [0.001, -0.0022, 0.0022, 0.0004, -0.0018]  mean -0.00006  std 0.00186
-forest                 paths [0.0006, -0.0006, 0.0026, -0.0006, -0.0001]  mean 0.00036  std 0.00134
-shuffled-feature null, 20 runs: min -0.00284  median 0.00014  max 0.00452
+logistic               paths [0.0022, 0.0015, 0.0022, 0.0018, 0.0028]  mean 0.00211  std 0.00046
+logistic (no weights)  paths [-0.0006, -0.0005, 0.0023, 0.0004, -0.0009]  mean 0.00012  std 0.00131
+forest                 paths [0.0002, -0.0003, 0.0008, -0.0001, -0.0008]  mean -0.00004  std 0.00059
+shuffled-feature null, 20 runs: min -0.00265  median 0.00013  max 0.00471
 ```
 
 Reading this honestly:
-- The weighted logistic model's five paths are all positive, mean +0.0019 per trade against +0.00014 for the unfiltered primary. Without weights the same model is at about zero, and the forest in between.
-- **But the null says not to celebrate.** Shuffling which features go with which label and rerunning the weighted logistic CPCV 20 times gave means from -0.0028 to +0.0045. The real result (+0.0019) sits well inside that range. With 138 events, the pipeline cannot separate this from chance.
+- The weighted logistic model's five paths are all positive, mean +0.00211 per trade against +0.00014 for the unfiltered primary. Without weights the same model is at about zero (+0.00012), and so is the forest (-0.00004).
+- **But the null says not to celebrate.** Shuffling which features go with which label and rerunning the weighted logistic CPCV 20 times gave means from -0.00265 to +0.00471. The real result (+0.00211) sits inside that range. With 138 events, the pipeline cannot separate this from chance.
 - The paths are not independent (they reuse the same data), so their spread understates the uncertainty. Do not average five paths and call it a confidence interval.
 
 That is the right ending for a tutorial on synthetic data with a modest edge: the machinery works, and it tells you when a result is not distinguishable from noise. With more events (more symbols, a lower CUSUM threshold), a clear edge in the data and more shuffles, the same script becomes a real test. Feed the per-path metrics of every model you tried into the deflated Sharpe ratio or PBO ([Tutorial 22](22-parameter-search-and-walk-forward.md), [model validation](../model-validation.md)); the three models here are three tries.

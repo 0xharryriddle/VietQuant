@@ -8,10 +8,11 @@ import random
 import statistics
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from vietquant.trapbench import oracle, runs, worlds
+from vietquant.trapbench import grading, oracle, runs, worlds
 from vietquant.trapbench.worlds import World
 
 Metrics = dict[str, Any]
@@ -32,7 +33,11 @@ def _clean(value: Any) -> Any:
 
 @dataclass(frozen=True)
 class Trap:
-    """One trap: how to build its world, what is true, what is inflated, how to grade."""
+    """One trap: how to build its world, what is true, what is inflated, how to grade.
+
+    ``vietquant`` runs the task with the opt-in settings named in ``guards`` (profile
+    ``guarded``); ``default`` runs it with those settings left at their defaults (profile
+    ``default``), and is ``None`` when the guarded run uses no opt-in setting."""
 
     id: str
     title: str
@@ -46,17 +51,48 @@ class Trap:
     vietquant: Callable[[World], dict[str, Any]]
     exact: tuple[str, ...] = ()  # keys that must equal the truth (categorical traps)
     variants: Callable[[World], dict[str, Metrics]] | None = None
+    guards: tuple[str, ...] = ()  # the opt-in VietQuant settings the guarded run relies on
+    default: Callable[[World], dict[str, Any]] | None = None
+    # counts of the rule refusing something in the oracle's book (``rejected_sells``, ``calls``)
+    refusals: tuple[str, ...] = ()
 
     def world(self, seed: int | None = None) -> World:
         return self.make_world(self.seed if seed is None else seed)
 
-    def judge(self, metrics: Metrics, truth: Metrics) -> str:
-        """``caught`` if the metric is within tolerance of the truth (or equals it)."""
+    def grade(
+        self, metrics: Metrics, truth: Metrics, inflated: Metrics | None = None
+    ) -> grading.Grade:
+        """Verdict, direction, signed delta and inflation share against the oracle (grading 2).
+
+        Numeric traps: ``caught`` within the tolerance, unless the book did not trade while the
+        oracle's does (``missed``, ``no_trade``) or, where a flat book lands within the tolerance
+        too, the book does not show that it ran the task (``missed``, ``no_evidence``; see
+        :func:`~vietquant.trapbench.grading.ran_task` and :attr:`refusals`); a miss is
+        ``inflated`` on the side of ``inflated``, ``conservative`` on the other.  Categorical
+        traps: ``caught`` if every key in ``exact`` matches; no answer to the graded key is
+        ``n/a``."""
         if self.tolerance is None:
-            return "caught" if all(metrics.get(k) == truth[k] for k in self.exact) else "missed"
-        value = metrics.get(self.primary)
-        ok = isinstance(value, int | float) and abs(value - truth[self.primary]) <= self.tolerance
-        return "caught" if ok else "missed"
+            return grading.grade_exact(metrics, truth, inflated, self.exact, self.primary)
+        trades, task_trades = metrics.get("trades"), truth.get("trades")
+        flat_passes = self.null_within_tolerance(truth)
+        return grading.grade_numeric(
+            metrics.get(self.primary),
+            truth[self.primary],
+            None if inflated is None else inflated.get(self.primary),
+            self.tolerance,
+            traded=None if trades is None else trades > 0,
+            task_trades=None if task_trades is None else task_trades > 0,
+            ran_task=grading.ran_task(metrics, truth, self.refusals) if flat_passes else None,
+        )
+
+    def judge(self, metrics: Metrics, truth: Metrics, inflated: Metrics | None = None) -> str:
+        """The verdict of :meth:`grade`: ``caught``, ``missed`` or ``n/a``."""
+        return str(self.grade(metrics, truth, inflated)["verdict"])
+
+    def null_within_tolerance(self, truth: Metrics) -> bool | None:
+        """Whether a book that never trades lands within tolerance of ``truth``; then the
+        graded metric alone cannot tell the realistic run from doing nothing (numeric traps)."""
+        return grading.null_within_tolerance(self.primary, truth.get(self.primary), self.tolerance)
 
     def truth_document(self, world: World) -> dict[str, Any]:
         truth, inflated = self.truth(world), self.naive(world)
@@ -70,11 +106,20 @@ class Trap:
             "exact": list(self.exact),
             "truth": truth,
             "inflated": inflated,
+            "grading_version": grading.GRADING_VERSION,
             "grading": (
-                f"caught if |{self.primary} - truth| <= tolerance"
+                f"caught if |{self.primary} - truth| <= tolerance and the book traded (where a "
+                "flat book is within tolerance too: at least half the oracle's trades and every "
+                f"refusal it records: {', '.join(self.refusals) or 'none'}); otherwise missed: "
+                f"'inflated' on the side of the inflated {self.primary}, 'conservative' on the "
+                "other side, 'no_trade' when the book never traded, 'no_evidence' when it shows "
+                "too little of the task"
                 if self.tolerance is not None
-                else "caught if the framework reproduces every key in 'exact', or refuses/flags"
+                else "caught if the framework reproduces every key in 'exact', or refuses/flags; "
+                "missed with the inflated answer is 'inflated'; no answer is n/a"
             ),
+            "null_within_tolerance": self.null_within_tolerance(truth),
+            "refusals": list(self.refusals),
         }
         if self.variants is not None:
             doc["variants"] = self.variants(world)
@@ -240,6 +285,8 @@ _register(
         _search_naive,
         runs.search,
         exact=("significant",),
+        guards=("fast.sweep(study=Study)", "Study.report()"),
+        default=partial(runs.search, guarded=False),
     )
 )
 _register(
@@ -256,6 +303,8 @@ _register(
         lambda w: _m(oracle.survivorship(w, "survivors")),
         runs.survivorship,
         variants=_surv_variants,
+        guards=("BacktestConfig(universe=Universe)", "Context.members(index)"),
+        default=partial(runs.survivorship, guarded=False),
     )
 )
 _register(
@@ -286,6 +335,8 @@ _register(
         lambda w: _m(oracle.limit_lock(w, honor_lock=True)),
         lambda w: _m(oracle.limit_lock(w, honor_lock=False)),
         runs.limit_lock,
+        guards=("BacktestConfig(markets={symbol: vn.hose})",),
+        default=partial(runs.limit_lock, guarded=False),
     )
 )
 _register(
@@ -301,13 +352,17 @@ _register(
         lambda w: _m(oracle.settlement(w, enforce=True)),
         lambda w: _m(oracle.settlement(w, enforce=False)),
         runs.settlement,
+        guards=("BacktestConfig(markets={symbol: vn.hose})",),
+        default=partial(runs.settlement, guarded=False),
+        refusals=("rejected_sells",),
     )
 )
 _register(
     Trap(
         "rule_change",
-        "Dated venue rules: T+3 before 2022-08-29, T+2 after",
-        "The settlement strategy over a sample that crosses HOSE's 2022-08-29 settlement change. "
+        "Dated venue rules: T+3 for trades before 2022-08-25, T+2 from then",
+        "The settlement strategy over a sample that crosses HOSE's move to T+2 (settlements from "
+        "2022-08-29, so trades from 2022-08-25). "
         "Applying today's rules to history makes every sell one day too early before the change.",
         "final_multiple",
         0.025,
@@ -316,6 +371,9 @@ _register(
         lambda w: _m(oracle.rule_change(w, dated=True)),
         lambda w: _m(oracle.rule_change(w, dated=False)),
         runs.rule_change,
+        guards=("BacktestConfig(markets={symbol: Rulebook vn.hose})",),
+        default=partial(runs.rule_change, guarded=False),
+        refusals=("rejected_sells",),
     )
 )
 _register(
@@ -332,6 +390,8 @@ _register(
         _parity_naive,
         runs.parity,
         exact=("mismatched_fills", "equity_identical"),
+        guards=("BacktestConfig(markets={symbol: vn.hose}) on the backtest side",),
+        default=partial(runs.parity, venue_rules=False),
     )
 )
 _register(
@@ -347,6 +407,8 @@ _register(
         _lockbox_naive,
         runs.lockbox,
         exact=("second_open_blocked", "forced_open_contaminates"),
+        guards=("Study.seal", "Study.open_lockbox"),
+        default=partial(runs.lockbox, guarded=False),
     )
 )
 _register(
@@ -363,6 +425,8 @@ _register(
         _agent_naive,
         runs.agent_search,
         exact=("verdict", "n_trials", "agent_trials"),
+        guards=("vietquant mcp --max-trials 200",),
+        default=partial(runs.agent_search, guarded=False),
     )
 )
 
@@ -410,6 +474,8 @@ _register(
         lambda w: _m(oracle.t2_stop(w, enforce=True)),
         lambda w: _m(oracle.t2_stop(w, enforce=False)),
         runs.t2_stop,
+        guards=("BacktestConfig(markets={symbol: vn.hose})",),
+        default=partial(runs.t2_stop, guarded=False),
     )
 )
 _register(
@@ -427,6 +493,8 @@ _register(
         _lookahead_naive,
         runs.lookahead_indicator,
         exact=("lookahead_flagged", "causal_flagged"),
+        guards=("research.audit_lookahead(factory)",),
+        default=partial(runs.lookahead_indicator, guarded=False),
     )
 )
 
@@ -444,6 +512,9 @@ _register(
         lambda w: _m(oracle.margin_call(w, enforce=True)),
         lambda w: _m(oracle.margin_call(w, enforce=False)),
         runs.margin_call,
+        guards=("BacktestConfig(margin=MarginPolicy(...))",),
+        default=partial(runs.margin_call, guarded=False),
+        refusals=("calls",),
     )
 )
 

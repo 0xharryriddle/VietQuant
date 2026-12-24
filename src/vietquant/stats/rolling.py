@@ -2,7 +2,9 @@
 
 ``rank[i]`` uses only ``x[0..i]`` — the building block for look-ahead-free regime thresholds
 (compare with a *full-sample* quantile, which uses the future and is therefore forbidden for
-decisions).  ``None`` entries in ``x`` (indicator warm-up) are skipped and yield ``None``.
+decisions).  ``None`` entries in ``x`` (indicator warm-up) are skipped and yield ``None``; a NaN
+raises ``ValueError`` (it has no rank and would corrupt every rank after it), so mark missing
+values with ``None``.
 """
 
 from __future__ import annotations
@@ -11,6 +13,11 @@ from bisect import bisect_left, bisect_right, insort
 from collections.abc import Sequence
 
 from vietquant.stats._validate import int_at_least
+
+
+def _no_nan(v: float) -> None:
+    if v != v:
+        raise ValueError("x contains NaN; mark missing values with None")
 
 
 def rolling_percentile_rank(
@@ -30,6 +37,7 @@ def rolling_percentile_rank(
     ordered: list[float] = []
     for i, v in enumerate(x):
         if v is not None:
+            _no_nan(v)
             insort(ordered, v)
         if i >= window:
             old = x[i - window]
@@ -51,6 +59,7 @@ def expanding_percentile_rank(x: Sequence[float | None], *, min_periods: int) ->
         if v is None:
             out.append(None)
             continue
+        _no_nan(v)
         insort(ordered, v)
         out.append(bisect_right(ordered, v) / len(ordered) if len(ordered) >= min_periods else None)
     return out

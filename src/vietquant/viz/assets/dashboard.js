@@ -18,6 +18,32 @@
 // ======================================================================================
 /** English text -> Vietnamese. `{n}` stands for a computed value; keep whitespace identical to the source. */
 const VI = {
+  "More metrics": "Th\u00eam ch\u1ec9 s\u1ed1",
+  " The study winner\u2019s deflated Sharpe is ": " Sharpe gi\u1ea3m ph\u00e1t c\u1ee7a l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t trong nghi\u00ean c\u1ee9u l\u00e0 ",
+  "No comparable study winner.": "Kh\u00f4ng x\u00e1c \u0111\u1ecbnh \u0111\u01b0\u1ee3c l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t tr\u00ean c\u00f9ng c\u01a1 s\u1edf.",
+  "The holdout was contaminated.": "T\u1eadp gi\u1eef l\u1ea1i \u0111\u00e3 b\u1ecb nhi\u1ec5m.",
+  "Trials used holdout data.": "C\u00f3 l\u1ea7n th\u1eed d\u00f9ng d\u1eef li\u1ec7u gi\u1eef l\u1ea1i.",
+  "Trials were added after the holdout was opened.": "C\u00f3 l\u1ea7n th\u1eed \u0111\u01b0\u1ee3c th\u00eam sau khi m\u1edf t\u1eadp gi\u1eef l\u1ea1i.",
+  "The holdout data changed.": "D\u1eef li\u1ec7u gi\u1eef l\u1ea1i \u0111\u00e3 thay \u0111\u1ed5i.",
+  "Another study opened this holdout, or one it cannot be told apart from.": "Nghi\u00ean c\u1ee9u kh\u00e1c \u0111\u00e3 m\u1edf t\u1eadp gi\u1eef l\u1ea1i n\u00e0y, ho\u1eb7c m\u1ed9t t\u1eadp kh\u00f4ng ph\u00e2n bi\u1ec7t \u0111\u01b0\u1ee3c v\u1edbi n\u00f3.",
+  "An older record of another study's holdout overlaps these dates without naming its symbols.": "B\u1ea3n ghi c\u0169 v\u1ec1 t\u1eadp gi\u1eef l\u1ea1i c\u1ee7a m\u1ed9t nghi\u00ean c\u1ee9u kh\u00e1c tr\u00f9ng kho\u1ea3ng th\u1eddi gian n\u00e0y nh\u01b0ng kh\u00f4ng ghi m\u00e3.",
+  "A holdout run did not finish successfully.": "C\u00f3 l\u1ea7n ki\u1ec3m tra tr\u00ean t\u1eadp gi\u1eef l\u1ea1i kh\u00f4ng ho\u00e0n t\u1ea5t.",
+  "The holdout was sealed after trials began.": "T\u1eadp gi\u1eef l\u1ea1i \u0111\u01b0\u1ee3c ni\u00eam phong sau khi b\u1eaft \u0111\u1ea7u th\u1eed.",
+  "Trial records are missing or out of sequence.": "Nh\u1eadt k\u00fd th\u1eed nghi\u1ec7m thi\u1ebfu b\u1ea3n ghi ho\u1eb7c sai th\u1ee9 t\u1ef1.",
+  "Return frequencies or risk-free assumptions differ.": "T\u1ea7n su\u1ea5t l\u1ee3i su\u1ea5t ho\u1eb7c gi\u1ea3 \u0111\u1ecbnh l\u00e3i su\u1ea5t phi r\u1ee7i ro kh\u00e1c nhau.",
+  "No holdout was sealed.": "Ch\u01b0a ni\u00eam phong t\u1eadp gi\u1eef l\u1ea1i.",
+  "The seal time relative to the trials is unknown.": "Kh\u00f4ng r\u00f5 t\u1eadp gi\u1eef l\u1ea1i \u0111\u01b0\u1ee3c ni\u00eam phong tr\u01b0\u1edbc hay sau c\u00e1c l\u1ea7n th\u1eed.",
+  "Some trials have no timestamps.": "C\u00f3 l\u1ea7n th\u1eed thi\u1ebfu m\u1ed1c th\u1eddi gian.",
+  "The return convention is unknown.": "Ch\u01b0a r\u00f5 quy \u01b0\u1edbc t\u00ednh l\u1ee3i su\u1ea5t.",
+  "Not all trials share a time grid.": "C\u00e1c l\u1ea7n th\u1eed kh\u00f4ng c\u00f9ng tr\u1ee5c th\u1eddi gian.",
+  "Not enough comparable observations.": "Kh\u00f4ng \u0111\u1ee7 quan s\u00e1t c\u00f3 th\u1ec3 so s\u00e1nh.",
+  "Some configurations were repeated.": "C\u00f3 c\u1ea5u h\u00ecnh \u0111\u01b0\u1ee3c th\u1eed nhi\u1ec1u l\u1ea7n.",
+  "PBO exceeds 50%.": "PBO v\u01b0\u1ee3t 50%.",
+  "PBO could not be estimated.": "Kh\u00f4ng \u01b0\u1edbc t\u00ednh \u0111\u01b0\u1ee3c PBO.",
+  "The trials' Sharpe ratios vary less than unskilled trials with the same correlations would; they look like a selected subset.": "Sharpe c\u1ee7a c\u00e1c l\u1ea7n th\u1eed dao \u0111\u1ed9ng \u00edt h\u01a1n m\u1ee9c c\u1ee7a c\u00e1c l\u1ea7n th\u1eed kh\u00f4ng c\u00f3 k\u1ef9 n\u0103ng v\u1edbi c\u00f9ng t\u01b0\u01a1ng quan; ch\u00fang gi\u1ed1ng m\u1ed9t t\u1eadp con \u0111\u00e3 \u0111\u01b0\u1ee3c ch\u1ecdn l\u1ecdc.",
+  "Some trials were already recorded in another study, so too few trials are counted here.": "C\u00f3 l\u1ea7n th\u1eed \u0111\u00e3 \u0111\u01b0\u1ee3c ghi trong nghi\u00ean c\u1ee9u kh\u00e1c, n\u00ean s\u1ed1 l\u1ea7n th\u1eed \u1edf \u0111\u00e2y b\u1ecb \u0111\u1ebfm thi\u1ebfu.",
+  "annualised at {0} periods/year": "quy n\u0103m theo {0} k\u1ef3/n\u0103m",
+  "; equal-weight buy-and-hold without costs {0} ": "; mua v\u00e0 n\u1eafm gi\u1eef t\u1ef7 tr\u1ecdng \u0111\u1ec1u kh\u00f4ng ph\u00ed {0} ",
   "lost": "l\u1ed7", "gained": "l\u00e3i", "annualised": "quy n\u0103m", "synthetic": "t\u1ed5ng h\u1ee3p", "{0} instruments": "{0} c\u00f4ng c\u1ee5",
   " (Sharpe {0})": " (Sharpe {0})",
   " (calm)": " (y\u00ean t\u0129nh)",
@@ -26,10 +52,11 @@ const VI = {
   " (turbulent)": " (bi\u1ebfn \u0111\u1ed9ng m\u1ea1nh)",
   " ({0} as maker)": " ({0} d\u01b0\u1edbi d\u1ea1ng maker)",
   " ({0} group)": " (nh\u00f3m {0})",
-  " : ''}interval = percentile bootstrap over events": "kho\u1ea3ng = bootstrap ph\u00e2n v\u1ecb tr\u00ean c\u00e1c s\u1ef1 ki\u1ec7n",
-  " : ''}one bar per offset \u00b7 t-statistics in the tooltip": "m\u1ed7i \u0111\u1ed9 l\u1ec7ch m\u1ed9t n\u1ebfn \u00b7 th\u1ed1ng k\u00ea t n\u1eb1m trong ch\u00fa th\u00edch",
-  " : ''}{0} events \u00b7 mean {1} (line) \u00b7 {2} positive": "{0} s\u1ef1 ki\u1ec7n \u00b7 trung b\u00ecnh {1} (\u0111\u01b0\u1eddng) \u00b7 {2} d\u01b0\u01a1ng",
-  " Its deflated Sharpe is ": " Sharpe gi\u1ea3m ph\u00e1t c\u1ee7a n\u00f3 l\u00e0 ",
+  "interval = percentile bootstrap over events": "kho\u1ea3ng = bootstrap ph\u00e2n v\u1ecb tr\u00ean c\u00e1c s\u1ef1 ki\u1ec7n",
+  "{0} \u00b7 interval = percentile bootstrap over events": "{0} \u00b7 kho\u1ea3ng = bootstrap ph\u00e2n v\u1ecb tr\u00ean c\u00e1c s\u1ef1 ki\u1ec7n",
+  "one bar per offset \u00b7 t-statistics in the tooltip": "m\u1ed7i \u0111\u1ed9 l\u1ec7ch m\u1ed9t n\u1ebfn \u00b7 th\u1ed1ng k\u00ea t n\u1eb1m trong ch\u00fa th\u00edch",
+  "{0} \u00b7 one bar per offset \u00b7 t-statistics in the tooltip": "{0} \u00b7 m\u1ed7i \u0111\u1ed9 l\u1ec7ch m\u1ed9t n\u1ebfn \u00b7 th\u1ed1ng k\u00ea t n\u1eb1m trong ch\u00fa th\u00edch",
+  "{0} events \u00b7 mean {1} (line) \u00b7 {2} positive": "{0} s\u1ef1 ki\u1ec7n \u00b7 trung b\u00ecnh {1} (\u0111\u01b0\u1eddng) \u00b7 {2} d\u01b0\u01a1ng",
   " UTC": " UTC",
   " after ": " sau ",
   " and a Bonferroni p of ": " v\u00e0 p Bonferroni ",
@@ -52,6 +79,8 @@ const VI = {
   " has the lowest in-sample volatility (": " c\u00f3 bi\u1ebfn \u0111\u1ed9ng trong m\u1eabu th\u1ea5p nh\u1ea5t (",
   " is not significant": " kh\u00f4ng c\u00f3 \u00fd ngh\u0129a",
   " is significant": " c\u00f3 \u00fd ngh\u0129a",
+  " is untested: one path each, no p-value.": " ch\u01b0a \u0111\u01b0\u1ee3c ki\u1ec3m \u0111\u1ecbnh: m\u1ed7i b\u00ean m\u1ed9t \u0111\u01b0\u1eddng, kh\u00f4ng c\u00f3 p-value.",
+  "untested, one path each": "ch\u01b0a ki\u1ec3m \u0111\u1ecbnh, m\u1ed7i b\u00ean m\u1ed9t \u0111\u01b0\u1eddng",
   " learners": " t\u00e1c t\u1eed h\u1ecdc",
   " logged episodes; the best online policy returned ": " t\u1eadp \u0111\u00e3 ghi; ch\u00ednh s\u00e1ch tr\u1ef1c tuy\u1ebfn t\u1ed1t nh\u1ea5t \u0111\u1ea1t ",
   " mean turnover.": ".",
@@ -86,8 +115,9 @@ const VI = {
   ") across ": ") tr\u00ean ",
   ") and ": ") v\u00e0 ",
   "); the top quantile ": "); nh\u00f3m ph\u00e2n v\u1ecb cao nh\u1ea5t ",
-  ", above the 0.95 that separates skill from luck": ", tr\u00ean m\u1ee9c 0,95 ph\u00e2n t\u00e1ch k\u1ef9 n\u0103ng v\u1edbi may m\u1eafn",
-  ", below the 0.95 that separates skill from luck": ", d\u01b0\u1edbi m\u1ee9c 0,95 ph\u00e2n t\u00e1ch k\u1ef9 n\u0103ng v\u1edbi may m\u1eafn",
+  ", at or above the 0.95 threshold of the numerical verdict": ", t\u1eeb ng\u01b0\u1ee1ng 0,95 c\u1ee7a k\u1ebft lu\u1eadn s\u1ed1 tr\u1edf l\u00ean",
+  ", below the 0.95 threshold of the numerical verdict": ", d\u01b0\u1edbi ng\u01b0\u1ee1ng 0,95 c\u1ee7a k\u1ebft lu\u1eadn s\u1ed1",
+  " Eligibility: ": " M\u1ee9c \u0111\u1ee7 \u0111i\u1ec1u ki\u1ec7n: ",
   ", the average cumulative abnormal return was ": ", l\u1ee3i su\u1ea5t b\u1ea5t th\u01b0\u1eddng l\u0169y k\u1ebf trung b\u00ecnh l\u00e0 ",
   ", with a deflated Sharpe of ": ", v\u1edbi Sharpe gi\u1ea3m ph\u00e1t ",
   ". Offline estimates ": ". C\u00e1c \u01b0\u1edbc l\u01b0\u1ee3ng ngo\u1ea1i tuy\u1ebfn ",
@@ -170,7 +200,9 @@ const VI = {
   "Best online policy": "Ch\u00ednh s\u00e1ch tr\u1ef1c tuy\u1ebfn t\u1ed1t nh\u1ea5t",
   "Best online value": "Gi\u00e1 tr\u1ecb tr\u1ef1c tuy\u1ebfn t\u1ed1t nh\u1ea5t",
   "Best score": "\u0110i\u1ec3m t\u1ed1t nh\u1ea5t",
-  "Best score minus the bootstrap optimism: a more honest estimate of what to expect.": "\u0110i\u1ec3m t\u1ed1t nh\u1ea5t tr\u1eeb \u0111i m\u1ee9c l\u1ea1c quan bootstrap: \u01b0\u1edbc l\u01b0\u1ee3ng trung th\u1ef1c h\u01a1n v\u1ec1 \u0111i\u1ec1u c\u00f3 th\u1ec3 k\u1ef3 v\u1ecdng.",
+  "Best score minus the bootstrap optimism: a more honest estimate of what to expect. Empty when the score is not the mean episode return.": "\u0110i\u1ec3m t\u1ed1t nh\u1ea5t tr\u1eeb \u0111i m\u1ee9c l\u1ea1c quan bootstrap: \u01b0\u1edbc l\u01b0\u1ee3ng trung th\u1ef1c h\u01a1n v\u1ec1 \u0111i\u1ec1u c\u00f3 th\u1ec3 k\u1ef3 v\u1ecdng. \u0110\u1ec3 tr\u1ed1ng khi \u0111i\u1ec3m kh\u00f4ng ph\u1ea3i l\u1ee3i su\u1ea5t trung b\u00ecnh m\u1ed7i t\u1eadp.",
+  "Best score minus the bootstrap optimism: a more honest estimate of what to expect. Empty here: {0}.": "\u0110i\u1ec3m t\u1ed1t nh\u1ea5t tr\u1eeb \u0111i m\u1ee9c l\u1ea1c quan bootstrap: \u01b0\u1edbc l\u01b0\u1ee3ng trung th\u1ef1c h\u01a1n v\u1ec1 \u0111i\u1ec1u c\u00f3 th\u1ec3 k\u1ef3 v\u1ecdng. \u1ede \u0111\u00e2y \u0111\u1ec3 tr\u1ed1ng: {0}.",
+  "the score is not the mean episode return, so the bootstrap optimism (in return units) cannot be subtracted from it": "\u0111i\u1ec3m kh\u00f4ng ph\u1ea3i l\u1ee3i su\u1ea5t trung b\u00ecnh m\u1ed7i t\u1eadp, n\u00ean kh\u00f4ng th\u1ec3 tr\u1eeb m\u1ee9c l\u1ea1c quan bootstrap (theo \u0111\u01a1n v\u1ecb l\u1ee3i su\u1ea5t) kh\u1ecfi n\u00f3",
   "Best sharpe": "Sharpe t\u1ed1t nh\u1ea5t",
   "Best trial Sharpe": "Sharpe c\u1ee7a l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t",
   "Best {0}": "{0} t\u1ed1t nh\u1ea5t",
@@ -262,7 +294,8 @@ const VI = {
   "Effective N": "N hi\u1ec7u d\u1ee5ng",
   "Effective sample size": "C\u1ee1 m\u1eabu hi\u1ec7u d\u1ee5ng",
   "Efficient frontier": "\u0110\u01b0\u1eddng bi\u00ean hi\u1ec7u qu\u1ea3",
-  "Efficient frontier stops at {0} expected return: higher targets are not attainable under the constraints.": "\u0110\u01b0\u1eddng bi\u00ean hi\u1ec7u qu\u1ea3 d\u1eebng \u1edf l\u1ee3i su\u1ea5t k\u1ef3 v\u1ecdng {0}: c\u00e1c m\u1ee5c ti\u00eau cao h\u01a1n kh\u00f4ng \u0111\u1ea1t \u0111\u01b0\u1ee3c trong c\u00e1c r\u00e0ng bu\u1ed9c.",
+  "Efficient frontier ends at {0} expected return, the highest the constraints allow.": "\u0110\u01b0\u1eddng bi\u00ean hi\u1ec7u qu\u1ea3 k\u1ebft th\u00fac \u1edf l\u1ee3i su\u1ea5t k\u1ef3 v\u1ecdng {0}, m\u1ee9c cao nh\u1ea5t m\u00e0 c\u00e1c r\u00e0ng bu\u1ed9c cho ph\u00e9p.",
+  "Efficient frontier: {0} of {1} points could not be computed: {2}": "\u0110\u01b0\u1eddng bi\u00ean hi\u1ec7u qu\u1ea3: kh\u00f4ng t\u00ednh \u0111\u01b0\u1ee3c {0} tr\u00ean {1} \u0111i\u1ec3m: {2}",
   "End": "K\u1ebft th\u00fac",
   "Ended at ": "K\u1ebft th\u00fac \u1edf ",
   "Entry": "V\u00e0o l\u1ec7nh",
@@ -288,7 +321,7 @@ const VI = {
   "Excess kurtosis": "\u0110\u1ed9 nh\u1ecdn v\u01b0\u1ee3t",
   "Exit": "Tho\u00e1t l\u1ec7nh",
   "Expected best by luck": "\u0110i\u1ec3m t\u1ed1t nh\u1ea5t k\u1ef3 v\u1ecdng do may m\u1eafn",
-  "Expected maximum score of this many equally skilled configurations: the part of the best score that selection alone can produce.": "\u0110i\u1ec3m t\u1ed1i \u0111a k\u1ef3 v\u1ecdng c\u1ee7a t\u1eebng \u1ea5y c\u1ea5u h\u00ecnh c\u00f3 k\u1ef9 n\u0103ng ngang nhau: ph\u1ea7n \u0111i\u1ec3m t\u1ed1t nh\u1ea5t m\u00e0 ri\u00eang vi\u1ec7c ch\u1ecdn l\u1ecdc c\u00f3 th\u1ec3 t\u1ea1o ra.",
+  "Mean score of the configurations plus the expected maximum of this many equally skilled ones: a best score near it is what selection among equals produces.": "\u0110i\u1ec3m trung b\u00ecnh c\u1ee7a c\u00e1c c\u1ea5u h\u00ecnh c\u1ed9ng v\u1edbi m\u1ee9c t\u1ed1i \u0111a k\u1ef3 v\u1ecdng c\u1ee7a t\u1eebng \u1ea5y c\u1ea5u h\u00ecnh c\u00f3 k\u1ef9 n\u0103ng ngang nhau: \u0111i\u1ec3m t\u1ed1t nh\u1ea5t g\u1ea7n m\u1ee9c n\u00e0y l\u00e0 \u0111i\u1ec1u vi\u1ec7c ch\u1ecdn gi\u1eefa c\u00e1c c\u1ea5u h\u00ecnh ngang nhau t\u1ea1o ra.",
   "Expected return": "L\u1ee3i su\u1ea5t k\u1ef3 v\u1ecdng",
   "Exposure": "M\u1ee9c ph\u01a1i nhi\u1ec5m",
   "Factor exposures": "M\u1ee9c ph\u01a1i nhi\u1ec5m nh\u00e2n t\u1ed1",
@@ -497,6 +530,7 @@ const VI = {
   "P(true Sharpe > 0) {0}; not deflated.": "P(Sharpe th\u1eadt > 0) {0}; ch\u01b0a gi\u1ea3m ph\u00e1t.",
   "PSR (SR > 0)": "PSR (SR > 0)",
   "PSR deflated for the number of configurations tried; below about 0.95 the result is not distinguishable from luck.{0}": "PSR \u0111\u01b0\u1ee3c gi\u1ea3m ph\u00e1t theo s\u1ed1 c\u1ea5u h\u00ecnh \u0111\u00e3 th\u1eed; d\u01b0\u1edbi kho\u1ea3ng 0,95 th\u00ec k\u1ebft qu\u1ea3 kh\u00f4ng ph\u00e2n bi\u1ec7t \u0111\u01b0\u1ee3c v\u1edbi may m\u1eafn.{0}",
+  "Computed on raw returns: not meaningful for cost-type objectives with negative returns.": "T\u00ednh tr\u00ean l\u1ee3i su\u1ea5t th\u00f4: kh\u00f4ng c\u00f3 \u00fd ngh\u0129a v\u1edbi m\u1ee5c ti\u00eau d\u1ea1ng chi ph\u00ed c\u00f3 l\u1ee3i su\u1ea5t \u00e2m.",
   "Paired p-value": "Gi\u00e1 tr\u1ecb p gh\u00e9p c\u1eb7p",
   "Paired p-value against the reference policy, multiplied by the number of configurations.": "Gi\u00e1 tr\u1ecb p gh\u00e9p c\u1eb7p so v\u1edbi ch\u00ednh s\u00e1ch tham chi\u1ebfu, nh\u00e2n v\u1edbi s\u1ed1 c\u1ea5u h\u00ecnh.",
   "Parallel coordinates": "T\u1ecda \u0111\u1ed9 song song",
@@ -645,7 +679,7 @@ const VI = {
   "Single threshold": "Ng\u01b0\u1ee1ng \u0111\u01a1n",
   "Single-asset position taking": "N\u1eafm gi\u1eef v\u1ecb th\u1ebf m\u1ed9t t\u00e0i s\u1ea3n",
   "Single-asset position taking on OHLCV bars with costs and next-bar fills.": "N\u1eafm gi\u1eef v\u1ecb th\u1ebf m\u1ed9t t\u00e0i s\u1ea3n tr\u00ean n\u1ebfn OHLCV, c\u00f3 chi ph\u00ed v\u00e0 kh\u1edbp \u1edf n\u1ebfn k\u1ebf ti\u1ebfp.",
-  "Size": "Kh\u1ed1i l\u01b0\u1ee3ng l\u1ec7nh",
+  "Size": "KL",
   "Size filled": "Kh\u1ed1i l\u01b0\u1ee3ng \u0111\u00e3 kh\u1edbp",
   "Size positions to the account's max_leverage, or raise it only if the broker really lends that much.": "H\u00e3y \u0111\u1ecbnh c\u1ee1 v\u1ecb th\u1ebf theo max_leverage c\u1ee7a t\u00e0i kho\u1ea3n, ho\u1eb7c ch\u1ec9 n\u00e2ng gi\u1edbi h\u1ea1n n\u00e0y n\u1ebfu nh\u00e0 m\u00f4i gi\u1edbi th\u1eadt s\u1ef1 cho vay ch\u1eebng \u0111\u00f3.",
   "Skew": "\u0110\u1ed9 l\u1ec7ch",
@@ -755,7 +789,7 @@ const VI = {
   "Turnover per fold": "V\u00f2ng quay m\u1ed7i fold",
   "Two-parameter slice": "L\u00e1t c\u1eaft hai tham s\u1ed1",
   "Type": "Lo\u1ea1i",
-  "Underwater": "D\u01b0\u1edbi n\u01b0\u1edbc",
+  "Underwater": "S\u1ee5t gi\u1ea3m so v\u1edbi \u0111\u1ec9nh",
   "Unfiltered Sharpe": "Sharpe ch\u01b0a l\u1ecdc",
   "VaR 95%": "VaR 95%",
   "Validation score of the chosen configuration, as measured by the search itself.": "\u0110i\u1ec3m ki\u1ec3m \u0111\u1ecbnh c\u1ee7a c\u1ea5u h\u00ecnh \u0111\u01b0\u1ee3c ch\u1ecdn, theo \u0111o l\u01b0\u1eddng c\u1ee7a ch\u00ednh b\u01b0\u1edbc t\u00ecm ki\u1ebfm.",
@@ -805,6 +839,7 @@ const VI = {
   "annualised volatility": "bi\u1ebfn \u0111\u1ed9ng quy n\u0103m",
   "annualised volatility from the same covariance": "bi\u1ebfn \u0111\u1ed9ng quy n\u0103m t\u1eeb c\u00f9ng hi\u1ec7p ph\u01b0\u01a1ng sai",
   "annualised with {0} periods \u00b7 risk-free {1}": "quy n\u0103m v\u1edbi {0} k\u1ef3 \u00b7 l\u00e3i su\u1ea5t phi r\u1ee7i ro {1}",
+  "annualised with {0} periods": "quy n\u0103m v\u1edbi {0} k\u1ef3",
   "annualised with {0} periods \u00b7 {1} covariance": "quy n\u0103m v\u1edbi {0} k\u1ef3 \u00b7 hi\u1ec7p ph\u01b0\u01a1ng sai {1}",
   "annualised \u00b7 {0} covariance \u00b7 \u25c6 = optimiser portfolios, grey = single assets": "quy n\u0103m \u00b7 hi\u1ec7p ph\u01b0\u01a1ng sai {0} \u00b7 \u25c6 = danh m\u1ee5c c\u1ee7a b\u1ed9 t\u1ed1i \u01b0u, x\u00e1m = t\u1eebng t\u00e0i s\u1ea3n",
   "annualised, per test window": "quy n\u0103m, theo c\u1eeda s\u1ed5 ki\u1ec3m tra",
@@ -1021,18 +1056,21 @@ const VI = {
   "train score is the search objective; test score is the same objective out of sample": "\u0111i\u1ec3m hu\u1ea5n luy\u1ec7n l\u00e0 m\u1ee5c ti\u00eau t\u00ecm ki\u1ebfm; \u0111i\u1ec3m ki\u1ec3m tra l\u00e0 c\u00f9ng m\u1ee5c ti\u00eau \u0111\u00f3 ngo\u00e0i m\u1eabu",
   "training episode": "t\u1eadp hu\u1ea5n luy\u1ec7n",
   "training summary": "t\u00f3m t\u1eaft hu\u1ea5n luy\u1ec7n",
-  "trial {0}": "l\u1ea7n th\u1eed {0}",
   "trial {0} \u00b7 config #{1}": "l\u1ea7n th\u1eed {0} \u00b7 c\u1ea5u h\u00ecnh #{1}",
   "trial {0}, higher is better": "l\u1ea7n th\u1eed {0}, c\u00e0ng cao c\u00e0ng t\u1ed1t",
   "trial {0}, {1}": "l\u1ea7n th\u1eed {0}, {1}",
+  "trial {0}": "l\u1ea7n th\u1eed {0}",
   "trial {0}{1}": "l\u1ea7n th\u1eed {0}{1}",
   "two-sided p-value": "gi\u00e1 tr\u1ecb p hai ph\u00eda",
   "vs benchmark {0}": "so v\u1edbi ch\u1ec9 s\u1ed1 tham chi\u1ebfu {0}",
   "waiting for order book data\u2026": "\u0111ang ch\u1edd d\u1eef li\u1ec7u s\u1ed5 l\u1ec7nh\u2026",
   "were checked against the online truth": "\u0111\u00e3 \u0111\u01b0\u1ee3c \u0111\u1ed1i chi\u1ebfu v\u1edbi gi\u00e1 tr\u1ecb th\u1ef1c tr\u1ef1c tuy\u1ebfn",
   "{0} (rows) \u00d7 {1} (cols)": "{0} (h\u00e0ng) \u00d7 {1} (c\u1ed9t)",
+  "{0} (rows) \u00d7 {1} (cols) \u00b7 deflated Sharpe of the best cell {2}, best of {3} runs": "{0} (h\u00e0ng) \u00d7 {1} (c\u1ed9t) \u00b7 Sharpe gi\u1ea3m ph\u00e1t c\u1ee7a \u00f4 t\u1ed1t nh\u1ea5t {2}, t\u1ed1t nh\u1ea5t trong {3} l\u1ea7n ch\u1ea1y",
   "{0} assets, {1} periods": "{0} t\u00e0i s\u1ea3n, {1} k\u1ef3",
   "{0} bars": "{0} n\u1ebfn",
+  "{0} calendar": "l\u1ecbch {0}",
+  "Data quality \u00b7 {0}": "Ch\u1ea5t l\u01b0\u1ee3ng d\u1eef li\u1ec7u \u00b7 {0}",
   "{0} bars long": "k\u00e9o d\u00e0i {0} n\u1ebfn",
   "{0} before hysteresis": "{0} tr\u01b0\u1edbc khi l\u1ecdc tr\u1ec5",
   "{0} bin {1}": "{0} kho\u1ea3ng {1}",
@@ -1054,18 +1092,22 @@ const VI = {
   "{0} min": "{0} ph\u00fat",
   "{0} of ordered size": "{0} kh\u1ed1i l\u01b0\u1ee3ng \u0111\u00e3 \u0111\u1eb7t",
   "{0} of the per-period portfolio return": "{0} c\u1ee7a l\u1ee3i su\u1ea5t danh m\u1ee5c m\u1ed7i k\u1ef3",
-  "{0} order(s) rejected: leverage limit exceeded": "{0} l\u1ec7nh b\u1ecb t\u1eeb ch\u1ed1i: v\u01b0\u1ee3t gi\u1edbi h\u1ea1n \u0111\u00f2n b\u1ea9y",
   "{0} order(s) were rejected by the leverage limit": "{0} l\u1ec7nh b\u1ecb t\u1eeb ch\u1ed1i b\u1edfi gi\u1edbi h\u1ea1n \u0111\u00f2n b\u1ea9y",
   "{0} orders": "{0} l\u1ec7nh",
   "{0} orders logged": "{0} l\u1ec7nh \u0111\u00e3 ghi",
   "{0} orders \u00b7 median {1} \u00b7 p95 {2}": "{0} l\u1ec7nh \u00b7 trung v\u1ecb {1} \u00b7 p95 {2}",
-  "{0} percentile": "ph\u00e2n v\u1ecb {0}",
+  "{0}st percentile": "ph\u00e2n v\u1ecb {0}",
+  "{0}nd percentile": "ph\u00e2n v\u1ecb {0}",
+  "{0}rd percentile": "ph\u00e2n v\u1ecb {0}",
+  "{0}th percentile": "ph\u00e2n v\u1ecb {0}",
+  "{0} frequency": "t\u1ea7n su\u1ea5t {0}",
   "{0} periods": "{0} k\u1ef3",
   "{0} price units": "{0} \u0111\u01a1n v\u1ecb gi\u00e1",
   "{0} quotes on mid": "{0} b\u00e1o gi\u00e1 quanh gi\u00e1 gi\u1eefa",
   "{0} random filters with the same exposure \u00b7 real beats {1}% \u00b7 p = {2}": "{0} b\u1ed9 l\u1ecdc ng\u1eabu nhi\u00ean c\u00f9ng m\u1ee9c ph\u01a1i nhi\u1ec5m \u00b7 b\u1ed9 l\u1ecdc th\u1eadt v\u01b0\u1ee3t {1}% \u00b7 p = {2}",
   "{0} round trips, {1} wins, {2} losses": "{0} v\u00f2ng giao d\u1ecbch, {1} l\u00e3i, {2} l\u1ed7",
-  "{0} row{1}": "{0} d\u00f2ng",
+  "{0} row": "{0} d\u00f2ng",
+  "{0} rows": "{0} d\u00f2ng",
   "{0} scored trials \u00b7 line = chosen": "{0} l\u1ea7n th\u1eed c\u00f3 \u0111i\u1ec3m \u00b7 \u0111\u01b0\u1eddng = \u0111\u01b0\u1ee3c ch\u1ecdn",
   "{0} search over {1} configurations and {2} evaluations.": "T\u00ecm ki\u1ebfm {0} tr\u00ean {1} c\u1ea5u h\u00ecnh v\u00e0 {2} l\u1ea7n \u0111\u00e1nh gi\u00e1.",
   "{0} skipped": "b\u1ecf qua {0}",
@@ -1094,7 +1136,11 @@ const VI = {
   "{0}|online": "{0}|tr\u1ef1c tuy\u1ebfn",
   "{0}\u2013{1} bars": "{0}\u2013{1} n\u1ebfn",
   "|r| ACF lag 1": "ACF |r| \u0111\u1ed9 tr\u1ec5 1",
-  "}date so overlapping returns count once \u00b7 {0} periods": "ng\u00e0y \u0111\u1ec3 c\u00e1c l\u1ee3i su\u1ea5t ch\u1ed3ng l\u1ea5n ch\u1ec9 \u0111\u01b0\u1ee3c t\u00ednh m\u1ed9t l\u1ea7n \u00b7 {0} k\u1ef3",
+  "compounded on every date so overlapping returns count once \u00b7 {0} periods": "gh\u00e9p l\u00e3i v\u00e0o m\u1ed7i ng\u00e0y \u0111\u1ec3 c\u00e1c l\u1ee3i su\u1ea5t ch\u1ed3ng l\u1ea5n ch\u1ec9 \u0111\u01b0\u1ee3c t\u00ednh m\u1ed9t l\u1ea7n \u00b7 {0} k\u1ef3",
+  "compounded on every {0}st date so overlapping returns count once \u00b7 {1} periods": "gh\u00e9p l\u00e3i c\u00e1ch {0} ng\u00e0y m\u1ed9t l\u1ea7n \u0111\u1ec3 c\u00e1c l\u1ee3i su\u1ea5t ch\u1ed3ng l\u1ea5n ch\u1ec9 \u0111\u01b0\u1ee3c t\u00ednh m\u1ed9t l\u1ea7n \u00b7 {1} k\u1ef3",
+  "compounded on every {0}nd date so overlapping returns count once \u00b7 {1} periods": "gh\u00e9p l\u00e3i c\u00e1ch {0} ng\u00e0y m\u1ed9t l\u1ea7n \u0111\u1ec3 c\u00e1c l\u1ee3i su\u1ea5t ch\u1ed3ng l\u1ea5n ch\u1ec9 \u0111\u01b0\u1ee3c t\u00ednh m\u1ed9t l\u1ea7n \u00b7 {1} k\u1ef3",
+  "compounded on every {0}rd date so overlapping returns count once \u00b7 {1} periods": "gh\u00e9p l\u00e3i c\u00e1ch {0} ng\u00e0y m\u1ed9t l\u1ea7n \u0111\u1ec3 c\u00e1c l\u1ee3i su\u1ea5t ch\u1ed3ng l\u1ea5n ch\u1ec9 \u0111\u01b0\u1ee3c t\u00ednh m\u1ed9t l\u1ea7n \u00b7 {1} k\u1ef3",
+  "compounded on every {0}th date so overlapping returns count once \u00b7 {1} periods": "gh\u00e9p l\u00e3i c\u00e1ch {0} ng\u00e0y m\u1ed9t l\u1ea7n \u0111\u1ec3 c\u00e1c l\u1ee3i su\u1ea5t ch\u1ed3ng l\u1ea5n ch\u1ec9 \u0111\u01b0\u1ee3c t\u00ednh m\u1ed9t l\u1ea7n \u00b7 {1} k\u1ef3",
   "\u0394 vs causal": "\u0394 so v\u1edbi nh\u00e2n qu\u1ea3",
   "\u03bc {0}  \u03c3 {1}  skew {2}": "\u03bc {0}  \u03c3 {1}  \u0111\u1ed9 l\u1ec7ch {2}",
   "\u2026 and {0} more estimator warnings (see summary.warnings in the payload)": "\u2026 v\u00e0 {0} c\u1ea3nh b\u00e1o b\u1ed9 \u01b0\u1edbc l\u01b0\u1ee3ng kh\u00e1c (xem summary.warnings trong payload)",
@@ -1219,6 +1265,270 @@ const VI = {
   "mid price": "gi\u00e1 gi\u1eefa",
   "symbol": "m\u00e3",
   "ongoing": "\u0111ang di\u1ec5n ra",
+  // data provenance (vietquant/viz/provenance.py) and the stamp of the provenance line
+  "synthetic data, seed {0}": "d\u1eef li\u1ec7u t\u1ed5ng h\u1ee3p, seed {0}",
+  "synthetic data": "d\u1eef li\u1ec7u t\u1ed5ng h\u1ee3p",
+  "Synthetic data, seed {0}: generated by a random model, not recorded from a market. Symbol names are labels only.": "D\u1eef li\u1ec7u t\u1ed5ng h\u1ee3p, seed {0}: do m\u1ed9t m\u00f4 h\u00ecnh ng\u1eabu nhi\u00ean sinh ra, kh\u00f4ng ghi l\u1ea1i t\u1eeb th\u1ecb tr\u01b0\u1eddng. T\u00ean m\u00e3 ch\u1ec9 l\u00e0 nh\u00e3n.",
+  "Synthetic data: generated by a random model, not recorded from a market. Symbol names are labels only.": "D\u1eef li\u1ec7u t\u1ed5ng h\u1ee3p: do m\u1ed9t m\u00f4 h\u00ecnh ng\u1eabu nhi\u00ean sinh ra, kh\u00f4ng ghi l\u1ea1i t\u1eeb th\u1ecb tr\u01b0\u1eddng. T\u00ean m\u00e3 ch\u1ec9 l\u00e0 nh\u00e3n.",
+  "generated {0} UTC": "t\u1ea1o l\u00fac {0} UTC",
+  // a sweep's deflated Sharpe belongs to its best cell, not to the run on screen
+  "Sweep winner DSR": "DSR c\u1ee7a c\u1ea5u h\u00ecnh t\u1ed1t nh\u1ea5t khi qu\u00e9t",
+  // a study's numerical verdict and its eligibility (vietquant/viz/builders_research.py)
+  "Numerical verdict": "K\u1ebft lu\u1eadn s\u1ed1",
+  "Eligibility": "M\u1ee9c \u0111\u1ee7 \u0111i\u1ec1u ki\u1ec7n",
+  "blocked": "b\u1ecb ch\u1eb7n",
+  "limited": "h\u1ea1n ch\u1ebf",
+  "eligible within the recorded study": "\u0111\u1ee7 \u0111i\u1ec1u ki\u1ec7n trong nghi\u00ean c\u1ee9u \u0111\u00e3 ghi",
+  "Numerical label only: significant needs a deflated Sharpe of at least 0.95. Read it with the eligibility below.": "Ch\u1ec9 l\u00e0 nh\u00e3n s\u1ed1: c\u00f3 \u00fd ngh\u0129a c\u1ea7n Sharpe gi\u1ea3m ph\u00e1t \u00edt nh\u1ea5t 0,95. H\u00e3y \u0111\u1ecdc c\u00f9ng m\u1ee9c \u0111\u1ee7 \u0111i\u1ec1u ki\u1ec7n b\u00ean d\u01b0\u1edbi.",
+  "Do not rely on the verdict.": "Kh\u00f4ng d\u1ef1a v\u00e0o k\u1ebft lu\u1eadn n\u00e0y.",
+  "Rely on the verdict only with its caveats.": "Ch\u1ec9 d\u1ef1a v\u00e0o k\u1ebft lu\u1eadn k\u00e8m c\u00e1c l\u01b0u \u00fd c\u1ee7a n\u00f3.",
+  "The verdict holds for the trials recorded in this study only.": "K\u1ebft lu\u1eadn ch\u1ec9 \u0111\u00fang v\u1edbi c\u00e1c l\u1ea7n th\u1eed \u0111\u00e3 ghi trong nghi\u00ean c\u1ee9u n\u00e0y.",
+  "This study report predates eligibility labels, so its verdict is read as limited.": "B\u00e1o c\u00e1o nghi\u00ean c\u1ee9u n\u00e0y c\u00f3 tr\u01b0\u1edbc nh\u00e3n m\u1ee9c \u0111\u1ee7 \u0111i\u1ec1u ki\u1ec7n, n\u00ean k\u1ebft lu\u1eadn \u0111\u01b0\u1ee3c \u0111\u1ecdc l\u00e0 h\u1ea1n ch\u1ebf.",
+  // notes of a run: order rejections, the end of the data, what was not modelled
+  "{0} order(s) rejected: {1}": "{0} l\u1ec7nh b\u1ecb t\u1eeb ch\u1ed1i: {1}",
+  "quantity {0} is not a multiple of the lot size {1} under the rules in force on {2}": "kh\u1ed1i l\u01b0\u1ee3ng {0} kh\u00f4ng chia h\u1ebft cho l\u00f4 {1} theo quy t\u1eafc c\u00f3 hi\u1ec7u l\u1ef1c ng\u00e0y {2}",
+  "quantity {0} is neither a board lot (multiple of {1}) nor an odd lot (1-{2})": "kh\u1ed1i l\u01b0\u1ee3ng {0} kh\u00f4ng ph\u1ea3i l\u00f4 ch\u1eb5n (b\u1ed9i s\u1ed1 c\u1ee7a {1}) c\u0169ng kh\u00f4ng ph\u1ea3i l\u00f4 l\u1ebb (1-{2})",
+  "|position| {0} must be below the {1} limit of {2}": "|v\u1ecb th\u1ebf| {0} ph\u1ea3i nh\u1ecf h\u01a1n gi\u1edbi h\u1ea1n {2} ({1})",
+  "selling {0} but only {1} shares are settled ({2}, {3}; {4})": "b\u00e1n {0} nh\u01b0ng ch\u1ec9 c\u00f3 {1} c\u1ed5 phi\u1ebfu \u0111\u00e3 v\u1ec1 ({2}, {3}; {4})",
+  "selling {0} but only {1} shares are listed (bonus shares list on {2}, {3})": "b\u00e1n {0} nh\u01b0ng ch\u1ec9 c\u00f3 {1} c\u1ed5 phi\u1ebfu \u0111\u00e3 ni\u00eam y\u1ebft (c\u1ed5 phi\u1ebfu th\u01b0\u1edfng ni\u00eam y\u1ebft ng\u00e0y {2}, {3})",
+  "next shares sellable from {0}, the first trading day after {1}": "s\u1ed1 c\u00f2n l\u1ea1i b\u00e1n \u0111\u01b0\u1ee3c t\u1eeb {0}, ng\u00e0y giao d\u1ecbch \u0111\u1ea7u ti\u00ean sau {1}",
+  "next shares sellable from {0}": "s\u1ed1 c\u00f2n l\u1ea1i b\u00e1n \u0111\u01b0\u1ee3c t\u1eeb {0}",
+  "next shares settle on {0}, but {1} takes no orders from then": "s\u1ed1 c\u00f2n l\u1ea1i v\u1ec1 ng\u00e0y {0}, nh\u01b0ng {1} kh\u00f4ng nh\u1eadn l\u1ec7nh t\u1eeb ng\u00e0y \u0111\u00f3",
+  "quantity must be positive": "kh\u1ed1i l\u01b0\u1ee3ng ph\u1ea3i l\u1edbn h\u01a1n 0",
+  "trigger price {0} is outside the daily band [{1}, {2}]": "gi\u00e1 k\u00edch ho\u1ea1t {0} n\u1eb1m ngo\u00e0i bi\u00ean \u0111\u1ed9 ng\u00e0y [{1}, {2}]",
+  "trigger price {0} is not on the tick grid ({1})": "gi\u00e1 k\u00edch ho\u1ea1t {0} sai b\u01b0\u1edbc gi\u00e1 ({1})",
+  "released order: {0}": "l\u1ec7nh v\u1eeba k\u00edch ho\u1ea1t: {0}",
+  "{0} not listed on {1}": "{0} kh\u00f4ng ni\u00eam y\u1ebft v\u00e0o ng\u00e0y {1}",
+  "{0} contract expired on {1}": "h\u1ee3p \u0111\u1ed3ng {0} \u0111\u00e3 \u0111\u00e1o h\u1ea1n ng\u00e0y {1}",
+  "{0} takes no orders from {1}: {2}": "{0} kh\u00f4ng nh\u1eadn l\u1ec7nh t\u1eeb ng\u00e0y {1}: {2}",
+  "Ended: {0} takes no orders from {1}: {2}.": "\u0110\u00e3 ng\u1eebng giao d\u1ecbch: {0} kh\u00f4ng nh\u1eadn l\u1ec7nh t\u1eeb ng\u00e0y {1}: {2}.",
+  "no borrow available for {0}: short {1} exceeds the {2} shares located": "kh\u00f4ng vay \u0111\u01b0\u1ee3c {0}: b\u00e1n kh\u1ed1ng {1} v\u01b0\u1ee3t s\u1ed1 {2} c\u1ed5 phi\u1ebfu t\u00ecm \u0111\u01b0\u1ee3c \u0111\u1ec3 vay",
+  "position limit: {0}": "gi\u1edbi h\u1ea1n v\u1ecb th\u1ebf: {0}",
+  "foreign room {0} is below the quantity {1}": "room ngo\u1ea1i c\u00f2n {0}, \u00edt h\u01a1n kh\u1ed1i l\u01b0\u1ee3ng {1}",
+  "foreign room needs whole-share quantities": "room ngo\u1ea1i ch\u1ec9 nh\u1eadn s\u1ed1 c\u1ed5 phi\u1ebfu nguy\u00ean",
+  "insufficient settled cash (T+{0} sale proceeds are not yet available)": "kh\u00f4ng \u0111\u1ee7 ti\u1ec1n \u0111\u00e3 v\u1ec1 (ti\u1ec1n b\u00e1n T+{0} ch\u01b0a v\u1ec1)",
+  "insufficient settled cash (T+{0} sale proceeds are not yet available) even with a cash advance": "kh\u00f4ng \u0111\u1ee7 ti\u1ec1n \u0111\u00e3 v\u1ec1 (ti\u1ec1n b\u00e1n T+{0} ch\u01b0a v\u1ec1), k\u1ec3 c\u1ea3 khi \u1ee9ng tr\u01b0\u1edbc ti\u1ec1n b\u00e1n",
+  "post-only order would take liquidity (limit {0}, open {1})": "l\u1ec7nh post-only s\u1ebd l\u1ea5y thanh kho\u1ea3n (gi\u00e1 gi\u1edbi h\u1ea1n {0}, gi\u00e1 m\u1edf c\u1eeda {1})",
+  "PLO orders are off: enable the PLO board (execution.plo)": "ch\u01b0a b\u1eadt l\u1ec7nh PLO (execution.plo)",
+  "PLO orders need market rules with a post-close session": "l\u1ec7nh PLO c\u1ea7n quy t\u1eafc s\u00e0n c\u00f3 phi\u00ean sau \u0111\u00f3ng c\u1eeda",
+  "PLO orders are board lots only (quantity {0}, lot {1})": "l\u1ec7nh PLO ch\u1ec9 nh\u1eadn l\u00f4 ch\u1eb5n (kh\u1ed1i l\u01b0\u1ee3ng {0}, l\u00f4 {1})",
+  "negotiated orders are off: enable the negotiated board (execution.negotiated)": "ch\u01b0a b\u1eadt l\u1ec7nh th\u1ecfa thu\u1eadn (execution.negotiated)",
+  "negotiated orders need market rules": "l\u1ec7nh th\u1ecfa thu\u1eadn c\u1ea7n quy t\u1eafc s\u00e0n",
+  "negotiated orders are not allowed in a matching-only session": "phi\u00ean ch\u1ec9 kh\u1edbp l\u1ec7nh kh\u00f4ng nh\u1eadn l\u1ec7nh th\u1ecfa thu\u1eadn",
+  "no negotiated minimum known for {0}: set execution.negotiated.min_quantity": "ch\u01b0a bi\u1ebft kh\u1ed1i l\u01b0\u1ee3ng th\u1ecfa thu\u1eadn t\u1ed1i thi\u1ec3u c\u1ee7a {0}: h\u00e3y \u0111\u1eb7t execution.negotiated.min_quantity",
+  "negotiated quantity {0} is below the {1} minimum {2}": "kh\u1ed1i l\u01b0\u1ee3ng th\u1ecfa thu\u1eadn {0} th\u1ea5p h\u01a1n m\u1ee9c t\u1ed1i thi\u1ec3u {2} c\u1ee7a {1}",
+  "negotiated price {0} is not on the {1} step": "gi\u00e1 th\u1ecfa thu\u1eadn {0} sai b\u01b0\u1edbc gi\u00e1 {1}",
+  "basket legs must be plain market, limit, at_open or at_close orders": "c\u00e1c v\u1ebf c\u1ee7a r\u1ed5 l\u1ec7nh ph\u1ea3i l\u00e0 l\u1ec7nh th\u1ecb tr\u01b0\u1eddng, gi\u1edbi h\u1ea1n, at_open ho\u1eb7c at_close",
+  "unknown parent order {0}": "kh\u00f4ng t\u00ecm th\u1ea5y l\u1ec7nh cha {0}",
+  "HNX-listed shares are suspended on 2026-12-24 and 2026-12-25 between their last HNX session (2026-12-23) and their first HOSE session (2026-12-28); trade the stock on HOSE (for example HOSE:SHS with vn.hose), or use vietquant.markets.vn_history.hnx_to_hose() for a run across the date (market id \"vn.hnx->vn.hose\" in a lab, MCP or node config)": "c\u1ed5 phi\u1ebfu ni\u00eam y\u1ebft tr\u00ean HNX t\u1ea1m ng\u1eebng giao d\u1ecbch ng\u00e0y 24/12/2026 v\u00e0 25/12/2026, gi\u1eefa phi\u00ean cu\u1ed1i c\u00f9ng tr\u00ean HNX (23/12/2026) v\u00e0 phi\u00ean \u0111\u1ea7u ti\u00ean tr\u00ean HOSE (28/12/2026); h\u00e3y giao d\u1ecbch c\u1ed5 phi\u1ebfu tr\u00ean HOSE (v\u00ed d\u1ee5 HOSE:SHS v\u1edbi vn.hose), ho\u1eb7c d\u00f9ng vietquant.markets.vn_history.hnx_to_hose() cho m\u1ed9t l\u1ea7n ch\u1ea1y qua ng\u00e0y chuy\u1ec3n s\u00e0n (m\u00e3 th\u1ecb tr\u01b0\u1eddng \"vn.hnx->vn.hose\" trong c\u1ea5u h\u00ecnh lab, MCP ho\u1eb7c node)",
+  "no share is listed on HNX any more: all 299 HNX-listed shares moved to HOSE after the last HNX session of 2026-12-23; trade the stock on HOSE (for example HOSE:SHS with vn.hose), or use vietquant.markets.vn_history.hnx_to_hose() for a run across the date (market id \"vn.hnx->vn.hose\" in a lab, MCP or node config)": "kh\u00f4ng c\u00f2n c\u1ed5 phi\u1ebfu n\u00e0o ni\u00eam y\u1ebft tr\u00ean HNX: to\u00e0n b\u1ed9 299 m\u00e3 c\u1ed5 phi\u1ebfu ni\u00eam y\u1ebft tr\u00ean HNX \u0111\u00e3 chuy\u1ec3n sang HOSE sau phi\u00ean cu\u1ed1i c\u00f9ng tr\u00ean HNX ng\u00e0y 23/12/2026; h\u00e3y giao d\u1ecbch c\u1ed5 phi\u1ebfu tr\u00ean HOSE (v\u00ed d\u1ee5 HOSE:SHS v\u1edbi vn.hose), ho\u1eb7c d\u00f9ng vietquant.markets.vn_history.hnx_to_hose() cho m\u1ed9t l\u1ea7n ch\u1ea1y qua ng\u00e0y chuy\u1ec3n s\u00e0n (m\u00e3 th\u1ecb tr\u01b0\u1eddng \"vn.hnx->vn.hose\" trong c\u1ea5u h\u00ecnh lab, MCP ho\u1eb7c node)",
+  "the moving stock is suspended on 2026-12-24 and 2026-12-25, between its last HNX session and its first HOSE session": "c\u1ed5 phi\u1ebfu chuy\u1ec3n s\u00e0n t\u1ea1m ng\u1eebng giao d\u1ecbch ng\u00e0y 24/12/2026 v\u00e0 25/12/2026, gi\u1eefa phi\u00ean cu\u1ed1i c\u00f9ng tr\u00ean HNX v\u00e0 phi\u00ean \u0111\u1ea7u ti\u00ean tr\u00ean HOSE",
+  "leverage limit exceeded": "v\u01b0\u1ee3t gi\u1edbi h\u1ea1n \u0111\u00f2n b\u1ea9y",
+  "short selling disabled": "ch\u01b0a b\u1eadt b\u00e1n kh\u1ed1ng",
+  "short selling not allowed on {0}": "{0} kh\u00f4ng cho b\u00e1n kh\u1ed1ng",
+  "price {0} is outside the daily band [{1}, {2}]": "gi\u00e1 {0} n\u1eb1m ngo\u00e0i bi\u00ean \u0111\u1ed9 ng\u00e0y [{1}, {2}]",
+  "price {0} is not on the tick grid ({1})": "gi\u00e1 {0} sai b\u01b0\u1edbc gi\u00e1 ({1})",
+  "quantity {0} is not a multiple of the lot size {1}": "kh\u1ed1i l\u01b0\u1ee3ng {0} kh\u00f4ng chia h\u1ebft cho l\u00f4 {1}",
+  "quantity {0} must be a whole number of shares": "kh\u1ed1i l\u01b0\u1ee3ng {0} ph\u1ea3i l\u00e0 s\u1ed1 c\u1ed5 phi\u1ebfu nguy\u00ean",
+  "quantity {0} exceeds the venue maximum {1}": "kh\u1ed1i l\u01b0\u1ee3ng {0} v\u01b0\u1ee3t m\u1ee9c t\u1ed1i \u0111a {1} c\u1ee7a s\u00e0n",
+  "odd-lot orders ({0} < {1}) are limit only on {2}": "l\u1ec7nh l\u00f4 l\u1ebb ({0} < {1}) tr\u00ean {2} ch\u1ec9 \u0111\u01b0\u1ee3c \u0111\u1eb7t gi\u00e1 gi\u1edbi h\u1ea1n",
+  "order type {0} is not supported by {1}": "{1} kh\u00f4ng c\u00f3 lo\u1ea1i l\u1ec7nh {0}",
+  "selling {0} but only {1} shares are settled and listed ({2})": "b\u00e1n {0} nh\u01b0ng ch\u1ec9 c\u00f3 {1} c\u1ed5 phi\u1ebfu \u0111\u00e3 v\u1ec1 v\u00e0 \u0111\u00e3 ni\u00eam y\u1ebft ({2})",
+  "rejected by the venue (reject_prob)": "s\u00e0n t\u1eeb ch\u1ed1i (reject_prob)",
+  "{0} order(s) unfilled at end of data": "{0} l\u1ec7nh ch\u01b0a kh\u1edbp khi h\u1ebft d\u1eef li\u1ec7u",
+  "{0} margin call(s); {1} forced order(s) sent": "{0} l\u1ea7n g\u1ecdi k\u00fd qu\u1ef9; \u0111\u00e3 g\u1eedi {1} l\u1ec7nh gi\u1ea3i ch\u1ea5p",
+  "{0} margin call(s) produced no liquidation order": "{0} l\u1ea7n g\u1ecdi k\u00fd qu\u1ef9 kh\u00f4ng t\u1ea1o ra l\u1ec7nh gi\u1ea3i ch\u1ea5p n\u00e0o",
+  "{0} exit/conditional order(s) waited for settlement before they could sell": "{0} l\u1ec7nh tho\u00e1t ho\u1eb7c l\u1ec7nh \u0111i\u1ec1u ki\u1ec7n ph\u1ea3i ch\u1edd c\u1ed5 phi\u1ebfu v\u1ec1 m\u1edbi b\u00e1n \u0111\u01b0\u1ee3c",
+  "equity exhausted at ts_ns={0}; simulation halted at that bar": "h\u1ebft v\u1ed1n t\u1ea1i ts_ns={0}; m\u00f4 ph\u1ecfng d\u1eebng \u1edf n\u1ebfn \u0111\u00f3",
+  "{0}: final position uses a mark from {1}, before {2}. Check missing bars, suspensions and the delisting payoff.": "{0}: v\u1ecb th\u1ebf cu\u1ed1i k\u1ef3 \u0111\u01b0\u1ee3c \u0111\u1ecbnh gi\u00e1 theo ng\u00e0y {1}, tr\u01b0\u1edbc {2}. H\u00e3y ki\u1ec3m tra n\u1ebfn thi\u1ebfu, ng\u00e0y t\u1ea1m ng\u1eebng giao d\u1ecbch v\u00e0 gi\u00e1 tr\u1ecb khi h\u1ee7y ni\u00eam y\u1ebft.",
+  "{0}: final position of {1} is valued at {2}, its last price, but cannot be traded: {3}": "{0}: v\u1ecb th\u1ebf cu\u1ed1i k\u1ef3 {1} \u0111\u01b0\u1ee3c t\u00ednh theo gi\u00e1 cu\u1ed1i c\u00f9ng {2} nh\u01b0ng kh\u00f4ng giao d\u1ecbch \u0111\u01b0\u1ee3c: {3}",
+  "{0}: entry {1} filled up to {2} while its on_fill exits were held. Consider release=on_partial.": "{0}: l\u1ec7nh v\u00e0o {1} \u0111\u00e3 kh\u1edbp t\u1edbi {2} trong khi c\u00e1c l\u1ec7nh tho\u00e1t on_fill c\u00f2n ch\u1edd. C\u00e2n nh\u1eafc release=on_partial.",
+  "{0} fill attempt(s) refused on bars with volume 0 ({1}); a halted instrument does not trade, set fill_zero_volume to fill them": "{0} l\u1ea7n kh\u1edbp b\u1ecb t\u1eeb ch\u1ed1i tr\u00ean n\u1ebfn c\u00f3 kh\u1ed1i l\u01b0\u1ee3ng 0 ({1}); m\u00e3 t\u1ea1m ng\u1eebng th\u00ec kh\u00f4ng giao d\u1ecbch, \u0111\u1eb7t fill_zero_volume n\u1ebfu v\u1eabn mu\u1ed1n kh\u1edbp",
+  "no bar of {0} has shown volume so far: its zero-volume bars were filled as if volume were unknown; give the bars a volume, or set fill_zero_volume to silence this": "ch\u01b0a n\u1ebfn n\u00e0o c\u1ee7a {0} c\u00f3 kh\u1ed1i l\u01b0\u1ee3ng: c\u00e1c n\u1ebfn kh\u1ed1i l\u01b0\u1ee3ng 0 \u0111\u01b0\u1ee3c kh\u1edbp nh\u01b0 th\u1ec3 kh\u00f4ng bi\u1ebft kh\u1ed1i l\u01b0\u1ee3ng; h\u00e3y th\u00eam kh\u1ed1i l\u01b0\u1ee3ng cho n\u1ebfn, ho\u1eb7c \u0111\u1eb7t fill_zero_volume \u0111\u1ec3 t\u1eaft l\u01b0u \u00fd n\u00e0y",
+  "Simulated fills exceeded reported bar volume ({0}). Check volume units and set max_participation before relying on these fills.": "Kh\u1ed1i l\u01b0\u1ee3ng kh\u1edbp m\u00f4 ph\u1ecfng v\u01b0\u1ee3t kh\u1ed1i l\u01b0\u1ee3ng c\u1ee7a n\u1ebfn ({0}). H\u00e3y ki\u1ec3m tra \u0111\u01a1n v\u1ecb kh\u1ed1i l\u01b0\u1ee3ng v\u00e0 \u0111\u1eb7t max_participation tr\u01b0\u1edbc khi tin c\u00e1c l\u1ec7nh kh\u1edbp n\u00e0y.",
+  "{0} fill(s) at the day's price limit ({1}): a buy at the ceiling or a sell at the floor waits behind a queue that bars do not show, so these fills are optimistic; max_participation caps their size": "{0} l\u1ec7nh kh\u1edbp \u1edf gi\u00e1 tr\u1ea7n ho\u1eb7c gi\u00e1 s\u00e0n trong ng\u00e0y ({1}): mua gi\u00e1 tr\u1ea7n hay b\u00e1n gi\u00e1 s\u00e0n ph\u1ea3i ch\u1edd sau h\u00e0ng \u0111\u1ee3i m\u00e0 n\u1ebfn kh\u00f4ng cho th\u1ea5y, n\u00ean c\u00e1c l\u1ec7nh kh\u1edbp n\u00e0y l\u00e0 l\u1ea1c quan; max_participation gi\u1edbi h\u1ea1n kh\u1ed1i l\u01b0\u1ee3ng c\u1ee7a ch\u00fang",
+  "{0}: price limits were taken from the last close, but the exchange centres them on the previous session's average matched price; an order or a bar near a limit can be judged wrongly by the gap between the two prices": "{0}: gi\u00e1 tr\u1ea7n v\u00e0 gi\u00e1 s\u00e0n \u0111\u01b0\u1ee3c t\u00ednh t\u1eeb gi\u00e1 \u0111\u00f3ng c\u1eeda g\u1ea7n nh\u1ea5t, trong khi s\u00e0n l\u1ea5y gi\u00e1 kh\u1edbp b\u00ecnh qu\u00e2n c\u1ee7a phi\u00ean tr\u01b0\u1edbc l\u00e0m tham chi\u1ebfu; l\u1ec7nh ho\u1eb7c n\u1ebfn g\u1ea7n tr\u1ea7n, s\u00e0n c\u00f3 th\u1ec3 b\u1ecb x\u00e9t sai m\u1ed9t kho\u1ea3ng b\u1eb1ng ch\u00eanh l\u1ec7ch gi\u1eefa hai gi\u00e1 n\u00e0y",
+  "{0}: {1} daily bar(s) {2} on days that are not trade dates of {3} (first {4} = {5} local); the engine never fills them. Check the stamps and declare their label (session=\"utc_date\" for bars stamped 00:00 UTC of their trade date; vietquant.data.sessions.normalize_daily)": "{0}: {1} n\u1ebfn ng\u00e0y r\u01a1i v\u00e0o ng\u00e0y kh\u00f4ng giao d\u1ecbch c\u1ee7a {3} (\u0111\u1ea7u ti\u00ean {4} = {5} gi\u1edd \u0111\u1ecba ph\u01b0\u01a1ng); engine kh\u00f4ng bao gi\u1edd kh\u1edbp l\u1ec7nh tr\u00ean c\u00e1c n\u1ebfn n\u00e0y. H\u00e3y ki\u1ec3m tra d\u1ea5u th\u1eddi gian v\u00e0 khai b\u00e1o nh\u00e3n c\u1ee7a n\u1ebfn (session=\"utc_date\" n\u1ebfu n\u1ebfn \u0111\u00f3ng d\u1ea5u 00:00 UTC c\u1ee7a ng\u00e0y giao d\u1ecbch; vietquant.data.sessions.normalize_daily)",
+  "Idle cash earned interest (financing.cash_apr) but no risk-free rate is set, so Sharpe, Sortino and the probabilistic Sharpe count that interest as excess return. Set analysis.risk_free to the cash rate.": "Ti\u1ec1n nh\u00e0n r\u1ed7i \u0111\u01b0\u1ee3c h\u01b0\u1edfng l\u00e3i (financing.cash_apr) nh\u01b0ng ch\u01b0a \u0111\u1eb7t l\u00e3i su\u1ea5t phi r\u1ee7i ro, n\u00ean Sharpe, Sortino v\u00e0 Sharpe x\u00e1c su\u1ea5t t\u00ednh ph\u1ea7n l\u00e3i \u0111\u00f3 l\u00e0 l\u1ee3i su\u1ea5t v\u01b0\u1ee3t tr\u1ed9i. H\u00e3y \u0111\u1eb7t analysis.risk_free b\u1eb1ng l\u00e3i su\u1ea5t c\u1ee7a ti\u1ec1n nh\u00e0n r\u1ed7i.",
+  "No transaction fees were charged. Stress fees and slippage before comparing returns.": "Ch\u01b0a t\u00ednh ph\u00ed giao d\u1ecbch. H\u00e3y th\u1eed l\u1ea1i v\u1edbi ph\u00ed v\u00e0 tr\u01b0\u1ee3t gi\u00e1 tr\u01b0\u1edbc khi so s\u00e1nh l\u1ee3i su\u1ea5t.",
+  "No dated universe supplied. Check membership and delistings for survivorship bias.": "Ch\u01b0a khai b\u00e1o danh m\u1ee5c m\u00e3 theo ng\u00e0y. H\u00e3y ki\u1ec3m tra m\u00e3 v\u00e0o, ra v\u00e0 h\u1ee7y ni\u00eam y\u1ebft \u0111\u1ec3 tr\u00e1nh thi\u00ean l\u1ec7ch s\u1ed1ng s\u00f3t.",
+  "No venue rules for {0} instrument(s). Price bands, trading sessions and share settlement are not enforced for them.": "{0} m\u00e3 ch\u01b0a c\u00f3 quy t\u1eafc s\u00e0n. Bi\u00ean \u0111\u1ed9 gi\u00e1, phi\u00ean giao d\u1ecbch v\u00e0 ng\u00e0y c\u1ed5 phi\u1ebfu v\u1ec1 kh\u00f4ng \u0111\u01b0\u1ee3c \u00e1p d\u1ee5ng cho c\u00e1c m\u00e3 n\u00e0y.",
+  "No slippage model. Fill prices do not include a slippage adjustment.": "Ch\u01b0a c\u00f3 m\u00f4 h\u00ecnh tr\u01b0\u1ee3t gi\u00e1. Gi\u00e1 kh\u1edbp ch\u01b0a g\u1ed3m ph\u1ea7n tr\u01b0\u1ee3t gi\u00e1.",
+  "A leverage cap is not a maintenance margin or liquidation model.": "Gi\u1edbi h\u1ea1n \u0111\u00f2n b\u1ea9y kh\u00f4ng thay cho m\u00f4 h\u00ecnh k\u00fd qu\u1ef9 duy tr\u00ec hay gi\u1ea3i ch\u1ea5p.",
+  "The {0} frontier ends at {1} expected return, the highest the constraints allow.": "\u0110\u01b0\u1eddng bi\u00ean {0} k\u1ebft th\u00fac \u1edf l\u1ee3i su\u1ea5t k\u1ef3 v\u1ecdng {1}, m\u1ee9c cao nh\u1ea5t m\u00e0 c\u00e1c r\u00e0ng bu\u1ed9c cho ph\u00e9p.",
+  "The {0} frontier: {1} of {2} points could not be computed: {3}": "\u0110\u01b0\u1eddng bi\u00ean {0}: kh\u00f4ng t\u00ednh \u0111\u01b0\u1ee3c {1} tr\u00ean {2} \u0111i\u1ec3m: {3}",
+  "The {0} frontier could not be computed: {1}": "Kh\u00f4ng t\u00ednh \u0111\u01b0\u1ee3c \u0111\u01b0\u1eddng bi\u00ean {0}: {1}",
+  "The time limit stopped the search early: fewer trials were run.": "H\u1ebft th\u1eddi gian n\u00ean vi\u1ec7c t\u00ecm ki\u1ebfm d\u1eebng s\u1edbm: s\u1ed1 l\u1ea7n th\u1eed \u00edt h\u01a1n d\u1ef1 ki\u1ebfn.",
+  "{0} parameter sets were rejected by the engine and are not study trials.": "{0} b\u1ed9 tham s\u1ed1 b\u1ecb engine t\u1eeb ch\u1ed1i v\u00e0 kh\u00f4ng t\u00ednh l\u00e0 l\u1ea7n th\u1eed c\u1ee7a nghi\u00ean c\u1ee9u.",
+  "{0} of the rows with a factor value could not enter an IC.": "{0} s\u1ed1 d\u00f2ng c\u00f3 gi\u00e1 tr\u1ecb nh\u00e2n t\u1ed1 kh\u00f4ng \u0111\u01b0a v\u00e0o t\u00ednh IC \u0111\u01b0\u1ee3c.",
+  "{0} events could not be measured ({1}).": "{0} s\u1ef1 ki\u1ec7n kh\u00f4ng \u0111o \u0111\u01b0\u1ee3c ({1}).",
+  "Abnormal returns depend on the expected-return model and the event dates; confidence intervals resample whole events and assume they are independent.": "L\u1ee3i su\u1ea5t b\u1ea5t th\u01b0\u1eddng ph\u1ee5 thu\u1ed9c v\u00e0o m\u00f4 h\u00ecnh l\u1ee3i su\u1ea5t k\u1ef3 v\u1ecdng v\u00e0 ng\u00e0y s\u1ef1 ki\u1ec7n; kho\u1ea3ng tin c\u1eady l\u1ea5y m\u1eabu l\u1ea1i t\u1eebng s\u1ef1 ki\u1ec7n v\u00e0 gi\u1ea3 \u0111\u1ecbnh c\u00e1c s\u1ef1 ki\u1ec7n \u0111\u1ed9c l\u1eadp v\u1edbi nhau.",
+  "Kill switch armed: {0}": "C\u00f4ng t\u1eafc ng\u1eaft \u0111\u00e3 k\u00edch ho\u1ea1t: {0}",
+  "The dataset has quality errors; review the issues table.": "D\u1eef li\u1ec7u c\u00f3 l\u1ed7i ch\u1ea5t l\u01b0\u1ee3ng; h\u00e3y xem b\u1ea3ng v\u1ea5n \u0111\u1ec1.",
+  "Showing the {0} most severe of {1} issues.": "Hi\u1ec3n th\u1ecb {0} v\u1ea5n \u0111\u1ec1 nghi\u00eam tr\u1ecdng nh\u1ea5t trong {1} v\u1ea5n \u0111\u1ec1.",
+  "roll {0} -> {1} on {2} precedes the data": "l\u1ea7n chuy\u1ec3n h\u1ee3p \u0111\u1ed3ng {0} -> {1} ng\u00e0y {2} n\u1eb1m tr\u01b0\u1edbc d\u1eef li\u1ec7u",
+  "{0}: listed on {1} until {2} and again from {3}, with no delist_value or successor in between; a position is carried across as the same security (give the earlier listing a delist_value if it ended)": "{0}: ni\u00eam y\u1ebft tr\u00ean {1} \u0111\u1ebfn {2} r\u1ed3i ni\u00eam y\u1ebft l\u1ea1i t\u1eeb {3}, kh\u00f4ng c\u00f3 delist_value hay m\u00e3 k\u1ebf th\u1eeba \u1edf gi\u1eefa; v\u1ecb th\u1ebf \u0111\u01b0\u1ee3c gi\u1eef ti\u1ebfp nh\u01b0 c\u00f9ng m\u1ed9t ch\u1ee9ng kho\u00e1n (h\u00e3y khai b\u00e1o delist_value cho l\u1ea7n ni\u00eam y\u1ebft tr\u01b0\u1edbc n\u1ebfu n\u00f3 \u0111\u00e3 k\u1ebft th\u00fac)",
+  "{0}: the reference close is from {1}, not from the previous session {2} (no bar; a missing bar or a suspension), so the adjustment factor uses a stale close": "{0}: gi\u00e1 \u0111\u00f3ng c\u1eeda tham chi\u1ebfu l\u00e0 c\u1ee7a ng\u00e0y {1}, kh\u00f4ng ph\u1ea3i c\u1ee7a phi\u00ean tr\u01b0\u1edbc {2} (kh\u00f4ng c\u00f3 n\u1ebfn: thi\u1ebfu n\u1ebfn ho\u1eb7c t\u1ea1m ng\u1eebng giao d\u1ecbch), n\u00ean h\u1ec7 s\u1ed1 \u0111i\u1ec1u ch\u1ec9nh d\u00f9ng gi\u00e1 c\u0169",
+  "{0} cash dividend {1}: no payment_date, so it is credited as cash on the ex-date": "c\u1ed5 t\u1ee9c ti\u1ec1n m\u1eb7t {0} ng\u00e0y {1}: kh\u00f4ng c\u00f3 payment_date n\u00ean \u0111\u01b0\u1ee3c ghi c\u00f3 v\u00e0o ng\u00e0y giao d\u1ecbch kh\u00f4ng h\u01b0\u1edfng quy\u1ec1n",
+  "{0} delisted on {1}: closed {2} at {3} ({4})": "{0} h\u1ee7y ni\u00eam y\u1ebft ng\u00e0y {1}: \u0111\u00f3ng {2} \u1edf gi\u00e1 {3} ({4})",
+  "{0} expired on {1}: closed {2} at {3} ({4}); income tax {5}": "{0} \u0111\u00e1o h\u1ea1n ng\u00e0y {1}: \u0111\u00f3ng {2} \u1edf gi\u00e1 {3} ({4}); thu\u1ebf thu nh\u1eadp {5}",
+  "{0} expired on {1}: closed {2} at {3} ({4})": "{0} \u0111\u00e1o h\u1ea1n ng\u00e0y {1}: \u0111\u00f3ng {2} \u1edf gi\u00e1 {3} ({4})",
+  "{0} rights {1}: {2} new shares lapsed, the listing ended on {3} before their payment on {4}": "quy\u1ec1n mua {0} ng\u00e0y {1}: {2} c\u1ed5 phi\u1ebfu m\u1edbi h\u1ebft hi\u1ec7u l\u1ef1c v\u00ec m\u00e3 ng\u1eebng ni\u00eam y\u1ebft ng\u00e0y {3}, tr\u01b0\u1edbc h\u1ea1n n\u1ed9p ti\u1ec1n {4}",
+  "{0} rights {1}: cash covers {2} of {3} new shares; the rest lapsed": "quy\u1ec1n mua {0} ng\u00e0y {1}: ti\u1ec1n ch\u1ec9 \u0111\u1ee7 cho {2} trong {3} c\u1ed5 phi\u1ebfu m\u1edbi; ph\u1ea7n c\u00f2n l\u1ea1i h\u1ebft hi\u1ec7u l\u1ef1c",
+  "{0} became {1} on {2}: {3} shares are now {4}": "{0} \u0111\u1ed5i th\u00e0nh {1} ng\u00e0y {2}: {3} c\u1ed5 phi\u1ebfu nay l\u00e0 {4}",
+  // holidays of the Vietnamese exchanges (vietquant/markets/vn_calendar.py)
+  "Tet": "T\u1ebft",
+  "New Year": "T\u1ebft D\u01b0\u01a1ng l\u1ecbch",
+  "New Year (compensation for Sunday 1 Jan)": "T\u1ebft D\u01b0\u01a1ng l\u1ecbch (ngh\u1ec9 b\u00f9 Ch\u1ee7 nh\u1eadt 1/1)",
+  "New Year bridge day (Saturday 10 Jan is a non-trading make-up day)": "Ngh\u1ec9 T\u1ebft D\u01b0\u01a1ng l\u1ecbch (th\u1ee9 B\u1ea3y 10/1 l\u00e0m b\u00f9, kh\u00f4ng giao d\u1ecbch)",
+  "Hung Kings": "Gi\u1ed7 T\u1ed5 H\u00f9ng V\u01b0\u01a1ng",
+  "Hung Kings (compensation for Sunday 26 Apr)": "Gi\u1ed7 T\u1ed5 H\u00f9ng V\u01b0\u01a1ng (ngh\u1ec9 b\u00f9 Ch\u1ee7 nh\u1eadt 26/4)",
+  "Reunification Day": "Ng\u00e0y Gi\u1ea3i ph\u00f3ng mi\u1ec1n Nam 30/4",
+  "Reunification Day / Labour Day / Hung Kings (compensation)": "30/4, 1/5 v\u00e0 Gi\u1ed7 T\u1ed5 H\u00f9ng V\u01b0\u01a1ng (ngh\u1ec9 b\u00f9)",
+  "Reunification/Labour bridge day": "Ngh\u1ec9 n\u1ed1i ng\u00e0y 30/4 v\u00e0 1/5",
+  "Labour Day": "Qu\u1ed1c t\u1ebf Lao \u0111\u1ed9ng 1/5",
+  "Labour Day (compensation for Saturday 1 May)": "Qu\u1ed1c t\u1ebf Lao \u0111\u1ed9ng (ngh\u1ec9 b\u00f9 th\u1ee9 B\u1ea3y 1/5)",
+  "War Invalids and Martyrs Day": "Ng\u00e0y Th\u01b0\u01a1ng binh - Li\u1ec7t s\u0129 27/7",
+  "National Day": "Qu\u1ed1c kh\u00e1nh",
+  "National Day (adjacent day)": "Qu\u1ed1c kh\u00e1nh (ng\u00e0y li\u1ec1n k\u1ec1)",
+  "National Day (compensation)": "Qu\u1ed1c kh\u00e1nh (ngh\u1ec9 b\u00f9)",
+  "National Day (Saturday 22 Aug is a non-trading make-up day)": "Qu\u1ed1c kh\u00e1nh (th\u1ee9 B\u1ea3y 22/8 l\u00e0m b\u00f9, kh\u00f4ng giao d\u1ecbch)",
+  "Vietnam Culture Day": "Ng\u00e0y V\u0103n h\u00f3a Vi\u1ec7t Nam 24/11",
+  "{0} \u00b7 Closed: {1}": "{0} \u00b7 \u0110\u00f3ng c\u1eeda: {1}",
+  "Venue rules are modelled from public exchange documents; broker commissions, taxes and margins are defaults to override. Check the exchange before trading.": "Quy t\u1eafc s\u00e0n \u0111\u01b0\u1ee3c m\u00f4 h\u00ecnh h\u00f3a t\u1eeb t\u00e0i li\u1ec7u c\u00f4ng khai c\u1ee7a s\u1edf; ph\u00ed m\u00f4i gi\u1edbi, thu\u1ebf v\u00e0 k\u00fd qu\u1ef9 l\u00e0 gi\u00e1 tr\u1ecb m\u1eb7c \u0111\u1ecbnh, h\u00e3y thay b\u1eb1ng s\u1ed1 c\u1ee7a b\u1ea1n. Ki\u1ec3m tra v\u1edbi s\u1edf tr\u01b0\u1edbc khi giao d\u1ecbch.",
+  // data quality (vietquant/data/inspect.py)
+  "timestamp already present; first row kept": "th\u1eddi \u0111i\u1ec3m \u0111\u00e3 c\u00f3; gi\u1eef d\u00f2ng \u0111\u1ea7u ti\u00ean",
+  "timestamp precedes the previous row ({0})": "th\u1eddi \u0111i\u1ec3m s\u1edbm h\u01a1n d\u00f2ng tr\u01b0\u1edbc ({0})",
+  "no UTC offset: read as UTC; the loader refuses it (pass tz=)": "kh\u00f4ng c\u00f3 \u0111\u1ed9 l\u1ec7ch UTC: \u0111\u01b0\u1ee3c \u0111\u1ecdc l\u00e0 UTC; b\u1ed9 n\u1ea1p d\u1eef li\u1ec7u s\u1ebd t\u1eeb ch\u1ed1i (h\u00e3y truy\u1ec1n tz=)",
+  "not a number: {0}": "kh\u00f4ng ph\u1ea3i s\u1ed1: {0}",
+  "missing or non-positive {0}": "thi\u1ebfu ho\u1eb7c kh\u00f4ng d\u01b0\u01a1ng: {0}",
+  "inconsistent OHLC o={0} h={1} l={2} c={3}": "OHLC kh\u00f4ng nh\u1ea5t qu\u00e1n o={0} h={1} l={2} c={3}",
+  "volume {0} is negative": "kh\u1ed1i l\u01b0\u1ee3ng {0} l\u00e0 s\u1ed1 \u00e2m",
+  "volume is zero": "kh\u1ed1i l\u01b0\u1ee3ng b\u1eb1ng 0",
+  "{0} missing session(s) between {1} and {2}": "thi\u1ebfu {0} phi\u00ean gi\u1eefa {1} v\u00e0 {2}",
+  "{0} missing bar(s) between {1} and {2}": "thi\u1ebfu {0} n\u1ebfn gi\u1eefa {1} v\u00e0 {2}",
+  "{0} missing bar(s) in the {1} session of {2} ({3} expected)": "thi\u1ebfu {0} n\u1ebfn trong phi\u00ean {1} c\u1ee7a {2} (c\u1ea7n c\u00f3 {3})",
+  "{0} consecutive bars at close {1} until {2}": "{0} n\u1ebfn li\u00ean ti\u1ebfp c\u00f9ng gi\u00e1 \u0111\u00f3ng c\u1eeda {1} \u0111\u1ebfn {2}",
+  "close-to-close move {0}": "bi\u1ebfn \u0111\u1ed9ng gi\u1eefa hai gi\u00e1 \u0111\u00f3ng c\u1eeda {0}",
+  "close-to-close move {0}, robust z {1}": "bi\u1ebfn \u0111\u1ed9ng gi\u1eefa hai gi\u00e1 \u0111\u00f3ng c\u1eeda {0}, z v\u1eefng {1}",
+  "dated {0} by its local date: not a trade date of {1}": "ng\u00e0y {0} theo ng\u00e0y \u0111\u1ecba ph\u01b0\u01a1ng: kh\u00f4ng ph\u1ea3i ng\u00e0y giao d\u1ecbch c\u1ee7a {1}",
+  "dated {0} by label {1}: not a trade date of {2}": "ng\u00e0y {0} theo nh\u00e3n {1}: kh\u00f4ng ph\u1ea3i ng\u00e0y giao d\u1ecbch c\u1ee7a {2}",
+  "{0} h after {1}: one daily series on two clocks (the bar engine refuses it)": "c\u00e1ch {1} {0} gi\u1edd: m\u1ed9t chu\u1ed7i ng\u00e0y theo hai c\u00e1ch \u0111\u00f3ng d\u1ea5u gi\u1edd (engine n\u1ebfn t\u1eeb ch\u1ed1i)",
+  // reinforcement learning (vietquant/rl)
+  "Multi-asset allocation: target weights, turnover costs, leverage limits.": "Ph\u00e2n b\u1ed5 nhi\u1ec1u t\u00e0i s\u1ea3n: t\u1ef7 tr\u1ecdng m\u1ee5c ti\u00eau, chi ph\u00ed v\u00f2ng quay, gi\u1edbi h\u1ea1n \u0111\u00f2n b\u1ea9y.",
+  "Optimal execution of a parent order in the limit-order-book simulator.": "Th\u1ef1c thi t\u1ed1i \u01b0u m\u1ed9t l\u1ec7nh m\u1eb9 trong tr\u00ecnh m\u00f4 ph\u1ecfng s\u1ed5 l\u1ec7nh gi\u1edbi h\u1ea1n.",
+  "Two-sided quoting in the limit-order-book simulator with inventory limits.": "B\u00e1o gi\u00e1 hai ph\u00eda trong tr\u00ecnh m\u00f4 ph\u1ecfng s\u1ed5 l\u1ec7nh gi\u1edbi h\u1ea1n, c\u00f3 gi\u1edbi h\u1ea1n t\u1ed3n kho.",
+  "A market maker or trader among simulated noise, value, trend, maker and informed agents.": "M\u1ed9t nh\u00e0 t\u1ea1o l\u1eadp th\u1ecb tr\u01b0\u1eddng ho\u1eb7c nh\u00e0 giao d\u1ecbch gi\u1eefa c\u00e1c t\u00e1c t\u1eed m\u00f4 ph\u1ecfng: nhi\u1ec5u, gi\u00e1 tr\u1ecb, xu h\u01b0\u1edbng, t\u1ea1o l\u1eadp v\u00e0 c\u00f3 th\u00f4ng tin.",
+  "Deep hedging of a short option book with costs under GBM, Heston or Merton dynamics.": "Ph\u00f2ng ng\u1eeba s\u00e2u m\u1ed9t danh m\u1ee5c quy\u1ec1n ch\u1ecdn b\u00e1n c\u00f3 chi ph\u00ed, theo \u0111\u1ed9ng l\u1ef1c GBM, Heston ho\u1eb7c Merton.",
+  "American/Bermudan exercise as optimal stopping, with LSM and binomial baselines.": "Th\u1ef1c hi\u1ec7n quy\u1ec1n ch\u1ecdn ki\u1ec3u M\u1ef9/Bermuda nh\u01b0 b\u00e0i to\u00e1n d\u1eebng t\u1ed1i \u01b0u, v\u1edbi m\u1ed1c LSM v\u00e0 nh\u1ecb th\u1ee9c.",
+  "Almgren-Chriss optimal liquidation: mean-variance, multi-asset, stochastic liquidity.": "Thanh l\u00fd t\u1ed1i \u01b0u Almgren-Chriss: trung b\u00ecnh \u2013 ph\u01b0\u01a1ng sai, nhi\u1ec1u t\u00e0i s\u1ea3n, thanh kho\u1ea3n ng\u1eabu nhi\u00ean.",
+  "Smart order routing across venues with drifting hidden fill quality; regret vs oracle.": "\u0110\u1ecbnh tuy\u1ebfn l\u1ec7nh th\u00f4ng minh gi\u1eefa c\u00e1c s\u00e0n v\u1edbi ch\u1ea5t l\u01b0\u1ee3ng kh\u1edbp \u1ea9n thay \u0111\u1ed5i d\u1ea7n; so v\u1edbi ph\u01b0\u01a1ng \u00e1n bi\u1ebft tr\u01b0\u1edbc.",
+  "Position taking through the event runtime (risk engine, OMS, simulated venue).": "M\u1edf v\u1ecb th\u1ebf qua m\u00f4i tr\u01b0\u1eddng s\u1ef1 ki\u1ec7n (b\u1ed9 m\u00e1y r\u1ee7i ro, OMS, s\u00e0n m\u00f4 ph\u1ecfng).",
+  "Merton consumption-investment and goal-based wealth management (risky asset and cash).": "Ti\u00eau d\u00f9ng \u2013 \u0111\u1ea7u t\u01b0 Merton v\u00e0 qu\u1ea3n l\u00fd t\u00e0i s\u1ea3n theo m\u1ee5c ti\u00eau (t\u00e0i s\u1ea3n r\u1ee7i ro v\u00e0 ti\u1ec1n m\u1eb7t).",
+  "Cointegrated-pair statistical arbitrage with a Kalman or rolling-OLS hedge ratio.": "Ch\u00eanh l\u1ec7ch gi\u00e1 th\u1ed1ng k\u00ea tr\u00ean c\u1eb7p \u0111\u1ed3ng t\u00edch h\u1ee3p, v\u1edbi t\u1ef7 l\u1ec7 ph\u00f2ng ng\u1eeba Kalman ho\u1eb7c OLS tr\u01b0\u1ee3t.",
+  "Multi-asset statistical arbitrage on out-of-sample PCA factor residuals (OU baseline).": "Ch\u00eanh l\u1ec7ch gi\u00e1 th\u1ed1ng k\u00ea nhi\u1ec1u t\u00e0i s\u1ea3n tr\u00ean ph\u1ea7n d\u01b0 nh\u00e2n t\u1ed1 PCA ngo\u00e0i m\u1eabu (m\u1ed1c OU).",
+  "Vietnamese stocks under HOSE/HNX/UPCoM rules: price bands, lots, T+2, sell tax, ATO/ATC.": "C\u1ed5 phi\u1ebfu Vi\u1ec7t Nam theo quy t\u1eafc HOSE/HNX/UPCoM: bi\u00ean gi\u00e1, l\u00f4, T+2, thu\u1ebf b\u00e1n, ATO/ATC.",
+  "Pick one of several trading strategies each period (bandit); regret vs best in hindsight.": "Ch\u1ecdn m\u1ed9t trong nhi\u1ec1u chi\u1ebfn l\u01b0\u1ee3c m\u1ed7i k\u1ef3 (bandit); so v\u1edbi l\u1ef1a ch\u1ecdn t\u1ed1t nh\u1ea5t khi nh\u00ecn l\u1ea1i.",
+  "Environment-defined step reward; episode return = sum of step rewards.": "Ph\u1ea7n th\u01b0\u1edfng m\u1ed7i b\u01b0\u1edbc do m\u00f4i tr\u01b0\u1eddng \u0111\u1ecbnh ngh\u0129a; l\u1ee3i su\u1ea5t t\u1eadp = t\u1ed5ng ph\u1ea7n th\u01b0\u1edfng c\u00e1c b\u01b0\u1edbc.",
+  "Step reward: {0}. Episode return = sum of step rewards.": "Ph\u1ea7n th\u01b0\u1edfng m\u1ed7i b\u01b0\u1edbc: {0}. L\u1ee3i su\u1ea5t t\u1eadp = t\u1ed5ng ph\u1ea7n th\u01b0\u1edfng c\u00e1c b\u01b0\u1edbc.",
+  "{0}, relative to an equal-weight benchmark": "{0}, so v\u1edbi danh m\u1ee5c tham chi\u1ebfu t\u1ef7 tr\u1ecdng \u0111\u1ec1u",
+  "log(1 + equity return) of each step, after costs": "log(1 + l\u1ee3i su\u1ea5t v\u1ed1n) c\u1ee7a m\u1ed7i b\u01b0\u1edbc, sau chi ph\u00ed",
+  "equity change of each step after costs, in initial-equity units": "thay \u0111\u1ed5i v\u1ed1n c\u1ee7a m\u1ed7i b\u01b0\u1edbc sau chi ph\u00ed, t\u00ednh theo v\u1ed1n ban \u0111\u1ea7u",
+  "differential Sharpe ratio increment (Moody & Saffell, 2001)": "m\u1ee9c t\u0103ng c\u1ee7a Sharpe vi ph\u00e2n (Moody & Saffell, 2001)",
+  "log return minus drawdown_penalty x drawdown change minus turnover_penalty x turnover": "l\u1ee3i su\u1ea5t log tr\u1eeb drawdown_penalty x thay \u0111\u1ed5i s\u1ee5t gi\u1ea3m tr\u1eeb turnover_penalty x v\u00f2ng quay",
+  "change in mark-to-mid PnL minus inventory_penalty x (inventory / order_size)^2": "thay \u0111\u1ed5i l\u00e3i l\u1ed7 theo gi\u00e1 gi\u1eefa tr\u1eeb inventory_penalty x (t\u1ed3n kho / order_size)^2",
+  "change in mark-to-mid PnL": "thay \u0111\u1ed5i l\u00e3i l\u1ed7 theo gi\u00e1 gi\u1eefa",
+  "asymmetrically dampened PnL change (Spooner et al., 2018) minus inventory_penalty x (inventory / order_size)^2": "thay \u0111\u1ed5i l\u00e3i l\u1ed7 gi\u1ea3m ch\u1ea5n b\u1ea5t \u0111\u1ed1i x\u1ee9ng (Spooner v\u00e0 c\u1ed9ng s\u1ef1, 2018) tr\u1eeb inventory_penalty x (t\u1ed3n kho / order_size)^2",
+  "environment reward": "ph\u1ea7n th\u01b0\u1edfng c\u1ee7a m\u00f4i tr\u01b0\u1eddng",
+  "Step reward: minus the implementation shortfall of the step's fills in ticks per unit of the parent order, minus risk_aversion x (remaining / quantity)^2 / n_steps. Episode return = minus the total shortfall; leftovers are force-completed at the horizon.": "Ph\u1ea7n th\u01b0\u1edfng m\u1ed7i b\u01b0\u1edbc: \u00e2m c\u1ee7a m\u1ee9c h\u1ee5t th\u1ef1c thi (implementation shortfall) c\u1ee7a c\u00e1c l\u1ec7nh kh\u1edbp trong b\u01b0\u1edbc, t\u00ednh b\u1eb1ng tick tr\u00ean m\u1ed7i \u0111\u01a1n v\u1ecb l\u1ec7nh m\u1eb9, tr\u1eeb risk_aversion x (c\u00f2n l\u1ea1i / kh\u1ed1i l\u01b0\u1ee3ng)^2 / n_steps. L\u1ee3i su\u1ea5t t\u1eadp = \u00e2m c\u1ee7a t\u1ed5ng m\u1ee9c h\u1ee5t; ph\u1ea7n c\u00f2n l\u1ea1i b\u1ecb kh\u1edbp b\u1eaft bu\u1ed9c \u1edf cu\u1ed1i k\u1ef3.",
+  "The agent's mean advantage over {0} ({1}) is not significant (paired p = {2}).": "L\u1ee3i th\u1ebf trung b\u00ecnh c\u1ee7a t\u00e1c t\u1eed so v\u1edbi {0} ({1}) kh\u00f4ng c\u00f3 \u00fd ngh\u0129a th\u1ed1ng k\u00ea (p gh\u00e9p c\u1eb7p = {2}).",
+  "The agent's difference from {0} ({1}) is exact for the one path both replay, and untested.": "Ch\u00eanh l\u1ec7ch c\u1ee7a t\u00e1c t\u1eed so v\u1edbi {0} ({1}) l\u00e0 s\u1ed1 ch\u00ednh x\u00e1c cho m\u1ed9t \u0111\u01b0\u1eddng m\u00e0 c\u1ea3 hai c\u00f9ng ch\u1ea1y l\u1ea1i, v\u00e0 ch\u01b0a \u0111\u01b0\u1ee3c ki\u1ec3m \u0111\u1ecbnh.",
+  "The {0} test episodes are identical for {1} (1 distinct path, e.g. one data window whatever the seed): no confidence interval, and no p-value between two such policies.": "{0} t\u1eadp ki\u1ec3m tra gi\u1ed1ng h\u1ec7t nhau v\u1edbi {1} (ch\u1ec9 m\u1ed9t \u0111\u01b0\u1eddng, v\u00ed d\u1ee5 m\u1ed9t c\u1eeda s\u1ed5 d\u1eef li\u1ec7u cho m\u1ecdi seed): kh\u00f4ng c\u00f3 kho\u1ea3ng tin c\u1eady v\u00e0 kh\u00f4ng c\u00f3 p-value gi\u1eefa hai ch\u00ednh s\u00e1ch nh\u01b0 v\u1eady.",
+  "{0}/{1}: every logged trajectory has zero importance weight (the policy never follows the behaviour for a whole episode); no estimate": "{0}/{1}: m\u1ecdi qu\u1ef9 \u0111\u1ea1o \u0111\u00e3 ghi \u0111\u1ec1u c\u00f3 tr\u1ecdng s\u1ed1 b\u1eb1ng 0 (ch\u00ednh s\u00e1ch kh\u00f4ng l\u1ea7n n\u00e0o theo ch\u00ednh s\u00e1ch h\u00e0nh vi tr\u1ecdn m\u1ed9t t\u1eadp); kh\u00f4ng c\u00f3 \u01b0\u1edbc l\u01b0\u1ee3ng",
+  "{0}/{1}: no logged trajectory has non-zero weight; the estimator is undefined (no estimate)": "{0}/{1}: kh\u00f4ng qu\u1ef9 \u0111\u1ea1o \u0111\u00e3 ghi n\u00e0o c\u00f3 tr\u1ecdng s\u1ed1 kh\u00e1c 0; b\u1ed9 \u01b0\u1edbc l\u01b0\u1ee3ng kh\u00f4ng x\u00e1c \u0111\u1ecbnh (kh\u00f4ng c\u00f3 \u01b0\u1edbc l\u01b0\u1ee3ng)",
+  "{0}/{1}: effective sample size is {2} of the episodes (< {3}); the estimate rests on a few trajectories": "{0}/{1}: c\u1ee1 m\u1eabu hi\u1ec7u d\u1ee5ng ch\u1ec9 b\u1eb1ng {2} s\u1ed1 t\u1eadp (< {3}); \u01b0\u1edbc l\u01b0\u1ee3ng d\u1ef1a tr\u00ean v\u00e0i qu\u1ef9 \u0111\u1ea1o",
+  "OPE ({0}) ranks the policies {1} but online evaluation ranks them {2}: do not trust the offline ranking": "OPE ({0}) x\u1ebfp h\u1ea1ng c\u00e1c ch\u00ednh s\u00e1ch {1} nh\u01b0ng \u0111\u00e1nh gi\u00e1 tr\u1ef1c tuy\u1ebfn x\u1ebfp {2}: \u0111\u1eebng tin th\u1ee9 h\u1ea1ng ngo\u1ea1i tuy\u1ebfn",
+  "fixed-data environment: the logged data and every OPE estimate describe the in-period value (bars up to split.train_end); the online value is out-of-period (bars from split.test_start), so OPE and online need not agree": "m\u00f4i tr\u01b0\u1eddng d\u1eef li\u1ec7u c\u1ed1 \u0111\u1ecbnh: d\u1eef li\u1ec7u \u0111\u00e3 ghi v\u00e0 m\u1ecdi \u01b0\u1edbc l\u01b0\u1ee3ng OPE m\u00f4 t\u1ea3 gi\u00e1 tr\u1ecb trong k\u1ef3 (c\u00e1c n\u1ebfn \u0111\u1ebfn split.train_end); gi\u00e1 tr\u1ecb tr\u1ef1c tuy\u1ebfn l\u00e0 ngo\u00e0i k\u1ef3 (c\u00e1c n\u1ebfn t\u1eeb split.test_start), n\u00ean OPE v\u00e0 tr\u1ef1c tuy\u1ebfn kh\u00f4ng nh\u1ea5t thi\u1ebft kh\u1edbp nhau",
+  "Simulation study on a synthetic environment: value estimates describe the simulator, not live markets, and are not investment advice.": "Nghi\u00ean c\u1ee9u m\u00f4 ph\u1ecfng tr\u00ean m\u00f4i tr\u01b0\u1eddng t\u1ed5ng h\u1ee3p: c\u00e1c \u01b0\u1edbc l\u01b0\u1ee3ng gi\u00e1 tr\u1ecb m\u00f4 t\u1ea3 tr\u00ecnh m\u00f4 ph\u1ecfng, kh\u00f4ng ph\u1ea3i th\u1ecb tr\u01b0\u1eddng th\u1eadt, v\u00e0 kh\u00f4ng ph\u1ea3i khuy\u1ebfn ngh\u1ecb \u0111\u1ea7u t\u01b0.",
+  "hedge ratio": "t\u1ef7 l\u1ec7 ph\u00f2ng h\u1ed9",
+  "std return": "\u0111\u1ed9 l\u1ec7ch chu\u1ea9n l\u1ee3i su\u1ea5t",
+  "se return": "sai s\u1ed1 chu\u1ea9n l\u1ee3i su\u1ea5t",
+  "diff mean": "ch\u00eanh l\u1ec7ch trung b\u00ecnh",
+  "episodes per learner": "s\u1ed1 t\u1eadp m\u1ed7i t\u00e1c t\u1eed h\u1ecdc",
+  "learned return.{0}": "l\u1ee3i su\u1ea5t \u0111\u00e3 h\u1ecdc.{0}",
+  "return:{0}": "l\u1ee3i su\u1ea5t:{0}",
+  "total": "t\u1ed5ng",
+  "value": "gi\u00e1 tr\u1ecb",
+  // studies (vietquant/research/study.py)
+  "walk-forward over {0} folds": "walk-forward qua {0} fold",
+  "Only recorded trials count. Completeness and independence are not verified.": "Ch\u1ec9 t\u00ednh c\u00e1c l\u1ea7n th\u1eed \u0111\u00e3 ghi. Ch\u01b0a ki\u1ec3m ch\u1ee9ng vi\u1ec7c ghi \u0111\u1ee7 v\u00e0 t\u00ednh \u0111\u1ed9c l\u1eadp.",
+  "A trial sequence gap or count mismatch indicates missing ledger rows.": "S\u1ed1 th\u1ee9 t\u1ef1 ho\u1eb7c s\u1ed1 l\u01b0\u1ee3ng l\u1ea7n th\u1eed kh\u00f4ng kh\u1edbp: s\u1ed5 ghi b\u1ecb thi\u1ebfu d\u00f2ng.",
+  "No pooled winner: incompatible or unknown clocks or risk-free bases.": "Kh\u00f4ng ch\u1ecdn \u0111\u01b0\u1ee3c l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t chung: t\u1ea7n su\u1ea5t ho\u1eb7c c\u01a1 s\u1edf phi r\u1ee7i ro kh\u00f4ng t\u01b0\u01a1ng th\u00edch hay ch\u01b0a r\u00f5.",
+  "Raw returns use a zero hurdle; cash carry is not evidence of skill.": "L\u1ee3i su\u1ea5t th\u00f4 so v\u1edbi m\u1ee9c 0; ti\u1ec1n l\u00e3i c\u1ee7a ti\u1ec1n m\u1eb7t kh\u00f4ng ph\u1ea3i b\u1eb1ng ch\u1ee9ng v\u1ec1 k\u1ef9 n\u0103ng.",
+  "Fewer than 2 trials: significance cannot be deflated.": "\u00cdt h\u01a1n 2 l\u1ea7n th\u1eed: kh\u00f4ng th\u1ec3 gi\u1ea3m ph\u00e1t m\u1ee9c \u00fd ngh\u0129a.",
+  "The best trial has fewer than {0} observations.": "L\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t c\u00f3 \u00edt h\u01a1n {0} quan s\u00e1t.",
+  "The best per-period Sharpe {0} does not clear the expected maximum {1} of {2} unskilled trials with confidence {3} (deflated probability {4}).": "Sharpe m\u1ed7i k\u1ef3 t\u1ed1t nh\u1ea5t {0} kh\u00f4ng v\u01b0\u1ee3t m\u1ee9c t\u1ed1i \u0111a k\u1ef3 v\u1ecdng {1} c\u1ee7a {2} l\u1ea7n th\u1eed kh\u00f4ng c\u00f3 k\u1ef9 n\u0103ng \u1edf \u0111\u1ed9 tin c\u1eady {3} (x\u00e1c su\u1ea5t gi\u1ea3m ph\u00e1t {4}).",
+  "After deflating for {0} trials the best Sharpe still clears the expected maximum {1} (probability {2}).": "Sau khi gi\u1ea3m ph\u00e1t theo {0} l\u1ea7n th\u1eed, Sharpe t\u1ed1t nh\u1ea5t v\u1eabn v\u01b0\u1ee3t m\u1ee9c t\u1ed1i \u0111a k\u1ef3 v\u1ecdng {1} (x\u00e1c su\u1ea5t {2}).",
+  "Some configs were recorded more than once; every repeat still counts.": "M\u1ed9t s\u1ed1 c\u1ea5u h\u00ecnh \u0111\u01b0\u1ee3c ghi nhi\u1ec1u l\u1ea7n; m\u1ed7i l\u1ea7n l\u1eb7p v\u1eabn \u0111\u01b0\u1ee3c t\u00ednh.",
+  "PBO {0} > 0.5: the in-sample winner usually ranks below the median out of sample.": "PBO {0} > 0,5: l\u1ea7n th\u1eed th\u1eafng trong m\u1eabu th\u01b0\u1eddng x\u1ebfp d\u01b0\u1edbi trung v\u1ecb ngo\u00e0i m\u1eabu.",
+  "Trials on comparable bars were recorded with clocks of {0} periods a year; they are compared per period, and the best trial is annualised with {1}, the clock of its own bars.": "C\u00e1c l\u1ea7n th\u1eed tr\u00ean n\u1ebfn t\u01b0\u01a1ng \u0111\u01b0\u01a1ng \u0111\u01b0\u1ee3c ghi v\u1edbi {0} k\u1ef3 m\u1ed7i n\u0103m; ch\u00fang \u0111\u01b0\u1ee3c so theo t\u1eebng k\u1ef3, v\u00e0 l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t \u0111\u01b0\u1ee3c quy n\u0103m v\u1edbi {1}, t\u1ea7n su\u1ea5t c\u1ee7a ch\u00ednh c\u00e1c n\u1ebfn \u0111\u00f3.",
+  "The best trial's lag-1 autocorrelation {0} exceeds 2/sqrt(T) = {1}: its returns hold fewer independent observations than periods. The lower deflated probability is judged: {2} with it, {3} for independent returns.": "T\u1ef1 t\u01b0\u01a1ng quan b\u1eadc 1 c\u1ee7a l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t {0} v\u01b0\u1ee3t 2/sqrt(T) = {1}: l\u1ee3i su\u1ea5t c\u00f3 \u00edt quan s\u00e1t \u0111\u1ed9c l\u1eadp h\u01a1n s\u1ed1 k\u1ef3. K\u1ebft lu\u1eadn d\u00f9ng x\u00e1c su\u1ea5t gi\u1ea3m ph\u00e1t th\u1ea5p h\u01a1n: {2} khi t\u00ednh t\u1ef1 t\u01b0\u01a1ng quan, {3} n\u1ebfu l\u1ee3i su\u1ea5t \u0111\u1ed9c l\u1eadp.",
+  "The trials' Sharpe ratios vary less than unskilled trials with the same return correlations would (variance {0} against {1} expected, p = {2}): they look like a selected subset of a larger search. With the expected spread the deflated probability is {3}.": "Sharpe c\u1ee7a c\u00e1c l\u1ea7n th\u1eed bi\u1ebfn \u0111\u1ed9ng \u00edt h\u01a1n m\u1ee9c c\u1ee7a nh\u1eefng l\u1ea7n th\u1eed kh\u00f4ng c\u00f3 k\u1ef9 n\u0103ng c\u00f9ng t\u01b0\u01a1ng quan (ph\u01b0\u01a1ng sai {0} so v\u1edbi k\u1ef3 v\u1ecdng {1}, p = {2}): tr\u00f4ng nh\u01b0 m\u1ed9t ph\u1ea7n \u0111\u01b0\u1ee3c ch\u1ecdn t\u1eeb m\u1ed9t cu\u1ed9c t\u00ecm ki\u1ebfm l\u1edbn h\u01a1n. V\u1edbi \u0111\u1ed9 ph\u00e2n t\u00e1n k\u1ef3 v\u1ecdng, x\u00e1c su\u1ea5t gi\u1ea3m ph\u00e1t l\u00e0 {3}.",
+  "{0} of {1} trials were recorded earlier with the same config, timestamps and data in other studies: {2}. That search is not counted here.": "{0} trong {1} l\u1ea7n th\u1eed \u0111\u00e3 \u0111\u01b0\u1ee3c ghi tr\u01b0\u1edbc \u0111\u00f3 v\u1edbi c\u00f9ng c\u1ea5u h\u00ecnh, th\u1eddi \u0111i\u1ec3m v\u00e0 d\u1eef li\u1ec7u trong nghi\u00ean c\u1ee9u kh\u00e1c: {2}. Cu\u1ed9c t\u00ecm ki\u1ebfm \u0111\u00f3 kh\u00f4ng \u0111\u01b0\u1ee3c t\u00ednh \u1edf \u0111\u00e2y.",
+  "MinTRL: the best Sharpe is not positive; no track record is long enough.": "MinTRL: Sharpe t\u1ed1t nh\u1ea5t kh\u00f4ng d\u01b0\u01a1ng; kh\u00f4ng \u0111\u1ed9 d\u00e0i l\u1ecbch s\u1eed n\u00e0o l\u00e0 \u0111\u1ee7.",
+  "MinTRL: the best trial has {0} observations but needs {1} for {2} confidence that its Sharpe is above zero (before deflating).": "MinTRL: l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t c\u00f3 {0} quan s\u00e1t nh\u01b0ng c\u1ea7n {1} \u0111\u1ec3 tin c\u1eady {2} r\u1eb1ng Sharpe l\u1edbn h\u01a1n 0 (tr\u01b0\u1edbc khi gi\u1ea3m ph\u00e1t).",
+  "MinBTL: {0} trials need {1} years of data before an annualised Sharpe of {2} stops being expected from noise; the best trial has {3}.": "MinBTL: {0} l\u1ea7n th\u1eed c\u1ea7n {1} n\u0103m d\u1eef li\u1ec7u \u0111\u1ec3 m\u1ed9t Sharpe quy n\u0103m {2} kh\u00f4ng c\u00f2n l\u00e0 m\u1ee9c c\u00f3 th\u1ec3 \u0111\u1ebfn t\u1eeb nhi\u1ec5u; l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t c\u00f3 {3} n\u0103m.",
+  "Haircut Sharpe (Harvey-Liu, BHY, {0} tests): annualised {1} becomes {2} ({3} haircut).": "Sharpe chi\u1ebft kh\u1ea5u (Harvey-Liu, BHY, {0} ph\u00e9p ki\u1ec3m \u0111\u1ecbnh): quy n\u0103m {1} c\u00f2n {2} (gi\u1ea3m {3}).",
+  "SPA (Hansen) p = {0}: the best of {1} aligned trials is not significantly better than {2} after the search (Reality Check p = {3}).": "SPA (Hansen) p = {0}: l\u1ea7n th\u1eed t\u1ed1t nh\u1ea5t trong {1} l\u1ea7n th\u1eed c\u00f9ng k\u1ef3 kh\u00f4ng t\u1ed1t h\u01a1n {2} m\u1ed9t c\u00e1ch c\u00f3 \u00fd ngh\u0129a sau khi t\u00ecm ki\u1ebfm (Reality Check p = {3}).",
+  "SPA (Hansen) p = {0}; Romano-Wolf StepM finds {1} of {2} aligned trials superior to {3} at the family-wise level {4}.": "SPA (Hansen) p = {0}; Romano-Wolf StepM t\u00ecm th\u1ea5y {1} trong {2} l\u1ea7n th\u1eed c\u00f9ng k\u1ef3 v\u01b0\u1ee3t {3} \u1edf m\u1ee9c sai l\u1ea7m to\u00e0n h\u1ecd {4}.",
+  "SPA (Hansen) p = {0}; Romano-Wolf StepM finds {1} of {2} aligned trials superior to zero at the family-wise level {3}. Against zero, market exposure alone can pass: a long-only study needs a market benchmark (Study.report(benchmark=...)) to test excess return.": "SPA (Hansen) p = {0}; Romano-Wolf StepM t\u00ecm th\u1ea5y {1} trong {2} l\u1ea7n th\u1eed c\u00f9ng k\u1ef3 v\u01b0\u1ee3t m\u1ee9c 0 \u1edf m\u1ee9c sai l\u1ea7m to\u00e0n h\u1ecd {3}. So v\u1edbi 0, ch\u1ec9 c\u1ea7n n\u1eafm th\u1ecb tr\u01b0\u1eddng c\u0169ng c\u00f3 th\u1ec3 \u0111\u1ea1t: nghi\u00ean c\u1ee9u ch\u1ec9 mua c\u1ea7n ch\u1ec9 s\u1ed1 tham chi\u1ebfu (Study.report(benchmark=...)) \u0111\u1ec3 ki\u1ec3m \u0111\u1ecbnh l\u1ee3i su\u1ea5t v\u01b0\u1ee3t tr\u1ed9i.",
+  "the benchmark": "ch\u1ec9 s\u1ed1 tham chi\u1ebfu",
+  "zero": "m\u1ee9c 0",
+  "No lockbox is sealed: nothing separates tuning data from the final test.": "Ch\u01b0a ni\u00eam phong lockbox: kh\u00f4ng c\u00f3 g\u00ec t\u00e1ch d\u1eef li\u1ec7u tinh ch\u1ec9nh kh\u1ecfi l\u1ea7n ki\u1ec3m tra cu\u1ed1i.",
+  "CONTAMINATED: the lockbox was opened more than once; its result is no longer out-of-sample.": "\u0110\u00c3 NHI\u1ec4M: lockbox b\u1ecb m\u1edf h\u01a1n m\u1ed9t l\u1ea7n; k\u1ebft qu\u1ea3 c\u1ee7a n\u00f3 kh\u00f4ng c\u00f2n l\u00e0 ngo\u00e0i m\u1eabu.",
+  "The lockbox data changed between research and opening (fingerprints differ).": "D\u1eef li\u1ec7u lockbox \u0111\u00e3 thay \u0111\u1ed5i gi\u1eefa l\u00fac nghi\u00ean c\u1ee9u v\u00e0 l\u00fac m\u1edf (d\u1ea5u v\u00e2n tay kh\u00e1c nhau).",
+  "The lockbox period was also opened in another study on overlapping dates, so it is not fresh out-of-sample data ({0}).": "Kho\u1ea3ng th\u1eddi gian c\u1ee7a lockbox c\u0169ng \u0111\u00e3 \u0111\u01b0\u1ee3c m\u1edf trong m\u1ed9t nghi\u00ean c\u1ee9u kh\u00e1c c\u00f3 ng\u00e0y tr\u00f9ng, n\u00ean kh\u00f4ng c\u00f2n l\u00e0 d\u1eef li\u1ec7u ngo\u00e0i m\u1eabu m\u1edbi ({0}).",
+  "A lockbox of {0} may overlap these dates, and one of the openings was recorded before symbols were stored. If both hold the same data, this lockbox is not fresh.": "Lockbox c\u1ee7a {0} c\u00f3 th\u1ec3 tr\u00f9ng c\u00e1c ng\u00e0y n\u00e0y, v\u00e0 m\u1ed9t l\u1ea7n m\u1edf \u0111\u01b0\u1ee3c ghi tr\u01b0\u1edbc khi danh s\u00e1ch m\u00e3 \u0111\u01b0\u1ee3c l\u01b0u. N\u1ebfu c\u1ea3 hai ch\u1ee9a c\u00f9ng d\u1eef li\u1ec7u th\u00ec lockbox n\u00e0y kh\u00f4ng c\u00f2n m\u1edbi.",
+  "{0} trial(s) include returns at or after the lockbox start, so the lockbox was not unseen for them.": "{0} l\u1ea7n th\u1eed c\u00f3 l\u1ee3i su\u1ea5t t\u1eeb th\u1eddi \u0111i\u1ec3m b\u1eaft \u0111\u1ea7u lockbox tr\u1edf \u0111i, n\u00ean v\u1edbi ch\u00fang lockbox kh\u00f4ng c\u00f2n l\u00e0 d\u1eef li\u1ec7u ch\u01b0a th\u1ea5y.",
+  "{0} trial(s) carry no timestamps, so whether they touched the lockbox period cannot be verified.": "{0} l\u1ea7n th\u1eed kh\u00f4ng c\u00f3 d\u1ea5u th\u1eddi gian, n\u00ean kh\u00f4ng th\u1ec3 ki\u1ec3m ch\u1ee9ng ch\u00fang c\u00f3 ch\u1ea1m v\u00e0o kho\u1ea3ng lockbox hay kh\u00f4ng.",
+  "{0} trial(s) were recorded after the lockbox was first opened and may be informed by it.": "{0} l\u1ea7n th\u1eed \u0111\u01b0\u1ee3c ghi sau khi lockbox \u0111\u01b0\u1ee3c m\u1edf l\u1ea7n \u0111\u1ea7u v\u00e0 c\u00f3 th\u1ec3 \u0111\u00e3 ch\u1ecbu \u1ea3nh h\u01b0\u1edfng c\u1ee7a n\u00f3.",
+  "In-sample optimisation on caller-supplied or synthetic returns: weights and Sharpe ratios are not forecasts or evidence of out-of-sample performance.": "T\u1ed1i \u01b0u trong m\u1eabu tr\u00ean l\u1ee3i su\u1ea5t do ng\u01b0\u1eddi d\u00f9ng cung c\u1ea5p ho\u1eb7c t\u1ed5ng h\u1ee3p: t\u1ef7 tr\u1ecdng v\u00e0 Sharpe kh\u00f4ng ph\u1ea3i d\u1ef1 b\u00e1o hay b\u1eb1ng ch\u1ee9ng v\u1ec1 hi\u1ec7u qu\u1ea3 ngo\u00e0i m\u1eabu.",
+  // the runtime
+  "{0} fills": "{0} l\u1ec7nh kh\u1edbp",
+  "KILL SWITCH: {0}": "C\u00d4NG T\u1eaeC NG\u1eaeT: {0}",
+  "kill switch active: {0}": "c\u00f4ng t\u1eafc ng\u1eaft \u0111ang b\u1eadt: {0}",
+  "order {0} rejected: {1}": "l\u1ec7nh {0} b\u1ecb t\u1eeb ch\u1ed1i: {1}",
+  "daily loss limit {0} breached (pnl {1})": "v\u01b0\u1ee3t gi\u1edbi h\u1ea1n l\u1ed7 ng\u00e0y {0} (l\u00e3i l\u1ed7 {1})",
+  "daily loss limit {0} reached": "\u0111\u00e3 ch\u1ea1m gi\u1edbi h\u1ea1n l\u1ed7 ng\u00e0y {0}",
+  // the order book and tick pages
+  "{0} mid-price returns over {1}s \u00b7 excess kurtosis {2} \u00b7 bp": "{0} l\u1ee3i su\u1ea5t gi\u00e1 gi\u1eefa trong {1}s \u00b7 \u0111\u1ed9 nh\u1ecdn v\u01b0\u1ee3t {2} \u00b7 bp",
+  "{0} mid-price returns over {1}s \u00b7 excess kurtosis {2} \u00b7 bp \u00b7 {3} beyond \u00b16\u03c3 not shown": "{0} l\u1ee3i su\u1ea5t gi\u00e1 gi\u1eefa trong {1}s \u00b7 \u0111\u1ed9 nh\u1ecdn v\u01b0\u1ee3t {2} \u00b7 bp \u00b7 {3} \u0111i\u1ec3m ngo\u00e0i \u00b16\u03c3 kh\u00f4ng hi\u1ec3n th\u1ecb",
+  "lags {0} \u00b7 dashed = 95% white-noise band \u00b1{1}": "\u0111\u1ed9 tr\u1ec5 {0} \u00b7 n\u00e9t \u0111\u1ee9t = d\u1ea3i nhi\u1ec5u tr\u1eafng 95% \u00b1{1}",
+  "lags {0} \u00b7 dashed = 95% white-noise band \u00b1{1} \u00b7 volatility clusters": "\u0111\u1ed9 tr\u1ec5 {0} \u00b7 n\u00e9t \u0111\u1ee9t = d\u1ea3i nhi\u1ec5u tr\u1eafng 95% \u00b1{1} \u00b7 bi\u1ebfn \u0111\u1ed9ng theo c\u1ee5m",
+  "{0} \u00b7 equity at the end minus initial cash": "{0} \u00b7 v\u1ed1n cu\u1ed1i k\u1ef3 tr\u1eeb ti\u1ec1n m\u1eb7t ban \u0111\u1ea7u",
+  "{0}, peak to trough on the samples": "{0}, t\u1eeb \u0111\u1ec9nh \u0111\u1ebfn \u0111\u00e1y tr\u00ean c\u00e1c m\u1eabu",
+  "cash + position \u00d7 mid at {0} samples \u00b7 {1}": "ti\u1ec1n m\u1eb7t + v\u1ecb th\u1ebf \u00d7 gi\u00e1 gi\u1eefa t\u1ea1i {0} m\u1eabu \u00b7 {1}",
+  "out of sample {0} to {1}": "ngo\u00e0i m\u1eabu t\u1eeb {0} \u0111\u1ebfn {1}",
+  "{0} linkage on correlation distance \u00b7 colours = clusters of {1}": "li\u00ean k\u1ebft {0} tr\u00ean kho\u1ea3ng c\u00e1ch t\u01b0\u01a1ng quan \u00b7 m\u00e0u = c\u00e1c c\u1ee5m c\u1ee7a {1}",
+  "enter {0} / exit {1} \u00b7 lag \u2248 {2} bars": "v\u00e0o {0} / ra {1} \u00b7 \u0111\u1ed9 tr\u1ec5 \u2248 {2} n\u1ebfn",
+  "{0} \u00b7 dashed = kill switch \u00b7 ticks = rejected orders": "{0} \u00b7 n\u00e9t \u0111\u1ee9t = c\u00f4ng t\u1eafc ng\u1eaft \u00b7 v\u1ea1ch = l\u1ec7nh b\u1ecb t\u1eeb ch\u1ed1i",
+  "window {0} to {1} bars": "c\u1eeda s\u1ed5 {0} \u0111\u1ebfn {1} n\u1ebfn",
+  "{0} model": "m\u00f4 h\u00ecnh {0}",
+  "{0} group": "{0} nh\u00f3m",
+  "{0} groups": "{0} nh\u00f3m",
+  "event": "s\u1ef1 ki\u1ec7n",
+  "all events": "m\u1ecdi s\u1ef1 ki\u1ec7n",
+  "closed": "\u0111\u00f3ng c\u1eeda",
+  "special": "\u0111\u1eb7c bi\u1ec7t",
+  "weekend": "cu\u1ed1i tu\u1ea7n",
+  "Close": "\u0110\u00f3ng",
+  "no": "kh\u00f4ng",
+  "ceiling {0}": "tr\u1ea7n {0}",
+  "floor {0}": "s\u00e0n {0}",
+  "reference": "tham chi\u1ebfu",
+  "calendar source: {0}": "ngu\u1ed3n l\u1ecbch: {0}",
+  "official": "ch\u00ednh th\u1ee9c",
+  "agent {0} vs reference {1}": "t\u00e1c t\u1eed {0} so v\u1edbi tham chi\u1ebfu {1}",
 };
 const VI_PATTERNS = [];
 for (const [en, vi] of Object.entries(VI)) {
@@ -1226,9 +1536,22 @@ for (const [en, vi] of Object.entries(VI)) {
   const parts = en.split(/\{\d+\}/);
   const source = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*?)');
   const order = [...en.matchAll(/\{(\d+)\}/g)].map((m) => Number(m[1]));
-  VI_PATTERNS.push({ re: new RegExp('^' + source + '$'), vi, order, hint: parts.reduce((a, b) => (b.length > a.length ? b : a), '') });
+  VI_PATTERNS.push({ re: new RegExp('^' + source + '$'), vi, order, hint: parts.reduce((a, b) => (b.length > a.length ? b : a), ''), fixed: parts.join('').length, loose: parts.join('').length < 15 && /^[\w{]/.test(en) && !/[:\u00b7(]/.test(parts.join('')) });
 }
+VI_PATTERNS.sort((a, b) => b.fixed - a.fixed); // the most specific text wins: "{0} periods" matches almost anything
 const isVi = () => document.documentElement.lang === 'vi';
+const numberLocale = () => isVi() ? 'vi-VN' : 'en-US';
+const decimalText = (s) => isVi() ? s.replace('.', ',') : s;
+/** A number inside a sentence of the server with the Vietnamese decimal comma. "1.260" stays: it may already be a grouped 1,260. */
+const commaNumber = (s) => s.replace(/^([\u2212+-]?)(0\.\d+|\d+\.(?:\d{1,2}|\d{4,}))(%?)$/, (_, sign, n, pct) => sign + n.replace('.', ',') + pct);
+/** More words than a label has: a short, loose pattern such as "{0} bars" must not claim the end of a sentence. */
+const wordy = (s) => s.trim().split(/\s+/).length > 4;
+/** Texts of numbers and dates around one word; as table patterns they would match any sentence. */
+const VI_NUMBERS = [
+  [/^(\d[\d.,]*) of (\d[\d.,]*)$/, '$1 tr\u00ean $2'],
+  [/^(\d+) in (\d{4})$/, '$1 trong n\u0103m $2'],
+  [/^(\d{4}-\d\d(?:-\d\d)?) to (\d{4}-\d\d(?:-\d\d)?)$/, '$1 \u0111\u1ebfn $2'],
+];
 /** The Vietnamese text for an English label or sentence, or the input when there is none. */
 function tr(s) {
   if (typeof s !== 'string' || s.length < 2 || s.length > 1500) return s;
@@ -1242,8 +1565,10 @@ function tr(s) {
   for (const p of VI_PATTERNS) {
     if (p.hint && !s.includes(p.hint)) continue;
     const m = p.re.exec(s);
-    if (m) return p.vi.replace(/\{(\d+)\}/g, (_, i) => { const at = p.order.indexOf(Number(i)); return at < 0 ? '' : tr(m[at + 1]); });
+    if (m && p.loose && m.slice(1).some(wordy)) continue;
+    if (m) return p.vi.replace(/\{(\d+)\}/g, (_, i) => { const at = p.order.indexOf(Number(i)); return at < 0 ? '' : commaNumber(tr(m[at + 1])); });
   }
+  for (const [re, vi] of VI_NUMBERS) if (re.test(s)) return s.replace(re, vi);
   return s;
 }
 const L10N_ATTRS = ['title', 'aria-label', 'placeholder', 'alt'];
@@ -1252,7 +1577,7 @@ function trNode(node) {
   if (node.nodeType === 3) {
     const v = tr(node.data);
     if (v !== node.data) node.data = v;
-  } else if (node.nodeType === 1 && !L10N_SKIP.has(node.tagName)) {
+  } else if (node.nodeType === 1 && !L10N_SKIP.has(node.tagName) && node.getAttribute('translate') !== 'no') {
     for (const a of L10N_ATTRS) {
       const cur = node.getAttribute(a);
       if (cur) { const v = tr(cur); if (v !== cur) node.setAttribute(a, v); }
@@ -1322,10 +1647,13 @@ const lum = ([r, g, b]) => {
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 };
 const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p); return (hi + 0.05) / (lo + 0.05); };
-/** Text colour (--text or --surface) that reads best on a fill. */
+/** Text colour that reads on a fill: --text or --surface, whichever contrasts more; black or white
+ *  when neither reaches the 4.5:1 that docs/design.md asks of text (one of the two always does). */
 function inkOn(color) {
   const bg = rgbOf(color);
-  return contrast(bg, rgbOf(C.text)) >= contrast(bg, rgbOf(C.surface)) ? C.text : C.surface;
+  const ink = contrast(bg, rgbOf(C.text)) >= contrast(bg, rgbOf(C.surface)) ? C.text : C.surface;
+  if (contrast(bg, rgbOf(ink)) >= 4.5) return ink;
+  return contrast(bg, [0, 0, 0]) >= contrast(bg, [255, 255, 255]) ? '#000000' : '#ffffff';
 }
 const font = (px, weight) => `${weight ? weight + ' ' : ''}${px}px ${UI}`;
 
@@ -1355,6 +1683,8 @@ function applyTheme() {
 const NA = 'n/a';
 /** Real minus sign for negative numbers in displayed text. */
 const minus = (s) => (typeof s === 'string' ? s.replace(/(^|[\s(\[,])-(?=[\d.])/g, '$1\u2212') : s);
+/** `v.toFixed(d)` as the page language writes it: a decimal comma in Vietnamese and a real minus sign. */
+const fixed = (v, d) => minus(decimalText(v.toFixed(d)));
 const b = (t) => el('b', { text: minus(String(t)) });
 const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 const mv = (d, k) => { const m = (d.metrics || []).find((x) => x.key === k); return m ? m.value : NaN; };
@@ -1418,41 +1748,41 @@ function decimalsOf(step) {
 }
 function fmtSI(v) {
   const a = Math.abs(v);
-  if (a >= 1e12) return (v / 1e12).toFixed(2) + 'T';
-  if (a >= 1e9) return (v / 1e9).toFixed(2) + 'B';
-  if (a >= 1e6) return (v / 1e6).toFixed(2) + 'M';
-  if (a >= 1e4) return (v / 1e3).toFixed(1) + 'K';
+  if (a >= 1e12) return fixed(v / 1e12, 2) + 'T';
+  if (a >= 1e9) return fixed(v / 1e9, 2) + 'B';
+  if (a >= 1e6) return fixed(v / 1e6, 2) + 'M';
+  if (a >= 1e4) return fixed(v / 1e3, 1) + 'K';
   return null;
 }
 /** Adaptive human number: thousands separators, 4 significant digits for small values. */
 const fmtNum = (v, digits) => minus(rawNum(v, digits));
 function rawNum(v, digits) {
   if (!isNum(v)) return NA;
-  if (digits != null) return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (digits != null) return v.toLocaleString(numberLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const a = Math.abs(v);
   if (a === 0) return '0';
-  if (a >= 1e5) return v.toLocaleString('en-US', { maximumFractionDigits: 0 });
-  if (a >= 100) return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
-  if (a >= 1) return v.toLocaleString('en-US', { maximumFractionDigits: 3 });
-  return v.toPrecision(3);
+  if (a >= 1e5) return v.toLocaleString(numberLocale(), { maximumFractionDigits: 0 });
+  if (a >= 100) return v.toLocaleString(numberLocale(), { maximumFractionDigits: 2 });
+  if (a >= 1) return v.toLocaleString(numberLocale(), { maximumFractionDigits: 3 });
+  return decimalText(v.toPrecision(3));
 }
-const fmtPct = (v, d = 2) => (isNum(v) ? minus((v * 100).toFixed(d) + '%') : NA);
+const fmtPct = (v, d = 2) => (isNum(v) ? fixed(v * 100, d) + '%' : NA);
 /** Axis label whose precision follows the tick step. */
 const fmtAxis = (v, step) => minus(rawAxis(v, step));
 function rawAxis(v, step) {
   if (Math.abs(v) >= 1e6) return fmtSI(v);
   if (Math.abs(v) >= 1e4 && step >= 1000) return fmtSI(v);
-  return v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: clamp(decimalsOf(step), 0, 8) });
+  return v.toLocaleString(numberLocale(), { minimumFractionDigits: 0, maximumFractionDigits: clamp(decimalsOf(step), 0, 8) });
 }
 
 const METRIC_FORMATS = {
   pct: (v) => fmtPct(v),
-  ratio: (v) => minus(v.toFixed(2)),
+  ratio: (v) => fixed(v, 2),
   num: (v) => fmtNum(v),
-  int: (v) => minus(Math.round(v).toLocaleString('en-US')),
-  money: (v) => minus(v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2 })),
-  bps: (v) => minus(v.toFixed(1)) + ' bps',
-  periods: (v) => Math.round(v).toLocaleString('en-US') + ' bars',
+  int: (v) => minus(Math.round(v).toLocaleString(numberLocale())),
+  money: (v) => minus(v.toLocaleString(numberLocale(), { maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2 })),
+  bps: (v) => fixed(v, 1) + ' bps',
+  periods: (v) => Math.round(v).toLocaleString(numberLocale()) + ' bars',
 };
 function fmtMetric(v, format) {
   if (!isNum(v)) return NA;
@@ -1470,6 +1800,15 @@ function fmtClock(ms, withMs) {
   return withMs ? `${s}.${String(d.getUTCMilliseconds()).padStart(3, '0')}` : s;
 }
 const fmtDateTime = (ms, withMs = false) => `${fmtDate(ms)} ${fmtClock(ms, withMs)}`;
+/** True when every stamp falls at one time of day: daily data, such as bars at the 15:00 ICT close. */
+function sameTimeOfDay(xs) {
+  if (!xs || !xs.length) return false;
+  const at = ((xs[0] % DAY) + DAY) % DAY;
+  for (let i = 1; i < xs.length; i++) if (((xs[i] % DAY) + DAY) % DAY !== at) return false;
+  return true;
+}
+/** A stamp as read on screen: the date for daily data, else the UTC date and clock, saying UTC. */
+const fmtWhen = (ms, dateOnly, withMs = false) => (dateOnly ? fmtDate(ms) : `${fmtDateTime(ms, withMs)} UTC`);
 
 // ======================================================================================
 // scales + ticks
@@ -1487,14 +1826,16 @@ function linearTicks(lo, hi, count) {
   for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-9; v += step) ticks.push(Math.abs(v) < step * 1e-9 ? 0 : v);
   return { ticks, step };
 }
-function logTicks(lo, hi) {
+/** Ticks at 1-2-5 (or 1-3, 1) multiples of powers of ten; a range too narrow to hold two of them
+ *  (105k to 143k holds none) gets linear ticks instead, so the axis is never left unlabelled. */
+function logTicks(lo, hi, count) {
   const ticks = [];
   const decades = Math.log10(hi / lo);
   const mults = decades > 4 ? [1] : decades > 1.5 ? [1, 3] : [1, 2, 5];
   for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++) {
     for (const m of mults) { const v = m * 10 ** e; if (v >= lo && v <= hi) ticks.push(v); }
   }
-  return { ticks, step: lo };
+  return ticks.length >= 2 ? { ticks, step: lo } : linearTicks(lo, hi, count);
 }
 
 const TIME_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 15e3, 3e4, 6e4, 12e4, 3e5,
@@ -1518,11 +1859,13 @@ function timeTicks(t0, t1, count) {
   }
   return { ticks, kind: months >= 12 ? 'year' : 'month', step: months * 30.44 * DAY };
 }
-function fmtTick(t, kind) {
+/** A time-axis label; the first clock label of an axis names the zone (UTC) for the rest. */
+function fmtTick(t, kind, first = false) {
+  const zone = first ? ' UTC' : '';
   switch (kind) {
-    case 'ms': return fmtClock(t, true);
-    case 's': return fmtClock(t, false);
-    case 'm': return fmtClock(t, false).slice(0, 5);
+    case 'ms': return fmtClock(t, true) + zone;
+    case 's': return fmtClock(t, false) + zone;
+    case 'm': return fmtClock(t, false).slice(0, 5) + zone;
     case 'd': return fmtDate(t);
     case 'month': return fmtDate(t).slice(0, 7);
     default: return fmtDate(t).slice(0, 4);
@@ -1556,11 +1899,18 @@ class Sync {
   set(patch) { Object.assign(this, patch); for (const c of this.subs) c.invalidate(); }
 }
 
+/** A chart canvas: an image to assistive technology, named by its panel's title (translated with the page). */
+function chartCanvas(host, cls) {
+  const panelEl = host.closest('.vq-panel');
+  const title = panelEl && panelEl.querySelector('.vq-ptitle');
+  return el('canvas', { class: cls, role: 'img', 'aria-labelledby': title && title.id });
+}
+
 class Chart {
   constructor(host, opts = {}) {
     this.host = host;
     host.classList.add('chart');
-    this.cv = el('canvas');
+    this.cv = chartCanvas(host);
     this.tipEl = el('div', { class: 'tip' });
     host.append(this.cv, this.tipEl);
     this.ctx = this.cv.getContext('2d');
@@ -1938,7 +2288,7 @@ class TimeChart extends Chart {
     if (!(lo <= hi)) { lo = 0; hi = 1; }
     if (lo === hi) { lo -= 500; hi += 500; }
     const first = this.layers.find((L) => L.x && L.x.length);
-    const dateOnly = !!first && Array.from(first.x.slice(0, 50)).every((t) => t % DAY === 0);
+    const dateOnly = !!first && sameTimeOfDay(first.x);
     this._ext = { lo, hi, n, dateOnly };
     return this._ext;
   }
@@ -1981,18 +2331,20 @@ class TimeChart extends Chart {
     const [y0, y1] = this.yUser || this.yRange(v0, v1);
     const sy = new Scale(this.opts.yLog).domain(y0, y1).range(p.y + p.h, p.y);
     this.sx = sx; this.sy = sy;
-    const yt = this.opts.yLog ? logTicks(y0, y1) : linearTicks(y0, y1, Math.max(2, p.h / 38));
+    const count = Math.max(2, p.h / 38);
+    const yt = this.opts.yLog ? logTicks(y0, y1, count) : linearTicks(y0, y1, count);
     drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt || (this.opts.yLog ? (v) => fmtNum(v) : null));
     const tt = timeTicks(v0, v1, p.w / 96);
     ctx.font = font(11);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    for (const t of tt.ticks) {
+    for (const [i, t] of tt.ticks.entries()) {
       const x = Math.round(sx.px(t)) + 0.5;
       ctx.strokeStyle = C.grid;
       ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
       ctx.fillStyle = C.axis;
-      ctx.fillText(fmtTick(t, tt.kind), x, p.y + p.h + 6);
+      const label = fmtTick(t, tt.kind, i === 0), half = ctx.measureText(label).width / 2;
+      ctx.fillText(label, Math.min(Math.max(x, half), this.w - half), p.y + p.h + 6); // keep edge labels whole
     }
     ctx.save();
     ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
@@ -2025,7 +2377,7 @@ class TimeChart extends Chart {
       const yv = sy.inv(m.y);
       drawLabelBox(ctx, this.opts.yFmt ? this.opts.yFmt(yv) : fmtNum(yv), p.x - 2, m.y, 'right', p);
       const t = sx.inv(m.x);
-      drawLabelBox(ctx, this.extent().dateOnly ? fmtDate(t) : fmtDateTime(t, this.extent().n > 5000), m.x, p.y + p.h + 12, 'center', p);
+      drawLabelBox(ctx, fmtWhen(t, this.extent().dateOnly, this.extent().n > 5000), m.x, p.y + p.h + 12, 'center', p);
       this.tooltip(m, t);
     } else if (cursor != null && !m) {
       const x = Math.round(sx.px(cursor)) + 0.5;
@@ -2087,7 +2439,7 @@ class TimeChart extends Chart {
       }
     }
     if (!rows.length || stamp == null) { this.hideTip(); return; }
-    this.showTip(m.x, m.y, this.extent().dateOnly ? fmtDate(stamp) : fmtDateTime(stamp, true), rows);
+    this.showTip(m.x, m.y, fmtWhen(stamp, this.extent().dateOnly, true), rows);
   }
   // ---- interaction ----
   onWheel(e) {
@@ -2487,8 +2839,8 @@ class DataTable {
     this.align = cols.map((c) => c.align || (rows.some((r) => typeof r[c.k] === 'number') ? 'r' : 'l'));
     this.wrap = el('div', { class: 'vq-table-wrap' });
     this.tbody = el('tbody');
-    this.heads = cols.map((c, i) => el('th', { class: 'a-' + this.align[i], scope: 'col', 'aria-sort': 'none', onclick: () => this.sort(c.k) },
-      el('span', { class: 'th-in' }, el('span', { text: c.l }), el('i', { class: 'dir', 'aria-hidden': 'true' }))));
+    this.heads = cols.map((c, i) => el('th', { class: 'a-' + this.align[i], scope: 'col', 'aria-sort': 'none' },
+      el('button', { type: 'button', class: 'th-in', onclick: () => this.sort(c.k) }, el('span', { text: c.l }), el('i', { class: 'dir', 'aria-hidden': 'true' }))));
     this.wrap.append(el('table', { class: 'vq' }, el('thead', null, el('tr', null, ...this.heads)), this.tbody));
     host.append(this.wrap);
     this.wrap.addEventListener('scroll', () => this.render());
@@ -2526,11 +2878,17 @@ class DataTable {
     for (let i = start; i < end; i++) {
       const r = this.rows[i];
       rows.push(el('tr', { class: this.onPick ? 'row' : '', onclick: this.onPick ? () => this.onPick(r) : null },
-        ...this.cols.map((c, j) => el('td', { class: `a-${this.align[j]} ${c.cls ? c.cls(r) : ''}`.trim(), text: minus(c.f(r[c.k], r)) }))));
+        ...this.cols.map((c, j) => {
+          const text = minus(c.f(r[c.k], r));
+          const value = j === 0 && this.onPick ? el('button', { type: 'button', class: 'row-pick', 'data-row': i, text }) : text;
+          return el('td', { class: `a-${this.align[j]} ${c.cls ? c.cls(r) : ''}`.trim() }, value);
+        })));
     }
     if (end < n) rows.push(spacer((n - end) * RH));
     if (!n) rows.push(el('tr', { class: 'spacer' }, el('td', { colspan: this.cols.length, class: 'none', text: 'No rows' })));
+    const focused = this.tbody.contains(document.activeElement) ? document.activeElement.dataset.row : null;
     this.tbody.replaceChildren(...rows);
+    if (focused != null) this.tbody.querySelector(`[data-row="${focused}"]`)?.focus({ preventScroll: true });
   }
 }
 
@@ -2732,7 +3090,7 @@ class Ladder extends Chart {
       }
       ctx.textAlign = 'right';
       ctx.fillStyle = col || C.axis;
-      ctx.fillText((k * tick).toFixed(dec), 78, y + RH / 2 + 0.5);
+      ctx.fillText(fixed((k * tick), dec), 78, y + RH / 2 + 0.5);
       ctx.fillStyle = s ? C.text : C.axis;
       ctx.fillText(s ? fmtNum(s[0]) : '', 142, y + RH / 2 + 0.5);
       ctx.fillStyle = C.grid;
@@ -2765,7 +3123,7 @@ class DepthChart extends Chart {
     const xt = linearTicks(x0, x1, Math.max(2, p.w / 70));
     ctx.font = font(11); ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = C.axis;
     const dec = decimalsOf(this.tick);
-    for (const t of xt.ticks) ctx.fillText(t.toFixed(dec), sx.px(t), p.y + p.h + 6);
+    for (const t of xt.ticks) ctx.fillText(fixed(t, dec), sx.px(t), p.y + p.h + 6);
     const side = (levels, color) => {
       if (!levels.length) return;
       ctx.beginPath();
@@ -2793,7 +3151,7 @@ class DepthChart extends Chart {
       const levels = price < (f.mid ?? price) ? bids : asks;
       if (levels.length) {
         const lv = levels.reduce((a, b) => (Math.abs(b[0] - price) < Math.abs(a[0] - price) ? b : a));
-        this.showTip(m.x, m.y, `${lv[0].toFixed(dec)}`, [{ l: 'Cumulative', v: fmtNum(lv[1]) }]);
+        this.showTip(m.x, m.y, `${fixed(lv[0], dec)}`, [{ l: 'Cumulative', v: fmtNum(lv[1]) }]);
         return;
       }
     }
@@ -2843,8 +3201,8 @@ class Surface3D {
   constructor(host) {
     this.host = host;
     host.classList.add('chart');
-    this.cv = el('canvas', { class: 'gl' });
-    this.ov = el('canvas');
+    this.cv = chartCanvas(host, 'gl');
+    this.ov = el('canvas', { 'aria-hidden': 'true' });
     this.ov.style.pointerEvents = 'none';
     host.append(this.cv, this.ov);
     this.ctx = this.ov.getContext('2d');
@@ -3047,12 +3405,12 @@ class Surface3D {
     ctx.font = font(11); ctx.fillStyle = C.axis; ctx.textBaseline = 'middle';
     for (const p of pt.ticks) {
       const q = P(right * (hw + 0.06), 0, this.zOf(p, g));
-      if (q) { ctx.textAlign = right > 0 ? 'left' : 'right'; ctx.fillText(p.toFixed(dec), q[0], q[1]); }
+      if (q) { ctx.textAlign = right > 0 ? 'left' : 'right'; ctx.fillText(fixed(p, dec), q[0], q[1]); }
     }
     ctx.textAlign = 'center';
-    for (const [t, x] of tx) {
+    for (const [i, [t, x]] of tx.entries()) {
       const q = P(x, 0, near * (hz + 0.07));
-      if (q) ctx.fillText(fmtTick(t, tt.kind), q[0], q[1]);
+      if (q) ctx.fillText(fmtTick(t, tt.kind, i === 0), q[0], q[1]);
     }
     const qp = P(right * (hw + 0.06), 0, -near * hz), qt = P(0, 0, near * (hz + 0.2));
     ctx.fillStyle = C.text2;
@@ -3185,14 +3543,25 @@ class SweepSurface extends Surface3D {
 // ======================================================================================
 // panels, KPIs, header
 // ======================================================================================
+let panelCount = 0;
+/** A panel whose content is longer than its row (a fact card) scrolls. While it does it is a group in
+ *  the tab order named by the panel title, so the keyboard can scroll it (WCAG 2.1.1). */
+function markScroller(host, titleId) {
+  const cs = getComputedStyle(host);
+  const scrolls = (/auto|scroll/.test(cs.overflowY) && host.scrollHeight > host.clientHeight + 1) || (/auto|scroll/.test(cs.overflowX) && host.scrollWidth > host.clientWidth + 1);
+  if (scrolls) { host.tabIndex = 0; host.setAttribute('role', 'group'); host.setAttribute('aria-labelledby', titleId); }
+  else { host.removeAttribute('tabindex'); host.removeAttribute('role'); host.removeAttribute('aria-labelledby'); }
+}
 function panel(title, span, height, extra) {
   const hint = extra && extra.hint ? el('span', { class: 'hint', text: extra.hint }) : null;
-  const header = el('header', null, el('h3', { text: title }), el('span', { class: 'grow' }), hint, ...((extra && extra.actions) || []));
+  const id = `vq-panel-${++panelCount}`;
+  const header = el('header', null, el('h2', { id, class: 'vq-ptitle', text: title }), el('span', { class: 'grow' }), hint, ...((extra && extra.actions) || []));
   const body = el('div', { class: 'body ' + (height || '') });
   const root = el('section', { class: `vq-panel ${span}` }, header, body);
   const host = el('div');
   host.style.cssText = 'width:100%;height:100%';
   body.append(host);
+  new ResizeObserver(() => markScroller(host, id)).observe(host);
   return { root, body, host, header };
 }
 
@@ -3221,7 +3590,12 @@ function kpiBlock(heads, rest = []) {
       return el('div', { class: 'vq-kpi' }, el('div', { class: 'l', text: h.label }), v, h.ctx ? el('div', { class: 'c', text: minus(h.ctx) }) : null);
     })));
   }
-  if (rest.length) root.append(dlList(rest, refs));
+  if (rest.length) {
+    const list = dlList(rest, refs);
+    root.append(heads.length && rest.length > 4
+      ? el('details', null, el('summary', { text: 'More metrics' }), list)
+      : list);
+  }
   root.refs = refs;
   return root;
 }
@@ -3234,6 +3608,7 @@ function kpiFromMetrics(metrics, heads, extra = []) {
     if (h.custom) { shown.push(h.custom); continue; }
     const m = by[h.key];
     if (!m) continue;
+    if (shown.length === 4) break;
     used.add(h.key);
     (h.also || []).forEach((k) => used.add(k));
     const tone = typeof h.tone === 'function' ? h.tone(m) : h.signed ? toneOf(m.value, 'return') : '';
@@ -3266,12 +3641,31 @@ function fmtStamp(s) {
   const ms = Date.parse(s);
   return 'generated ' + (Number.isNaN(ms) ? s : fmtDateTime(ms) + ' UTC');
 }
+/**
+ * The data source of `data_provenance` as a provenance item ("synthetic data, seed 11", "csv:bars.csv"),
+ * and the bare label older subtitles carry for it, which the item replaces. Mirrors vietquant/viz/provenance.py.
+ * A payload without the field (an older export) gets nothing: a seed is never assumed.
+ */
+function dataItem(p) {
+  if (!p || typeof p !== 'object' || typeof p.source !== 'string') return null;
+  const seeded = Number.isInteger(p.seed);
+  const named = typeof p.name === 'string' && p.name !== '';
+  const legacy = p.source === 'synthetic' ? 'synthetic' : p.source === 'plugin' ? (named ? `source:${p.name}` : null)
+    : p.source === 'sql' ? (named ? `sql:${p.name}` : 'sql') : named ? `${p.source}:${p.name}` : null;
+  const label = p.source === 'synthetic' ? (seeded ? `synthetic data, seed ${p.seed}` : 'synthetic data') : legacy || p.source;
+  return { label, legacy };
+}
 /** Title, then the run statement (one plain sentence), then provenance items, per docs/design.md. */
 function header(payload, { statement, right } = {}) {
-  const items = payload.subtitle ? String(payload.subtitle).split(/\s+\u00b7\s+/).filter(Boolean) : [];
+  let items = payload.subtitle ? String(payload.subtitle).split(/\s+\u00b7\s+/).filter(Boolean) : [];
+  const data = dataItem(payload.data_provenance);
+  if (data) {
+    items = items.map((s) => (s === data.legacy ? data.label : s));
+    if (!items.includes(data.label)) items.push(data.label);
+  }
   if (payload.generated_at) items.push(fmtStamp(payload.generated_at));
   return el('header', { class: 'vq-head' },
-    el('div', { class: 'vq-head-row' }, el('h1', { class: 'vq-title', text: payload.title || 'VietQuant Lab' }), right || null),
+    el('div', { class: 'vq-head-row' }, el('h1', { class: 'vq-title', translate: 'no', text: payload.title || 'VietQuant Lab' }), right || null),
     statement ? el('p', { class: 'vq-statement' }, ...statement.map((part) => (typeof part === 'string' ? minus(part) : part))) : null,
     items.length ? el('ul', { class: 'vq-prov' }, ...items.map((t) => el('li', { text: t }))) : null);
 }
@@ -3279,6 +3673,23 @@ function warningsBanner(warnings) {
   return warnings && warnings.length
     ? el('div', { class: 'vq-warn', role: 'note' }, el('strong', { text: 'Note' }), el('div', { class: 'items' }, ...warnings.map((w) => el('p', { text: minus(w) }))))
     : null;
+}
+/**
+ * The notes as a full-width grid row under the first `rows` rows of panels, so the run statement and the main
+ * chart share the first screen (docs/design.md, Audit). They stay first in the document: a screen reader meets
+ * them before the charts. A section heading that opens the grid takes a row of its own: the notes go under its
+ * panels, not between the heading and them. Builders add the notes before their panels, so that is decided once
+ * the builder has returned.
+ */
+function notesRow(grid, warnings, rows = 1) {
+  const notes = warningsBanner(warnings);
+  if (!notes) return;
+  notes.style.gridRow = String(rows + 1);
+  grid.prepend(notes);
+  queueMicrotask(() => {
+    const first = notes.nextElementSibling;
+    if (first && first.classList.contains('vq-sec')) notes.style.gridRow = String(rows + 2);
+  });
 }
 
 // ======================================================================================
@@ -3344,8 +3755,8 @@ function binBars(values, bins, colorOf, labelOf) {
   for (const v of values) counts[Math.min(bins - 1, Math.floor((v - lo) / w))]++;
   return counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: colorOf(lo + (i + 0.5) * w), label: labelOf(lo + i * w, lo + (i + 1) * w) }));
 }
-const fmtMoney = (v) => minus((v < 0 ? '-' : '') + (fmtSI(Math.abs(v)) || Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 })));
-const fmtDays = (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)}d`;
+const fmtMoney = (v) => minus((v < 0 ? '-' : '') + (fmtSI(Math.abs(v)) || Math.abs(v).toLocaleString(numberLocale(), { maximumFractionDigits: 2 })));
+const fmtDays = (v) => `${v < 10 ? fixed(v, 1) : Math.round(v)}d`;
 
 function buildBacktest(root, d) {
   const s = d.series;
@@ -3353,12 +3764,12 @@ function buildBacktest(root, d) {
   const bench = s.benchmark ? s.benchmark.filter(isNum) : [];
   const br = bench.length > 1 && bench[0] > 0 ? bench[bench.length - 1] / bench[0] - 1 : NaN;
   const tr = mv(d, 'total_return');
-  const nBars = t.length.toLocaleString('en-US');
-  root.append(...[header(d, { statement: [isNum(tr) ? (tr < 0 ? 'Lost ' : 'Gained ') : 'Total return n/a', ...(isNum(tr) ? [b(fmtPct(Math.abs(tr)))] : []), ` over ${nBars} bars`,
-    ...(isNum(br) ? [`; the benchmark ${br < 0 ? 'lost' : 'gained'} `, b(fmtPct(Math.abs(br)))] : []), '.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  const nBars = t.length.toLocaleString(numberLocale());
+  root.append(header(d, { statement: [isNum(tr) ? (tr < 0 ? 'Lost ' : 'Gained ') : 'Total return n/a', ...(isNum(tr) ? [b(fmtPct(Math.abs(tr)))] : []), ` over ${nBars} bars`,
+    ...(isNum(br) ? [`; ${d.benchmark_method === 'equal_weight_no_costs' ? 'equal-weight buy-and-hold without costs' : 'the benchmark'} ${br < 0 ? 'lost' : 'gained'} `, b(fmtPct(Math.abs(br)))] : []), '.'] }));
   root.append(kpiFromMetrics(d.metrics, [
     { key: 'total_return', signed: true, ctx: () => (isNum(br) ? `vs benchmark ${signedPct(br)}` : `over ${nBars} bars`) },
-    { key: 'cagr', signed: true, ctx: () => 'annualised' },
+    { key: 'cagr', signed: true, ctx: () => d.periods_per_year ? `annualised at ${d.periods_per_year} periods/year` : 'annualised' },
     { key: 'sharpe', ctx: (m, by) => (by.psr ? `probability > 0: ${fmtPct(by.psr.value, 0)}` : 'annualised'), also: ['psr'] },
     { key: 'max_drawdown', ctx: (m, by) => (by.max_drawdown_duration ? `${fmtMetric(by.max_drawdown_duration.value, 'int')} bars long` : 'peak to trough'), also: ['max_drawdown_duration'] },
   ]));
@@ -3382,6 +3793,7 @@ function buildBacktest(root, d) {
   timePanel('Underwater', 's12', 'h-sm', [
     { type: 'area', x: t, y: arr(s.drawdown), color: C.down, base: 0, fill: alpha(C.down, 0.1), label: 'Drawdown', fmt: pctFmt },
   ], { yFmt: pctFmt }, 'share below the previous peak');
+  notesRow(grid, d.warnings, 2); // under the equity curve and its drawdown
   if (d.drawdowns && d.drawdowns.length) {
     const p = add(panel('Worst drawdowns', 's6', 'h-md', { hint: 'click a row to zoom the equity curve' }));
     const rows = d.drawdowns.map((x, i) => ({ ...x, n: i + 1 }));
@@ -3390,7 +3802,7 @@ function buildBacktest(root, d) {
       { k: 'depth', l: 'Depth', f: (v) => fmtPct(v, 2), cls: () => 'neg' },
       { k: 'start', l: 'Peak', f: fmtDate }, { k: 'trough', l: 'Trough', f: fmtDate },
       { k: 'recovery', l: 'Recovered', f: (v) => (v == null ? 'ongoing' : fmtDate(v)), align: 'r' },
-      { k: 'length', l: 'Length', f: (v) => `${v.toLocaleString('en-US')} bars` },
+      { k: 'length', l: 'Length', f: (v) => `${v.toLocaleString(numberLocale())} bars` },
     ], rows, {
       onPick: (r) => {
         const end = r.recovery == null ? t[t.length - 1] : r.recovery;
@@ -3402,7 +3814,7 @@ function buildBacktest(root, d) {
   if (hasData(s.rolling_sharpe)) {
     timePanel('Rolling Sharpe', 's6', 'h-md', [
       { type: 'hline', y: 0 },
-      { type: 'line', x: t, y: arr(s.rolling_sharpe), color: C.c1, label: 'Sharpe', fmt: (v) => v.toFixed(2) },
+      { type: 'line', x: t, y: arr(s.rolling_sharpe), color: C.c1, label: 'Sharpe', fmt: (v) => fixed(v, 2) },
     ]);
   }
   if (hasData(s.rolling_vol)) {
@@ -3413,14 +3825,14 @@ function buildBacktest(root, d) {
   if (hasData(s.rolling_beta)) {
     timePanel('Rolling beta to benchmark', 's6', 'h-md', [
       { type: 'hline', y: 1 },
-      { type: 'line', x: t, y: arr(s.rolling_beta), color: C.c4, label: 'Beta', fmt: (v) => v.toFixed(2) },
-    ], { yFmt: (v) => v.toFixed(2) });
+      { type: 'line', x: t, y: arr(s.rolling_beta), color: C.c4, label: 'Beta', fmt: (v) => fixed(v, 2) },
+    ], { yFmt: (v) => fixed(v, 2) });
   }
   if (hasData(s.rolling_corr)) {
     timePanel('Rolling correlation to benchmark', 's6', 'h-md', [
       { type: 'hline', y: 0 },
-      { type: 'line', x: t, y: arr(s.rolling_corr), color: C.c1, label: 'Correlation', fmt: (v) => v.toFixed(2) },
-    ], { yFmt: (v) => v.toFixed(2) });
+      { type: 'line', x: t, y: arr(s.rolling_corr), color: C.c1, label: 'Correlation', fmt: (v) => fixed(v, 2) },
+    ], { yFmt: (v) => fixed(v, 2) });
   }
   const exp = [];
   if (hasData(s.gross_exposure)) exp.push({ type: 'line', x: t, y: arr(s.gross_exposure), color: C.ink, label: 'Gross' });
@@ -3454,7 +3866,7 @@ function buildBacktest(root, d) {
   }
   if (d.returns.length > 2) {
     const h = histogram(d.returns);
-    const p = add(panel('Return distribution', 's6', 'h-md', { hint: `\u03bc ${fmtPct(h.mean, 3)}  \u03c3 ${fmtPct(h.sd, 3)}  skew ${h.skew.toFixed(2)}` }));
+    const p = add(panel('Return distribution', 's6', 'h-md', { hint: `\u03bc ${fmtPct(h.mean, 3)}  \u03c3 ${fmtPct(h.sd, 3)}  skew ${fixed(h.skew, 2)}` }));
     const bc = new BarChart(p.host, { xFmt: (v) => fmtPct(v, 1), valueLabel: 'Count', yFmt: (v) => fmtNum(v, 0) });
     bc.set(h.bars, h.curve);
   }
@@ -3462,8 +3874,8 @@ function buildBacktest(root, d) {
     const p = add(panel('QQ plot vs normal', 's6', 'h-md', { hint: 'standardised returns; dashed = normal' }));
     const q = d.qq;
     const sc = new ScatterChart(p.host, {
-      diag: true, xLabel: 'Normal quantile', yFmt: (v) => v.toFixed(1), xFmt: (v) => v.toFixed(1),
-      tip: (i) => ({ h: 'Quantile', rows: [{ l: 'Normal', v: q.theoretical[i].toFixed(2) }, { l: 'Sample', v: q.sample[i].toFixed(2) }] }),
+      diag: true, xLabel: 'Normal quantile', yFmt: (v) => fixed(v, 1), xFmt: (v) => fixed(v, 1),
+      tip: (i) => ({ h: 'Quantile', rows: [{ l: 'Normal', v: fixed(q.theoretical[i], 2) }, { l: 'Sample', v: fixed(q.sample[i], 2) }] }),
     });
     sc.set({ x: q.theoretical, y: q.sample, color: q.sample.map(() => C.c1) });
   }
@@ -3511,7 +3923,7 @@ function buildBacktest(root, d) {
   const tr2 = d.trades;
   if (tr2 && tr2.symbol.length) {
     const wins = tr2.pnl.filter((v) => v > 0).length;
-    const p = add(panel('Trade analysis', 's6', 'h-md', { hint: `${tr2.symbol.length.toLocaleString('en-US')} round trips, ${wins} wins, ${tr2.symbol.length - wins} losses` }));
+    const p = add(panel('Trade analysis', 's6', 'h-md', { hint: `${tr2.symbol.length.toLocaleString(numberLocale())} round trips, ${wins} wins, ${tr2.symbol.length - wins} losses` }));
     const sc = new ScatterChart(p.host, {
       xLabel: 'Holding period (days)', yFmt: (v) => fmtPct(v, 1), xFmt: (v) => fmtDays(v),
       tip: (i) => ({ h: `${tr2.symbol[i]} \u00b7 ${tr2.direction[i]}`, rows: [
@@ -3536,7 +3948,7 @@ function buildBacktest(root, d) {
   }
   if (d.correlation.symbols.length > 1) {
     const p = add(panel('Return correlation', 's6', 'h-md'));
-    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => v.toFixed(2), pos: hex(C.c1), neg: hex(C.c2), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
+    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => fixed(v, 2), pos: hex(C.c1), neg: hex(C.c2), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
     hm.set(d.correlation.symbols, d.correlation.symbols, d.correlation.matrix.map((r) => r.map(num)));
   }
 
@@ -3544,22 +3956,27 @@ function buildBacktest(root, d) {
   if (d.factor) {
     const f = d.factor, fs = new Sync();
     const ic = f.ic.value.map(num);
-    grid.append(seriesPanel(`${f.name}: information coefficient`, 's6', 'h-md', [{ type: 'bars', x: f.ic.t, y: ic, label: 'IC', fmt: (v) => v.toFixed(3) }], { sync: fs }).p.root);
+    grid.append(seriesPanel(`${f.name}: information coefficient`, 's6', 'h-md', [{ type: 'bars', x: f.ic.t, y: ic, label: 'IC', fmt: (v) => fixed(v, 3) }], { sync: fs }).p.root);
     let acc = 0;
     const cum = ic.map((v) => (acc += Number.isFinite(v) ? v : 0));
-    grid.append(seriesPanel('Cumulative IC', 's6', 'h-md', [{ type: 'line', x: f.ic.t, y: cum, color: C.c1, label: 'Cumulative IC', fmt: (v) => v.toFixed(3) }], { sync: fs }).p.root);
+    grid.append(seriesPanel('Cumulative IC', 's6', 'h-md', [{ type: 'line', x: f.ic.t, y: cum, color: C.c1, label: 'Cumulative IC', fmt: (v) => fixed(v, 3) }], { sync: fs }).p.root);
     const p = add(panel('Quantile mean returns', 's6', 'h-md'));
     const bc = new BarChart(p.host, { xLabels: f.quantiles.labels, yFmt: (v) => fmtPct(v, 2), valueLabel: 'Mean return' });
     bc.set(f.quantiles.mean_return.map((y, i) => ({ x0: i + 0.1, x1: i + 0.9, y: num(y), label: f.quantiles.labels[i] })));
     if (f.decay && f.decay.horizons.length) {
       const dp = add(panel('IC decay by horizon', 's6', 'h-md', { hint: 'mean rank IC vs forward-return horizon' }));
-      const dc = new BarChart(dp.host, { xTicks: f.decay.horizons.map((h, i) => [i + 0.5, `${h}d`]), yFmt: (v) => v.toFixed(3), valueLabel: 'Mean IC' });
+      const dc = new BarChart(dp.host, { xTicks: f.decay.horizons.map((h, i) => [i + 0.5, `${h}d`]), yFmt: (v) => fixed(v, 3), valueLabel: 'Mean IC' });
       dc.set(f.decay.ic.map((y, i) => ({ x0: i + 0.1, x1: i + 0.9, y: num(y), label: `${f.decay.horizons[i]}d forward` })));
     }
   }
   if (d.sweep) {
     const w = d.sweep;
-    const p = add(panel(`Sweep: ${w.metric}`, 's6', 'h-md', { hint: `${w.y_param} (rows) \u00d7 ${w.x_param} (cols)` }));
+    // the run's metric list carries the sweep's deflated Sharpe: it belongs to the best cell, so say so here
+    const dsr = d.metrics.find((m) => m.key === 'dsr');
+    const runs = w.x_values.length * w.y_values.length;
+    const p = add(panel(`Sweep: ${w.metric}`, 's6', 'h-md', { hint: dsr && isNum(dsr.value)
+      ? `${w.y_param} (rows) \u00d7 ${w.x_param} (cols) \u00b7 deflated Sharpe of the best cell ${fmtMetric(dsr.value, dsr.format)}, best of ${runs} runs`
+      : `${w.y_param} (rows) \u00d7 ${w.x_param} (cols)` }));
     const hm = new MatrixChart(p.host, { mode: 'seq', fmt: (v) => fmtNum(v, 3), valueLabel: w.metric, margin: { l: 70, t: 24 } });
     const g = SweepSurface.prepare(w);
     hm.set(g.ys, g.xs, g.matrix, { highlight: g.best });
@@ -3573,6 +3990,7 @@ function buildBacktest(root, d) {
         const rotate = toggleButton('Rotate', (on) => surface.setAuto(on));
         const reset = el('button', { text: 'Reset view', onclick: () => surface.resetView() });
         show.replaceWith(rotate, reset);
+        rotate.focus({ preventScroll: true });
         p3.host.replaceChildren();
         p3.body.className = 'body h-md';
         surface = new SweepSurface(p3.host);
@@ -3582,7 +4000,7 @@ function buildBacktest(root, d) {
   }
 
   // fills table
-  const tp = add(panel('Fills', 's12', 'h-lg', { hint: `${d.fills.length.toLocaleString('en-US')} fills, click a header to sort, click a row to locate` }));
+  const tp = add(panel('Fills', 's12', 'h-lg', { hint: `${d.fills.length.toLocaleString(numberLocale())} fills, click a header to sort, click a row to locate` }));
   fillsTable(tp.host, d.fills, (f) => { if (pickFill) pickFill(f); });
 }
 
@@ -3615,7 +4033,7 @@ class BookView {
     this.root.append(this.kpis);
     // scrubber
     this.playBtn = el('button', { class: 'play', text: 'Play', onclick: () => this.togglePlay() });
-    this.speedSel = el('select', { 'aria-label': 'Replay speed' }, ...SPEEDS.map((v) => el('option', { value: v, text: v + '\u00d7' })));
+    this.speedSel = el('select', { 'aria-label': 'Replay speed' }, ...SPEEDS.map((v) => el('option', { value: v, text: decimalText(String(v)) + '\u00d7' })));
     this.speedSel.value = '1';
     this.speedSel.addEventListener('change', () => { this.speed = Number(this.speedSel.value); });
     this.slider = el('input', { type: 'range', min: 0, max: 0, value: 0, step: 1, 'aria-label': 'time' });
@@ -3629,20 +4047,20 @@ class BookView {
     } else bar.append(this.playBtn, this.speedSel);
     this.readout = el('div', { class: 'vq-readout' });
     bar.append(this.slider, this.readout, this.clock);
-    this.root.append(bar);
 
     const grid = el('div', { class: 'vq-grid' });
     this.root.append(grid);
     const sp = (title, span, height, extra) => { const p = panel(title, span, height, extra); grid.append(p.root); return p; };
 
     const tick = m.tick, dec = decimalsOf(tick);
-    const priceFmt = (v) => v.toFixed(dec);
-    this.heat = new TimeChart(sp('Liquidity heatmap', 's12', 'h-xl', { hint: 'scroll = zoom \u00b7 shift+scroll = price zoom \u00b7 drag = pan \u00b7 click = scrub \u00b7 dblclick = reset' }).host,
+    const priceFmt = (v) => fixed(v, dec);
+    this.heat = new TimeChart(sp('Liquidity heatmap', 's12', 'h-lg', { hint: 'scroll = zoom \u00b7 shift+scroll = price zoom \u00b7 drag = pan \u00b7 click = scrub \u00b7 dblclick = reset' }).host,
       { sync: this.sync, freeY: true, yPad: 0.3, minSpan: tick * 40, yFmt: priceFmt });
+    grid.append(bar); // replay controls sit under the heatmap so it fits the first screen
     this.ladder = new Ladder(sp('Price ladder', 's4', 'h-lg').host);
     this.depth = new DepthChart(sp('Cumulative depth', 's8', 'h-lg').host);
-    this.spread = new TimeChart(sp('Spread (ticks)', 's4', 'h-sm').host, { sync: this.sync, yFmt: (v) => v.toFixed(1), yMin: 0 });
-    this.imb = new TimeChart(sp('Top-of-book imbalance', 's4', 'h-sm').host, { sync: this.sync, yFmt: (v) => v.toFixed(2) });
+    this.spread = new TimeChart(sp('Spread (ticks)', 's4', 'h-sm').host, { sync: this.sync, yFmt: (v) => fixed(v, 1), yMin: 0 });
+    this.imb = new TimeChart(sp('Top-of-book imbalance', 's4', 'h-sm').host, { sync: this.sync, yFmt: (v) => fixed(v, 2) });
     this.ofi = new TimeChart(sp('Order-flow imbalance', 's4', 'h-sm').host, { sync: this.sync, yFmt: (v) => fmtNum(v) });
     this.surface = null;
     this.showBtn = el('button', { text: 'Show 3-D view', onclick: () => this.open3D() });
@@ -3657,6 +4075,7 @@ class BookView {
     const autoBtn = toggleButton('Rotate', (on) => this.surface.setAuto(on));
     const resetBtn = el('button', { text: 'Reset view', onclick: () => this.surface.resetView() });
     this.showBtn.replaceWith(autoBtn, resetBtn);
+    autoBtn.focus({ preventScroll: true });
     this.p3.host.replaceChildren();
     this.p3.body.className = 'body h-xl';
     this.surface = new Surface3D(this.p3.host);
@@ -3667,7 +4086,7 @@ class BookView {
     const a = this.model.agent;
     const tick = this.model.tick, dec = decimalsOf(tick);
     const sp = (title, span, height) => { const p = panel(title, span, height); this.agentGrid.append(p.root); return p; };
-    this.quotes = new TimeChart(sp(`${a.name} quotes on mid`, 's12', 'h-md').host, { sync: this.sync, yFmt: (v) => v.toFixed(dec), margin: { l: 70 } });
+    this.quotes = new TimeChart(sp(`${a.name} quotes on mid`, 's12', 'h-md').host, { sync: this.sync, yFmt: (v) => fixed(v, dec), margin: { l: 70 } });
     this.inv = new TimeChart(sp('Inventory', 's6', 'h-sm').host, { sync: this.sync, yFmt: (v) => fmtNum(v) });
     this.pnl = new TimeChart(sp('PnL', 's6', 'h-sm').host, { sync: this.sync, yFmt: (v) => fmtNum(v) });
     this.agentBuilt = true;
@@ -3675,11 +4094,11 @@ class BookView {
   /** Static-replay analytics: volume profile, spread distribution, maker P&L split and the tape. */
   addExtras(d) {
     const tick = this.model.tick, dec = decimalsOf(tick);
-    const priceFmt = (v) => v.toFixed(dec);
+    const priceFmt = (v) => fixed(v, dec);
     const sp = (title, span, height, extra) => { const p = panel(title, span, height, extra); this.agentGrid.append(p.root); return p; };
     const st = d.stylised;
     if (st) {
-      const bp = (v) => (v * 1e4).toFixed(1);
+      const bp = (v) => fixed((v * 1e4), 1);
       // bins span mean +/- 6 sd so a few extreme returns do not flatten the body; the rest are counted in the hint
       const n = st.returns.length, mean = st.returns.reduce((a, b) => a + b, 0) / n;
       const sd = Math.sqrt(st.returns.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n - 1));
@@ -3688,14 +4107,14 @@ class BookView {
       let outside = 0;
       for (const r of st.returns) { const k = Math.floor((r - lo) / w); if (k >= 0 && k < nb) counts[k]++; else outside++; }
       const dist = sp('Return distribution vs normal', 's6', 'h-md', {
-        hint: `${st.n_returns.toLocaleString('en-US')} mid-price returns over ${st.horizon_s}s \u00b7 excess kurtosis ${isNum(st.kurtosis) ? (st.kurtosis - 3).toFixed(1) : NA} \u00b7 bp${outside ? ` \u00b7 ${outside} beyond \u00b16\u03c3 not shown` : ''}`,
+        hint: `${st.n_returns.toLocaleString(numberLocale())} mid-price returns over ${st.horizon_s}s \u00b7 excess kurtosis ${isNum(st.kurtosis) ? fixed((st.kurtosis - 3), 1) : NA} \u00b7 bp${outside ? ` \u00b7 ${outside} beyond \u00b16\u03c3 not shown` : ''}`,
       });
       const curve = Array.from({ length: 121 }, (_, i) => { const x = lo + (12 * sd * i) / 120; return [x, ((n * w) / (sd * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((x - mean) / sd) ** 2)]; });
       new BarChart(dist.host, { xFmt: bp, yFmt: (v) => fmtNum(v, 0), valueLabel: 'Returns', legend: [[C.c1, 'returns'], [C.ink, 'normal with the same mean and sd']] })
         .set(counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: C.c1, label: `${bp(lo + i * w)} \u2026 ${bp(lo + (i + 1) * w)} bp` })), curve);
       const lags = st.acf_returns.length, band = st.white_noise_band;
       const acf = sp('Autocorrelation: returns vs absolute returns', 's6', 'h-md', {
-        hint: `lags 1\u2013${lags} \u00b7 dashed = 95% white-noise band \u00b1${band.toFixed(3)}${st.volatility_clustering ? ' \u00b7 volatility clusters' : ''}`,
+        hint: `lags 1\u2013${lags} \u00b7 dashed = 95% white-noise band \u00b1${fixed(band, 3)}${st.volatility_clustering ? ' \u00b7 volatility clusters' : ''}`,
       });
       const acfBars = [];
       for (let k = 0; k < lags; k++) {
@@ -3703,7 +4122,7 @@ class BookView {
         acfBars.push({ x0: k + 0.52, x1: k + 0.92, y: st.acf_abs[k], color: C.c2, label: `lag ${k + 1}`, series: 'Absolute returns' });
       }
       new BarChart(acf.host, {
-        xTicks: Array.from({ length: lags }, (_, k) => [k + 0.5, String(k + 1)]), yFmt: (v) => v.toFixed(2), valueLabel: 'ACF',
+        xTicks: Array.from({ length: lags }, (_, k) => [k + 0.5, String(k + 1)]), yFmt: (v) => fixed(v, 2), valueLabel: 'ACF',
         hlines: [{ y: band, color: C.bench }, { y: -band, color: C.bench }], legend: [[C.c1, 'returns'], [C.c2, 'absolute returns']],
       }).set(acfBars);
     }
@@ -3728,7 +4147,7 @@ class BookView {
         xTicks: sh.ticks.map((k, i) => [i + 0.5, i === last && k === 20 ? `${k}+` : String(k)]), yFmt: (v) => fmtNum(v, 0), valueLabel: 'Snapshots',
       }).set(sh.count.map((y, i) => ({
         x0: i + 0.1, x1: i + 0.9, y, color: C.c1,
-        label: `${sh.ticks[i]}${i === last && sh.ticks[i] === 20 ? '+' : ''} tick spread \u00b7 ${((y / total) * 100).toFixed(1)}%`,
+        label: `${sh.ticks[i]}${i === last && sh.ticks[i] === 20 ? '+' : ''} tick spread \u00b7 ${fixed(((y / total) * 100), 1)}%`,
       })));
     }
     const a = this.model.agent;
@@ -3743,7 +4162,7 @@ class BookView {
     }
     if (d.trades.length) {
       const rows = d.trades.slice(-TAPE_ROWS).reverse();
-      const p = sp('Trade tape', 's6', 'h-md', { hint: `last ${rows.length} of ${d.trades.length.toLocaleString('en-US')} \u00b7 click a row to scrub` });
+      const p = sp('Trade tape', 's6', 'h-md', { hint: `last ${rows.length} of ${d.trades.length.toLocaleString(numberLocale())} \u00b7 click a row to scrub` });
       new DataTable(p.host, [
         { k: 't', l: 'Time (UTC)', f: (v) => fmtClock(v, true) },
         { k: 'side', l: 'Aggressor', f: cap, cls: (r) => r.side },
@@ -3759,13 +4178,13 @@ class BookView {
     this.idx = clamp(Math.round(i), 0, n - 1);
     const f = this.frames[this.idx];
     this.slider.value = this.idx;
-    this.clock.textContent = fmtDateTime(f.t, true);
+    this.clock.textContent = fmtWhen(f.t, false, true);
     this.ladder.set(f, this.model.tick);
     this.depth.set(f, this.model.tick);
     if (this.surface) this.surface.setCursor(f.t);
     const dec = decimalsOf(this.model.tick);
-    const fx = (v) => (isNum(v) ? v.toFixed(dec) : NA);
-    this.readout.textContent = minus(`mid ${fx(f.mid)}  spread ${isNum(f.spread) ? (f.spread / this.model.tick).toFixed(1) : NA} ticks  imbalance ${isNum(f.imbalance) ? f.imbalance.toFixed(2) : NA}`);
+    const fx = (v) => (isNum(v) ? fixed(v, dec) : NA);
+    this.readout.textContent = minus(`mid ${fx(f.mid)}  spread ${isNum(f.spread) ? fixed((f.spread / this.model.tick), 1) : NA} ticks  imbalance ${isNum(f.imbalance) ? fixed(f.imbalance, 2) : NA}`);
     this.sync.set({ scrub: f.t });
   }
   pick(t) {
@@ -3797,7 +4216,8 @@ class BookView {
   }
   attachKeys() {
     window.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
+      if (!this.playBtn.isConnected || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.target instanceof Element && e.target.closest('button,a,input,select,textarea,summary,[contenteditable],[role="button"]')) return;
       if (e.code === 'Space') { e.preventDefault(); this.togglePlay(); }
       else if (e.code === 'ArrowRight') { this.setIdx(this.idx + (e.shiftKey ? 20 : 1)); }
       else if (e.code === 'ArrowLeft') { this.setIdx(this.idx - (e.shiftKey ? 20 : 1)); }
@@ -3815,8 +4235,8 @@ class BookView {
     const tr = m.trades;
     const layers = [
       { type: 'heat', x: heatGrid ? Array.from(heatGrid.t) : [], grid: heatGrid, noTip: true },
-      { type: 'line', x: cols.t, y: cols.mid, color: C.ink, width: 1.2, label: 'Mid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
-      { type: 'line', x: cols.t, y: cols.micro, color: C.c4, width: 1, label: 'Microprice', fmt: (v) => v.toFixed(decimalsOf(tick) + 1) },
+      { type: 'line', x: cols.t, y: cols.mid, color: C.ink, width: 1.2, label: 'Mid', fmt: (v) => fixed(v, decimalsOf(tick)) },
+      { type: 'line', x: cols.t, y: cols.micro, color: C.c4, width: 1, label: 'Microprice', fmt: (v) => fixed(v, decimalsOf(tick) + 1) },
       { type: 'bubbles', x: tr.map((x) => x.t), y: tr.map((x) => x.price), q: tr.map((x) => x.qty), side: tr.map((x) => x.side) },
     ];
     const a = m.agent;
@@ -3832,9 +4252,9 @@ class BookView {
       if (!this.agentBuilt) this.buildAgent();
       const fills = a.fills || [];
       this.quotes.setLayers([
-        { type: 'line', x: cols.t, y: cols.mid, color: C.ink, width: 1.2, label: 'Mid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
-        { type: 'step', x: a.t, y: arr(a.bid), color: C.c1, label: 'Agent bid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
-        { type: 'step', x: a.t, y: arr(a.ask), color: C.c2, label: 'Agent ask', fmt: (v) => v.toFixed(decimalsOf(tick)) },
+        { type: 'line', x: cols.t, y: cols.mid, color: C.ink, width: 1.2, label: 'Mid', fmt: (v) => fixed(v, decimalsOf(tick)) },
+        { type: 'step', x: a.t, y: arr(a.bid), color: C.c1, label: 'Agent bid', fmt: (v) => fixed(v, decimalsOf(tick)) },
+        { type: 'step', x: a.t, y: arr(a.ask), color: C.c2, label: 'Agent ask', fmt: (v) => fixed(v, decimalsOf(tick)) },
         { type: 'markers', x: fills.map((f) => f.t), y: fills.map((f) => f.price), side: fills.map((f) => f.side) },
       ]);
       this.inv.setLayers([{ type: 'hline', y: 0 }, { type: 'step', x: a.t, y: arr(a.inventory), color: C.c4, label: 'Inventory' }]);
@@ -3850,8 +4270,8 @@ const TAPE_ROWS = 200;
 
 function buildOrderbook(root, d) {
   const pnl = mv(d, 'agent_pnl');
-  root.append(...[header(d, { statement: [b(fmtNum(mv(d, 'trades'), 0)), ' trades moved ', b(fmtNum(mv(d, 'volume'), 0)), ' units at a mean spread of ', b(fmtNum(mv(d, 'mean_spread_bps'), 2)), ' bps',
-    ...(isNum(pnl) ? ['; the market maker made ', b((pnl > 0 ? '+' : '') + fmtNum(pnl, 2)), ' over ', b(fmtNum(mv(d, 'agent_fills'), 0)), ' fills'] : []), '.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(header(d, { statement: [b(fmtNum(mv(d, 'trades'), 0)), ' trades moved ', b(fmtNum(mv(d, 'volume'), 0)), ' units at a mean spread of ', b(fmtNum(mv(d, 'mean_spread_bps'), 2)), ' bps',
+    ...(isNum(pnl) ? ['; the market maker made ', b((pnl > 0 ? '+' : '') + fmtNum(pnl, 2)), ' over ', b(fmtNum(mv(d, 'agent_fills'), 0)), ' fills'] : []), '.'] }));
   root.append(kpiFromMetrics(d.metrics, [
     { key: 'trades', ctx: (m, by) => `${fmtMetric(by.volume && by.volume.value, 'num')} units traded`, also: ['volume'] },
     { key: 'mean_spread_bps', ctx: (m, by) => `${fmtMetric(by.mean_spread && by.mean_spread.value, 'num')} price units`, also: ['mean_spread'] },
@@ -3867,6 +4287,7 @@ function buildOrderbook(root, d) {
     model.agent = Object.assign({ name: 'Agent', fills: [] }, d.agent);
   }
   const view = new BookView(root, model);
+  notesRow(root.querySelector('.vq-grid'), d.warnings, 2); // under the heatmap and its replay bar
   view.addExtras(d);
 }
 
@@ -3884,10 +4305,10 @@ function datasetKpis(d) {
 }
 
 function buildDataset(root, d) {
-  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
-  root.append(datasetKpis(d));
+  root.append(header(d), datasetKpis(d));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
+  notesRow(grid, d.warnings);
   const add = (p) => { grid.append(p.root); return p; };
   const rows = d.issues.rows;
   let pickIssue = null;
@@ -3904,7 +4325,7 @@ function buildDataset(root, d) {
     hm.set(cov.symbols, cov.periods, share);
   }
   const kinds = Object.entries(d.issues.kinds).sort((a, b) => b[1] - a[1]);
-  const kp = add(panel('Issues by kind', 's6', 'h-md', { hint: `${d.issues.total.toLocaleString('en-US')} total` }));
+  const kp = add(panel('Issues by kind', 's6', 'h-md', { hint: `${d.issues.total.toLocaleString(numberLocale())} total` }));
   if (kinds.length) {
     const bc = new BarChart(kp.host, { xLabels: kinds.map(([k]) => k.replace(/_/g, ' ')), yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Issues' });
     bc.set(kinds.map(([k, n], i) => ({ x0: i + 0.1, x1: i + 0.9, y: n, color: C.c1, label: k.replace(/_/g, ' ') })));
@@ -3955,7 +4376,7 @@ function buildDataset(root, d) {
   const filter = () => {
     const shown = rows.filter((r) => (!kindSel.value || r.kind === kindSel.value) && (!sevSel.value || r.severity === sevSel.value));
     table.setRows(shown);
-    hint.textContent = `${shown.length.toLocaleString('en-US')} of ${d.issues.total.toLocaleString('en-US')}` + (rows.length < d.issues.total ? ' (most severe kept)' : '');
+    hint.textContent = `${shown.length.toLocaleString(numberLocale())} of ${d.issues.total.toLocaleString(numberLocale())}` + (rows.length < d.issues.total ? ' (most severe kept)' : '');
   };
   kindSel.addEventListener('change', filter);
   sevSel.addEventListener('change', filter);
@@ -3968,7 +4389,7 @@ function buildDataset(root, d) {
     for (const k of Object.keys(st)) if (k !== 'symbol') r[k] = st[k][i];
     return r;
   });
-  const count = (v) => (isNum(v) ? v.toLocaleString('en-US') : NA);
+  const count = (v) => (isNum(v) ? v.toLocaleString(numberLocale()) : NA);
   const sp = add(panel('Per-symbol quality', 's12', srows.length <= 6 ? 'h-sm' : 'h-md', { hint: 'click a row to chart the symbol' }));
   new DataTable(sp.host, [
     { k: 'symbol', l: 'Symbol', f: (v) => v }, { k: 'rows', l: 'Rows', f: count },
@@ -3980,12 +4401,12 @@ function buildDataset(root, d) {
 
   if (d.returns.length > 2) {
     const h = histogram(d.returns);
-    const p = add(panel('Return distribution', 's6', 'h-md', { hint: `all symbols \u00b7 \u03bc ${fmtPct(h.mean, 3)}  \u03c3 ${fmtPct(h.sd, 3)}  skew ${h.skew.toFixed(2)}` }));
+    const p = add(panel('Return distribution', 's6', 'h-md', { hint: `all symbols \u00b7 \u03bc ${fmtPct(h.mean, 3)}  \u03c3 ${fmtPct(h.sd, 3)}  skew ${fixed(h.skew, 2)}` }));
     new BarChart(p.host, { xFmt: (v) => fmtPct(v, 1), valueLabel: 'Count', yFmt: (v) => fmtNum(v, 0) }).set(h.bars, h.curve);
   }
   if (d.correlation.symbols.length > 1) {
     const p = add(panel('Return correlation', 's6', 'h-md', { hint: 'pairwise on common timestamps' }));
-    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => v.toFixed(2), pos: hex(C.c1), neg: hex(C.c2), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
+    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => fixed(v, 2), pos: hex(C.c1), neg: hex(C.c2), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
     hm.set(d.correlation.symbols, d.correlation.symbols, d.correlation.matrix.map((r) => r.map(num)));
   }
 }
@@ -4020,15 +4441,15 @@ function buildLive(root, cfg) {
     view.onRefresh = (cols) => {
       const n = cols.t.length, dec = decimalsOf(model.tick);
       const last = model.frames[n - 1];
-      const f = (v, d) => (isNum(v) ? v.toFixed(d) : NA);
+      const f = (v, d) => (isNum(v) ? fixed(v, d) : NA);
       kp.mid.v.textContent = f(last.mid, dec);
       kp.spr.v.textContent = f(cols.spread[n - 1], 1);
       kp.imb.v.textContent = f(last.imbalance, 2);
       kp.ofi.v.textContent = fmtNum(last.ofi);
       kp.last.v.textContent = f(last.last_price, dec);
-      kp.trades.v.textContent = model.trades.length.toLocaleString('en-US');
-      kp.frames.v.textContent = frameCount.toLocaleString('en-US');
-      kp.rate.v.textContent = ((frameCount / Math.max(1, performance.now() - firstAt)) * 1000).toFixed(1);
+      kp.trades.v.textContent = model.trades.length.toLocaleString(numberLocale());
+      kp.frames.v.textContent = frameCount.toLocaleString(numberLocale());
+      kp.rate.v.textContent = fixed(((frameCount / Math.max(1, performance.now() - firstAt)) * 1000), 1);
     };
   }
 
@@ -4056,7 +4477,7 @@ function buildLive(root, cfg) {
     });
     es.onerror = () => {
       es.close();
-      setStatus('bad', `disconnected \u00b7 retry in ${(retry / 1000).toFixed(1)}s`);
+      setStatus('bad', `disconnected \u00b7 retry in ${fixed((retry / 1000), 1)}s`);
       clearTimeout(timer);
       timer = setTimeout(connect, retry);
       retry = Math.min(retry * 2, 8000);
@@ -4202,8 +4623,8 @@ function tileBox(host, tiles) {
 }
 
 function buildRegime(root, d) {
-  root.append(...[header(d, { statement: [b(d.price.symbol), ': ', b(fmtNum(mv(d, 'bars'), 0)), ' bars sorted into ', b(String(d.price.labels.length)), ' regimes with ', b(fmtNum(mv(d, 'switches'), 0)), ' switches (', fmtNum(mv(d, 'switches_single'), 0),
-    ' before hysteresis); a regime lasts ', b(fmtNum(mv(d, 'mean_spell'), 1)), ' bars on average against an indicator lag of ', b(fmtNum(mv(d, 'indicator_lag'), 1)), ' bars.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(header(d, { statement: [b(d.price.symbol), ': ', b(fmtNum(mv(d, 'bars'), 0)), ' bars sorted into ', b(String(d.price.labels.length)), ' regimes with ', b(fmtNum(mv(d, 'switches'), 0)), ' switches (', fmtNum(mv(d, 'switches_single'), 0),
+    ' before hysteresis); a regime lasts ', b(fmtNum(mv(d, 'mean_spell'), 1)), ' bars on average against an indicator lag of ', b(fmtNum(mv(d, 'indicator_lag'), 1)), ' bars.'] }));
   root.append(kpiFromMetrics(d.metrics, [
     { key: 'switches', ctx: (m, by) => `${fmtMetric(by.switches_single && by.switches_single.value, 'int')} before hysteresis`, also: ['switches_single'] },
     { key: 'mean_spell', ctx: (m, by) => `decision lag ${fmtMetric(by.indicator_lag && by.indicator_lag.value, 'num')} bars`, also: ['indicator_lag'] },
@@ -4212,6 +4633,7 @@ function buildRegime(root, d) {
   ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
+  notesRow(grid, d.warnings);
   const sync = new Sync();
   const add = (p) => { grid.append(p.root); return p; };
   const timePanel = (title, span, height, layers, opts, hint) => {
@@ -4220,8 +4642,8 @@ function buildRegime(root, d) {
     return r;
   };
   const pct0 = (v) => fmtPct(v, 0);
-  const f2 = (v) => (isNum(v) ? v.toFixed(2) : NA);
-  const f3 = (v) => (isNum(v) ? v.toFixed(3) : NA);
+  const f2 = (v) => (isNum(v) ? fixed(v, 2) : NA);
+  const f3 = (v) => (isNum(v) ? fixed(v, 3) : NA);
   const tone = (v) => sgn(v);
   const pr = d.price, t = pr.t;
   const legend = legendRow(Object.entries(REGIME_COLORS).map(([k, c]) => [c, regimeTitle(k)]));
@@ -4251,7 +4673,7 @@ function buildRegime(root, d) {
     const ps = add(panel('HMM parameters', 's6', 'h-sm', { hint: 'states ordered by variance of the first feature' }));
     const rows = h.means.map((mu, j) => ({ state: stateLabel(j), ...Object.fromEntries(h.features.flatMap((f, m) => [['mean_' + f, mu[m]], ['var_' + f, h.variances[j][m]]])), stay: h.transition ? h.transition[j][j] : null }));
     const cols = [{ k: 'state', l: 'State', f: (v) => v }];
-    h.features.forEach((f) => cols.push({ k: 'mean_' + f, l: 'Mean ' + f, f: (v) => fmtNum(v, 5) }, { k: 'var_' + f, l: 'Var ' + f, f: (v) => (isNum(v) ? v.toExponential(2) : NA) }));
+    h.features.forEach((f) => cols.push({ k: 'mean_' + f, l: 'Mean ' + f, f: (v) => fmtNum(v, 5) }, { k: 'var_' + f, l: 'Var ' + f, f: (v) => (isNum(v) ? minus(decimalText(v.toExponential(2))) : NA) }));
     cols.push({ k: 'stay', l: 'P(stay)', f: pct0 });
     new DataTable(ps.host, cols, rows);
     if (h.transition) {
@@ -4295,7 +4717,7 @@ function buildRegime(root, d) {
       }
       layers.push({ type: 'line', x: t, y: arr(pn.pct), color: pn.axis === 'volatility' ? C.c4 : C.c1, label: pn.name + ' percentile', fmt: pct0 });
       layers.push({ type: 'ghost', x: t, y: arr(pn.values), label: pn.name, color: C.bench, noscale: true, fmt: (v) => fmtNum(v, 4) });
-      const hint = (pn.enter != null ? `enter ${pn.enter.toFixed(2)} / exit ${pn.exit.toFixed(2)} \u00b7 ` : '') + (isNum(pn.lag) ? `lag \u2248 ${pn.lag.toFixed(1)} bars` : '');
+      const hint = (pn.enter != null ? `enter ${fixed(pn.enter, 2)} / exit ${fixed(pn.exit, 2)} \u00b7 ` : '') + (isNum(pn.lag) ? `lag \u2248 ${fixed(pn.lag, 1)} bars` : '');
       timePanel(`${pn.name.replace(/_/g, ' ')} (${pn.axis})`, 's6', 'h-md', layers, { yMin: 0, yMax: 1, yPad: 0, yFmt: pct0 }, hint);
     }
     const ic = d.indicators.correlation;
@@ -4313,14 +4735,14 @@ function buildRegime(root, d) {
     for (const [key, title] of [['returns', 'ACF of returns'], ['abs_returns', 'ACF of |returns|']]) {
       const a = d.acf[key];
       const lbp = a.ljung_box_p;
-      const p = add(panel(title, 's6', 'h-md', { hint: `Ljung\u2013Box p = ${isNum(lbp) ? (lbp < 0.001 ? lbp.toExponential(1) : lbp.toFixed(3)) : NA} \u00b7 orange = outside 95% band` }));
+      const p = add(panel(title, 's6', 'h-md', { hint: `Ljung\u2013Box p = ${isNum(lbp) ? (lbp < 0.001 ? decimalText(lbp.toExponential(1)) : fixed(lbp, 3)) : NA} \u00b7 orange = outside 95% band` }));
       const bars = a.lag.map((lag, i) => ({
         x0: lag - 0.4, x1: lag + 0.4, y: a.acf[i], label: `lag ${lag}`,
         color: Math.abs(a.acf[i]) > a.upper[i] ? C.c2 : C.c1,
         rows: [{ l: 'ACF', v: f3(a.acf[i]) }, { l: '95% band', v: '\u00b1' + f3(a.upper[i]) }],
       }));
       const band = a.upper[0];
-      new BarChart(p.host, { yFmt: (v) => v.toFixed(2), xFmt: (v) => String(Math.round(v)), hlines: [{ y: band }, { y: -band }, { y: peak * 1.05, color: ghost }, { y: -peak * 1.05, color: ghost }] }).set(bars);
+      new BarChart(p.host, { yFmt: (v) => fixed(v, 2), xFmt: (v) => String(Math.round(v)), hlines: [{ y: band }, { y: -band }, { y: peak * 1.05, color: ghost }, { y: -peak * 1.05, color: ghost }] }).set(bars);
     }
   }
 
@@ -4331,7 +4753,7 @@ function buildRegime(root, d) {
     const pm = add(panel('Transition matrix', 's6', 'h-md', { hint: 'P(next regime | current regime)' }));
     new MatrixChart(pm.host, { mode: 'seq', fmt: pct0, valueLabel: 'P(to | from)', margin: { l: 100, t: 24 } }).set(ps.labels.map(regimeTitle), ps.labels.map(regimeTitle), ps.matrix.map((r) => r.map(num)));
     const lens = ps.spell_length;
-    const dp = add(panel('Spell durations', 's6', 'h-md', { hint: isNum(ps.lag) ? `orange = shorter than the decision lag (${ps.lag.toFixed(1)} bars)` : 'bars per spell' }));
+    const dp = add(panel('Spell durations', 's6', 'h-md', { hint: isNum(ps.lag) ? `orange = shorter than the decision lag (${fixed(ps.lag, 1)} bars)` : 'bars per spell' }));
     if (lens.length) {
       const maxLen = Math.max(...lens), w = Math.max(1, Math.ceil(maxLen / 40));
       const nb = Math.ceil(maxLen / w), counts = new Array(nb).fill(0);
@@ -4340,7 +4762,7 @@ function buildRegime(root, d) {
         const x0 = 1 + i * w - 0.5;
         return { x0, x1: x0 + w, y, color: x0 + w / 2 < (ps.lag ?? 0) ? C.c2 : C.c1, label: w === 1 ? `${i + 1} bars` : `${1 + i * w}\u2013${(i + 1) * w} bars` };
       });
-      new BarChart(dp.host, { yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Spells', vlines: isNum(ps.lag) ? [{ x: ps.lag + 0.5, label: `indicator lag \u2248 ${ps.lag.toFixed(1)}`, color: C.ink, dash: [5, 4] }] : [] }).set(bars);
+      new BarChart(dp.host, { yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Spells', vlines: isNum(ps.lag) ? [{ x: ps.lag + 0.5, label: `indicator lag \u2248 ${fixed(ps.lag, 1)}`, color: C.ink, dash: [5, 4] }] : [] }).set(bars);
     }
   }
   if (d.whipsaw) {
@@ -4352,7 +4774,7 @@ function buildRegime(root, d) {
     const wt = add(panel('Whipsaw table', 's6', 'h-sm'));
     new DataTable(wt.host, [
       { k: 'variant', l: 'Variant', f: (v) => names[v] || v }, { k: 'n_switches', l: 'Switches', f: (v) => fmtNum(v, 0) },
-      { k: 'spells', l: 'Spells', f: (v) => fmtNum(v, 0) }, { k: 'mean_spell', l: 'Mean spell', f: (v) => (isNum(v) ? v.toFixed(1) : NA) },
+      { k: 'spells', l: 'Spells', f: (v) => fmtNum(v, 0) }, { k: 'mean_spell', l: 'Mean spell', f: (v) => (isNum(v) ? fixed(v, 1) : NA) },
       { k: 'share_shorter_than_lag', l: '< lag', f: pct0 },
     ], rowsOf(w, ['variant', 'n_switches', 'spells', 'mean_spell', 'share_shorter_than_lag']));
   }
@@ -4416,7 +4838,7 @@ function buildRegime(root, d) {
     new DataTable(lt.host, [
       { k: 'strategy', l: 'Strategy', f: (v) => v }, { k: 'variant', l: 'Variant', f: (v) => v.replace(/_/g, ' '), cls: (r) => (r.look_ahead ? 'neg' : '') },
       { k: 'look_ahead', l: 'Look-ahead', f: (v) => (v ? 'Yes' : 'No'), cls: (r) => (r.look_ahead ? 'neg' : '') },
-      { k: 'sharpe', l: 'Sharpe', f: f2 }, { k: 'sharpe_vs_causal', l: '\u0394 vs causal', f: (v) => (isNum(v) ? (v > 0 ? '+' : '') + v.toFixed(2) : NA), cls: (r) => (r.look_ahead ? 'warn' : '') },
+      { k: 'sharpe', l: 'Sharpe', f: f2 }, { k: 'sharpe_vs_causal', l: '\u0394 vs causal', f: (v) => (isNum(v) ? (v > 0 ? '+' : '') + fixed(v, 2) : NA), cls: (r) => (r.look_ahead ? 'warn' : '') },
     ], rows);
   }
 
@@ -4429,7 +4851,7 @@ function buildRegime(root, d) {
       if (inds.length) {
         let cur = tr.indicators[0];
         const sp = add(panel('R-multiple vs indicator', 's6', 'h-md', { hint: 'indicator read at the bar before entry' }));
-        const sc = new ScatterChart(sp.host, { xLabel: inds[0], yFmt: (v) => v.toFixed(1) + 'R', xFmt: (v) => fmtNum(v, 2), tip: (i) => ({ h: `trade ${i + 1} \u00b7 ${regimeTitle(tr.regime[i] || 'n/a')}`, rows: [{ l: 'R', v: f2(tr.r[i]) }, { l: inds[tr.indicators.indexOf(cur)], v: fmtNum(tr.x[cur][i], 3) }] }) });
+        const sc = new ScatterChart(sp.host, { xLabel: inds[0], yFmt: (v) => fixed(v, 1) + 'R', xFmt: (v) => fmtNum(v, 2), tip: (i) => ({ h: `trade ${i + 1} \u00b7 ${regimeTitle(tr.regime[i] || 'n/a')}`, rows: [{ l: 'R', v: f2(tr.r[i]) }, { l: inds[tr.indicators.indexOf(cur)], v: fmtNum(tr.x[cur][i], 3) }] }) });
         const draw = () => { sc.opts.xLabel = inds[tr.indicators.indexOf(cur)]; sc.set({ x: tr.x[cur].map(num), y: tr.r.map(num), color: dotColor }); };
         draw();
         sp.header.append(legend, selectEl('indicator', tr.indicators.map((c, i) => [c, inds[i]]), cur, (v) => { cur = v; draw(); }));
@@ -4437,7 +4859,7 @@ function buildRegime(root, d) {
       if (tr.binned && tr.binned.length) {
         let cur = tr.binned[0].indicator;
         const bp = add(panel('R by indicator bin', 's6', 'h-md', { hint: 'mean R with 95% bootstrap CI \u00b7 outlined = significant after Benjamini\u2013Hochberg' }));
-        const bc = new BarChart(bp.host, { yFmt: (v) => v.toFixed(1) + 'R', xFmt: (v) => String(v) });
+        const bc = new BarChart(bp.host, { yFmt: (v) => fixed(v, 1) + 'R', xFmt: (v) => String(v) });
         const draw = () => {
           const rows = tr.binned.find((b) => b.indicator === cur).rows;
           bc.opts.xLabels = rows.map((r) => `${fmtNum(r.lo, 2)}\u2013${fmtNum(r.hi, 2)}`);
@@ -4462,11 +4884,11 @@ function buildRegime(root, d) {
           yl[r.y_bin] = `${fmtNum(r.y_lo, 2)}\u2013${fmtNum(r.y_hi, 2)}`;
         }
         const hp = add(panel(`Mean R \u00b7 ${hm.y} \u00d7 ${hm.x}`, 's6', 'h-md', { hint: `rows = ${hm.y}, columns = ${hm.x} \u00b7 blank = too few trades` }));
-        new MatrixChart(hp.host, { mode: 'div', fmt: (v) => v.toFixed(2), valueLabel: 'mean R', margin: { l: 90, t: 24 }, tipRows: (r, c) => [{ l: 'trades', v: String(hm.rows.find((q) => q.y_bin === r && q.x_bin === c).n) }] }).set(yl, xl, vals);
+        new MatrixChart(hp.host, { mode: 'div', fmt: (v) => fixed(v, 2), valueLabel: 'mean R', margin: { l: 90, t: 24 }, tipRows: (r, c) => [{ l: 'trades', v: String(hm.rows.find((q) => q.y_bin === r && q.x_bin === c).n) }] }).set(yl, xl, vals);
       }
       const mp = add(panel('MAE vs MFE', 's6', 'h-md', { hint: 'in units of risk \u00b7 colour = regime at entry' }));
       mp.header.append(legend);
-      new ScatterChart(mp.host, { xLabel: 'MAE (R, adverse)', diag: true, yFmt: (v) => v.toFixed(1), xFmt: (v) => v.toFixed(1), tip: (i) => ({ h: `trade ${i + 1} \u00b7 ${regimeTitle(tr.regime[i] || 'n/a')}`, rows: [{ l: 'MAE', v: f2(tr.mae_r[i]) }, { l: 'MFE', v: f2(tr.mfe_r[i]) }, { l: 'R', v: f2(tr.r[i]) }] }) })
+      new ScatterChart(mp.host, { xLabel: 'MAE (R, adverse)', diag: true, yFmt: (v) => fixed(v, 1), xFmt: (v) => fixed(v, 1), tip: (i) => ({ h: `trade ${i + 1} \u00b7 ${regimeTitle(tr.regime[i] || 'n/a')}`, rows: [{ l: 'MAE', v: f2(tr.mae_r[i]) }, { l: 'MFE', v: f2(tr.mfe_r[i]) }, { l: 'R', v: f2(tr.r[i]) }] }) })
         .set({ x: tr.mae_r.map(num), y: tr.mfe_r.map(num), color: dotColor });
     }
   }
@@ -4478,7 +4900,7 @@ function buildRegime(root, d) {
     sp.host.classList.add('vq-pad');
     tileBox(sp.host, [
       ['Individual false positives', fmtPct(sn.false_positive_rate, 1)], ['Any "discovery", raw', fmtPct(sn.raw_any_rate, 0), 'neg'],
-      ['Any "discovery", BH', fmtPct(sn.bh_any_rate, 0), 'pos'], ['Raw discoveries / trial', isNum(sn.raw_mean_discoveries) ? sn.raw_mean_discoveries.toFixed(2) : NA],
+      ['Any "discovery", BH', fmtPct(sn.bh_any_rate, 0), 'pos'], ['Raw discoveries / trial', isNum(sn.raw_mean_discoveries) ? fixed(sn.raw_mean_discoveries, 2) : NA],
     ]);
     sp.host.append(el('p', { class: 'vq-note', text: 'Scan many bins and something always looks significant. Benjamini\u2013Hochberg keeps the false-discovery rate near its nominal level.' }));
   }
@@ -4491,13 +4913,13 @@ function buildRegime(root, d) {
     const bestSign = V.chosen.sign;
     let curSign = signs.includes(bestSign) ? bestSign : signs[0];
     const cp = add(panel('Threshold curve', 's6', 'h-md', { hint: 'bars = raw Sharpe, line = plateau-smoothed (in-sample)' }));
-    const cc = new BarChart(cp.host, { xLabels: null, xFmt: (v) => v.toFixed(2), yFmt: f2, valueLabel: 'Sharpe' });
+    const cc = new BarChart(cp.host, { xLabels: null, xFmt: (v) => fixed(v, 2), yFmt: f2, valueLabel: 'Sharpe' });
     const drawCurve = () => {
       const idx = V.curve.q.map((q, i) => i).filter((i) => V.curve.sign[i] === curSign);
       const qs = idx.map((i) => V.curve.q[i]);
       const step = qs.length > 1 ? Math.min(...qs.slice(1).map((q, i) => q - qs[i])) : 0.05;
-      cc.opts.vlines = curSign === bestSign ? [{ x: V.chosen.q, label: `chosen q = ${V.chosen.q.toFixed(2)}`, color: C.ink }] : [];
-      cc.set(idx.map((i) => ({ x0: V.curve.q[i] - step * 0.42, x1: V.curve.q[i] + step * 0.42, y: num(V.curve.sharpe[i]), color: V.curve.sharpe[i] >= 0 ? C.up : C.down, label: `q = ${V.curve.q[i].toFixed(2)}`, rows: [{ l: 'raw Sharpe', v: f2(V.curve.sharpe[i]) }, { l: 'smoothed', v: f2(V.curve.smoothed[i]) }] })),
+      cc.opts.vlines = curSign === bestSign ? [{ x: V.chosen.q, label: `chosen q = ${fixed(V.chosen.q, 2)}`, color: C.ink }] : [];
+      cc.set(idx.map((i) => ({ x0: V.curve.q[i] - step * 0.42, x1: V.curve.q[i] + step * 0.42, y: num(V.curve.sharpe[i]), color: V.curve.sharpe[i] >= 0 ? C.up : C.down, label: `q = ${fixed(V.curve.q[i], 2)}`, rows: [{ l: 'raw Sharpe', v: f2(V.curve.sharpe[i]) }, { l: 'smoothed', v: f2(V.curve.smoothed[i]) }] })),
         idx.filter((i) => isNum(V.curve.smoothed[i])).map((i) => [V.curve.q[i], V.curve.smoothed[i]]));
     };
     drawCurve();
@@ -4520,7 +4942,7 @@ function buildRegime(root, d) {
     if (V.random) {
       const R = V.random;
       const xs = R.sharpes.filter(isNum);
-      const rp = add(panel('Random-filter benchmark', 's6', 'h-md', { hint: `${R.n} random filters with the same exposure \u00b7 real beats ${isNum(R.percentile) ? R.percentile.toFixed(1) : NA}% \u00b7 p = ${f3(R.p_value)}` }));
+      const rp = add(panel('Random-filter benchmark', 's6', 'h-md', { hint: `${R.n} random filters with the same exposure \u00b7 real beats ${isNum(R.percentile) ? fixed(R.percentile, 1) : NA}% \u00b7 p = ${f3(R.p_value)}` }));
       if (xs.length) {
         const lo = Math.min(...xs, R.real_sharpe), hi = Math.max(...xs, R.real_sharpe);
         const nb = 30, w = (hi - lo) / nb || 1, counts = new Array(nb).fill(0);
@@ -4798,28 +5220,53 @@ function policyColor(names, name, ref, subject = 'agent') {
   const rest = names.filter((n) => n !== subject && n !== ref);
   return PALETTE[Math.max(0, rest.indexOf(name)) % PALETTE.length];
 }
-const fmtP = (v) => (!isNum(v) ? NA : v < 0.001 ? '<0.001' : v.toFixed(3));
+const fmtP = (v) => (!isNum(v) ? NA : v < 0.001 ? '<' + fixed(0.001, 3) : fixed(v, 3));
 const nameOf = (names, v) => (names && Number.isInteger(v) && names[v] !== undefined ? `${v} \u00b7 ${names[v]}` : fmtNum(v));
 /** Policy identifiers read in prose: `buy_and_hold` -> "buy and hold", `sma_trend` -> "SMA trend". */
 const policyWords = (id) => String(id).split('_').map((w) => (/^(sma|ema|twap|vwap|hmm|ppo|dqn|cem)$/.test(w) ? w.toUpperCase() : w)).join(' ');
 
+/**
+ * How the run statement and its KPI read the agent-minus-best-baseline difference. Without a p-value (one
+ * test path each, so nothing to pair) the difference is untested, not "not significant".
+ */
+function rlVerdict(pv, pText) {
+  if (!isNum(pv)) return { said: ' is untested: one path each, no p-value.', ctx: 'untested, one path each' };
+  return { said: pv < 0.05 ? ' is significant' : ' is not significant', ctx: `paired p = ${pText}` };
+}
+
 function buildRl(root, d) {
   const bestName = policyWords((((d.metrics.find((m) => m.key === 'best_baseline_return') || {}).label) || '').replace(/^[^(]*\(/, '').replace(/\)$/, ''));
   const pv = mv(d, 'p_value');
-  root.append(...[header(d, { statement: ['The agent returned ', b(fmtNum(mv(d, 'agent_return'))), ' per test episode against ', b(fmtNum(mv(d, 'best_baseline_return'))), ` for the best baseline${bestName ? ' (' + bestName + ')' : ''}; the difference of `,
-    b(signedNum(mv(d, 'diff_vs_best'))), isNum(pv) && pv < 0.05 ? ' is significant' : ' is not significant', ' (paired p = ', b(fmtP(pv)), ').'] }), warningsBanner(d.warnings)].filter(Boolean));
+  const verdict = rlVerdict(pv, fmtP(pv));
+  root.append(header(d, { statement: ['The agent returned ', b(fmtNum(mv(d, 'agent_return'))), ' per test episode against ', b(fmtNum(mv(d, 'best_baseline_return'))), ` for the best baseline${bestName ? ' (' + bestName + ')' : ''}; the difference of `,
+    b(signedNum(mv(d, 'diff_vs_best'))), verdict.said, ...(isNum(pv) ? [' (paired p = ', b(fmtP(pv)), ').'] : [])] }));
   root.append(kpiFromMetrics(d.metrics, [
     { key: 'agent_return', ctx: (m, by) => `best baseline${bestName ? ' ' + bestName : ''} ${fmtNum(by.best_baseline_return && by.best_baseline_return.value)}`, also: ['best_baseline_return'] },
-    { key: 'diff_vs_best', signed: true, ctx: (m, by) => `paired p = ${fmtP(by.p_value && by.p_value.value)}`, also: ['p_value'] },
+    { key: 'diff_vs_best', signed: true, ctx: () => verdict.ctx, also: ['p_value'] },
     { key: 'baselines_beaten', ctx: () => 'on mean test return' },
     { key: 'test_episodes', ctx: (m, by) => `${fmtMetric(by.train_episodes && by.train_episodes.value, 'int')} training episodes`, also: ['train_episodes'] },
   ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
+  notesRow(grid, d.warnings);
   const add = (p) => { grid.append(p.root); return p; };
   const names = d.evaluation.policies, ref = d.evaluation.reference;
   const color = (n) => policyColor(names, n, ref);
   const policyLegend = legendRow(names.map((n) => [color(n), n]));
+
+  // ---- learning curve first, so a chart opens the page in a narrow column too
+  if (d.learning) {
+    const L = d.learning;
+    const lp = add(panel('Learning curve', 's7', 'h-lg', { hint: `smoothed over ${L.window} episodes` }));
+    const x = L.episode.map((e) => e + 1);
+    const chart = new XYChart(lp.host, {
+      xName: 'episode', xLabel: 'training episode', legend: [[C.bench, 'episode return'], [C.ink, 'smoothed'], ...(L.valid_episode.length ? [[C.c1, 'greedy evaluation on training data']] : [])],
+    });
+    chart.set([
+      { label: 'episode return', color: C.bench, x, y: arr(L.reward), width: 1 },
+      { label: 'smoothed', color: C.ink, x, y: arr(L.reward_smoothed), width: 2 },
+    ], L.valid_episode.map((e, i) => ({ x: e + 1, y: L.valid_return[i], lo: L.valid_low ? L.valid_low[i] : null, hi: L.valid_high ? L.valid_high[i] : null, color: C.c1, label: 'greedy, train data' })));
+  }
 
   // ---- environment card
   const ec = add(panel('Environment', d.learning ? 's5' : 's12', '', { hint: d.env.id }));
@@ -4837,21 +5284,7 @@ function buildRl(root, d) {
   else ec.host.append(el('p', { class: 'vq-note', text: 'Train, validation and test use disjoint simulated episode-seed ranges.' }));
   if (d.env.wrappers && d.env.wrappers.length) ec.host.append(el('p', { class: 'vq-note', text: 'Wrappers: ' + d.env.wrappers.map((w) => Object.entries(w).map(([k, v]) => (k === 'name' ? v : `${k}=${v}`)).join(' ')).join(' \u2192 ') }));
   const params = Object.entries(d.agent.params).filter(([k]) => k !== 'seed').map(([k, v]) => `${k}=${v === null ? 'default' : typeof v === 'number' ? fmtNum(v) : v}`);
-  ec.host.append(el('p', { class: 'vq-note', text: `Agent ${d.agent.name}${params.length ? ' \u00b7 ' + params.join(' \u00b7 ') : ''}` }));
-
-  // ---- learning curve
-  if (d.learning) {
-    const L = d.learning;
-    const lp = add(panel('Learning curve', 's7', 'h-lg', { hint: `smoothed over ${L.window} episodes` }));
-    const x = L.episode.map((e) => e + 1);
-    const chart = new XYChart(lp.host, {
-      xName: 'episode', xLabel: 'training episode', legend: [[C.bench, 'episode return'], [C.ink, 'smoothed'], ...(L.valid_episode.length ? [[C.c1, 'greedy evaluation on training data']] : [])],
-    });
-    chart.set([
-      { label: 'episode return', color: C.bench, x, y: arr(L.reward), width: 1 },
-      { label: 'smoothed', color: C.ink, x, y: arr(L.reward_smoothed), width: 2 },
-    ], L.valid_episode.map((e, i) => ({ x: e + 1, y: L.valid_return[i], lo: L.valid_low ? L.valid_low[i] : null, hi: L.valid_high ? L.valid_high[i] : null, color: C.c1, label: 'greedy, train data' })));
-  }
+  ec.host.append(el('p', { class: 'vq-note' }, el('span', { text: 'Agent' }), ` ${d.agent.name}${params.length ? ' \u00b7 ' + params.join(' \u00b7 ') : ''}`));
 
   // ---- out-of-sample comparison
   grid.append(section('Out of sample: same test episodes for every policy'));
@@ -4876,7 +5309,7 @@ function buildRl(root, d) {
   const drawRoll = () => {
     rc.set(R.series.map((s) => ({ label: s.policy, color: color(s.policy), x: s.step, y: arr(mode === 'equity' ? s.equity : s.cumulative), width: s.policy === 'agent' ? 2.2 : 1.2, dash: s.policy === ref ? [5, 4] : null })));
   };
-  if (hasEquity) rp.header.append(toggleButton('Show equity', (on) => { mode = on ? 'equity' : 'cumulative'; rp.root.querySelector('h3').textContent = on ? 'Equity' : 'Cumulative reward'; drawRoll(); }));
+  if (hasEquity) rp.header.append(toggleButton('Show equity', (on) => { mode = on ? 'equity' : 'cumulative'; rp.root.querySelector('.vq-ptitle').textContent = on ? 'Equity' : 'Cumulative reward'; drawRoll(); }));
   drawRoll();
   const hasState = R.series.some((s) => s.state);
   const hasAction = R.series.some((s) => s.action) && !!R.action_names;
@@ -4890,7 +5323,7 @@ function buildRl(root, d) {
         const a = R.series.find((s) => s.policy === 'agent');
         sc.set([{ label: 'agent action', color: color('agent'), x: a.step, y: arr(a.action), width: 1.2, step: true, points: true }]);
       } else sc.set(R.series.filter((s) => s.state).map((s) => ({ label: s.policy, color: color(s.policy), x: s.step, y: arr(s.state), width: s.policy === 'agent' ? 2.2 : 1.2, step: true })));
-      sp.root.querySelector('h3').textContent = view === 'action' ? 'Agent action' : R.state_label;
+      sp.root.querySelector('.vq-ptitle').textContent = view === 'action' ? 'Agent action' : R.state_label;
     };
     if (hasState && hasAction) sp.header.append(toggleButton('Show agent actions', (on) => { view = on ? 'action' : 'state'; sc.m.l = on ? 104 : 58; sc.resize(); drawState(); }));
     drawState();
@@ -4947,7 +5380,7 @@ function svg(tag, attrs, ...kids) {
 }
 const shortName = (s) => (String(s).includes(':') ? String(s).split(':').slice(1).join(':') : String(s));
 const optTitle = (n) => String(n).replace(/_/g, ' ');
-const fmtDec = (s) => Number(s).toLocaleString('en-US', { maximumFractionDigits: 8 });
+const fmtDec = (s) => Number(s).toLocaleString(numberLocale(), { maximumFractionDigits: 8 });
 
 /** Clustered bars: one group per category, one bar per series; series = [{name, color, values}]. */
 function groupedBars(cats, series, fmt) {
@@ -5028,7 +5461,7 @@ class StackedBars extends Chart {
 function buildPortfolio(root, d) {
   const best = d.portfolios.reduce((a, q) => (q.sharpe > a.sharpe ? q : a), d.portfolios[0]);
   const calm = d.portfolios.reduce((a, q) => (q.volatility < a.volatility ? q : a), d.portfolios[0]);
-  root.append(...[header(d, { statement: ['In sample, ', b(optTitle(best.name)), ' has the highest Sharpe ratio (', b(fmtNum(best.sharpe, 2)), ') and ', b(optTitle(calm.name)), ' the lowest volatility (', b(fmtPct(calm.volatility)), ') across ', b(String(d.assets.length)), ' assets.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(header(d, { statement: ['In sample, ', b(optTitle(best.name)), ' has the highest Sharpe ratio (', b(fmtNum(best.sharpe, 2)), ') and ', b(optTitle(calm.name)), ' the lowest volatility (', b(fmtPct(calm.volatility)), ') across ', b(String(d.assets.length)), ' assets.'] }));
   root.append(kpiFromMetrics(d.metrics, [
     { key: 'best_sharpe', ctx: () => `${optTitle(best.name)}, in sample` },
     { key: 'min_volatility', ctx: () => `${optTitle(calm.name)}, annualised` },
@@ -5037,6 +5470,7 @@ function buildPortfolio(root, d) {
   ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
+  notesRow(grid, d.warnings);
   const add = (p) => { grid.append(p.root); return p; };
   const names = d.portfolios.map((p) => p.name);
   const color = (n) => PALETTE[Math.max(0, names.indexOf(n)) % PALETTE.length];
@@ -5057,7 +5491,7 @@ function buildPortfolio(root, d) {
   // ---- correlation heatmap in hierarchical-clustering order
   const C0 = d.correlation;
   const cp = add(panel('Correlation', 's5', 'h-md', { hint: 'assets in hierarchical-clustering (HRP) order' }));
-  new MatrixChart(cp.host, { mode: 'div', vmax: 1, pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => v.toFixed(2), valueLabel: 'Correlation', margin: { l: 72, t: 22, b: 6 } })
+  new MatrixChart(cp.host, { mode: 'div', vmax: 1, pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => fixed(v, 2), valueLabel: 'Correlation', margin: { l: 72, t: 22, b: 6 } })
     .set(C0.assets, C0.assets, C0.matrix);
 
   // ---- weights and risk contributions per optimiser
@@ -5078,8 +5512,8 @@ function buildPortfolio(root, d) {
     new StackedBars(dp.host, { yFmt: pct0 }).set(F.portfolios.map((q) => optTitle(q.name)), segs);
     const ep = add(panel('Factor exposures', 's5', 'h-md', { hint: 'time-series OLS betas per asset' }));
     new MatrixChart(ep.host, {
-      mode: 'div', pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => v.toFixed(2), valueLabel: 'Beta', margin: { l: 72, t: 22, b: 6 },
-      tipRows: (r) => [{ l: 'R\u00b2', v: F.r_squared[r].toFixed(2) }],
+      mode: 'div', pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => fixed(v, 2), valueLabel: 'Beta', margin: { l: 72, t: 22, b: 6 },
+      tipRows: (r) => [{ l: 'R\u00b2', v: fixed(F.r_squared[r], 2) }],
     }).set(F.assets, F.factors, F.exposures);
   }
 
@@ -5093,8 +5527,8 @@ function buildPortfolio(root, d) {
     { k: 'name', l: 'Optimiser', f: optTitle },
     { k: 'expected_return', l: 'Expected return', f: (v) => fmtPct(v, 2), cls: (r) => sgn(r.expected_return) },
     { k: 'volatility', l: 'Volatility', f: (v) => fmtPct(v, 2) },
-    { k: 'sharpe', l: 'Sharpe', f: (v) => (isNum(v) ? v.toFixed(2) : NA), cls: (r) => sgn(r.sharpe) },
-    { k: 'effective_n', l: 'Effective N', f: (v) => (isNum(v) ? v.toFixed(1) : NA) },
+    { k: 'sharpe', l: 'Sharpe', f: (v) => (isNum(v) ? fixed(v, 2) : NA), cls: (r) => sgn(r.sharpe) },
+    { k: 'effective_n', l: 'Effective N', f: (v) => (isNum(v) ? fixed(v, 1) : NA) },
     { k: 'top', l: 'Largest weight', f: (v) => v },
     { k: 'converged', l: 'Converged', f: (v) => v },
   ], rows);
@@ -5137,8 +5571,8 @@ PAINT.vmarks = (ctx, L, c) => {
 function buildRuntime(root, d) {
   const status = el('span', { class: 'vq-status' }, el('i', { class: 'vq-dot ' + (d.run.killed ? 'bad' : 'ok') }), d.run.killed ? 'kill switch armed' : 'kill switch idle');
   const total = mv(d, 'total_return');
-  root.append(...[header(d, { right: status, statement: ['Ended at ', b(fmtNum(mv(d, 'final_equity'))), ` ${d.run.currency || ''}`.trimEnd(), isNum(total) ? ` (${total < 0 ? 'down' : 'up'} ${fmtPct(Math.abs(total))})` : '', '; ', b(fmtNum(mv(d, 'orders'), 0)), ' orders, ',
-    b(fmtNum(mv(d, 'fills'), 0)), ' filled and ', b(fmtNum(mv(d, 'rejected'), 0)), ' rejected', d.run.killed ? '; the kill switch armed.' : '.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(header(d, { right: status, statement: ['Ended at ', b(fmtNum(mv(d, 'final_equity'))), ` ${d.run.currency || ''}`.trimEnd(), isNum(total) ? ` (${total < 0 ? 'down' : 'up'} ${fmtPct(Math.abs(total))})` : '', '; ', b(fmtNum(mv(d, 'orders'), 0)), ' orders, ',
+    b(fmtNum(mv(d, 'fills'), 0)), ' filled and ', b(fmtNum(mv(d, 'rejected'), 0)), ' rejected', d.run.killed ? '; the kill switch armed.' : '.'] }));
   root.append(kpiFromMetrics(d.metrics, [
     { key: 'final_equity', ctx: () => d.run.currency || 'account currency' },
     { key: 'total_return', signed: true, ctx: () => 'over the run' },
@@ -5147,6 +5581,7 @@ function buildRuntime(root, d) {
   ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
+  notesRow(grid, d.warnings);
   const add = (p) => { grid.append(p.root); return p; };
   const sync = new Sync();
   const timePanel = (title, span, height, layers, opts, hint, actions) => {
@@ -5225,7 +5660,7 @@ function buildRuntime(root, d) {
   if (hasLatency) {
     const ack = d.latency.ack_ms.slice().sort((a, b) => a - b);
     const fill = d.latency.fill_ms.slice().sort((a, b) => a - b);
-    const ms = (v) => (v < 1e3 ? `${fmtNum(v)} ms` : v < 6e4 ? `${(v / 1e3).toFixed(v < 1e4 ? 2 : 1)} s` : v < 3.6e6 ? `${(v / 6e4).toFixed(1)} min` : v < 8.64e7 ? `${(v / 3.6e6).toFixed(1)} h` : `${(v / 8.64e7).toFixed(1)} d`);
+    const ms = (v) => (v < 1e3 ? `${fmtNum(v)} ms` : v < 6e4 ? `${fixed((v / 1e3), v < 1e4 ? 2 : 1)} s` : v < 3.6e6 ? `${fixed((v / 6e4), 1)} min` : v < 8.64e7 ? `${fixed((v / 3.6e6), 1)} h` : `${fixed((v / 8.64e7), 1)} d`);
     const lp = add(panel('Acknowledgement latency', 's6', 'h-sm', { hint: `median ${ms(quantile(ack, 0.5))} \u00b7 p95 ${ms(quantile(ack, 0.95))}${fill.length ? ` \u00b7 median time to first fill ${ms(quantile(fill, 0.5))}` : ''}` }));
     const flat = ack[ack.length - 1] - ack[0] < 1e-9; // every order waited the same: one bar, not 24 empty bins
     new BarChart(lp.host, flat ? { xLabels: [ms(ack[0])], yFmt: (v) => fmtNum(v, 0), valueLabel: 'Orders' } : { xFmt: ms, yFmt: (v) => fmtNum(v, 0), valueLabel: 'Orders' })
@@ -5264,12 +5699,14 @@ const PHASE_NAMES = { pre_open: 'Pre-open', opening_auction: 'Opening auction', 
 const PHASE_SHORT = { pre_open: 'Pre', opening_auction: 'Open', continuous: 'Cont.', break: 'Break', closing_auction: 'Close', post_close: 'Post', closed: '' };
 const CAL_NAMES = { holiday: 'Closed', early: 'Early close', special: 'Special schedule' };
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** `s` in the page's language, for a word that is put into a longer text. */
+const word = (s) => (isVi() ? tr(s) : s);
 const hm = (m) => { const t = Math.round(m); return `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}`; };
 
 function monthBlock(year, m, byDate, weekmask) {
   const n = new Date(Date.UTC(year, m + 1, 0)).getUTCDate();
   const lead = (new Date(Date.UTC(year, m, 1)).getUTCDay() + 6) % 7;
-  const cells = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((c) => el('div', { class: 'wd', text: c }));
+  const cells = (isVi() ? ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'] : ['M', 'T', 'W', 'T', 'F', 'S', 'S']).map((c) => el('div', { class: 'wd', text: c }));
   for (let i = 0; i < lead; i++) cells.push(el('div', { class: 'pad' }));
   let trading = 0;
   for (let day = 1; day <= n; day++) {
@@ -5278,12 +5715,12 @@ function monthBlock(year, m, byDate, weekmask) {
     let cls = '', title = '';
     if (!weekmask.includes((lead + day - 1) % 7)) cls = 'off';
     else {
-      if (ex) { cls = ex.kind; title = `${iso} \u00b7 ${CAL_NAMES[ex.kind]}${ex.label ? ': ' + ex.label : ''}`; }
+      if (ex) { cls = ex.kind; title = `${iso} \u00b7 ${word(CAL_NAMES[ex.kind])}${ex.label ? ': ' + word(ex.label) : ''}`; }
       if (!ex || ex.kind !== 'holiday') trading++;
     }
     cells.push(el('div', { class: cls, title: title || iso, text: String(day) }));
   }
-  return el('div', { class: 'vq-month' }, el('h4', null, MONTHS[m], el('span', { text: `${trading} trading days` })), el('div', { class: 'g' }, ...cells));
+  return el('div', { class: 'vq-month' }, el('h3', { class: 'vq-mtitle' }, MONTHS[m], el('span', { text: `${trading} trading days` })), el('div', { class: 'g' }, ...cells));
 }
 
 function laneList(d) {
@@ -5298,9 +5735,9 @@ function renderSessions(host, d) {
   const wrap = el('div');
   const notes = el('div', { class: 'vq-pad vq-notes' });
   for (const lane of lanes) {
-    const times = lane.sessions.map((s) => `${PHASE_NAMES[s.phase]} ${hm(s.start)}\u2013${hm(s.end)}`).join(' \u00b7 ');
+    const times = lane.sessions.map((s) => `${word(PHASE_NAMES[s.phase])} ${hm(s.start)}\u2013${hm(s.end)}`).join(' \u00b7 ');
     const dates = lane.dates ? ` (${lane.dates.length} day${lane.dates.length === 1 ? '' : 's'}: ${lane.dates.slice(0, 3).join(', ')}${lane.dates.length > 3 ? ', \u2026' : ''})` : '';
-    notes.append(el('p', { class: 'vq-note', text: `${lane.label}${dates}: ${times}` }));
+    notes.append(el('p', { class: 'vq-note', text: `${word(lane.label)}${dates}: ${times}` }));
   }
   host.append(wrap, notes);
   const all = lanes.flatMap((l) => l.sessions);
@@ -5323,7 +5760,7 @@ function renderSessions(host, d) {
       root.append(svg('text', { x: padL - 8, y: y + laneH / 2 + 3, fill: C.text, 'font-size': 11, 'font-family': UI, 'text-anchor': 'end' }, lane.label));
       for (const s of lane.sessions) {
         const x0 = x(s.start), x1 = x(s.end), w = x1 - x0;
-        const label = PHASE_NAMES[s.phase];
+        const label = word(PHASE_NAMES[s.phase]);
         root.append(svg('rect', { x: x0, y, width: Math.max(1, w - 1), height: laneH, fill: PHASE_COLORS[s.phase], 'fill-opacity': s.phase === 'break' ? 1 : 0.92 }, svg('title', null, `${label} ${hm(s.start)}\u2013${hm(s.end)}`)));
         if (w >= label.length * 6.4 + 10) root.append(svg('text', { x: (x0 + x1) / 2, y: y + laneH / 2 + 3.5, fill: inkOn(PHASE_COLORS[s.phase]), 'font-size': 11, 'font-family': UI, 'font-weight': 600, 'text-anchor': 'middle' }, label));
         else if (PHASE_SHORT[s.phase]) root.append(svg('text', { x: (x0 + x1) / 2, y: y - 4, fill: C.text, 'font-size': 11, 'font-family': UI, 'font-weight': 600, 'text-anchor': 'middle' }, PHASE_SHORT[s.phase]));
@@ -5379,7 +5816,7 @@ function renderBand(host, d) {
 }
 
 function buildMarkets(root, d) {
-  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(header(d));
   root.append(kpiFromMetrics(d.metrics, [
     { key: 'trading_days', ctx: (m, by) => `${fmtMetric(by.holidays && by.holidays.value, 'int')} closures in ${d.calendar.year}`, also: ['holidays'] },
     { key: 'band', ctx: () => 'either side of the reference price' },
@@ -5388,13 +5825,22 @@ function buildMarkets(root, d) {
   ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
+  notesRow(grid, d.warnings);
   const cal = d.calendar;
   const byDate = new Map(cal.exceptions.map((e) => [e.date, e]));
 
-  const cp = panel(`Trading calendar ${cal.year}`, 's7', '', { hint: `source: ${cal.source}` });
+  const cp = panel(`Trading calendar ${cal.year}`, '', '', { hint: `source: ${cal.source}` });
   cp.header.append(legendRow([[C.down, 'closed'], [C.warn, 'early close'], [C.accent, 'special'], [C.axis, 'weekend']]));
   cp.host.append(el('div', { class: 'vq-cal' }, ...Array.from({ length: 12 }, (_, m) => monthBlock(cal.year, m, byDate, cal.weekmask))));
-  grid.append(cp.root);
+  const closures = cal.exceptions.map((e) => ({ ...e, weekday: WEEKDAYS[new Date(e.date + 'T00:00:00Z').getUTCDay()], what: CAL_NAMES[e.kind] }));
+  const lp = panel('Closures and shortened days', '', '', { hint: `${closures.length} in ${cal.year}` });
+  lp.body.style.height = tableHeight(closures.length, 420);
+  new DataTable(lp.host, [
+    { k: 'date', l: 'Date', f: (v) => v }, { k: 'weekday', l: 'Day', f: (v) => v },
+    { k: 'what', l: 'Status', f: (v) => v, cls: (r) => (r.kind === 'holiday' ? 'neg' : 'warn') },
+    { k: 'label', l: 'Reason', f: (v) => v || NA, cls: () => 'wide' },
+  ], closures, { sortKey: 'date' });
+  grid.append(el('div', { class: 'vq-stack s7' }, cp.root, lp.root));
 
   const stack = el('div', { class: 'vq-stack' });
   grid.append(stack);
@@ -5406,16 +5852,7 @@ function buildMarkets(root, d) {
   renderBand(bp.host, d);
   stack.append(sp.root, tp.root, bp.root);
 
-  const closures = cal.exceptions.map((e) => ({ ...e, weekday: WEEKDAYS[new Date(e.date + 'T00:00:00Z').getUTCDay()], what: CAL_NAMES[e.kind] }));
-  const lp = panel('Closures and shortened days', 's6', 'h-md', { hint: `${closures.length} in ${cal.year}` });
-  grid.append(lp.root);
-  new DataTable(lp.host, [
-    { k: 'date', l: 'Date', f: (v) => v }, { k: 'weekday', l: 'Day', f: (v) => v },
-    { k: 'what', l: 'Status', f: (v) => v, cls: (r) => (r.kind === 'holiday' ? 'neg' : 'warn') },
-    { k: 'label', l: 'Reason', f: (v) => v || NA, cls: () => 'wide' },
-  ], closures, { sortKey: 'date' });
-
-  const rp = panel('Venue rules', 's6', 'h-md', { hint: d.market.id });
+  const rp = panel('Venue rules', 's12', '', { hint: d.market.id });
   grid.append(rp.root);
   rp.host.classList.add('vq-pad');
   const yes = (v) => (v ? 'yes' : 'no');
@@ -5423,8 +5860,10 @@ function buildMarkets(root, d) {
     ['Short selling', yes(d.market.allow_short)], ['Sell before settlement', yes(d.market.sell_unsettled)],
     ['Odd lots', yes(d.market.odd_lot_allowed)], ['Order types', d.market.order_types.join(', ') || 'limit and market'],
   ];
-  dlBox(rp.host, facts);
-  for (const note of d.market.notes) rp.host.append(el('p', { class: 'vq-note', text: note }));
+  const box = el('div', { class: 'vq-facts' });
+  dlBox(box, facts);
+  // the notes quote their sources, so they stay in English
+  rp.host.append(el('div', { class: 'vq-band' }, box, el('div', { class: 'vq-sources' }, ...d.market.notes.map((note) => el('p', { class: 'vq-note', lang: 'en', text: note })))));
 }
 
 // ======================================================================================
@@ -5437,11 +5876,12 @@ const numOrDash = (v) => (isNum(v) ? fmtNum(v) : NA);
 const tableHeight = (n, max = 320) => `${Math.min(max, 36 + 24 * Math.max(1, n))}px`;
 
 function rlHead(root, d, plan = {}) {
-  root.append(...[header(d, { statement: plan.statement }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(header(d, { statement: plan.statement }));
   if (plan.kpis) root.append(plan.kpis);
   else if (d.metrics && d.metrics.length) root.append(kpiFromMetrics(d.metrics, plan.heads || [], plan.extra || []));
   const g = el('div', { class: 'vq-grid' });
   root.append(g);
+  notesRow(g, d.warnings);
   return g;
 }
 
@@ -5504,7 +5944,7 @@ function buildWalkForward(root, d) {
     bc.set(bars.length ? bars : [{ x0: 0, x1: 1, y: 0, color: C.bench, label: 'no data' }]);
   };
   bp.header.append(selectEl('Metric', Object.entries(METRICS).map(([k, v]) => [k, v[0]]), 'total_return', (k) => {
-    bp.root.querySelector('h3').textContent = METRICS[k][0];
+    bp.root.querySelector('.vq-ptitle').textContent = METRICS[k][0];
     bp.root.querySelector('.hint').textContent = METRICS[k][2];
     drawBars(k);
   }));
@@ -5513,7 +5953,7 @@ function buildWalkForward(root, d) {
   const S = d.stitched;
   const sp = addPanel(grid, 'Stitched out-of-sample equity', 's5', 'h-lg', { hint: 'test windows compounded in order, start = 1' });
   sp.header.append(legend.cloneNode(true));
-  const chart = new XYChart(sp.host, { xName: S.t ? 'date' : 'step', xFmt: S.t ? fmtDate : null, yFmt: (v) => v.toFixed(3), hlines: [{ y: 1, color: C.bench }] });
+  const chart = new XYChart(sp.host, { xName: S.t ? 'date' : 'step', xFmt: S.t ? fmtDate : null, yFmt: (v) => fixed(v, 3), hlines: [{ y: 1, color: C.bench }] });
   chart.set(S.series.map((s) => ({ label: s.policy, color: color(s.policy), x: S.t || s.equity.map((_, i) => i), y: arr(s.equity), width: s.policy === names[0] ? 2.2 : 1.3, dash: s.policy === ref ? [5, 4] : null })));
 
   grid.append(section('Comparison'));
@@ -5554,13 +5994,13 @@ function buildWalkForward(root, d) {
 const basisText = (S) => (S.sharpe_basis === 'excess_over_reference' ? 'of the winner\u2019s per-episode excess return over the reference policy' : S.sharpe_basis === 'returns' ? 'of the winner\u2019s raw per-episode returns; for cost-type objectives with negative returns these are not meaningful' : 'of the winner');
 const SELECTION_ROWS = [
   ['best_score', 'Best score', numOrDash, 'Validation score of the chosen configuration, as measured by the search itself.'],
-  ['expected_max_null', 'Expected best by luck', numOrDash, 'Expected maximum score of this many equally skilled configurations: the part of the best score that selection alone can produce.'],
+  ['expected_max_null', 'Expected best by luck', numOrDash, 'Mean score of the configurations plus the expected maximum of this many equally skilled ones: a best score near it is what selection among equals produces.'],
   ['score_std_across_configs', 'Spread across configs', numOrDash, 'Standard deviation of final scores across configurations; wide spread makes luck look like skill.'],
   ['bootstrap_optimism', 'Bootstrap optimism', numOrDash, 'Average amount by which the best in-sample resample overstates that config on held-out episodes.'],
-  ['corrected_score', 'Corrected score', numOrDash, 'Best score minus the bootstrap optimism: a more honest estimate of what to expect.'],
+  ['corrected_score', 'Corrected score', numOrDash, (S) => `Best score minus the bootstrap optimism: a more honest estimate of what to expect. ${S.corrected_score_reason ? `Empty here: ${S.corrected_score_reason}` : 'Empty when the score is not the mean episode return'}.`],
   ['sharpe', 'Winner Sharpe', numOrDash, (S) => `Per-episode Sharpe ratio ${basisText(S)}.`],
-  ['psr_zero', 'PSR (SR > 0)', (v) => (isNum(v) ? v.toFixed(3) : NA), (S) => `P(true Sharpe > 0) ${basisText(S)}; not deflated.`],
-  ['dsr', 'Deflated Sharpe', (v) => (isNum(v) ? v.toFixed(3) : NA), (S) => `PSR deflated for the number of configurations tried; below about 0.95 the result is not distinguishable from luck.${S.sharpe_basis === 'returns' ? ' Computed on raw returns: not meaningful for cost-type objectives with negative returns.' : ''}`],
+  ['psr_zero', 'PSR (SR > 0)', (v) => (isNum(v) ? fixed(v, 3) : NA), (S) => `P(true Sharpe > 0) ${basisText(S)}; not deflated.`],
+  ['dsr', 'Deflated Sharpe', (v) => (isNum(v) ? fixed(v, 3) : NA), (S) => `PSR deflated for the number of configurations tried; below about 0.95 the result is not distinguishable from luck.${S.sharpe_basis === 'returns' ? ' Computed on raw returns: not meaningful for cost-type objectives with negative returns.' : ''}`],
   ['pvalue_bonferroni', 'Bonferroni p-value', fmtP, 'Paired p-value against the reference policy, multiplied by the number of configurations.'],
 ];
 
@@ -5611,7 +6051,7 @@ function buildTune(root, d) {
 
   // selection bias
   grid.append(section('Selection bias: how much of the winning score is luck?'));
-  const rows = SELECTION_ROWS.filter(([k]) => isNum(S[k])).map(([k, label, fmt, why]) => ({ label, value: fmt(S[k]), why: typeof why === 'function' ? why(S) : why }));
+  const rows = SELECTION_ROWS.filter(([k]) => isNum(S[k]) || (k === 'corrected_score' && S.corrected_score_reason)).map(([k, label, fmt, why]) => ({ label, value: fmt(S[k]), why: typeof why === 'function' ? why(S) : why }));
   tablePanel(grid, 'Selection-bias report', 's8', [
     { k: 'label', l: 'Diagnostic', f: (v) => v }, { k: 'value', l: 'Value', f: (v) => v },
     { k: 'why', l: 'Reading', f: (v) => v, cls: () => 'wide' },
@@ -5628,7 +6068,7 @@ function buildTune(root, d) {
     { k: 'trial', l: 'Trial', f: (v) => String(v) }, { k: 'config', l: 'Config', f: (v) => String(v) },
     { k: 'bracket', l: 'Bracket', f: (v) => String(v) }, { k: 'rung', l: 'Rung', f: (v) => String(v) },
     { k: 'budget', l: 'Budget', f: (v) => fmtNum(v, 0) }, { k: 'score', l: 'Score', f: (v) => fmtNum(v), cls: (r) => (r.trial === B.trial ? 'pos' : '') },
-    { k: 'seconds', l: 'Seconds', f: (v) => (isNum(v) ? v.toFixed(2) : NA) }, { k: 'params', l: 'Parameters', f: (v) => v, cls: () => 'wide' },
+    { k: 'seconds', l: 'Seconds', f: (v) => (isNum(v) ? fixed(v, 2) : NA) }, { k: 'params', l: 'Parameters', f: (v) => v, cls: () => 'wide' },
   ], trialRows, { sortKey: 'score', asc: !d.maximize, maxHeight: 380 }, { hint: `${budgets.length} distinct budget(s) \u00b7 click a header to sort` });
 }
 
@@ -5785,9 +6225,9 @@ function buildOffline(root, d) {
   const S = d.summary, E = d.estimates;
   const warns = d.warnings.length > 5 ? [...d.warnings.slice(0, 4), `\u2026 and ${d.warnings.length - 5} more estimator warnings (see summary.warnings in the payload)`, d.warnings[d.warnings.length - 1]] : d.warnings;
   const verdictText = S.ope_ranking_agrees === true ? 'rank the policies like the online truth' : S.ope_ranking_agrees === false ? 'do not rank the policies like the online truth' : 'were checked against the online truth';
-  root.append(...[header(d, { statement: [
+  root.append(header(d, { statement: [
     'Behaviour policy returned ', b(fmtNum(mv(d, 'behaviour_return'))), ' per episode over ', b(fmtNum(mv(d, 'episodes'), 0)), ' logged episodes; the best online policy returned ',
-    b(fmtNum(mv(d, 'best_online'))), '. Offline estimates ', verdictText, '.'] }), warningsBanner(warns)].filter(Boolean));
+    b(fmtNum(mv(d, 'best_online'))), '. Offline estimates ', verdictText, '.'] }));
   root.append(kpiFromMetrics(d.metrics, [
     { key: 'behaviour_return', ctx: (m, by) => `mean over ${fmtMetric(by.episodes && by.episodes.value, 'int')} logged episodes`, also: ['episodes'] },
     { key: 'best_online', ctx: () => 'best policy on fresh simulated episodes' },
@@ -5799,6 +6239,7 @@ function buildOffline(root, d) {
   ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
+  notesRow(grid, warns);
 
   const names = [...new Set(E.policy)].sort((a, b) => (a === 'behaviour') - (b === 'behaviour') || S.policies.indexOf(a) - S.policies.indexOf(b));
   const order = ['online', ...S.methods, 'behaviour'];
@@ -6076,15 +6517,58 @@ function paramPlot(host, yFmt) {
   return { chart, set };
 }
 
+/**
+ * Explanations are shared with the app. Preserve unknown or legacy prose, never assume eligibility.
+ */
+const STUDY_REASONS = {
+  contaminated: "The holdout was contaminated.",
+  touching_lockbox: "Trials used holdout data.",
+  after_open: "Trials were added after the holdout was opened.",
+  lockbox_data_changed: "The holdout data changed.",
+  lockbox_reused: "Another study opened this holdout, or one it cannot be told apart from.",
+  lockbox_incomplete: "A holdout run did not finish successfully.",
+  late_seal: "The holdout was sealed after trials began.",
+  ledger_gap: "Trial records are missing or out of sequence.",
+  mixed_clocks_or_bases: "Return frequencies or risk-free assumptions differ.",
+  unsealed: "No holdout was sealed.",
+  unknown_seal_order: "The seal time relative to the trials is unknown.",
+  lockbox_reuse_unknown: "An older record of another study's holdout overlaps these dates without naming its symbols.",
+  unstamped: "Some trials have no timestamps.",
+  unknown_basis: "The return convention is unknown.",
+  incomplete_cohort: "Not all trials share a time grid.",
+  insufficient: "Not enough comparable observations.",
+  repeated_configs: "Some configurations were repeated.",
+  high_pbo: "PBO exceeds 50%.",
+  pbo_unavailable: "PBO could not be estimated.",
+  low_trial_dispersion: "The trials' Sharpe ratios vary less than unskilled trials with the same correlations would; they look like a selected subset.",
+  seen_in_other_study: "Some trials were already recorded in another study, so too few trials are counted here.",
+};
+function studyReasons(S, lang = document.documentElement.lang) {
+  const reasons = S.eligibility == null ? ['This study report predates eligibility labels, so its verdict is read as limited.'] : (S.eligibility_reasons || []);
+  return reasons.map((code) => {
+    const reason = Object.hasOwn(STUDY_REASONS, code) ? STUDY_REASONS[code] : String(code);
+    return lang === 'vi' ? tr(reason) : reason;
+  }).join(' ');
+}
+function eligibilityOf(S) {
+  const LABELS = { blocked: 'blocked', limited: 'limited', eligible_within_record: 'eligible within the recorded study' };
+  const WHY = { blocked: 'Do not rely on the verdict.', limited: 'Rely on the verdict only with its caveats.', eligible_within_record: 'The verdict holds for the trials recorded in this study only.' };
+  const key = S.eligibility || 'limited';
+  return { label: LABELS[key] || key, why: studyReasons(S) || WHY[key] || '' };
+}
+
 function buildOptimization(root, d) {
   const T = d.trials, W = d.walk_forward, S = d.study, B = d.best;
   const st = [];
   if (T) {
     st.push('The best of ', b(fmtNum(mv(d, 'n_trials'), 0)), ' trials scored ', b(fmtNum(B.score)), ` on ${d.objective} with ${paramText(B.params)}.`);
-    if (S && isNum(S.deflated_sharpe)) {
-      st.push(' Its deflated Sharpe is ', b(S.deflated_sharpe.toFixed(2)), S.deflated_sharpe < 0.95 ? ', below the 0.95 that separates skill from luck' : ', above the 0.95 that separates skill from luck',
-        isNum(S.pbo) ? `; the probability of backtest overfitting is ${S.pbo.toFixed(2)}.` : '.');
-    }
+  }
+  if (S) {
+    if (isNum(S.deflated_sharpe)) {
+      st.push(' The study winner\u2019s deflated Sharpe is ', b(fmt2(S.deflated_sharpe)), S.deflated_sharpe < 0.95 ? ', below the 0.95 threshold of the numerical verdict' : ', at or above the 0.95 threshold of the numerical verdict',
+        isNum(S.pbo) ? `; the probability of backtest overfitting is ${fmt2(S.pbo)}.` : '.');
+    } else if (!isNum(S.best_sharpe)) st.push(' ', 'No comparable study winner.');
+    st.push(' Eligibility: ', b(eligibilityOf(S).label), '.');
   }
   if (W) {
     const om = W.oos_metrics;
@@ -6108,12 +6592,6 @@ function buildOptimization(root, d) {
     const paramAt = (i) => Object.fromEntries(names.map((k) => [k, T.params[k][i]]));
     const use = T.trial.map((_, i) => i).filter((i) => isNum(T.score[i]) && T.budget[i] === top);
 
-    const bp = addPanel(grid, 'Best configuration', 's4', 'h-md', { hint: `trial ${B.trial}, higher is better` });
-    bp.host.classList.add('vq-pad');
-    const facts = [['Score', fmtNum(B.score)], ['Objective', d.objective], ['Sampler', d.sampler], ...Object.entries(B.params).map(([k, v]) => [optTitle(k), paramVal(v)])];
-    for (const [k, v] of Object.entries(B.metrics)) if (isNum(v) && k !== 'periods') facts.push([optTitle(k), fmtNum(v)]);
-    dlBox(bp.host, facts);
-
     const op = addPanel(grid, 'Objective by trial', 's8', 'h-md', { hint: `one dot per trial \u00b7 line = best so far${budgets.length > 1 ? ' at the top budget' : ''} \u00b7 highlighted = chosen` });
     const scatter = new ScatterChart(op.host, {
       xLabel: 'trial',
@@ -6125,6 +6603,12 @@ function buildOptimization(root, d) {
       { x: T.trial, y: T.score.map(num), color: T.trial.map((t, i) => (t === B.trial ? C.ink : budgets.length > 1 ? PALETTE[budgets.indexOf(T.budget[i]) % PALETTE.length] : C.c1)) },
       [{ x: T.trial, y: bestSoFar, color: C.ink, step: true, width: 1.2 }],
     );
+
+    const bp = addPanel(grid, 'Best configuration', 's4', 'h-md', { hint: `trial ${B.trial}, higher is better` });
+    bp.host.classList.add('vq-pad');
+    const facts = [['Score', fmtNum(B.score)], ['Objective', d.objective], ['Sampler', d.sampler], ...Object.entries(B.params).map(([k, v]) => [optTitle(k), paramVal(v)])];
+    for (const [k, v] of Object.entries(B.metrics)) if (isNum(v) && k !== 'periods') facts.push([optTitle(k), fmtNum(v)]);
+    dlBox(bp.host, facts);
 
     grid.append(section('What drives the score'));
     if (d.importance.length) {
@@ -6186,7 +6670,8 @@ function buildOptimization(root, d) {
       ['Expected best by luck', isNum(S.expected_max_sharpe) ? fmtNum(S.expected_max_sharpe, 4) : NA, 'Per-period Sharpe the best of that many unskilled trials would reach.'],
       ['Probability of overfitting', isNum(S.pbo) ? fmt3(S.pbo) : NA, isNum(S.pbo) ? 'Share of train/test splits where the in-sample winner lands below the median out of sample (CSCV).' : `Not computed${S.pbo_reason ? `: ${S.pbo_reason}` : ''}.`],
       ['Trials counted', fmtNum(S.n_trials, 0), `${fmtNum(S.n_unique_configs, 0)} distinct configurations recorded in study \u201c${S.name}\u201d.`],
-      ['Verdict', optTitle(S.verdict), 'Significant needs a deflated Sharpe of at least 0.95.'],
+      ['Numerical verdict', optTitle(S.verdict), 'Numerical label only: significant needs a deflated Sharpe of at least 0.95. Read it with the eligibility below.'],
+      ['Eligibility', eligibilityOf(S).label, eligibilityOf(S).why],
       ...S.notes.map((n) => ['Note', '', n]),
     ].map(([label, value, why]) => ({ label, value, why }));
     tablePanel(grid, 'Study report', 's12', [
@@ -6630,7 +7115,7 @@ function buildPortfolioOpt(root, d) {
   const calm = A.reduce((a, q) => (q.volatility < a.volatility ? q : a), A[0]);
   const even = A.reduce((a, q) => ((q.effective_n || 0) > (a.effective_n || 0) ? q : a), A[0]);
   const grid = rlHead(root, d, {
-    statement: [`Across ${n} assets, `, b(optTitle(calm.name)), ' has the lowest in-sample volatility (', b(fmtPct(calm.volatility)), ') and ', b(optTitle(even.name)), ' the most even weights (effective N ', b(isNum(even.effective_n) ? even.effective_n.toFixed(1) : NA), ').'],
+    statement: [`Across ${n} assets, `, b(optTitle(calm.name)), ' has the lowest in-sample volatility (', b(fmtPct(calm.volatility)), ') and ', b(optTitle(even.name)), ' the most even weights (effective N ', b(isNum(even.effective_n) ? fixed(even.effective_n, 1) : NA), ').'],
     heads: [
       { key: 'min_volatility', ctx: () => `${optTitle(calm.name)}, annualised` },
       { key: 'max_weight', ctx: () => 'largest single weight in any allocation' },
@@ -6661,11 +7146,11 @@ function buildPortfolioOpt(root, d) {
     if (d.frontiers.length > 1) fp.header.append(selectEl('Risk measure', d.frontiers.map((f, i) => [String(i), f.label]), '0', (v) => { fm = d.frontiers[Number(v)]; drawF(); }));
     drawF();
   }
-  const tp = addPanel(grid, 'Asset tree', 's6', 'h-lg', { hint: `${d.tree.linkage} linkage on correlation distance${d.tree.clusters ? ` \u00b7 colours = ${optTitle(d.tree.clusters_from)} clusters` : ''}` });
+  const tp = addPanel(grid, 'Asset tree', 's6', 'h-lg', { hint: `${d.tree.linkage} linkage on correlation distance${d.tree.clusters ? ` \u00b7 colours = clusters of ${optTitle(d.tree.clusters_from)}` : ''}` });
   new DendrogramChart(tp.host).set(assets, d.tree);
   const C0 = d.correlation;
   const cp = addPanel(grid, 'Correlation', 's6', 'h-md', { hint: 'assets in dendrogram leaf order' });
-  new MatrixChart(cp.host, { mode: 'div', vmax: 1, pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => v.toFixed(2), valueLabel: 'Correlation', margin: { l: 72, t: 22, b: 6 } }).set(C0.assets, C0.assets, C0.matrix);
+  new MatrixChart(cp.host, { mode: 'div', vmax: 1, pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => fixed(v, 2), valueLabel: 'Correlation', margin: { l: 72, t: 22, b: 6 } }).set(C0.assets, C0.assets, C0.matrix);
   const cl = d.tree.clusters;
   tablePanel(grid, 'Assets', 's6', [
     { k: 'asset', l: 'Asset', f: (v) => v }, ...(cl ? [{ k: 'cluster', l: `Cluster (${optTitle(d.tree.clusters_from)})`, f: (v) => String(v) }] : []),
@@ -6677,7 +7162,7 @@ function buildPortfolioOpt(root, d) {
   tablePanel(grid, 'Summary', 's12', [
     { k: 'name', l: 'Allocation', f: optTitle }, ...(A.some((q) => q.name !== q.method) ? [{ k: 'method', l: 'Method', f: optTitle }] : []),
     { k: 'expected_return', l: 'Expected return', f: (v) => fmtPct(v, 2), cls: (r) => sgn(r.expected_return) }, { k: 'volatility', l: 'Volatility', f: (v) => fmtPct(v, 2) },
-    { k: 'effective_n', l: 'Effective N', f: (v) => (isNum(v) ? v.toFixed(1) : NA) }, { k: 'top', l: 'Largest weight', f: (v) => v }, { k: 'converged', l: 'Converged', f: (v) => v },
+    { k: 'effective_n', l: 'Effective N', f: (v) => (isNum(v) ? fixed(v, 1) : NA) }, { k: 'top', l: 'Largest weight', f: (v) => v }, { k: 'converged', l: 'Converged', f: (v) => v },
     ...(rows.some((r) => r.notes) ? [{ k: 'notes', l: 'Notes', f: (v) => v, cls: () => 'wide' }] : []),
   ], rows, { maxHeight: 320 }, { hint: `annualised with ${d.periods_per_year} periods \u00b7 ${d.covariance.replace(/_/g, ' ')} covariance` });
   const wrows = A.map((q) => ({ name: q.name, ...Object.fromEntries(assets.map((a, i) => [`w_${i}`, q.weights[i]])) }));
@@ -6723,7 +7208,7 @@ function mount(root, d) {
   }
   return { destroy: () => { stopLocalising(); scope.destroy(); } };
 }
-window.VietQuantDashboard = { mount };
+window.VietQuantDashboard = { mount, studyReasons };
 
 function boot() {
   const data = document.getElementById('vq-data');

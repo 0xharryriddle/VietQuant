@@ -49,7 +49,10 @@ from vietquant.core.net import BIND_HOSTS, is_loopback_host_header
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
 from vietquant.data.io import untrusted_sql
+from vietquant.experiments import file_sha256
+from vietquant.lab.config import DEFAULT_INITIAL_CASH
 from vietquant.market.spec import BookSpec, book_spec
+from vietquant.markets import list_markets
 from vietquant.regimes.study import DEMO_REGIME_STUDY, run_regime_study
 from vietquant.rl.agents import agent_names
 from vietquant.rl.experiment import (
@@ -60,6 +63,8 @@ from vietquant.rl.experiment import (
 )
 from vietquant.rl.registry import list_envs
 from vietquant.viz import render_dashboard, render_live_page, validate_payload
+from vietquant.viz.dashboard import PAGE_LANGUAGES
+from vietquant.viz.provenance import attach_data_provenance
 from vietquant.viz.svg import tearsheet
 
 __all__ = ["ApiError", "AppServer"]
@@ -216,6 +221,15 @@ def _dict_at(source: dict[str, Any], key: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _at(source: object, *keys: str) -> object:
+    """``source[k1][k2]...``, or ``None`` where a level is missing or not an object."""
+    for key in keys:
+        if not isinstance(source, dict):
+            return None
+        source = source.get(key)
+    return source
+
+
 def _check_rl_limits(config: object) -> None:
     """Bound the work one RL request may do; shape errors are left to the experiment parser."""
     if not isinstance(config, dict):
@@ -345,7 +359,7 @@ class AppServer:
         self._write_lock = threading.Lock()
         self._cache_lock = threading.Lock()
         self._runs: OrderedDict[str, dict[str, Any]] = OrderedDict()
-        self._stats: dict[tuple[str, int, int], dict[str, Any]] = {}
+        self._stats: dict[tuple[str, str], dict[str, Any]] = {}
         self._serving = False
         self._thread: threading.Thread | None = None
         self._httpd = ThreadingHTTPServer((host, port), _handler_for(self))
@@ -399,9 +413,13 @@ class AppServer:
             self._heavy.release()
 
     def cached(self, kind: str, config: object, build: Callable[[], dict[str, Any]]) -> dict:
-        """Deterministic runs are memoised so exports do not recompute the simulation."""
+        """Deterministic runs are memoised so exports do not recompute the simulation.  The key
+        holds the SHA-256 of every workspace file the request names, so a file replaced or
+        edited since the last run (even one of the same size and time) is read again.  A run
+        whose files changed while it read them is not kept."""
+        files = self._named_files(config)
         key = hashlib.sha256(
-            kind.encode() + json.dumps(config, sort_keys=True, default=str).encode()
+            json.dumps([kind, config, files], sort_keys=True, default=str).encode()
         ).hexdigest()
         with self._cache_lock:
             hit = self._runs.get(key)
@@ -409,11 +427,33 @@ class AppServer:
                 self._runs.move_to_end(key)
                 return hit
         value = build()
-        with self._cache_lock:
-            self._runs[key] = value
-            while len(self._runs) > _CACHE_ENTRIES:
-                self._runs.popitem(last=False)
+        if self._named_files(config) == files:
+            with self._cache_lock:
+                self._runs[key] = value
+                while len(self._runs) > _CACHE_ENTRIES:
+                    self._runs.popitem(last=False)
         return value
+
+    def _named_files(self, node: object) -> dict[str, str]:
+        """``{name: sha256}`` of every string in a request that names a workspace file.
+
+        Every file a request may read is a workspace file named by a plain string somewhere in
+        it (``data.csv``, ``execution.detail.bars``, ``*_file``, a tape's ``data.file``, ...);
+        a string that only happens to equal a file name costs a hash, never a wrong hit."""
+        found: dict[str, str] = {}
+        stack = [node]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                stack.extend(item.values())
+            elif isinstance(item, list):
+                stack.extend(item)
+            elif isinstance(item, str) and item not in found:
+                try:
+                    found[item] = file_sha256(self.contain(item, "file"))
+                except (lab.LabConfigError, OSError):  # not a file (or a name too long to be one)
+                    continue
+        return found
 
     def resolve_csv(self, config: object) -> None:
         """Reject ``data.csv`` values that are absolute, traversing, or missing in the workspace."""
@@ -462,22 +502,22 @@ class AppServer:
     # ------------------------------------------------------------------ data files
 
     def csv_stats(self, path: Path) -> dict[str, Any]:
-        stat = path.stat()
-        key = (path.name, stat.st_mtime_ns, stat.st_size)
+        key = (path.name, file_sha256(path))
         with self._cache_lock:
             hit = self._stats.get(key)
         if hit is not None:
             return hit
-        info: dict[str, Any] = {"name": path.name, "size": stat.st_size}
+        info: dict[str, Any] = {"name": path.name, "size": path.stat().st_size}
         try:
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
                 bars = load_bars_csv(stream)
             info.update(_describe(bars))
         except (ValueError, UnicodeDecodeError) as exc:
             info["error"] = str(exc) if isinstance(exc, ValueError) else "file is not UTF-8"
-        with self._cache_lock:
-            self._stats = {k: v for k, v in self._stats.items() if k[0] != path.name}
-            self._stats[key] = info
+        if file_sha256(path) == key[1]:  # not replaced while it was read
+            with self._cache_lock:
+                self._stats = {k: v for k, v in self._stats.items() if k[0] != path.name}
+                self._stats[key] = info
         return info
 
     def list_data(self) -> list[dict[str, Any]]:
@@ -506,39 +546,46 @@ class AppServer:
         return info
 
     def inspect(self, name: str, options: object) -> dict[str, Any]:
-        """Data-quality report and dataset dashboard payload for one workspace CSV."""
+        """Data-quality report and dataset dashboard payload for one workspace CSV.
+
+        ``market`` (a market id) dates daily bars on that venue's calendar, as ``vietquant data
+        inspect --market`` does; without it a gap is a missing UTC weekday."""
         if not _valid_name(name):
             raise ApiError(400, "invalid_name", "File name must match [A-Za-z0-9._-]+.csv.")
-        if not isinstance(options, dict) or set(options) - {"frequency"}:
-            raise ApiError(400, "invalid_config", "Expected {} or {frequency}.")
+        if not isinstance(options, dict) or set(options) - {"frequency", "market"}:
+            raise ApiError(400, "invalid_config", "Expected {} or {frequency, market}.")
         frequency = options.get("frequency")
         if frequency is not None and (
             not isinstance(frequency, str) or not 1 <= len(frequency) <= 16
         ):
             raise ApiError(400, "invalid_config", "frequency must be a short string such as 1d.")
+        market = options.get("market")
+        if market is not None and market not in list_markets():
+            raise ApiError(
+                400,
+                "invalid_config",
+                f"Unknown market {market!r}. Choose one of: {', '.join(list_markets())}.",
+            )
         path = self.workspace / name
         if not path.is_file():
             raise ApiError(404, "not_found", "No such data file.")
-        stat = path.stat()
 
         def build() -> dict[str, Any]:
             try:
                 with path.open("r", encoding="utf-8-sig", newline="") as stream:
                     data = MarketData.from_bars(load_bars_csv(stream))
-                report = inspect_bars(data, frequency=frequency)
+                report = inspect_bars(data, frequency=frequency, market=market)
             except (ValueError, UnicodeDecodeError) as exc:
                 raise ApiError(
                     400, "invalid_data", f"The file could not be inspected: {exc}"
                 ) from None
             payload = lab.dataset_payload(report, data, title=f"Data quality \u00b7 {name}")
+            if market is not None:
+                payload["subtitle"] += f" \u00b7 {market} calendar"
+            attach_data_provenance(payload, {"csv": name})
             return {"summary": report.to_dict()["summary"], "payload": payload}
 
-        key = {
-            "name": name,
-            "mtime": stat.st_mtime_ns,
-            "size": stat.st_size,
-            "frequency": frequency,
-        }
+        key = {"name": name, "frequency": frequency, "market": market}  # the file is hashed
         return self.cached("inspect", key, lambda: self.run_heavy(build))
 
     def save_csv(self, name: str, body: bytes, replace: bool) -> dict[str, Any]:
@@ -582,6 +629,9 @@ class AppServer:
             "slippage_models": _SLIPPAGE_MODELS,
             "plugins": _plugin_names(),
             "sweep_metrics": _SWEEP_METRICS,
+            "markets": list_markets(),
+            # what the backend uses when a backtest config leaves a field out
+            "defaults": {"account": {"initial_cash": DEFAULT_INITIAL_CASH}},
             "demos": {
                 "backtests": lab.DEMO_BACKTESTS,
                 "book": lab.DEMO_BOOK,
@@ -623,7 +673,9 @@ class AppServer:
 
     def backtest(self, config: object) -> dict[str, Any]:
         def build() -> dict[str, Any]:
-            run = lab.run_backtest_config(self.guard_config(config), base_dir=self.workspace)
+            safe = self.guard_config(config)
+            run = lab.run_backtest_config(safe, base_dir=self.workspace)
+            attach_data_provenance(run.payload, _at(safe, "data"))
             return {"summary": run.summary, "payload": run.payload}
 
         return self.cached("backtest", config, lambda: self.run_heavy(build))
@@ -632,6 +684,7 @@ class AppServer:
         def build() -> dict[str, Any]:
             safe = self.guard_config(config)
             study = run_regime_study(safe, base_dir=self.workspace)
+            attach_data_provenance(study.payload, _at(safe, "data"))
             return {"summary": study.summary, "payload": study.payload}
 
         return self.cached("regime-study", config, lambda: self.run_heavy(build))
@@ -642,6 +695,7 @@ class AppServer:
         def build() -> dict[str, Any]:
             safe = self.guard_config(config)
             experiment = run_rl_experiment(safe, base_dir=self.workspace)
+            attach_data_provenance(experiment.payload, _at(safe, "env", "config", "data"))
             return {"summary": experiment.summary, "payload": experiment.payload}
 
         return self.cached("rl-experiment", config, lambda: self.run_heavy(build))
@@ -649,7 +703,10 @@ class AppServer:
     def book(self, config: object) -> dict[str, Any]:
         def build() -> dict[str, Any]:
             spec = book_spec(config, max_duration_s=MAX_BOOK_DURATION_S)
-            return {"payload": lab.book_payload(spec, lab.run_book(spec))}
+            payload = lab.book_payload(spec, lab.run_book(spec))
+            # the order flow is simulated; the spec holds the seed the run used
+            attach_data_provenance(payload, {"source": "synthetic", "seed": spec.seed})
+            return {"payload": payload}
 
         return self.cached("book", config, lambda: self.run_heavy(build))
 
@@ -758,6 +815,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "VietQuantApp"
+        _export_lang = "en"
 
         def log_message(self, format: str, *args: object) -> None:
             """Silence per-request logging."""
@@ -930,6 +988,8 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 raise ApiError(404, "not_found", "Not found.")
 
         def _post(self, path: str, query: dict[str, list[str]]) -> None:
+            # the language an HTML export is written in (``?lang=vi``); checked by _html
+            self._export_lang = query.get("lang", ["en"])[0]
             if path == "/api/data":
                 body = self._read_body(("text/csv",), MAX_CSV_BYTES)
                 name = query.get("name", [""])[0]
@@ -1005,11 +1065,19 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
             self,
             result: dict[str, Any],
             filename: str,
-            render: Callable[[Any], str] = render_dashboard,
+            render: Callable[[Any], str] | None = None,
         ) -> None:
+            """Send ``result``'s payload as a download: the dashboard in the export language, or
+            ``render``'s page (the tearsheet, English only)."""
+            lang = self._export_lang
+            if lang not in PAGE_LANGUAGES:
+                raise ApiError(400, "invalid_config", "lang must be en or vi.")
             try:
                 validate_payload(result["payload"])
-                page = render(result["payload"])
+                if render is None:
+                    page = render_dashboard(result["payload"], lang=lang)
+                else:
+                    page = render(result["payload"])
             except ValueError:
                 log.exception("export failed")
                 raise ApiError(500, "run_failed", _ERR_RUN) from None

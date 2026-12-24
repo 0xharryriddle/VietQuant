@@ -5,7 +5,7 @@ symbol such as ``BTC/USDT`` or ``^VNINDEX`` is a safe path component)::
 
     <root>/kind=bars/interval=1d/venue=HOSE/symbol=HPG/year=2025/part-*.parquet
     <root>/kind=trades/venue=BINANCE/symbol=BTCUSDT/date=2026-11-20/part-*.parquet
-    <root>/catalog.sqlite                      # coverage log written by ``ingest_bars``
+    <root>/catalog.sqlite                      # coverage log (statuses, sources, as-of)
 
 This module is pure standard library: it describes datasets and walks directories, and
 never imports pyarrow or DuckDB.  Parquet statistics are read by :mod:`vietquant.lake.store`.
@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, unquote
 
 _COVERAGE_JOIN_NS = 1_000  # ranges closer than 1 microsecond are one range (datetime precision)
@@ -46,6 +47,9 @@ class Dataset:
     columns: tuple[Column, ...]
     bucket: str = "date"
     interval: bool = False
+    #: columns added after files were written: a file without one reads as the column's default
+    #: (``False``, ``""``, 0, or null for a nullable column)
+    added: tuple[str, ...] = ()
 
     @property
     def time(self) -> str:
@@ -107,7 +111,9 @@ DATASETS: dict[str, Dataset] = {
                 ("size", "d"),
                 ("aggressor", "e?"),
                 ("trade_id", "s"),
+                ("off_book", "b"),
             ),
+            added=("off_book",),
         ),
         Dataset(
             "quotes",
@@ -176,7 +182,10 @@ DATASETS: dict[str, Dataset] = {
                 ("filled", "d"),
                 ("venue_order_id", "s"),
                 ("reason", "s"),
+                ("trigger_price", "d?"),
+                ("reason_code", "s"),
             ),
+            added=("trigger_price", "reason_code"),
         ),
         Dataset(
             "fills",
@@ -190,7 +199,10 @@ DATASETS: dict[str, Dataset] = {
                 ("fee", "d"),
                 ("liquidity", "s"),
                 ("trade_id", "s"),
+                ("fee_instrument", "s"),
+                ("fee_quantity", "d"),
             ),
+            added=("fee_instrument", "fee_quantity"),
         ),
         Dataset(
             "positions",
@@ -339,12 +351,58 @@ def ns_to_year(ts_ns: int) -> str:
 
 
 # ------------------------------------------------------------------------- coverage log
-class CoverageLog:
-    """Which time ranges of which bar series were fetched successfully.
+#: What a recorded range is evidence of.  ``complete``: an answer with bars in which every
+#: session the trading calendar expects (wholly inside the range) has at least one bar.
+#: ``partial``: the same, but some expected sessions have no bar (a halt, a vendor hole, days
+#: before a listing).  ``unchecked``: an answer with bars, no calendar given, so completeness
+#: was not checked.  ``closed``: no bar can exist in the range, by a trading calendar
+#: (``basis`` ``"calendar <name>"``) or by a person's declaration (``basis`` is their reason).
+#: ``unknown``: recorded before statuses existed, possibly an empty answer; refetch to verify.
+#: ``conflict``: a trading day holds more than one stored daily bar, the trace of two timestamp
+#: conventions (17:00Z and 08:00Z for one Vietnamese session); nothing was removed, rebuild it.
+#: An empty answer over a range in which a bar could exist is never recorded.
+COVERAGE_STATUSES = ("complete", "partial", "unchecked", "closed", "unknown", "conflict")
+#: Columns added to the log after its first release: (name, declaration).  Older rows get
+#: status ``unknown`` and an ``as_of_ns`` equal to their last update.
+_ADDED_COLUMNS = (
+    ("status", "TEXT NOT NULL DEFAULT 'unknown'"),
+    ("licence_ref", "TEXT NOT NULL DEFAULT ''"),
+    ("basis", "TEXT NOT NULL DEFAULT ''"),
+    ("as_of_ns", "INTEGER NOT NULL DEFAULT 0"),
+)
+_COLUMNS = (
+    "dataset", "interval", "instrument", "start_ns", "end_ns", "source", "updated_ns",
+    *(name for name, _ in _ADDED_COLUMNS),
+)  # fmt: skip
 
-    Bars are not present on weekends or holidays, so "no rows" is not "not fetched"; the
-    incremental ingest therefore records the *requested and answered* ranges here and only
-    asks the provider for the gaps.  Ranges are inclusive nanosecond intervals, kept merged.
+
+def _merged_status(a: str, b: str) -> str | None:
+    """The status of two touching ranges recorded as one, or ``None`` if they stay apart.
+
+    A closed stretch holds no expected session, so it joins a complete or partial neighbour
+    without changing what that neighbour says.
+    """
+    if a == b:
+        return a
+    pair = {a, b}
+    if pair == {"closed", "complete"}:
+        return "complete"
+    if pair == {"closed", "partial"}:
+        return "partial"
+    return None
+
+
+class CoverageLog:
+    """Which time ranges of which bar series the lake holds evidence for, and of what.
+
+    Bars are not present on weekends, holidays or lunch breaks, so "no rows" is not "not
+    fetched"; and an empty answer is not proof of a closed market either (an outage, a rate
+    limit or a vendor that has not published yet answers with no rows too).  Each range
+    therefore carries a ``status`` (:data:`COVERAGE_STATUSES`), the ``source`` that answered
+    it, the catalog key of that source's terms (``licence_ref``), the ``basis`` of a calendar or
+    declared verdict, ``as_of_ns`` (the earliest fetch still represented in the range) and
+    ``updated_ns`` (the latest).  Ranges are inclusive nanosecond intervals; a new record
+    replaces what it overlaps, and touching ranges that say the same thing are kept merged.
     """
 
     def __init__(self, root: Path) -> None:
@@ -358,22 +416,68 @@ class CoverageLog:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS coverage (dataset TEXT NOT NULL, interval TEXT NOT NULL,"
             " instrument TEXT NOT NULL, start_ns INTEGER NOT NULL, end_ns INTEGER NOT NULL,"
-            " source TEXT NOT NULL, updated_ns INTEGER NOT NULL)"
+            " source TEXT NOT NULL, updated_ns INTEGER NOT NULL, "
+            + ", ".join(f"{name} {decl}" for name, decl in _ADDED_COLUMNS)
+            + ")"
         )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS coverage_key ON coverage (dataset, interval, instrument)"
         )
+        self._migrate(conn)
         return conn
 
-    def covered(self, dataset: str, interval: str, instrument: str) -> list[tuple[int, int]]:
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Add the columns a log written by an older version lacks (once, under a lock)."""
+        if {r[1] for r in conn.execute("PRAGMA table_info(coverage)")} >= set(_COLUMNS):
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            have = {r[1] for r in conn.execute("PRAGMA table_info(coverage)")}
+            for name, decl in _ADDED_COLUMNS:
+                if name not in have:
+                    conn.execute(f"ALTER TABLE coverage ADD COLUMN {name} {decl}")
+            if "as_of_ns" not in have:
+                conn.execute("UPDATE coverage SET as_of_ns = updated_ns")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+
+    def ranges(self, dataset: str, interval: str, instrument: str) -> list[tuple[int, int, str]]:
+        """``(start_ns, end_ns, status)`` of every recorded range of one series, oldest first."""
         conn = self._connect(create=False)
         if conn is None:
             return []
         try:
             rows = conn.execute(
-                "SELECT start_ns, end_ns FROM coverage WHERE dataset=? AND interval=? AND"
-                " instrument=? ORDER BY start_ns",
+                "SELECT start_ns, end_ns, status FROM coverage WHERE dataset=? AND interval=?"
+                " AND instrument=? ORDER BY start_ns",
                 (dataset, interval, instrument),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [(int(a), int(b), str(s)) for a, b, s in rows]
+
+    def covered(
+        self,
+        dataset: str,
+        interval: str,
+        instrument: str,
+        *,
+        fetched_since: int | None = None,
+    ) -> list[tuple[int, int]]:
+        """Recorded ranges of one series; with ``fetched_since`` only those whose earliest
+        fetch (``as_of_ns``) is at or after it, so older ones are fetched again."""
+        conn = self._connect(create=False)
+        if conn is None:
+            return []
+        since = -(2**63) if fetched_since is None else fetched_since
+        try:
+            rows = conn.execute(
+                "SELECT start_ns, end_ns FROM coverage WHERE dataset=? AND interval=? AND"
+                " instrument=? AND as_of_ns>=? ORDER BY start_ns",
+                (dataset, interval, instrument, since),
             ).fetchall()
         finally:
             conn.close()
@@ -389,31 +493,62 @@ class CoverageLog:
         *,
         source: str,
         now_ns: int,
+        status: str = "unknown",
+        licence_ref: str = "",
+        basis: str = "",
     ) -> None:
-        """Record ``[start_ns, end_ns]`` as fetched, merging with touching ranges."""
+        """Record ``[start_ns, end_ns]`` as ``status`` evidence fetched at ``now_ns``.
+
+        The new range replaces the parts of older ranges it overlaps (the latest answer is
+        what the lake holds); touching ranges with the same source, licence and basis whose
+        statuses agree (see :func:`_merged_status`) are merged.  ``closed`` needs a ``basis``.
+        """
         if end_ns < start_ns:
             raise ValueError("coverage end precedes start")
+        if status not in COVERAGE_STATUSES:
+            raise ValueError(f"coverage status must be one of {list(COVERAGE_STATUSES)}")
+        if status == "closed" and not basis.strip():
+            raise ValueError("a closed range needs its basis (a calendar or a stated reason)")
         conn = self._connect(create=True)
         assert conn is not None
+        key = (dataset, interval, instrument)
+        as_of, updated = now_ns, now_ns
         try:
             with conn:
                 rows = conn.execute(
-                    "SELECT rowid, start_ns, end_ns FROM coverage WHERE dataset=? AND interval=?"
-                    " AND instrument=? AND start_ns<=? AND end_ns>=?",
-                    (
-                        dataset,
-                        interval,
-                        instrument,
-                        end_ns + _COVERAGE_JOIN_NS,
-                        start_ns - _COVERAGE_JOIN_NS,
-                    ),
+                    "SELECT rowid, start_ns, end_ns, status, source, licence_ref, basis,"
+                    " as_of_ns, updated_ns FROM coverage WHERE dataset=? AND interval=?"
+                    " AND instrument=? AND start_ns<=? AND end_ns>=? ORDER BY start_ns",
+                    (*key, end_ns + _COVERAGE_JOIN_NS, start_ns - _COVERAGE_JOIN_NS),
                 ).fetchall()
-                for rowid, a, b in rows:
-                    start_ns, end_ns = min(start_ns, a), max(end_ns, b)
+                keep: list[tuple[Any, ...]] = []
+                for rowid, a, b, r_status, r_source, r_ref, r_basis, r_as_of, r_upd in rows:
                     conn.execute("DELETE FROM coverage WHERE rowid=?", (rowid,))
-                conn.execute(
-                    "INSERT INTO coverage VALUES (?,?,?,?,?,?,?)",
-                    (dataset, interval, instrument, start_ns, end_ns, source, now_ns),
+                    left = (a, min(b, start_ns - _COVERAGE_JOIN_NS))
+                    right = (max(a, end_ns + _COVERAGE_JOIN_NS), b)
+                    pieces = [p for p in (left, right) if p[0] <= p[1]]
+                    if not pieces:
+                        continue  # wholly replaced by the new answer
+                    merged = None
+                    if (r_source, r_ref, r_basis) == (source, licence_ref, basis):
+                        merged = _merged_status(status, r_status)
+                    if merged is not None:
+                        status = merged
+                        start_ns = min(start_ns, pieces[0][0])
+                        end_ns = max(end_ns, pieces[-1][1])
+                        as_of, updated = min(as_of, r_as_of), max(updated, r_upd)
+                        continue
+                    keep.extend(
+                        (*key, lo, hi, r_source, r_upd, r_status, r_ref, r_basis, r_as_of)
+                        for lo, hi in pieces
+                    )
+                keep.append(
+                    (*key, start_ns, end_ns, source, updated, status, licence_ref, basis, as_of)
+                )
+                conn.executemany(
+                    f"INSERT INTO coverage ({', '.join(_COLUMNS)}) VALUES"
+                    f" ({', '.join('?' * len(_COLUMNS))})",
+                    keep,
                 )
         finally:
             conn.close()
@@ -424,7 +559,8 @@ class CoverageLog:
             return []
         try:
             cur = conn.execute(
-                "SELECT dataset, interval, instrument, start_ns, end_ns, source FROM coverage"
+                "SELECT dataset, interval, instrument, start_ns, end_ns, status, source,"
+                " licence_ref, basis, as_of_ns, updated_ns FROM coverage"
                 " ORDER BY dataset, interval, instrument, start_ns"
             )
             names = [d[0] for d in cur.description]

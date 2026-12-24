@@ -32,7 +32,7 @@ for s in info["sessions"]:
 ```
 
 ```text
-['crypto.perp', 'crypto.spot', 'futures.cme', 'fx.spot', 'us.equity', 'vn.hnx', 'vn.hose', 'vn.upcom', 'vn.vn30f']
+['crypto.perp', 'crypto.spot', 'futures.cme', 'fx.spot', 'us.equity', 'vn.hnx', 'vn.hose', 'vn.hose.etf', 'vn.upcom', 'vn.vn30f']
 currency        VND
 timezone        Asia/Ho_Chi_Minh
 lot_size        100
@@ -92,7 +92,7 @@ The band is 7% of the reference, rounded inward to the tick grid: 26,850 × 1.07
 
 ## 3. Read the calendar
 
-The calendar uses Ho Chi Minh City time, Monday to Friday, and the exchanges' announced holidays for 2023 to 2026. Outside those years it falls back to a computed baseline, as the source says. Tết 2026 starts on 17 February:
+The calendar uses Ho Chi Minh City time, Monday to Friday, and the exchanges' announced holidays for 2023 to 2027. Outside those years it falls back to a computed baseline, as the source says. Tết 2026 starts on 17 February:
 
 ```python
 from datetime import date
@@ -113,7 +113,7 @@ for bought in (date(2026, 2, 5), date(2026, 2, 12), date(2026, 2, 13)):
 
 ```text
 source of the 2026 list: official | Tet 2026 (lunar new year): 2026-02-17
-2027 list: computed | Tet 2027: 2027-02-06
+2027 list: official | Tet 2027: 2027-02-06
 weekday closures Jan-Feb 2026: 2026-01-01 Thu, 2026-01-02 Fri, 2026-02-16 Mon, 2026-02-17 Tue, 2026-02-18 Wed, 2026-02-19 Thu, 2026-02-20 Fri,
 trading days 9-27 Feb 2026: 09Mon 10Tue 11Wed 12Thu 13Fri 23Mon 24Tue 25Wed 26Thu 27Fri
 bought 2026-02-05 (Thu) -> sellable from 2026-02-09
@@ -121,7 +121,7 @@ bought 2026-02-12 (Thu) -> sellable from 2026-02-23
 bought 2026-02-13 (Fri) -> sellable from 2026-02-24
 ```
 
-The exchanges close for the whole week of 16 to 20 February; the profile labels all five days Tết. The 2027 line says `computed` because years without an announced list use a baseline built from the lunar calendar. It cannot know announced bridge days such as 2 January 2026, which is also in the closure list above. T+2 counts trading days, so shares bought on Thursday 12 February are not sellable until Monday 23 February. The backtest engine uses the same arithmetic.
+The exchanges close for the whole week of 16 to 20 February; the profile labels all five days Tết. The 2027 line says `official` because HOSE and HNX published the 2027 list in December 2026. Years without an announced list, such as 2028, say `computed`: they use a baseline built from the lunar calendar and the Labour Code. That baseline cannot know announced bridge days such as 2 January 2026, which is also in the closure list above. T+2 counts trading days, so shares bought on Thursday 12 February are not sellable until Monday 23 February. The backtest engine uses the same arithmetic.
 
 ## 4. Know the VN30 futures expiries
 
@@ -368,7 +368,7 @@ print(rejected.iloc[0].reason)
 
 ```text
 reason
-selling N but only 0 shares are settled (T+2 on vn.hose, <date>)    95
+selling N but only 0 shares are settled (T+2 on vn.hose, <date>; next shares sellable from <date>)    95
                          ts symbol  side      type  quantity    status  filled_quantity
 0 2025-09-17 08:00:00+00:00    VNA   buy  at_close    5900.0    filled           5900.0
 1 2025-09-18 08:00:00+00:00    VNA  sell   at_open    5900.0  rejected              0.0
@@ -376,10 +376,10 @@ selling N but only 0 shares are settled (T+2 on vn.hose, <date>)    95
 3 2025-09-22 08:00:00+00:00    VNA   buy  at_close    6100.0    filled           6100.0
 4 2025-09-22 08:00:00+00:00    VNB   buy  at_close   12900.0    filled          12900.0
 5 2025-09-23 08:00:00+00:00    VNA  sell   at_open    6100.0  rejected              0.0
-selling 5900 but only 0 shares are settled (T+2 on vn.hose, 2025-09-19)
+selling 5900 but only 0 shares are settled (T+2 on vn.hose, 2025-09-19; next shares sellable from 2025-09-22)
 ```
 
-The strategy signals a buy on 17 September, and the ATC order fills at the close of 18 September. Those shares settle on 22 September. The strategy's sell, sent on 18 September for the next open, arrives on 19 September, one trading day too early, and the engine rejects it with the number of shares that are settled (none). The strategy sends it again on 19 September, and it fills at the open of 22 September. Every round trip is therefore one trading day longer than the strategy intends, and the rejection is visible in the order table instead of silently disappearing.
+The strategy signals a buy on 17 September, and the ATC order fills at the close of 18 September. Those shares settle on 22 September. The strategy's sell, sent on 18 September for the next open, arrives on 19 September, one trading day too early, and the engine rejects it with the number of shares that are settled (none), the cycle that locked them and the date they become sellable. The strategy sends it again on 19 September, and it fills at the open of 22 September. Every round trip is therefore one trading day longer than the strategy intends, and the rejection is visible in the order table instead of silently disappearing.
 
 The three runs separate what each rule does. The cost-only run pays 105.6 million VND in fees over 116 round trips. Under `vn.hose` there are 95 round trips, roughly one rejected sell each, and 87.6 million VND of fees, because every position is held a day longer and the strategy has fewer chances to enter. The return ordering of the three runs belongs to this synthetic path and this strategy. Do not read it as a statement about T+2.
 
@@ -440,17 +440,18 @@ The reference is the previous trading day's close, so the first bar of a series 
 Modelled in the bar engine, from the `vn.hose` profile:
 
 - Lot and odd-lot sizes, the tick grid, the maximum order size, and the ±7% band around the previous close, rescaled on ex-dates.
-- Trading days from the announced 2023 to 2026 holiday lists, so orders wait through Tết and a T+2 lock counts trading days.
-- T+2 share settlement with cash available immediately, and no short selling.
+- Trading days from the announced 2023 to 2027 holiday lists, so orders wait through Tết and a T+2 lock counts trading days.
+- T+2 share settlement with cash available immediately, and no short selling. Shares bought from 2022-08-25 are sellable from 13:00 on T+2 (the afternoon session), so on intraday bars a sell of them in the morning of T+2 is rejected; on daily bars the whole T+2 date counts. Shares bought up to 2022-08-24 were sellable from the open of T+3; [Markets](../markets.md) has the cut-over.
 - ATO and ATC orders at the open and the close of the day, and limit-locked bars.
-- Fees: commission and the 0.1% sale tax, as venue defaults or from `costs`. Cash dividends (with tax), bonus shares and splits.
+- Fees: commission and the 0.1% sale tax, as venue defaults or from `costs`. Cash dividends (with tax), bonus shares and splits. A bonus or split keeps every share's settlement lock: shares derived from unsettled ones stay locked with them (a fraction is never freed by rounding), and with a `listing_date` the new shares stay unsellable until it.
 
 Not modelled:
 
 - The auction mechanism itself: there is no matching price, imbalance or queue. An ATC order fills at the bar's close plus any slippage you configure.
 - Intraday trading phases on daily data, the unmatched-order expiry at 14:45, odd-lot boards (odd lots trade as ordinary orders here), block trades, and the wider band on a stock's first day.
-- Real bonus shares list weeks after the ex-date. The engine adds them on the ex-date. Rights issues are rejected by the engine and are available only in `vietquant.data.corporate.adjust_bars`.
-- Broker margin, the exact fee schedule of your broker, the announced move of HNX stocks to HOSE, and holidays announced after the official lists.
+- Real bonus shares list weeks after the ex-date. The engine adds them on the ex-date and keeps them unsellable only if the action has a `listing_date`. A cash dividend without `payment_date` is credited as cash on the ex-date; with one it is a receivable, not cash, until that date.
+- Broker margin, the exact fee schedule of your broker, and holidays announced after the official lists.
+- The move of HNX shares to HOSE is not part of this `vn.hose` run. The last HNX share session was 2026-12-23: `markets.get_rulebook("vn.hnx")` refuses every order from 2026-12-24, and `vietquant.markets.vn_history.hnx_to_hose()` follows one moved stock across the date ([Markets](../markets.md)).
 - The synthetic bars carry no information about any real stock. All figures here are simulations, not evidence about tradable performance.
 
 ## Next steps

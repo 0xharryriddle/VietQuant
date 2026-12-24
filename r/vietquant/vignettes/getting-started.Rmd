@@ -130,15 +130,17 @@ head(tr[, c("entry_ts", "r_multiple", "er_entry")], 3)
 ## Reinforcement learning
 
 `vq_rl_envs()` lists the environments. `vq_rl_compare()` runs rule baselines on
-identical episode seeds with paired bootstrap tests; `vq_rl_experiment()` trains
-an agent and tests it against such baselines. These are simulations on synthetic
-data and not evidence of tradable performance; an agent that does not beat a
-baseline is a legitimate result.
+identical episode seeds with paired bootstrap tests; with `random_start = TRUE`
+each episode starts at a bar drawn from its seed. Without it every episode is the
+same window, a rule baseline replays one path (`distinct_episodes` 1) and its
+interval is `NA`. `vq_rl_experiment()` trains an agent and tests it against such
+baselines. These are simulations on synthetic data and not evidence of tradable
+performance; an agent that does not beat a baseline is a legitimate result.
 
 ```{r rl}
 vq_rl_envs()[, c("id", "observation_size", "action_type", "n_actions")]
-vq_rl_compare("vietquant/Trading-v0", list(episode_length = 40),
-              c("buy_and_hold", "flat", "random"), episodes = 6)[, 1:6]
+vq_rl_compare("vietquant/Trading-v0", list(episode_length = 40, random_start = TRUE),
+              c("buy_and_hold", "flat", "random"), episodes = 6)[, 1:7]
 ex <- vq_rl_experiment(list(
   env = list(id = "vietquant/Execution-v0", config = list(quantity = 20, horizon_s = 5)),
   agent = list(name = "reinforce"),

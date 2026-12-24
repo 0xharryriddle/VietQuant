@@ -31,19 +31,19 @@ null_data = ml_data.universe(signal=0.0)
 panel = vq.compute_features(data, FEATURES, horizons=(5,))
 null_panel = vq.compute_features(null_data, FEATURES, horizons=(5,))
 LABEL = "fwd_ret_5"
-COLUMNS = [c for c in panel.columns if c not in ("symbol", "ts", LABEL)]
+COLUMNS = [c for c in panel.columns if c not in ("symbol", "ts", LABEL, "label_end_5")]
 print(panel.columns)
 print(len(panel), "rows;", len(set(panel["ts"])), "timestamps;", len(set(panel["symbol"])), "symbols")
 print(ml.available_models())
 ```
 
 ```text
-('symbol', 'ts', 'momentum_126_21', 'momentum_21_0', 'rsi_14', 'realized_volatility_21', 'efficiency_ratio_20', 'returns_1', 'fwd_ret_5')
+('symbol', 'ts', 'momentum_126_21', 'momentum_21_0', 'rsi_14', 'realized_volatility_21', 'efficiency_ratio_20', 'returns_1', 'fwd_ret_5', 'label_end_5')
 25200 rows; 1260 timestamps; 20 symbols
-('ridge', 'lasso', 'elasticnet', 'linear', 'random_forest', 'gbr', 'lightgbm')
+('ridge', 'lasso', 'elasticnet', 'linear', 'random_forest', 'gbr', 'logistic', …)
 ```
 
-`fwd_ret_5` is the return from the close at `ts` to the close five bars later. It is the label, and the features at `ts` use only bars up to `ts`. Check the planted drift with a single factor report: does 21-day momentum rank symbols by their next five-day return?
+`fwd_ret_5` is the return from the close at `ts` to the close five bars later. It is the label, and the features at `ts` use only bars up to `ts`. `label_end_5` is the timestamp of the bar that closes the label; the splitters below read it, and it is not a feature, so `COLUMNS` leaves it out. Check the planted drift with a single factor report: does 21-day momentum rank symbols by their next five-day return?
 
 ```python
 for name, pan in (("planted", panel), ("null", null_panel)):
@@ -69,15 +69,15 @@ print("with horizon=0, fold 1 purges:", ml.purged_kfold(panel, n_splits=5, horiz
 ```
 
 ```text
-fold 0: test    0- 251  train rows=20060  test rows= 5040  purged=  0  embargoed=100
-fold 1: test  252- 503  train rows=19960  test rows= 5040  purged=100  embargoed=100
-fold 2: test  504- 755  train rows=19960  test rows= 5040  purged=100  embargoed=100
-fold 3: test  756-1007  train rows=19960  test rows= 5040  purged=100  embargoed=100
+fold 0: test    0- 251  train rows=19960  test rows= 5040  purged=100  embargoed=100
+fold 1: test  252- 503  train rows=19860  test rows= 5040  purged=200  embargoed=100
+fold 2: test  504- 755  train rows=19860  test rows= 5040  purged=200  embargoed=100
+fold 3: test  756-1007  train rows=19860  test rows= 5040  purged=200  embargoed=100
 fold 4: test 1008-1259  train rows=20060  test rows= 5040  purged=100  embargoed=  0
 with horizon=0, fold 1 purges: 0 rows
 ```
 
-Each purge removes 100 rows: the five timestamps before the test block times 20 symbols. With `horizon=0` nothing is purged, and the model would train on labels that already contain the test period's returns. K-fold validation trains on the future of some test blocks, which is fine for judging a model, but not for forecasting. For that, use expanding walk-forward splits, in which every model is trained only on the past:
+Purging removes the training rows whose label window overlaps the label window of a test row. Before the test block, those are the five timestamps whose labels reach into it; after the block, the five timestamps that start before the block's last label ends. Each side is five timestamps times 20 symbols, 100 rows, so a middle fold purges 200 rows and the first and last folds 100. The embargo then drops the next five timestamps (100 rows) after the last test label ends. With `horizon=0` nothing is purged, and the model would train on labels that already contain the test period's returns. K-fold validation trains on the future of some test blocks, which is fine for judging a model, but not for forecasting. For that, use expanding walk-forward splits, in which every model is trained only on the past:
 
 ```python
 for split in ml.walk_forward_splits(panel, min_train=800, test_size=63, horizon=5, embargo=5):
@@ -122,15 +122,15 @@ print(ridge.importance.to_pandas().round(3).to_string(index=False))
 ```
 
 ```text
- fold  train_end test_start   test_end  train_rows  test_rows  purged  trained
-    0 2020-02-29 2020-03-11 2020-05-12       13280       1260     200     True
-    1 2020-05-02 2020-05-13 2020-07-14       14540       1260     200     True
-    2 2020-07-04 2020-07-15 2020-09-15       15800       1260     200     True
-    3 2020-09-05 2020-09-16 2020-11-17       17060       1260     200     True
-    4 2020-11-07 2020-11-18 2021-01-19       18320       1260     200     True
-    5 2021-01-09 2021-01-20 2021-03-23       19580       1260     200     True
-    6 2021-03-13 2021-03-24 2021-05-25       20840       1260     200     True
-    7 2021-05-15 2021-05-26 2021-06-13       22100        380     200     True
+ fold  train_end test_start   test_end  train_rows  test_rows  purged  trained  abstained
+    0 2020-02-29 2020-03-11 2020-05-12       13280       1260     200     True          0
+    1 2020-05-02 2020-05-13 2020-07-14       14540       1260     200     True          0
+    2 2020-07-04 2020-07-15 2020-09-15       15800       1260     200     True          0
+    3 2020-09-05 2020-09-16 2020-11-17       17060       1260     200     True          0
+    4 2020-11-07 2020-11-18 2021-01-19       18320       1260     200     True          0
+    5 2021-01-09 2021-01-20 2021-03-23       19580       1260     200     True          0
+    6 2021-03-13 2021-03-24 2021-05-25       20840       1260     200     True          0
+    7 2021-05-15 2021-05-26 2021-06-13       22100        380     200     True          0
                feature  mean_importance  std_importance
          momentum_21_0            0.619           0.075
 realized_volatility_21            0.126           0.026
@@ -269,13 +269,13 @@ print("fills:", run.summary["fills"], " turnover:", round(trading["turnover"], 1
 ```
 
 ```text
-{'sharpe': 1.065, 'total_return': 0.33, 'volatility': 0.055, 'max_drawdown': -0.118}
+{'sharpe': 1.281, 'total_return': 0.33, 'volatility': 0.066, 'max_drawdown': -0.118}
 fills: 4878  turnover: 166.7  warnings: ['11 order(s) unfilled at end of data']
 ```
 
 The CLI runs the same file: `vietquant lab backtest ml-demo/backtest_ml_signal.json --html ml.html`.
 
-The statistics cover the whole 1,260 bars, including the first 800 on which there are no predictions and the strategy holds cash, so the volatility is lower than the strategy's volatility while invested. Turnover is high: the ranking changes daily and the strategy rebalances whenever it does. The result survives 7 bps of costs here, but check how it changes with your cost assumptions before you trust it.
+The statistics cover the whole 1,260 bars, including the first 800 on which there are no predictions and the strategy holds cash, so the volatility is lower than the strategy's volatility while invested. These bars fall on every day of the week and come from a file, so the run annualises with 365 periods a year ([the rule](../methodology.md#annualization)); `"analysis": {"periods_per_year": 252}` in the config would give a Sharpe ratio of 1.06. Turnover is high: the ranking changes daily and the strategy rebalances whenever it does. The result survives 7 bps of costs here, but check how it changes with your cost assumptions before you trust it.
 
 ## 6. Log the runs and reproduce one
 
@@ -297,8 +297,8 @@ print("backtest_run", logged.id, logged.status, round(logged.metrics["sharpe"], 
 ```
 
 ```text
-cv_run c42dbc715acd
-backtest_run 181d89ae5b38 ok 1.065
+cv_run cf955947ef5b
+backtest_run 8e7c8a9a8a42 ok 1.281
 ```
 
 Your ids differ from the printed ones; use yours below. List the registry and re-run the backtest from its stored config:
@@ -308,17 +308,17 @@ vietquant exp ls
 ```
 
 ```text
-id            created (UTC)        kind      status  name                sharpe   secs       tags
-181d89ae5b38  2026-11-20 03:35:49  backtest  ok      ml_signal ridge     1.06477  -          tutorial-11
-c42dbc715acd  2026-11-20 03:35:49  ml        ok      ridge walk-forward  -        0.0018845  tutorial-11
+id            created (UTC)        kind      status  name                sharpe   secs        tags
+8e7c8a9a8a42  2026-12-22 06:41:56  backtest  ok      ml_signal ridge     1.28145  -           tutorial-11
+cf955947ef5b  2026-12-22 06:41:56  ml        ok      ridge walk-forward  -        0.00212096  tutorial-11
 ```
 
 ```bash
-vietquant exp reproduce 181d89ae5b38
+vietquant exp reproduce 8e7c8a9a8a42
 ```
 
 ```text
-run 181d89ae5b38: REPRODUCED
+run 8e7c8a9a8a42: REPRODUCED
   metrics compared   35
   config hash match  True
   data match         True
@@ -336,18 +336,18 @@ with (out / "predictions.csv").open("w", newline="") as f:
 ```
 
 ```bash
-vietquant exp reproduce 181d89ae5b38 | head -8
+vietquant exp reproduce 8e7c8a9a8a42 | head -8
 ```
 
 ```text
-run 181d89ae5b38: DIFFERS
+run 8e7c8a9a8a42: DIFFERS
   metrics compared   35
   config hash match  True
   data match         True
-  DIFF alpha: stored=0.0584378 rerun=-0.109067
+  DIFF alpha: stored=0.084642 rerun=-0.157974
   DIFF best_period: stored=0.0232986 rerun=0.0246443
   DIFF beta: stored=-0.00363459 rerun=0.00341721
-  DIFF cagr: stored=0.058726 rerun=-0.104861
+  DIFF cagr: stored=0.0861676 rerun=-0.14824
 ```
 
 ```python
@@ -355,11 +355,11 @@ run 181d89ae5b38: DIFFERS
 ```
 
 ```bash
-vietquant exp reproduce 181d89ae5b38 | head -1
+vietquant exp reproduce 8e7c8a9a8a42 | head -1
 ```
 
 ```text
-run 181d89ae5b38: REPRODUCED
+run 8e7c8a9a8a42: REPRODUCED
 ```
 
 Note the first three lines: the config hash and the data fingerprint still match, because the fingerprint covers the bars and not the predictions file. The change is caught by the metrics and, at the strategy level, by the `predictions_sha256` parameter that `ml_signal` stores (see `vietquant exp show <id>`). A reproduction that matches proves the code, config and files still give the same numbers on this machine. It says nothing about other platforms.
@@ -372,7 +372,7 @@ Every parameter you try raises the chance that the best result is luck. `vietqua
 from vietquant import fast
 
 grid = {"window": [10, 20, 30, 40, 60], "entry": [1.0, 1.5, 2.0, 2.5, 3.0], "exit": [0.0, 0.5, 1.0]}
-sweep = fast.sweep(null_data, "zscore_reversion", grid, costs_bps=5, slippage_bps=2, skip_invalid=True)
+sweep = fast.sweep(null_data, "zscore_reversion", grid, costs_bps=5, slippage_bps=2, skip_invalid=True, periods_per_year=252)
 table = sweep.table.to_pandas()
 print(sweep.n_trials, "trials with a defined Sharpe;", len(table), "evaluated;", len(sweep.skipped), "skipped")
 print(table.sort_values("sharpe", ascending=False).head(5)[["window", "entry", "exit", "sharpe", "total_return", "dsr"]].round(3).to_string(index=False))
@@ -394,7 +394,7 @@ expected best annual Sharpe from luck alone: 0.75
 sets with DSR above 0.95: 0 of 70
 ```
 
-Five sets are invalid (entry equal to exit) and 70 are evaluated; 67 have a defined Sharpe ratio and count as trials. The best set has an annualised Sharpe ratio of 0.74, and a reader who sees only that number might call it a result. The sweep knows better: given that many trials with this much spread between them, the best Sharpe ratio you would expect from luck alone is 0.75, so the DSR of the best set is 0.49, nowhere near 0.95, and no set clears that bar. The same check on a strategy with real skill would show a Sharpe ratio well above the luck benchmark. The deflation is conservative when the grid is dense, because neighbouring parameter sets are highly correlated and count as separate trials. The backtest summary's `probabilistic_sharpe` accounts for sample length and shape of the returns, but not for how many settings you tried; the DSR does.
+Five sets are invalid (entry equal to exit) and 70 are evaluated; 67 have a defined Sharpe ratio and count as trials. The best set has an annualised Sharpe ratio of 0.74, and a reader who sees only that number might call it a result. The sweep knows better: given that many trials with this much spread between them, the best Sharpe ratio you would expect from luck alone is 0.75, so the DSR of the best set is 0.49, nowhere near 0.95, and no set clears that bar. The same check on a strategy with real skill would show a Sharpe ratio well above the luck benchmark. Neighbouring parameter sets are highly correlated and each counts as a trial, but their Sharpe ratios also differ little, which lowers the luck benchmark; on a dense grid the two effects roughly cancel, so the deflation is close to its nominal level, not conservative. The backtest summary's `probabilistic_sharpe` accounts for sample length and shape of the returns, but not for how many settings you tried; the DSR does.
 
 Clean up the tutorial's files:
 

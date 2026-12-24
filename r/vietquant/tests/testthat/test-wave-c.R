@@ -140,6 +140,12 @@ test_that("vq_cpcv returns the combinatorial number of paths", {
   expect_gt(res$mean, 0.9)
   expect_equal(res$mean, mean(res$metrics))
   expect_error(vq_cpcv(daily_panel(), "zz", "y", horizon = 3), "zz")
+  # a label that resolves three daily bars later is the same purge as horizon = 3
+  panel <- daily_panel()
+  panel$t1 <- panel$ts + 3 * 86400
+  by_end <- vq_cpcv(panel, "x1", "y", n_groups = 6, n_test_groups = 2, label_end = "t1",
+                    embargo = 2)
+  expect_equal(by_end$metrics, res$metrics)
 })
 
 test_that("vq_feature_importance ranks the signal above noise", {
@@ -249,6 +255,47 @@ test_that("vq_discrete_allocation keeps cash exact", {
   expect_error(vq_discrete_allocation(c(A = 0.8, B = 0.8), c(A = 1, B = 1), 1000), class = "vq_error")
 })
 
+test_that("named scalars such as quantile() results work as arguments", {
+  skip_without("vietquant.analytics", "montecarlo")
+  set.seed(1)
+  ret <- rnorm(300, 0.0005, 0.01)
+  bust <- stats::quantile(ret, 0.01) * 5
+  expect_equal(vq_montecarlo(ret, sims = 50, bust = bust, seed = 1),
+               vq_montecarlo(ret, sims = 50, bust = unname(bust), seed = 1))
+  bars <- vq_synthetic_bars("AAA", 300, 1)
+  expect_equal(vq_triple_barrier(bars, target = c(t = 0.02), pt = c(pt = 1), sl = c(sl = 1),
+                                 vertical_bars = c(v = 10)),
+               vq_triple_barrier(bars, target = 0.02, pt = 1, sl = 1, vertical_bars = 10))
+  panel <- vq_synthetic_bars(c("A", "B", "C"), 300, 1)
+  bm <- panel[panel$symbol == "A", ]
+  ev <- data.frame(symbol = c("B", "C"), ts = bm$ts[c(150, 170)])
+  expect_equal(vq_event_study(ev, panel, bm, window = c(-3, 5), alpha = c(a = 0.05), n_boot = 50),
+               vq_event_study(ev, panel, bm, window = c(-3, 5), alpha = 0.05, n_boot = 50))
+  p <- c(fast = 5, slow = 20)
+  cfg <- function(fast, slow, cash) {
+    list(data = list(synthetic = list(symbols = c("AAA", "BBB"), periods = 200, seed = 1)),
+         strategy = list(name = "sma_crossover", params = list(fast = fast, slow = slow)),
+         account = list(initial_cash = cash))
+  }
+  expect_equal(vq_backtest(cfg(p["fast"], p["slow"], c(cash = "1000000")))$equity,
+               vq_backtest(cfg(5, 20, "1000000"))$equity)
+})
+
+test_that("vq_discrete_allocation matches named lots by name", {
+  skip_without("vietquant.portfolio", "discrete_allocation")
+  w <- c(HPG = 0.5, VCB = 0.5)
+  px <- c(HPG = 27000, VCB = 90000)
+  res <- vq_discrete_allocation(w, px, cash = "100000000", lots = c(VCB = 10, HPG = 100))
+  expect_equal(res$shares, res$lots * c(100L, 10L))
+  # a lot table wider than the portfolio is fine, as a wider price table is
+  wide <- vq_discrete_allocation(w, c(px, FPT = 1e5), cash = "100000000",
+                                 lots = c(VCB = 10, HPG = 100, FPT = 100))
+  expect_equal(wide, res)
+  # one named lot is not a lot for every asset
+  expect_error(vq_discrete_allocation(w, px, cash = "100000000", lots = c(VCB = 10)),
+               "no lot size for HPG", class = "vq_error")
+})
+
 test_that("vq_event_study recovers an injected abnormal return", {
   skip_without("vietquant.research.event_study", "event_study")
   set.seed(3)
@@ -268,6 +315,12 @@ test_that("vq_event_study recovers an injected abnormal return", {
   expect_equal(car$n, 4)
   expect_equal(es$skipped$symbol, "ZZZ")
   expect_error(vq_event_study(ev, prices, window = c(-2, 5)), "benchmark")
+  # rows in any order: every series is sorted by time
+  shuffled <- vq_event_study(ev, prices[nrow(prices):1, ], bench[n:1, ], window = c(-2, 5),
+                             n_boot = 50, seed = 1)
+  expect_equal(shuffled$table, es$table)
+  expect_error(vq_event_study(ev[5, ], prices, bench),
+               "ZZZ at 2024-02-20T00:00:00+00:00: no prices for symbol", fixed = TRUE)
 })
 
 test_that("vq_montecarlo is seeded and reports bust and goal odds", {
@@ -300,6 +353,12 @@ test_that("vq_hft_run runs a seeded synthetic tape deterministically", {
   expect_true(all(c("ts", "position", "equity") %in% names(a$equity)))
   expect_s3_class(a$equity$ts, "POSIXct")
   expect_true(is.list(a$stats))
+  # nanosecond stamps: start_ts is a double near the first equity stamp (a wrapped 32-bit
+  # integer is not), and ts_ns keeps the digits below the microsecond that POSIXct loses
+  expect_lt(abs(a$stats$start_ts / 1e9 - as.numeric(a$equity$ts[1])), 1)
+  expect_gt(nrow(a$fills), 0L)
+  expect_true(all(grepl("^[0-9]{19}$", a$fills$ts_ns)))
+  expect_true(any(substring(a$fills$ts_ns, 17) != "000"))
   bad <- cfg
   bad$nonsense <- 1
   expect_error(vq_hft_run(bad), "nonsense")
@@ -335,6 +394,10 @@ test_that("vq_continuous_futures back-adjusts the roll gap", {
   raw <- vq_continuous_futures(rbind(mk("OLD", "2026-01-12", 100), mk("NEW", "2026-02-20", 103)),
                                adjust = "none")
   expect_equal(raw$series$close[1], 100)
+  # Ho Chi Minh City midnight is 17:00 UTC of the day before; the day is the local one
+  local <- rbind(mk("OLD", "2026-01-12", 100), mk("NEW", "2026-02-20", 103))
+  local$day <- as.POSIXct(format(local$day), tz = "Asia/Ho_Chi_Minh")
+  expect_equal(vq_continuous_futures(local)$series, cs$series)
   expect_error(vq_continuous_futures(data.frame(symbol = "A")), "contracts")
   expect_error(vq_continuous_futures(mk("OLD", "2026-01-12", 100), roll = "zzz"), class = "vq_error")
 })

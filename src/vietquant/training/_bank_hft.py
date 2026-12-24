@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from decimal import Decimal
+from fractions import Fraction
 
 from vietquant.ask.analyses import welch
 from vietquant.features.microstructure import roll_spread
@@ -17,7 +18,6 @@ from vietquant.hft.calibrate import LatencyStats
 from vietquant.hft.markout import Execution, MidPath, adverse_selection, markouts
 from vietquant.market.book import BookLevel, BookSnapshot
 from vietquant.market.micro import order_flow_imbalance
-from vietquant.numerics.special import normal_ppf
 from vietquant.optimal import glft_asymptotic, sqrt_impact
 from vietquant.rl.analytic import as_quotes
 from vietquant.training._bank_concepts import _choice
@@ -238,6 +238,7 @@ def _markout(rng) -> Draft:
     )
     g = report.overall
     mo, cap, drift = g.markout[1_000], g.capture[1_000], g.drift[1_000]
+    assert mo is not None and cap is not None and drift is not None  # the one fill is measured
     sell = sc["side"] == -1
     word = ("sold", "bán") if sell else ("bought", "mua")
     return Draft(
@@ -316,8 +317,8 @@ def _net_edge(rng) -> Draft:
     for f, sc in zip(fills, scenarios, strict=True):
         per_fill.append(f.side * (sc["later"] - f.price) / f.price * 1e4)
     rows = list(zip(fills, scenarios, per_fill, strict=True))
-    net = summary.net_edge_bps
-    assert net is not None
+    net, mean = summary.net_edge_bps, summary.markout_bps
+    assert net is not None and mean is not None  # four maker fills are measured
     return Draft(
         {
             "tick": tick,
@@ -359,9 +360,9 @@ def _net_edge(rng) -> Draft:
             ),
             t(
                 L,
-                f"Mean markout = {num(summary.markout_bps, L, 3)} bps; "
+                f"Mean markout = {num(mean, L, 3)} bps; "
                 f"minus the fee {num(fee, L, 1)} bps gives {num(net, L, 3)} bps.",
-                f"Markout trung bình = {num(summary.markout_bps, L, 3)} bps; trừ phí "
+                f"Markout trung bình = {num(mean, L, 3)} bps; trừ phí "
                 f"{num(fee, L, 1)} bps được {num(net, L, 3)} bps.",
             ),
         ],
@@ -599,36 +600,51 @@ def _backlog(rng) -> Draft:
     capacity = 1_000_000 // service_us
     rate = round(capacity * rng.choice([1.1, 1.25, 1.5, 2.0]), -2)
     seconds = rng.choice([5, 10, 30, 60])
-    delay_ms = (rate * service_us / 1e6 - 1.0) * seconds * 1000.0
+    rho = rate * service_us / 1e6
+    delay_ms = (rho - 1.0) * seconds * 1000.0
     return Draft(
         {"rate": rate, "service_us": service_us, "seconds": seconds},
-        "single-server queue without discarding: delay = (λ·s − 1)·T",
+        "single-server queue without discarding: a message arriving at T waits (λ·s − 1)·T",
         number_key(delay_ms, 0, unit="ms"),
         lambda L: [
             t(
                 L,
                 f"A feed delivers {whole(rate, L)} messages per second, and the strategy "
                 f"needs {service_us} microseconds to process one message on its single thread. "
-                f"Nothing is dropped. After {seconds} seconds, how many milliseconds behind "
-                "the feed is the message the strategy is processing?",
+                f"Nothing is dropped and the queue is empty at the start. How many milliseconds "
+                f"does a message that arrives {seconds} seconds after the start wait in the "
+                "queue before the strategy starts processing it?",
                 f"Một nguồn dữ liệu gửi {whole(rate, L)} thông điệp mỗi giây, và chiến lược cần "
                 f"{service_us} micro giây để xử lý một thông điệp trên một luồng. Không bỏ sót "
-                f"gì. Sau {seconds} giây, thông điệp chiến lược đang xử lý chậm hơn nguồn dữ "
-                "liệu bao nhiêu mili giây?",
+                f"gì và lúc đầu hàng đợi trống. Một thông điệp đến sau {seconds} giây phải chờ "
+                "trong hàng đợi bao nhiêu mili giây trước khi chiến lược bắt đầu xử lý nó?",
             ),
         ],
         lambda L: [
             t(
                 L,
                 f"Utilisation ρ = λ·s = {whole(rate, L)} × {service_us}e-6 = "
-                f"{num(rate * service_us / 1e6, L, 3)} > 1, so the backlog never clears.",
+                f"{num(rho, L, 3)} > 1, so the backlog never clears.",
                 f"Hệ số sử dụng ρ = λ·s = {whole(rate, L)} × {service_us}e-6 = "
-                f"{num(rate * service_us / 1e6, L, 3)} > 1, nên hàng đợi không bao giờ hết.",
+                f"{num(rho, L, 3)} > 1, nên hàng đợi không bao giờ hết.",
             ),
             t(
                 L,
-                f"Delay after T seconds = (ρ − 1)·T = {num(delay_ms, L, 1)} ms.",
-                f"Độ trễ sau T giây = (ρ − 1)·T = {num(delay_ms, L, 1)} ms.",
+                "The message being processed at T arrived at T/ρ, so it is "
+                f"T·(1 − 1/ρ) = {num(seconds * (1.0 - 1.0 / rho) * 1000.0, L, 1)} ms old. The "
+                "question asks for another quantity: the wait of the message that arrives at T.",
+                "Thông điệp đang được xử lý tại T đến lúc T/ρ, nên nó đã cũ "
+                f"T·(1 − 1/ρ) = {num(seconds * (1.0 - 1.0 / rho) * 1000.0, L, 1)} ms. Câu hỏi "
+                "hỏi một đại lượng khác: thời gian chờ của thông điệp đến lúc T.",
+            ),
+            t(
+                L,
+                "By time T, λ·T messages have arrived and T/s have been processed, so λ·T − T/s "
+                "wait ahead of the new message; working through them takes s·(λ·T − T/s) = "
+                f"(ρ − 1)·T = {num(delay_ms, L, 1)} ms.",
+                "Đến thời điểm T đã có λ·T thông điệp đến và T/s đã được xử lý, nên λ·T − T/s "
+                "thông điệp chờ trước thông điệp mới; xử lý hết chúng mất s·(λ·T − T/s) = "
+                f"(ρ − 1)·T = {num(delay_ms, L, 1)} ms.",
             ),
         ],
         lambda L: f"{whole(round(delay_ms), L)} ms",
@@ -644,6 +660,9 @@ def _notional(rng) -> Draft:
     price = n_price * tick
     size = n_lots * lot
     notional = price * size
+    # Decimal prints "0.001"; Vietnamese writes the decimal mark as a comma
+    tick_text = {"en": str(tick), "vi": str(tick).replace(".", ",")}
+    lot_text = {"en": str(lot), "vi": str(lot).replace(".", ",")}
     return Draft(
         {"tick": str(tick), "lot": str(lot), "ticks": n_price, "lots": n_lots},
         "Decimal arithmetic: price (quote/base) × size (base) = notional (quote)",
@@ -654,16 +673,17 @@ def _notional(rng) -> Draft:
                 f"A venue quotes BTC-USDT with tick size {tick} USDT and lot size {lot} BTC. "
                 f"An order is at price {whole(n_price, L)} ticks for {whole(n_lots, L)} lots. "
                 "What is its notional in USDT (price in USDT per BTC times size in BTC)?",
-                f"Một sàn niêm yết BTC-USDT với bước giá {tick} USDT và bước khối lượng {lot} "
-                f"BTC. Một lệnh có giá {whole(n_price, L)} tick, khối lượng {whole(n_lots, L)} "
+                f"Một sàn niêm yết BTC-USDT với bước giá {tick_text['vi']} USDT và bước khối "
+                f"lượng {lot_text['vi']} BTC. Một lệnh có giá {whole(n_price, L)} tick, khối "
+                f"lượng {whole(n_lots, L)} "
                 "lô. Giá trị danh nghĩa của lệnh là bao nhiêu USDT (giá USDT mỗi BTC nhân khối "
                 "lượng BTC)?",
             ),
         ],
         lambda L: [
-            f"{t(L, 'Price', 'Giá')} = {whole(n_price, L)} × {tick} = "
+            f"{t(L, 'Price', 'Giá')} = {whole(n_price, L)} × {tick_text[L]} = "
             f"{num(float(price), L, 2)} USDT/BTC.",
-            f"{t(L, 'Size', 'Khối lượng')} = {whole(n_lots, L)} × {lot} = "
+            f"{t(L, 'Size', 'Khối lượng')} = {whole(n_lots, L)} × {lot_text[L]} = "
             f"{num(float(size), L, 3)} BTC.",
             f"USDT/BTC × BTC = {num(float(notional), L, 2)} USDT.",
         ],
@@ -710,11 +730,12 @@ def _welch(rng) -> Draft:
 def _blocks(rng) -> Draft:
     sd = rng.choice([100, 150, 200, 300])
     effect = rng.choice([20, 25, 40, 50])
-    z_a, z_b = normal_ppf(0.975), normal_ppf(0.8)
-    n = math.ceil(2 * (z_a + z_b) ** 2 * sd * sd / (effect * effect))
+    # the question states z = 1.96 and 0.84, so (z₀.₉₇₅ + z₀.₈₀)² = (280/100)², exactly
+    exact = Fraction(2 * 280**2 * sd * sd, 100**2 * effect * effect)
+    n = math.ceil(exact)
     return Draft(
         {"sd": sd, "effect": effect},
-        "vietquant.numerics.special.normal_ppf",
+        "n per arm = ⌈2·(1.96 + 0.84)²·σ²/Δ²⌉ with the z values the question states",
         Answer("number", float(n), rel=0.01, unit="blocks"),
         lambda L: [
             t(
@@ -735,7 +756,7 @@ def _blocks(rng) -> Draft:
             if L == "vi"
             else f"(1.96 + 0.84)² = {num(2.8**2, L, 4)}.",
             f"n = 2 × {num(2.8**2, L, 4)} × {sd}² / {effect}² = "
-            f"{num(2 * 2.8**2 * sd * sd / (effect * effect), L, 2)} → {whole(n, L)}.",
+            f"{num(float(exact), L, 2)} → {whole(n, L)}.",
         ],
         lambda L: t(L, f"{whole(n, L)} blocks", f"{whole(n, L)} khối"),
     )
@@ -855,9 +876,10 @@ def _ab_vs_sim(rng) -> Draft:
         [
             lambda L: t(
                 L,
-                "How many more fills a tighter quote would have received (a first-order "
+                "How many more fills a tighter quote would have received (a zeroth-order "
                 "volume effect).",
-                "Báo giá hẹp hơn sẽ có thêm bao nhiêu lệnh khớp (hiệu ứng bậc một về khối lượng).",
+                "Báo giá hẹp hơn sẽ có thêm bao nhiêu lệnh khớp (hiệu ứng bậc không về khối "
+                "lượng).",
             ),
             lambda L: t(
                 L,

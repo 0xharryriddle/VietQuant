@@ -13,7 +13,7 @@ All snippets below were run on this repository; the printed values are what they
 - **`scramble="owen"` is not nested Owen scrambling.** It is a random lower-triangular linear scramble (Matoušek 1998) plus a random digital shift, with O(1) memory per dimension.
 - **Levenberg–Marquardt is a local method**: it finds the nearest minimum, so it needs a sensible start, and bounds are handled by an active-set rule (see the Levenberg–Marquardt section).
 - **The PDE solver is second order with a large error constant**; the full account is in [Volatility models](volatility-models.md).
-- **Quadrature raises** `QuadratureError` instead of returning a poor value when the subdivision budget runs out; singular endpoints need `max_intervals` raised or a change of variables.
+- **Quadrature raises** `QuadratureError` instead of returning a poor value when the subdivision budget runs out or the integrand returns `nan` or an infinity at a node; singular endpoints need `max_intervals` raised or a change of variables.
 - Reverse-mode AD builds one tape per call and keeps it in memory, so memory is O(number of operations).
 
 ## Root finding
@@ -161,14 +161,14 @@ print([round(v, 6) for v in capped.x], capped.converged, capped.message)
 ```
 
 ```text
-[2.0, 0.7, 0.5] True 8 projected gradient below gtol
+[2.0, 0.7, 0.5] True 8 step below xtol
 (2.0,) True
 [2.110708, 0.6, 0.360835] True step below xtol
 ```
 
-Bounds use an active-set rule: a variable at a bound whose descent direction points outward is held fixed, and convergence is judged on the projected gradient or the step length. The second case ends on its bound (`2.0`) and the third, where the decay rate is capped below its true value `0.7`, converges to the constrained optimum with the rate at `0.6`. A rejected trial step shorter than `xtol` (relative) also ends the run with `converged=True` and the message `step below xtol`, which is how the capped fit stops.
+Bounds use an active-set rule: a variable at a bound whose descent direction points outward is held fixed. A run ends with `converged=True` on zero residuals, on MINPACK's gradient test (the largest cosine between the residual vector and a free Jacobian column is at most `gtol`, message `projected gradient below gtol`), on a relative cost drop below `ftol`, or on a step shorter than `xtol` relative (message `step below xtol`, also when the step was rejected). It also ends with `converged=True` when the cost is below `1e-30` of its starting value and the largest cosine is at most `sqrt(gtol)` (message `cost below 1e-30 of the start`): zero residuals with a Jacobian that is singular at the solution, such as Powell's singular function, converge only linearly and would not reach the `gtol` test. The cosine condition keeps a start that is far off, whose cost falls by `1e30` long before the optimum, from ending there. The first fit has zero residuals at its optimum, where the cosine is undefined, and stops on the step length. The second case ends on its bound (`2.0`) and the third, where the decay rate is capped below its true value `0.7`, converges to the constrained optimum with the rate at `0.6`.
 
-The damping is dimensionless (Marquardt diagonal scaling with a start of `mu = 1e-3`), so the iteration is invariant to the scale of the residuals: a linear problem whose residuals are multiplied by 1e8 converges in at most 5 iterations. Earlier versions over-damped at large scales and could stop early while reporting convergence.
+The damping is dimensionless (Marquardt diagonal scaling with a start of `mu = 1e-3`) and none of the stopping tests depends on the scale of the residuals, so the iteration is invariant to that scale: a linear problem whose residuals are multiplied by any factor from 1e-8 to 1e8 converges in at most 5 iterations, and the exponential fit above gives the same parameters with its residuals multiplied by 1e-7. Earlier versions over-damped at large scales, and an absolute gradient tolerance stopped them at the starting point for small residuals while reporting convergence.
 
 ## Special functions
 
@@ -248,7 +248,7 @@ The 1024-point estimate is one scrambled replicate, not an error estimate; the m
 
 `vietquant.numerics.aad` is used as a module (`from vietquant.numerics import aad`) because its elementary functions `exp`, `log`, `sqrt`, `erf`, `normal_cdf`, `normal_pdf`, `relu(x, smoothing=0.0)` and `maximum` shadow the ones in `math`; using `math.exp` inside a differentiated function silently drops the derivative. A `Var` records every operation on a `Tape`; one backward sweep returns the derivative with respect to every input, so the gradient costs a small constant times one function evaluation however many inputs there are. `value_and_grad(f, x)` calls `f(*x)`; `grad(f, x)` returns only the gradient. Inputs the output does not depend on get `0`.
 
-`relu` and `maximum` give the pathwise derivative of a kink (almost surely correct); for a discontinuous payoff pass `smoothing=eps` to use a softplus, which is within `eps·log 2` of the kink. The Monte Carlo Greeks in [Volatility models](volatility-models.md) use this module.
+`relu` and `maximum` give the pathwise derivative of a kink (almost surely correct); for a discontinuous payoff pass `smoothing=eps` to use a softplus, which is within `eps·log 2` of the kink. Comparisons, `==` included, act on values so that a payoff can branch on them. A `Var` is therefore not hashable: as a dict key, in a set or through `functools.lru_cache`, two variables with equal values would merge and part of the gradient would be lost, so these raise `TypeError`. A negative base raised to a non-integer power raises `ValueError`. The Monte Carlo Greeks in [Volatility models](volatility-models.md) use this module.
 
 ```python
 import math
@@ -284,14 +284,15 @@ The oracles are in the test files and can be read there; this is what each one i
 | Root finding | The root of a cubic; failure on a bracket with no sign change | same |
 | Linear solvers | `solve`, `inv`, `cho_solve` and `lstsq` agree with each other and with a fitted line; `solve_tridiagonal` equals the dense solve to 1e-13 | same |
 | `eigh` | Tridiagonal `(-1, 2, -1)` matrix with eigenvalues `2 - 2cos(kπ/(n+1))` to 1e-12, and the eigenvector equation to 1e-11 | same |
+| `power_iteration_max` | `20 vv' + uu' + 0.05 I` with block and alternating sign vectors `v`: largest eigenvalue 20.05 to 1e-6; `1.5 vv' + uu'` at `n` = 100 and 120, whose eigenvalues 1.5 and 1 are close: 1.5 to 1e-6 | same |
 | FFT | The O(n²) definition for `n` = 1, 2, 8, 12, 17, 64 (radix-2 and Bluestein) to 1e-11, and the `ifft` round trip to 1e-12 | same |
-| Quadrature | Gauss–Legendre exact through degree `2n-1`; `∫exp = e-1`, the Gaussian over the real line, `∫exp(-t)` on `[0, ∞)`, and the endpoint singularity `∫1/√t = 2` | same |
-| Levenberg–Marquardt | Rosenbrock to 1e-8, an exponential decay fit recovering `(2.5, 1.3, 0.5)` to 1e-8, and a clipped bound | same |
+| Quadrature | Gauss–Legendre exact through degree `2n-1`; `∫exp = e-1`, the Gaussian over the real line, `∫exp(-t)` on `[0, ∞)`, and the endpoint singularity `∫1/√t = 2`; an integrand returning `nan` or `inf` raises | same |
+| Levenberg–Marquardt | Rosenbrock to 1e-8, an exponential decay fit recovering `(2.5, 1.3, 0.5)` to 1e-8, a clipped bound, and linear and exponential fits that give the same solution with residuals scaled from 1e-8 to 1e8; Powell's singular function converges within 40 iterations at every scale, and an exact fit started 1e9 off still recovers its parameters to 1e-12 | same |
 | Sobol | Identical to `scipy.stats.qmc.Sobol(scramble=False)` (scipy 1.17.1) for all dimensions 1–256 on the first 64 points, and for point 1000 reached through `skip` | `tests/test_numerics_qmc.py` |
 | Halton | The first points of `scipy.stats.qmc.Halton(3, scramble=False)` | same |
 | Sobol structure | Every coordinate is a (0,1)-sequence and the first two dimensions form a (0,2)-net, also after scrambling; the scrambled estimate of a smooth integral is unbiased | same |
 | Brownian bridge | Covariance equals `min(t_i, t_j)` to 1e-12; the first normal fixes the terminal value | same |
-| AAD | Gradient of closed-form functions to 2e-16; Black–Scholes delta and vega equal the closed forms to 1e-12; `relu` hard and smoothed | same |
+| AAD | Gradient of closed-form functions to 2e-16; Black–Scholes delta and vega equal the closed forms to 1e-12; `relu` hard and smoothed; `==` compares values | same |
 | QMC in use | Randomised Sobol with the Brownian bridge on a European call, RMSE over 8 seeds: 0.054, 0.0072, 0.0020 at 1024, 4096, 16384 paths, against 0.41, 0.145, 0.074 for plain Monte Carlo (an ad hoc run, not a test) | see [Volatility models](volatility-models.md) |
 
 Beyond the numerics tests, the modules built on this core carry their own oracles against QuantLib, SciPy, statsmodels and R packages; they are tabulated in [Quantitative mathematics](quant-math.md#how-it-is-validated).

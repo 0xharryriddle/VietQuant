@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import replace
 
 from vietquant.studio.facts import FactSheet
 from vietquant.studio.market.compute import (
@@ -12,14 +13,14 @@ from vietquant.studio.market.compute import (
     _known,
     chart_name,
 )
+from vietquant.studio.textcheck import SYNTHETIC_PREFIX, image_marker
 from vietquant.studio.writer import article_markdown, render
 
 
 def _marker(name: str, lang: str, images: Collection[str]) -> str:
     if name not in images:
         return ""
-    label = "ảnh" if lang == "vi" else "image"
-    return f" [{label}: {chart_name(name, lang)}]"
+    return " " + image_marker(name, lang)
 
 
 def _top_list(tag: str, sheet: FactSheet, limit: int) -> str:
@@ -68,7 +69,7 @@ def market_posts(
     synthetic = sheet.provenance.get("source") == "synthetic"
     if vi:
         head = (
-            "[Dữ liệu mô phỏng] Thị trường kiểu Việt Nam"
+            SYNTHETIC_PREFIX["vi"] + "Thị trường kiểu Việt Nam"
             if synthetic
             else "Thống kê thị trường chứng khoán Việt Nam"
         )
@@ -85,7 +86,7 @@ def market_posts(
         )
     else:
         head = (
-            "[Synthetic data] Vietnam-style market"
+            SYNTHETIC_PREFIX["en"] + "Vietnam-style market"
             if synthetic
             else "Vietnam equity market statistics"
         )
@@ -428,7 +429,17 @@ def market_article(sheet: FactSheet, lang: str, *, charts: Collection[str] | Non
         )
     available = CHART_NAMES if charts is None else charts
     names = [chart_name(n, lang) for n in CHART_NAMES if n in available]
-    return article_markdown(sheet, lang, sections, charts=names)
+    shown = replace(sheet, notes=_article_notes(sheet, lang))
+    return article_markdown(shown, lang, sections, charts=names)
+
+
+def _article_notes(sheet: FactSheet, lang: str) -> list[str]:
+    """The method notes of the article in ``lang``: the ``lang: …`` entries of the sheet.
+
+    Other notes (images skipped, LLM rewrites) are for the publisher and stay in ``facts.json``.
+    """
+    prefix = f"{lang}: "
+    return [note.removeprefix(prefix) for note in sheet.notes if note.startswith(prefix)]
 
 
 def market_titles(sheet: FactSheet, lang: str) -> dict[str, str]:

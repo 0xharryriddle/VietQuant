@@ -203,6 +203,10 @@ def test_dpo_is_the_causal_shifted_difference():
     assert ta.dpo(close, 20)[-1] == pytest.approx(-1.5)
     sma = ind.sma(C, 12)
     assert ta.dpo(C, 12)[30] == pytest.approx(C[30 - 7] - sma[30])
+    # windows 1 and 2 shift by 1 and 2 bars: undefined before that, not the last bar wrapped round
+    x = [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert ta.dpo(x, 1) == [None, -1.0, -1.0, -1.0, -1.0]  # x[i-1] - x[i]
+    assert ta.dpo(x, 2) == [None, None, -1.5, -1.5, -1.5]  # x[i-2] - (x[i-1] + x[i]) / 2
 
 
 # ------------------------------------------------------------------ moving averages

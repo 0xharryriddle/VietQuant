@@ -16,6 +16,9 @@ from decimal import Decimal
 from typing import Any
 
 _NUMBER = (int, float, Decimal)
+# R integers are 32-bit and reticulate wraps a larger Python int silently (2**40 arrives as 0).
+_R_INT_MAX = 2**31 - 1
+_R_SAFE = (float, str, bool, type(None))
 
 
 def has(module: str, attr: str | None = None) -> bool:
@@ -83,6 +86,21 @@ def table_columns(table: Any) -> dict[str, dict[str, Any]]:
     return {name: column(values) for name, values in columns.items()}
 
 
+def r_safe(value: Any) -> Any:
+    """``value`` with every int outside R's integer range as a float, recursively in dicts,
+    lists and tuples, so that ``py_to_r`` cannot wrap it.  A float keeps integers exactly up
+    to 2**53; nanosecond timestamps (about 1.7e18) keep a precision of 128 ns."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value if -_R_INT_MAX <= value <= _R_INT_MAX else float(value)
+    if isinstance(value, dict):
+        return {k: r_safe(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [v if type(v) in _R_SAFE else r_safe(v) for v in value]
+    return value
+
+
 def records(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """A list of flat dicts as columns (union of keys, first-seen order)."""
     names: list[str] = []
@@ -94,9 +112,11 @@ def records(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def _parse(value: Any) -> Any:
+    """ISO-8601 text as an aware datetime; text without an offset is UTC."""
     if value is None:
         return None
-    return datetime.fromisoformat(value)
+    moment = datetime.fromisoformat(value)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
 def table_from_json(text: str, datetime_cols: list[str] | None = None, name: str = "") -> Any:
@@ -127,18 +147,15 @@ def synthetic_bars(symbols: list[str], periods: int, seed: int, start: str, opti
 
 
 def run_backtest(config_json: str, base_dir: str | None) -> dict[str, Any]:
-    """Run a config; returns the ``BacktestRun`` and its result tables."""
+    """Run a config; returns the ``BacktestRun`` and its result tables (built with the run's
+    own instruments, so venue multipliers apply)."""
     from pathlib import Path
 
     from vietquant import lab
-    from vietquant.backtest.tables import result_tables
-    from vietquant.data.spec import load_data
 
-    config = json.loads(config_json)
     base = None if base_dir is None else Path(base_dir)
-    run = lab.run_backtest_config(config, base_dir=base)
-    loaded = load_data(config["data"], base_dir=base)
-    return {"run": run, "tables": result_tables(run.result, loaded.instruments)}
+    run = lab.run_backtest_config(json.loads(config_json), base_dir=base)
+    return {"run": run, "tables": run.tables()}
 
 
 def book_tables(payload: dict[str, Any]) -> dict[str, Any]:
@@ -157,7 +174,15 @@ def book_tables(payload: dict[str, Any]) -> dict[str, Any]:
                 "ask": [f["asks"][0][0] if f["asks"] else None for f in frames],
                 **{
                     key: [f[key] for f in frames]
-                    for key in ("mid", "microprice", "spread", "imbalance", "ofi", "last_price", "volume")
+                    for key in (
+                        "mid",
+                        "microprice",
+                        "spread",
+                        "imbalance",
+                        "ofi",
+                        "last_price",
+                        "volume",
+                    )
                 },
             }
         ),
@@ -290,12 +315,17 @@ def binned(table: Any, x: str, y: str, bins: int, seed: int) -> Any:
 
 
 def random_filter(
-    returns_json: str, mask_json: str, n: int, preserve: str, seed: int
+    returns_json: str, mask_json: str, n: int, preserve: str, seed: int, periods_per_year: int
 ) -> dict[str, Any]:
     from vietquant.research.validation import random_filter_benchmark
 
     out = random_filter_benchmark(
-        json.loads(returns_json), json.loads(mask_json), n=n, preserve=preserve, seed=seed
+        json.loads(returns_json),
+        json.loads(mask_json),
+        n=n,
+        preserve=preserve,
+        seed=seed,
+        periods_per_year=periods_per_year,
     )
     summary = {k: v for k, v in out.items() if k != "random"}
     return {"summary": summary, "random": out["random"]}
@@ -460,8 +490,10 @@ def _table(
 
 
 def markets_table() -> dict[str, dict[str, Any]]:
-    """One row per venue profile for ``vq_markets``."""
-    from vietquant.markets import get_market, list_markets
+    """One row per venue profile for ``vq_markets``, with its trading status (``suspended``,
+    ``suspended_from``, ``halt_reason``): ``vn.hnx`` says its share market ended."""
+    from vietquant.markets import get_market, get_rulebook, list_markets
+    from vietquant.markets.rulebook import halt_status
 
     rows = []
     for market_id in list_markets():
@@ -483,15 +515,17 @@ def markets_table() -> dict[str, dict[str, Any]]:
                 "multiplier": m.multiplier,
                 "margin": m.margin,
                 "order_types": ",".join(m.order_types),
+                **halt_status(get_rulebook(market_id)),
             }
         )
     return records(rows)
 
 
 def market_describe(market_id: str) -> dict[str, Any]:
-    from vietquant.markets import get_market
+    from vietquant.markets import get_market, get_rulebook
+    from vietquant.markets.rulebook import halt_status
 
-    return get_market(market_id).describe()
+    return {**get_market(market_id).describe(), **halt_status(get_rulebook(market_id))}
 
 
 def price_limits(market_id: str, reference: str) -> dict[str, float]:
@@ -531,18 +565,18 @@ def covariance(returns_json: str, method: str, options_json: str) -> dict[str, A
     return {"names": list(names), "cov": cov}
 
 
-def _mu(raw: Any, names: tuple[str, ...]) -> list[float] | None:
-    if raw is None:
-        return None
-    if isinstance(raw, dict):
-        unknown = sorted(set(raw) - set(names))
-        missing = [n for n in names if n not in raw]
-        if unknown or missing:
-            raise ValueError(
-                f"mu names must match the return columns (unknown {unknown}, missing {missing})"
-            )
-        return [raw[n] for n in names]
-    return list(raw)
+def _by_name(raw: Any, names: tuple[str, ...], what: str) -> Any:
+    """A per-asset value: a dict (an R named vector) is put in the order of ``names``, and an
+    unknown or missing name is an error; anything else (a list or a scalar) is returned as is."""
+    if not isinstance(raw, dict):
+        return raw
+    unknown = sorted(set(raw) - set(names))
+    missing = [n for n in names if n not in raw]
+    if unknown or missing:
+        raise ValueError(
+            f"{what} names must match the assets (unknown {unknown}, missing {missing})"
+        )
+    return [raw[n] for n in names]
 
 
 def optimize(
@@ -554,20 +588,22 @@ def optimize(
     constraints_json: str,
     options_json: str,
 ) -> dict[str, Any]:
-    from vietquant.portfolio import Constraints, as_returns, estimate_covariance
+    from vietquant.portfolio import as_returns, estimate_covariance
     from vietquant.portfolio import optimize as run
 
     names, rows = as_returns(json.loads(returns_json))
     cov = _options(estimate_covariance, rows, cov_method, **(json.loads(cov_options_json) or {}))
-    constraints = json.loads(constraints_json)
+    options = json.loads(options_json) or {}
+    if "budgets" in options:
+        options["budgets"] = _by_name(options["budgets"], names, "budgets")
     alloc = _options(
         run,
         method,
         cov,
-        mu=_mu(json.loads(mu_json), names),
-        constraints=Constraints(**constraints) if constraints else None,
+        mu=_by_name(json.loads(mu_json), names, "mu"),
+        constraints=_constraints(constraints_json, names),
         names=names,
-        **(json.loads(options_json) or {}),
+        **options,
     )
     return {
         "names": list(alloc.names),
@@ -597,7 +633,7 @@ def risk_contributions(
 
     names, rows = as_returns(json.loads(returns_json))
     cov = _options(estimate_covariance, rows, cov_method, **(json.loads(cov_options_json) or {}))
-    weights = _mu(json.loads(weights_json), names)
+    weights = _by_name(json.loads(weights_json), names, "weights")
     if weights is None:
         raise ValueError("weights are required")
     table = _table(
@@ -673,12 +709,32 @@ def experiments(path: str | None, filters_json: str, limit: int | None) -> dict[
     metric_names: list[str] = []
     for run in runs:
         metric_names.extend(k for k in run.metrics if k not in metric_names)
-    base = ["id", "name", "kind", "created", "status", "tags", "config_hash", "code_version",
-            "data_fingerprint", "duration_s", "error"]
+    base = [
+        "id",
+        "name",
+        "kind",
+        "created",
+        "status",
+        "tags",
+        "config_hash",
+        "code_version",
+        "data_fingerprint",
+        "duration_s",
+        "error",
+    ]
     rows = [
         [
-            r.id, r.name, r.kind, datetime.fromisoformat(r.created), r.status, ",".join(r.tags),
-            r.config_hash, r.code_version, r.data_fingerprint, r.duration_s, r.error,
+            r.id,
+            r.name,
+            r.kind,
+            datetime.fromisoformat(r.created),
+            r.status,
+            ",".join(r.tags),
+            r.config_hash,
+            r.code_version,
+            r.data_fingerprint,
+            r.duration_s,
+            r.error,
             *[r.metrics.get(k) for k in metric_names],
         ]
         for r in runs
@@ -946,9 +1002,7 @@ def search_optimize(
     space = json.loads(space_json)
     base = None if base_dir is None else Path(base_dir)
     if walk_forward_json is None:
-        result = _options(
-            optimize, config, space, study=study_obj, base_dir=base, **options
-        )
+        result = _options(optimize, config, space, study=study_obj, base_dir=base, **options)
         out = {"summary": _plain(result.to_dict()), "trials": table_columns(result.table())}
     else:
         spec = json.loads(walk_forward_json)
@@ -1050,15 +1104,6 @@ def frac_diff(x_json: str, d: float, thres: float | None, method: str) -> list[f
     return _nums(out)
 
 
-def _panel(panel_json: str) -> Any:
-    from vietquant.tables import Table
-
-    cols = json.loads(panel_json)
-    if "ts" in cols:
-        cols["ts"] = [_parse(v) for v in cols["ts"]]
-    return Table(cols, name="panel")
-
-
 def _need_ml(model: str) -> None:
     try:
         import numpy  # noqa: F401
@@ -1075,13 +1120,18 @@ def _metric(name: str, label: list[float]) -> Any:
         ma, mb = math.fsum(a) / n, math.fsum(b) / n
         sa = math.sqrt(math.fsum((x - ma) ** 2 for x in a))
         sb = math.sqrt(math.fsum((y - mb) ** 2 for y in b))
-        return math.nan if sa == 0 or sb == 0 else math.fsum(
-            (x - ma) * (y - mb) for x, y in zip(a, b, strict=True)
-        ) / (sa * sb)
+        return (
+            math.nan
+            if sa == 0 or sb == 0
+            else math.fsum((x - ma) * (y - mb) for x, y in zip(a, b, strict=True)) / (sa * sb)
+        )
 
     def metric(rows: Any, predictions: Any) -> float:
-        pairs = [(p, label[i]) for i, p in zip(rows, predictions, strict=True)
-                 if p is not None and label[i] is not None]
+        pairs = [
+            (p, label[i])
+            for i, p in zip(rows, predictions, strict=True)
+            if p is not None and label[i] is not None
+        ]
         if not pairs:
             return math.nan
         preds, ys = [p for p, _ in pairs], [float(y) for _, y in pairs]
@@ -1096,7 +1146,9 @@ def _metric(name: str, label: list[float]) -> Any:
     return metric
 
 
-def cpcv(panel_json: str, features: list[str], label: str, options_json: str) -> dict[str, Any]:
+def cpcv(
+    panel_json: str, datetime_cols: list[str], features: list[str], label: str, options_json: str
+) -> dict[str, Any]:
     from vietquant.ml.cv import cpcv_evaluate, model_fit_predict
     from vietquant.ml.models import model_factory
 
@@ -1107,7 +1159,7 @@ def cpcv(panel_json: str, features: list[str], label: str, options_json: str) ->
     if metric_name not in ("ic", "sign_accuracy", "neg_mse"):
         raise ValueError("metric must be 'ic', 'sign_accuracy' or 'neg_mse'")
     _need_ml(model)
-    panel = _panel(panel_json)
+    panel = table_from_json(panel_json, datetime_cols, "panel")
     y = list(panel[label])
     factory = model_factory(model, **params)
     result = _options(
@@ -1130,7 +1182,7 @@ def cpcv(panel_json: str, features: list[str], label: str, options_json: str) ->
 
 
 def feature_importance(
-    panel_json: str, features: list[str], label: str, options_json: str
+    panel_json: str, datetime_cols: list[str], features: list[str], label: str, options_json: str
 ) -> dict[str, Any]:
     from vietquant.ml.cv import purged_kfold
     from vietquant.ml.importance import mda
@@ -1143,7 +1195,7 @@ def feature_importance(
     horizon = o.pop("horizon", None)
     embargo = int(o.pop("embargo", 0))
     _need_ml(model)
-    panel = _panel(panel_json)
+    panel = table_from_json(panel_json, datetime_cols, "panel")
     splits = purged_kfold(panel, n_splits, horizon=horizon, embargo=embargo)
     table = _options(
         mda, panel, features, label, model_factory(model, **params), splits=splits, **o
@@ -1175,7 +1227,7 @@ def expr_eval(
         for k, e in compiled.items()
     ]
     if len(compiled) == 1:
-        (name, expr), = compiled.items()
+        ((name, expr),) = compiled.items()
         table = _options(expr.evaluate, data, symbols, vwap=vwap, **o)
         cols = table_columns(table)
         cols[name] = cols.pop("value")
@@ -1300,12 +1352,15 @@ def _allocation(alloc: Any) -> dict[str, Any]:
     }
 
 
-def _constraints(text: str) -> Any:
+def _constraints(text: str, names: tuple[str, ...]) -> Any:
     from vietquant.portfolio import Constraints
 
     raw = json.loads(text)
     if not raw:
         return None
+    for key in ("lower", "upper", "current"):
+        if key in raw:
+            raw[key] = _by_name(raw[key], names, key)
     for key in ("group_bounds", "net_bounds"):
         if key in raw and isinstance(raw[key], dict):
             raw[key] = {k: tuple(v) for k, v in raw[key].items()}
@@ -1315,10 +1370,15 @@ def _constraints(text: str) -> Any:
 
 
 def mean_risk(
-    returns_json: str, measure: str, objective: str, mu_json: str, constraints_json: str,
+    returns_json: str,
+    measure: str,
+    objective: str,
+    mu_json: str,
+    constraints_json: str,
     options_json: str,
 ) -> dict[str, Any]:
-    from vietquant.portfolio import as_returns, mean_risk as run
+    from vietquant.portfolio import as_returns
+    from vietquant.portfolio import mean_risk as run
 
     names, rows = as_returns(json.loads(returns_json))
     alloc = _options(
@@ -1326,17 +1386,15 @@ def mean_risk(
         rows,
         measure,
         objective,
-        mu=_mu(json.loads(mu_json), names),
-        constraints=_constraints(constraints_json),
+        mu=_by_name(json.loads(mu_json), names, "mu"),
+        constraints=_constraints(constraints_json, names),
         names=names,
         **json.loads(options_json),
     )
     return _allocation(alloc)
 
 
-def hierarchical(
-    method: str, returns_json: str, mu_json: str, options_json: str
-) -> dict[str, Any]:
+def hierarchical(method: str, returns_json: str, mu_json: str, options_json: str) -> dict[str, Any]:
     from vietquant.portfolio import as_returns
     from vietquant.portfolio.hierarchical import herc, nco
 
@@ -1347,7 +1405,7 @@ def hierarchical(
     if method == "herc":
         alloc = _options(herc, rows, names=names, **o)
     elif method == "nco":
-        alloc = _options(nco, rows, names=names, mu=_mu(json.loads(mu_json), names), **o)
+        alloc = _options(nco, rows, names=names, mu=_by_name(json.loads(mu_json), names, "mu"), **o)
     else:
         raise ValueError("method must be 'herc' or 'nco'")
     return _allocation(alloc)
@@ -1358,15 +1416,20 @@ def discrete_allocation(
 ) -> dict[str, Any]:
     from vietquant.portfolio import discrete_allocation as run
 
-    o = json.loads(options_json)
+    weights = json.loads(weights_json)
+    lots = json.loads(lots_json)
+    if isinstance(lots, dict):  # an R named vector: matched by name, extra names are unused
+        missing = [s for s in weights if s not in lots]
+        if missing:
+            raise ValueError(f"no lot size for {', '.join(missing)}")
     result = _options(
         run,
-        json.loads(weights_json),
+        weights,
         {k: Decimal(str(v)) for k, v in json.loads(prices_json).items()},
         Decimal(cash),
-        json.loads(lots_json),
+        lots,
         method,
-        **o,
+        **json.loads(options_json),
     )
     symbols = list(result.lots)
     cols = column_table(
@@ -1401,15 +1464,16 @@ def event_study(
     from vietquant.research.event_study import event_study as run
     from vietquant.tables import Table
 
+    def series(rows: dict[str, list[Any]]) -> tuple[list[int], list[float]]:
+        """``(ns, close)`` in time order: the event study bisects and differences the series."""
+        pairs = sorted(
+            zip([to_ns(t) for t in rows["ts"]], _floats(rows["close"], "close"), strict=True)
+        )
+        return [t for t, _ in pairs], [c for _, c in pairs]
+
     cols = _cols(prices_json)
-    prices: dict[str, tuple[list[int], list[float]]] = {}
-    for symbol in dict.fromkeys(cols["symbol"]):
-        rows = _rows_of(cols, symbol)
-        prices[symbol] = ([to_ns(t) for t in rows["ts"]], _floats(rows["close"], "close"))
-    benchmark = None
-    if benchmark_json is not None:
-        b = _cols(benchmark_json)
-        benchmark = ([to_ns(t) for t in b["ts"]], _floats(b["close"], "close"))
+    prices = {symbol: series(_rows_of(cols, symbol)) for symbol in dict.fromkeys(cols["symbol"])}
+    benchmark = None if benchmark_json is None else series(_cols(benchmark_json))
     ev = json.loads(events_json)
     ev["ts"] = [_parse(v) for v in ev["ts"]]
     o = json.loads(options_json)
@@ -1417,7 +1481,9 @@ def event_study(
         if key in o:
             o[key] = tuple(int(v) for v in o[key])
     res = _options(run, Table(ev, name="events"), prices, benchmark=benchmark, **o)
-    skipped = [[s, t.isoformat() if isinstance(t, datetime) else str(t), r] for s, t, r in res.skipped]
+    skipped = [
+        [s, t.isoformat() if isinstance(t, datetime) else str(t), r] for s, t, r in res.skipped
+    ]
     return {
         "table": table_columns(res.table),
         "events": table_columns(res.events),
@@ -1442,14 +1508,14 @@ def hft_run(config_json: str) -> dict[str, Any]:
         "stats": _plain(payload["stats"]),
         "equity": column_table(
             {
-                "ts_ns": [e["ts_ns"] for e in equity],
+                "ts_ns": [str(e["ts_ns"]) for e in equity],
                 "position": [float(e["position"]) for e in equity],
                 "equity": [float(e["equity"]) for e in equity],
             }
         ),
         "fills": column_table(
             {
-                "exch_ts": [f["exch_ts"] for f in fills],
+                "ts_ns": [str(f["exch_ts"]) for f in fills],
                 "order_id": [f["order_id"] for f in fills],
                 "side": [f["side"] for f in fills],
                 "price_ticks": [f["price_ticks"] for f in fills],
@@ -1485,9 +1551,7 @@ def audit_lookahead(config_json: str, base_dir: str | None, options_json: str) -
     def factory(_data: Any) -> Any:
         return build_strategy(name, params)
 
-    report = _options(
-        run, factory, loaded.data, instruments, config, **json.loads(options_json)
-    )
+    report = _options(run, factory, loaded.data, instruments, config, **json.loads(options_json))
     return _plain(report.to_dict())
 
 

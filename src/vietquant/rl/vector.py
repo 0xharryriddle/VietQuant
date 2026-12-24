@@ -9,7 +9,12 @@ Conventions (shared by both classes here)
 -----------------------------------------
 * ``reset(seed=s)`` seeds copy ``i`` with ``s + i`` and starts episode 0 of its reproducible
   sequence; ``reset()`` without a seed continues each copy's sequence.  ``make_vec(...,
-  seed=s)`` remembers ``s`` and uses it for the first ``reset()`` without a seed.
+  seed=s)`` remembers ``s`` and uses it for the first ``reset()`` without a seed; without a
+  ``seed`` that first reset uses the config's ``seed``, else 0.  Copies therefore get
+  different episode seeds, and differ wherever the seed changes an episode (simulated paths,
+  a random start); a bar environment without ``random_start`` plays the same window in
+  every copy.  A ``SyncVectorEnv`` built from your own callables without a ``seed`` leaves
+  each copy the seed it was built with, so copies built alike play the same episodes.
 * **Same-step autoreset.**  When copy ``i`` ends an episode (``terminated`` or ``truncated``)
   inside ``step``, that step's observation is already the first one of the next episode
   (``env.reset()`` without a seed).  The terminal observation and the episode statistics are
@@ -39,6 +44,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from vietquant.distribution import extra_install_command
 from vietquant.rl.core import Env, Info, Observation
 from vietquant.rl.registry import make
 from vietquant.rl.spaces import Box, Discrete
@@ -50,8 +56,6 @@ __all__ = [
     "make_vec",
     "stack_infos",
 ]
-
-_FAST_HINT = "install the optional [fast] extra: pip install 'vietquant[fast]'"
 
 
 def _count(name: str, value: object) -> int:
@@ -81,6 +85,8 @@ class SyncVectorEnv:
 
     ``env_fns`` are zero-argument callables returning a fresh :class:`Env` each; all copies
     must share the observation and action spaces.  ``step`` takes one action per copy.
+    ``seed`` is used by the first ``reset()`` without a seed: copy ``i`` gets ``seed + i``.
+    Without it each copy starts from the seed it was built with.
     """
 
     def __init__(self, env_fns: Sequence[Callable[[], Env]], *, seed: int | None = None) -> None:
@@ -108,7 +114,7 @@ class SyncVectorEnv:
         self._started = False
         self._returns = [0.0] * self.num_envs
         self._lengths = [0] * self.num_envs
-        self._sampler = random.Random(0 if seed is None else seed)
+        self._sampler = random.Random(self._seed or 0)
 
     def reset(
         self, seed: int | None = None, options: Mapping[str, Any] | None = None
@@ -197,10 +203,12 @@ def make_vec(
 
     ``config`` and ``overrides`` are those of :func:`vietquant.rl.make`.  ``backend="sync"``
     returns a :class:`SyncVectorEnv`; ``backend="numpy"`` (``"vietquant/Trading-v0"`` only,
-    needs ``[fast]``) returns a :class:`BatchedTradingEnv`.  ``seed`` is used by the first
-    ``reset()`` without an explicit seed.
+    needs ``[fast]``) returns a :class:`BatchedTradingEnv`.  ``seed`` (default: the config's
+    ``seed``, else 0) is used by the first ``reset()`` without an explicit seed.
     """
     n = _count("n", n)
+    if seed is None:  # the seed a single environment of this config would start from
+        seed = {**(config or {}), **overrides}.get("seed") or 0
     if backend == "sync":
         return SyncVectorEnv(
             [lambda: make(env_id, config, **overrides) for _ in range(n)], seed=seed
@@ -219,7 +227,8 @@ class BatchedTradingEnv:
 
     ``template`` supplies the prepared features, prices, costs, reward and episode settings
     (its own episode state is not used); every copy trades the same bars, copies differ by
-    episode seed (and so by start bar when ``random_start`` is set).  Actions: an integer
+    episode seed (and so by start bar when ``random_start`` is set).  ``seed`` (default: the
+    template's own seed) is used by the first ``reset()`` without a seed.  Actions: an integer
     array for discrete action sets, a float array of shape ``(n,)`` or ``(n, 1)`` for
     ``"continuous"``.  Rewards are computed exactly as :class:`TradingEnv` does (all four
     reward types).  ``action_masks()`` is always ``None``: Trading-v0 never masks.
@@ -229,7 +238,9 @@ class BatchedTradingEnv:
         try:
             import numpy as np
         except ModuleNotFoundError:
-            raise ValueError(f"BatchedTradingEnv needs NumPy; {_FAST_HINT}") from None
+            raise ValueError(
+                f"BatchedTradingEnv needs NumPy; {extra_install_command('fast')}"
+            ) from None
         from vietquant.rl.trading import TradingEnv
 
         if not isinstance(template, TradingEnv):
@@ -264,12 +275,11 @@ class BatchedTradingEnv:
         self._eta = reward.eta
         self._dd_pen, self._to_pen = reward.drawdown_penalty, reward.turnover_penalty
         self._clip_low = -1.0 if tpl.allow_short else 0.0
-        self._seed = _seed(seed)
-        self._base_seed0 = tpl._base_seed
-        self._np_rng = np.random.default_rng(0 if seed is None else seed)
+        self._seed = tpl._base_seed if seed is None else _seed(seed)
+        self._np_rng = np.random.default_rng(self._seed)
         self._started = False
         n = self.num_envs
-        self._base = [self._base_seed0] * n
+        self._base = [self._seed] * n  # replaced by the first reset, which always has a seed
         self._episode = [-1] * n
         self._alloc()
 

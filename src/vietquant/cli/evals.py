@@ -55,6 +55,13 @@ def _judge_args(p: argparse.ArgumentParser) -> None:
     j.add_argument(
         "--judge-n", type=int, default=1, metavar="N", help="judge votes per answer (default 1)"
     )
+    j.add_argument(
+        "--judge-max-tokens",
+        type=int,
+        default=1024,
+        metavar="N",
+        help="token limit of a judge reply (default 1024); a judge that reasons needs more",
+    )
 
 
 def _data_args(p: argparse.ArgumentParser) -> None:
@@ -129,6 +136,9 @@ def add_evals_parser(commands: argparse._SubParsersAction) -> None:
     p.add_argument("--card", type=Path, metavar="FILE", help="write a Research Card")
     p.add_argument("--ignore-unknown", action="store_true", help="skip ids that match no item")
     p.add_argument("--date", metavar="YYYY-MM-DD")
+    p.add_argument(
+        "--cache", type=Path, metavar="FILE", help="the judge's verdicts (JSONL); reruns resume"
+    )
     _judge_args(p)
     _data_args(p)
 
@@ -193,7 +203,9 @@ def run_evals_command(args: argparse.Namespace) -> int:
     except KeyError as exc:
         return _fail(f"unknown benchmark or suite {exc}")
     except OSError as exc:
-        return _fail(f"unable to read or write a local file ({exc.strerror or 'error'})")
+        from vietquant.cli.common import _file_error
+
+        return _fail(_file_error(exc))
     except (ValueError, TypeError, UnicodeError) as exc:
         return _fail(str(exc) or "invalid evals input")
 
@@ -226,21 +238,32 @@ def _specs(args: argparse.Namespace, *, runnable: bool = False) -> list[Any]:
     return specs
 
 
-def _command(args: argparse.Namespace, spec_id: str) -> str:
-    parts = ["vietquant", "evals", args.evals_command, spec_id, "--model", args.model]
+def _command(args: argparse.Namespace, spec_id: str, *files: Path) -> str:
+    """The command of a result for its card, with the names of files instead of their paths."""
+    from vietquant.evalbench.runners import model_name
+
+    parts = ["vietquant", "evals", args.evals_command, spec_id, *(f.name for f in files)]
+    parts += ["--model", model_name(args.model), "--out", args.out.name or "."]
     for flag, value, default in (
+        ("--label", args.label, None),
         ("--n", getattr(args, "n", 1), 1),
         ("--temperature", getattr(args, "temperature", 0.0), 0.0),
         ("--top-p", getattr(args, "top_p", None), None),
+        ("--reasoning-effort", getattr(args, "reasoning_effort", None), None),
         ("--max-tokens", getattr(args, "max_tokens", 1024), 1024),
         ("--seed", getattr(args, "seed", None), None),
         ("--limit", getattr(args, "limit", None), None),
         ("--sample", getattr(args, "sample", None), None),
         ("--sample-seed", getattr(args, "sample_seed", 0), 0),
         ("--split", getattr(args, "split", None), None),
+        ("--judge-model", args.judge_model and model_name(args.judge_model), None),
+        ("--judge-n", args.judge_n, 1),
+        ("--judge-max-tokens", args.judge_max_tokens, 1024),
     ):
         if value != default:
             parts += [flag, str(value)]
+    if getattr(args, "ignore_unknown", False):
+        parts.append("--ignore-unknown")
     return shlex.join(parts)
 
 
@@ -252,7 +275,9 @@ def _judge(args: argparse.Namespace) -> Any:
     url = args.judge_base_url
     if not url and not os.environ.get("VIETQUANT_JUDGE_BASE_URL"):
         url = getattr(args, "base_url", None)
-    return mod.JudgeConfig.from_env(args.judge_model, base_url=url, n=args.judge_n)
+    return mod.JudgeConfig.from_env(
+        args.judge_model, base_url=url, n=args.judge_n, max_tokens=args.judge_max_tokens
+    )
 
 
 def _gen_config(args: argparse.Namespace, model: str, base_url: str | None) -> Any:
@@ -290,10 +315,10 @@ def _options(args: argparse.Namespace) -> Any:
     )
 
 
-def _progress(done: int, total: int) -> None:
+def _progress(done: int, total: int, what: str = "") -> None:
     if not sys.stderr.isatty():  # a redirected log gets the summary line, not one line per item
         return
-    print(f"\r{done}/{total} answered", end="", file=sys.stderr, flush=True)
+    print(f"\r{what}{done}/{total} answered", end="", file=sys.stderr, flush=True)
 
 
 def _load_results(paths: list[Path]) -> list[dict[str, Any]]:
@@ -331,7 +356,32 @@ def _summary(result: dict[str, Any]) -> str:
         text += f"; macro-F1 {m['macro_f1']:.3f}, MCC {m['mcc']:.3f}"
     if result["missing"]:
         text += f"; {result['missing']} item(s) without a response"
+    replies = n * result["n_items"]
+    if result.get("unread"):
+        text += f"; no single answer read in {result['unread']} of {replies} replies"
+    if result.get("cut_off"):
+        limit = (result.get("settings") or {}).get("max_tokens")
+        where, fix = ("the token limit", "raise it")
+        if limit:  # not known for replies from a file
+            where, fix = f"{limit} tokens", "raise --max-tokens"
+        text += f"; cut off at {where}: {result['cut_off']} of {replies} replies ({fix})"
     return text
+
+
+def _failures(result: dict[str, Any], where: str = "") -> int:
+    """Print what failed; the exit code is 1 when anything did."""
+    failed = result["errors"]
+    for ident in failed[:5]:
+        details = (sample.get("detail", "") for sample in result["samples"][ident])
+        why = next(d for d in details if d.startswith(("request failed", "judge failed")))
+        print(f"vietquant: warning: {where}{ident}: {why}", file=sys.stderr)
+    if failed:
+        print(
+            f"vietquant: error: {where}{len(failed)} item(s) failed and scored 0; "
+            "rerun with the same --cache file to retry them",
+            file=sys.stderr,
+        )
+    return 1 if failed else 0
 
 
 def _write(path: Path, text: str) -> None:
@@ -447,9 +497,10 @@ def _run(args: argparse.Namespace) -> int:
                 )
             print(file=sys.stderr)
         except EvalError as exc:
+            print(file=sys.stderr)
             if len(specs) == 1:
                 raise
-            print(f"\nvietquant: error: {spec.id}: {exc}", file=sys.stderr)
+            print(f"vietquant: error: {spec.id}: {exc}", file=sys.stderr)
             failed += 1
             continue
         path = args.out / f"{spec.id}.json"
@@ -467,15 +518,7 @@ def _run(args: argparse.Namespace) -> int:
                 code_version=version("vietquant"),
             ).write(card_path)
             print(f"wrote {card_path}")
-        for ident in result["errors"][:5]:
-            print(f"vietquant: warning: request failed for {ident}", file=sys.stderr)
-        if result["errors"]:
-            print(
-                f"vietquant: error: {len(result['errors'])} item(s) failed and scored 0; "
-                "rerun with the same --cache file to retry them",
-                file=sys.stderr,
-            )
-            failed += 1
+        failed += _failures(result)
     if len(results) > 1 or args.suite:
         if results:
             suite = report.suite_result(results, suite=args.suite, paths=paths)
@@ -491,7 +534,7 @@ def _score(args: argparse.Namespace) -> int:
 
     from vietquant.card import Meter
     from vietquant.evals import report
-    from vietquant.evals.run import evaluate, responses_from_file
+    from vietquant.evals.run import cut_off_from_file, evaluate, responses_from_file
 
     responses = responses_from_file(args.responses)
     sha = hashlib.sha256(args.responses.read_bytes()).hexdigest()
@@ -512,27 +555,21 @@ def _score(args: argparse.Namespace) -> int:
             offline=args.offline,
             date=args.date,
             ignore_unknown=args.ignore_unknown,
+            cut_off=cut_off_from_file(args.responses),
+            cache=args.cache,
         )
     report.write_json(args.out, result)
     print(_summary(result))
     print(f"wrote {args.out}")
     if args.card:
-        command = shlex.join(
-            [
-                "vietquant",
-                "evals",
-                "score",
-                args.benchmark,
-                args.responses.name,
-                "--model",
-                args.model,
-            ]
-        )
         report.make_card(
-            result, command=command, cost=meter.cost(), code_version=version("vietquant")
+            result,
+            command=_command(args, args.benchmark, args.responses),
+            cost=meter.cost(),
+            code_version=version("vietquant"),
         ).write(args.card)
         print(f"wrote {args.card}")
-    return 0
+    return _failures(result)
 
 
 def _import(args: argparse.Namespace) -> int:
@@ -618,7 +655,7 @@ def _gate(args: argparse.Namespace) -> int:
 
 
 def _sweep(args: argparse.Namespace) -> int:
-    from vietquant.evals import sweep
+    from vietquant.evals import report, sweep
     from vietquant.evals.core import EvalError
 
     checkpoints = sweep.load_checkpoints(args.checkpoints)
@@ -629,22 +666,29 @@ def _sweep(args: argparse.Namespace) -> int:
     if not ids:
         raise EvalError("name --suite or --benchmark")
 
-    def progress(label: str, bench: str, done: int, total: int) -> None:
-        print(f"\r{label} {bench} {done}/{total}", end="", file=sys.stderr, flush=True)
-
-    table = sweep.run_sweep(
-        checkpoints,
-        ids,
-        args.out,
-        base_url=args.base_url,
-        gen=_gen_kwargs(args),
-        options=_options(args),
-        on_progress=progress,
-    )
-    print(file=sys.stderr)
+    try:
+        table = sweep.run_sweep(
+            checkpoints,
+            ids,
+            args.out,
+            base_url=args.base_url,
+            gen=_gen_kwargs(args),
+            options=_options(args),
+            on_progress=lambda label, bench, done, total: _progress(
+                done, total, f"{label} {bench} "
+            ),
+        )
+    finally:
+        print(file=sys.stderr)  # the end of the progress line
     print(sweep.sweep_markdown(table), end="")
     print(f"wrote {args.out / 'sweep.json'} and {args.out / 'sweep.md'}")
-    return 0
+    failed = 0
+    for bench, data in table["benchmarks"].items():
+        for row in data["rows"]:
+            if "failed" in row:
+                result = report.load_result(args.out / row["label"] / f"{bench}.json")
+                failed |= _failures(result, f"{row['label']} {bench}: ")
+    return failed
 
 
 _HANDLERS = {

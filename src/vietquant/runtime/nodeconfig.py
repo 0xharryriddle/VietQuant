@@ -4,6 +4,7 @@ validate a JSON config, the top-level keys and the kill switch file paths.
 
 from __future__ import annotations
 
+import re
 from collections.abc import (
     Iterable,
     Mapping,
@@ -116,9 +117,20 @@ def _time(value: Any, path: str) -> int:
 
 _STATE_DEFAULT = "vietquant-killswitch.json"
 _TRIGGER_DEFAULT = "vietquant-kill"
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _MODES = ("backtest", "paper", "testnet", "live")
 # finished orders a paper, testnet or live node keeps in memory (``run.retain_orders``)
 _RETAIN_ORDERS = 10_000
+
+
+def _file_label(config: Mapping[str, Any]) -> str | None:
+    """The config's ``name`` as it appears in default file names: characters other than
+    letters, digits, ``.``, ``_`` and ``-`` become ``_``."""
+    raw = config.get("name")
+    if not isinstance(raw, str):
+        return None
+    label = _UNSAFE_NAME.sub("_", raw.strip()).strip("._")[:64]
+    return label or None
 
 
 def killswitch_paths(
@@ -126,14 +138,21 @@ def killswitch_paths(
 ) -> tuple[Path | None, Path | None]:
     """``(state file, trigger file)`` of a node config: the ``killswitch.state_file`` and
     ``trigger_file`` (relative paths resolve against ``base_dir``, the config's directory), and
-    for ``testnet`` and ``live`` nodes ``vietquant-killswitch.json`` / ``vietquant-kill`` there
-    when not given.  ``vietquant live kill`` uses it to reach a running node's switch."""
+    for ``testnet`` and ``live`` nodes defaults there when not given:
+    ``vietquant-killswitch-<name>.json`` / ``vietquant-kill-<name>`` after the config's
+    ``name``.  A config without a ``name``, or with ``killswitch.scope: "shared"``, gets the
+    directory-wide ``vietquant-killswitch.json`` / ``vietquant-kill`` that every such node there
+    shares.  Only the config decides, so ``vietquant live kill CONFIG``, ``live run``, the API
+    server and the Python API reach the same files."""
     base = base_dir or Path.cwd()
     try:
         section = KillConfig.from_dict(config.get("killswitch"))
     except (ValueError, TypeError) as exc:
         raise NodeConfigError(str(exc)) from None
     chosen = mode or config.get("mode", "paper")
+    label = None if section.scope == "shared" else _file_label(config)
+    state_default = _STATE_DEFAULT if label is None else f"vietquant-killswitch-{label}.json"
+    trigger_default = _TRIGGER_DEFAULT if label is None else f"vietquant-kill-{label}"
 
     def resolve(value: str | None, default: str) -> Path | None:
         if value is None:
@@ -141,9 +160,25 @@ def killswitch_paths(
         path = Path(value)
         return path if path.is_absolute() else base / path
 
-    return resolve(section.state_file, _STATE_DEFAULT), resolve(
-        section.trigger_file, _TRIGGER_DEFAULT
+    return resolve(section.state_file, state_default), resolve(
+        section.trigger_file, trigger_default
     )
 
 
-__all__ = ["NodeConfigError", "killswitch_paths"]
+def legacy_killswitch_paths(
+    config: Mapping[str, Any], *, base_dir: Path | None = None, mode: str | None = None
+) -> tuple[Path | None, Path | None]:
+    """The directory-wide default files a node used before default files were named after the
+    node, where they differ from its own (``None`` where they do not).  An armed state or a
+    pending request there still blocks the node's start and a request there still trips it:
+    an upgrade never re-arms a switch."""
+    own = killswitch_paths(config, base_dir=base_dir, mode=mode)
+    shared_section = {**(config.get("killswitch") or {}), "scope": "shared"}
+    shared = killswitch_paths(
+        {**config, "killswitch": shared_section}, base_dir=base_dir, mode=mode
+    )
+    state, trigger = (None if s == o else s for s, o in zip(shared, own, strict=True))
+    return state, trigger
+
+
+__all__ = ["NodeConfigError", "killswitch_paths", "legacy_killswitch_paths"]

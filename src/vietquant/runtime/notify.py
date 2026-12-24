@@ -23,20 +23,22 @@ Pieces:
 * :class:`RateLimiter` -- at most ``limit`` messages per ``window_s``; suppressed messages are
   counted and reported on the next delivered one.
 * :class:`NotificationManager` -- noise matrix, templates, rate limit, optional background
-  delivery thread; ``NotificationManager.from_config(config)`` is the node integration point.
+  delivery (a thread per channel); ``NotificationManager.from_config(config)`` is the node
+  integration point.
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import itertools
 import json
 import logging
 import os
 import queue
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.client import HTTPException
@@ -55,6 +57,7 @@ DEFAULT_TEMPLATES = {
     "error": "Error in {component}: {message}",
     "reject": "Order rejected {symbol}: {reason}",
     "kill_switch": "KILL SWITCH armed: {reason}",
+    "exit_waits": "Exit close {state} {symbol} (executor {executor}): {reason}",
 }
 
 
@@ -307,12 +310,16 @@ class NotificationManager:
 
     ``settings`` maps an event kind, or ``"<kind>.<reason>"`` for events whose ``reason`` field is
     set, to ``"on"``, ``"silent"`` (delivered without a notification sound) or ``"off"``; the
-    most specific key wins, missing keys mean ``"on"``.  Kinds in ``bypass_rate_limit`` (default
-    ``kill_switch``) are never suppressed.  ``notify`` never raises: failures are logged
+    most specific key wins, missing keys mean ``"on"``.  Kinds in ``bypass_rate_limit``, or
+    ``"<kind>.<state>"`` for events whose ``state`` field is set (default ``kill_switch`` and
+    ``exit_waits.blocked``: a protective close that cannot be sent), are never suppressed by
+    the rate limit.  ``notify`` never raises: failures are logged
     (redacted) and returned as a count of channels that accepted the message.
 
-    With ``background=True`` delivery runs on a daemon thread; call :meth:`flush` to wait for the
-    queue and :meth:`close` to stop it."""
+    With ``background=True`` each channel delivers on its own daemon thread, so a slow channel
+    never holds up the caller (a node's event loop: :meth:`from_config` defaults to it) nor
+    another channel, and a message that is never rate limited goes before the ones queued
+    earlier; :meth:`flush` waits for the queues and :meth:`close` stops the threads."""
 
     def __init__(
         self,
@@ -321,7 +328,7 @@ class NotificationManager:
         settings: Mapping[str, str] | None = None,
         templates: Mapping[str, str] | None = None,
         rate_limiter: RateLimiter | None = None,
-        bypass_rate_limit: Sequence[str] = ("kill_switch",),
+        bypass_rate_limit: Sequence[str] = ("kill_switch", "exit_waits.blocked"),
         background: bool = False,
     ) -> None:
         self.channels = tuple(channels)
@@ -338,12 +345,11 @@ class NotificationManager:
         self.rate_limiter = rate_limiter or RateLimiter()
         self.bypass = frozenset(bypass_rate_limit)
         self.sent = 0
-        self._queue: queue.Queue[tuple[str, NotifyEvent, bool] | None] | None = None
-        self._thread: threading.Thread | None = None
-        if background:
-            self._queue = queue.Queue()
-            self._thread = threading.Thread(target=self._worker, name="vq-notify", daemon=True)
-            self._thread.start()
+        self._sent_lock = threading.Lock()
+        self.background = background
+        self._lanes: dict[int, _Lane] = {}  # by id of the channel, made at its first message
+        self._order = itertools.count()
+        self._closed = False
 
     @property
     def enabled(self) -> bool:
@@ -361,7 +367,8 @@ class NotificationManager:
         manager.  Keys: ``channels`` (list of ``{"type": "webhook", "url_env", "secret_env",
         "name", "timeout"}`` or ``{"type": "telegram", "token_env", "chat_id_env", "api_base",
         "name", "timeout"}``), ``settings``, ``templates``, ``rate_limit`` (``{"limit",
-        "window_s"}``), ``bypass_rate_limit``, ``background``.  Unknown keys raise."""
+        "window_s"}``), ``bypass_rate_limit``, ``background`` (default ``true``: a node's event
+        loop never waits for a channel; ``false`` delivers in the caller).  Unknown keys raise."""
         if not config:
             return cls()
         allowed = {
@@ -394,8 +401,10 @@ class NotificationManager:
             settings=config.get("settings"),
             templates=config.get("templates"),
             rate_limiter=RateLimiter(clock=clock, **limit),
-            bypass_rate_limit=config.get("bypass_rate_limit", ("kill_switch",)),
-            background=bool(config.get("background", False)),
+            bypass_rate_limit=config.get(
+                "bypass_rate_limit", ("kill_switch", "exit_waits.blocked")
+            ),
+            background=bool(config.get("background", True)),
         )
 
     def mode(self, event: NotifyEvent) -> str:
@@ -419,50 +428,139 @@ class NotificationManager:
         mode = self.mode(event)
         if mode == "off":
             return 0
-        if event.kind not in self.bypass and not self.rate_limiter.allow():
+        bypass = event.kind in self.bypass or (
+            f"{event.kind}.{event.fields.get('state', '')}" in self.bypass
+        )
+        if not bypass and not self.rate_limiter.allow():
             return 0
         text = self.render(event)
         if self.rate_limiter.suppressed:
             text += f" ({self.rate_limiter.suppressed} earlier messages suppressed)"
             self.rate_limiter.suppressed = 0
-        if self._queue is not None:
-            self._queue.put((text, event, mode == "silent"))
+        if not self.background:
+            return self._deliver(text, event, mode == "silent")
+        if self._closed:
+            log.warning("notification %s after close: not sent", _label(event))
             return 0
-        return self._deliver(text, event, mode == "silent")
+        # all ``exit_waits`` messages share one rank, or a "blocked" overtakes the "gone" before it
+        rank = 0 if bypass or event.kind == "exit_waits" else 1
+        job = (rank, next(self._order), (text, event, mode == "silent"))
+        for channel in self.channels:
+            lane = self._lanes.get(id(channel))
+            if lane is None:
+                lane = self._lanes[id(channel)] = _Lane(self, channel)
+            lane.jobs.put(job)
+        return 0
 
     def _deliver(self, text: str, event: NotifyEvent, silent: bool) -> int:
-        accepted = 0
-        for channel in self.channels:
-            try:
-                ok = channel.enabled and channel.send(text, event, silent=silent)
-            except Exception as exc:  # a notifier must never break trading
-                log.warning("notify channel %s raised %s", channel.name, type(exc).__name__)
-                ok = False
-            accepted += bool(ok)
-        self.sent += accepted
-        return accepted
+        return sum(self._send(channel, text, event, silent) for channel in self.channels)
 
-    def _worker(self) -> None:
-        assert self._queue is not None
+    def _send(self, channel: Notifier, text: str, event: NotifyEvent, silent: bool) -> bool:
+        try:
+            ok = bool(channel.enabled and channel.send(text, event, silent=silent))
+        except Exception as exc:  # a notifier must never break trading
+            log.warning("notify channel %s raised %s", channel.name, type(exc).__name__)
+            ok = False
+        if ok:
+            with self._sent_lock:
+                self.sent += 1
+        return ok
+
+    def flush(self, timeout: float | None = 10.0) -> bool:
+        """Wait until the queued messages were delivered (background mode), at most ``timeout``
+        seconds for all channels together (``None``: as long as it takes).  ``False``, logged as
+        a warning, when some were still queued then."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        for lane in self._lanes.values():
+            jobs = lane.jobs
+            with jobs.all_tasks_done:
+                while jobs.unfinished_tasks:
+                    left = None if deadline is None else deadline - time.monotonic()
+                    if left is not None and left <= 0:
+                        log.warning("notifications not delivered within %g s", timeout)
+                        return False
+                    jobs.all_tasks_done.wait(left)
+        return True
+
+    def close(self, timeout: float = 10.0) -> None:
+        """Stop the delivery threads (background mode; a second call does nothing).  Every
+        channel gets up to ``timeout`` seconds, side by side, for what it has queued, messages
+        that are never rate limited first.  What has not gone out by then is not sent: one
+        warning gives its number and kinds per channel.  Blocks: call it off an event loop."""
+        if self._closed:
+            return
+        self._closed = True
+        lanes = list(self._lanes.values())
+        for lane in lanes:
+            lane.jobs.put((_LAST, next(self._order), None))
+        deadline = time.monotonic() + timeout
+        for lane in lanes:
+            lane.thread.join(max(0.0, deadline - time.monotonic()))
+        missed = []
+        for lane in lanes:
+            if not lane.thread.is_alive():
+                continue
+            kinds = Counter([_label(lane.sending)] if lane.sending is not None else [])
+            while True:  # what it never started; the stop goes back for when the channel answers
+                try:
+                    _, _, job = lane.jobs.get_nowait()
+                except queue.Empty:
+                    break
+                lane.jobs.task_done()
+                if job is not None:
+                    kinds[_label(job[1])] += 1
+            lane.jobs.put((_LAST, next(self._order), None))
+            if kinds:
+                listed = ", ".join(f"{n} {kind}" for kind, n in sorted(kinds.items()))
+                missed.append(f"{lane.channel.name}: {sum(kinds.values())} ({listed})")
+        if missed:
+            log.warning(
+                "notifications not delivered within %g s of the stop, not sent: %s",
+                timeout,
+                "; ".join(missed),
+            )
+
+
+#: an item of a channel's queue: ``(0 for a message that is never rate limited else 1, arrival,
+#: (text, event, silent))``, or the stop ``(_LAST, arrival, None)``, which comes after every message
+_Job = tuple[int, int, tuple[str, NotifyEvent, bool] | None]
+_LAST = 2
+
+
+def _label(event: NotifyEvent) -> str:
+    """``kind``, or ``kind.state`` for an event with a ``state`` field."""
+    state = event.fields.get("state")
+    return f"{event.kind}.{state}" if state else event.kind
+
+
+class _Lane:
+    """One channel's queue (of :data:`_Job`) and delivery thread: a channel that hangs holds up
+    only its own messages."""
+
+    def __init__(self, manager: NotificationManager, channel: Notifier) -> None:
+        self.channel = channel
+        self.jobs: queue.PriorityQueue[_Job] = queue.PriorityQueue()
+        self.sending: NotifyEvent | None = None  # the message being delivered now
+        self.thread = threading.Thread(
+            target=self._run,
+            args=(manager, self.jobs),
+            name=f"vq-notify-{channel.name}",
+            daemon=True,
+        )
+        self.thread.start()
+
+    def _run(self, manager: NotificationManager, jobs: queue.PriorityQueue[_Job]) -> None:
         while True:
-            item = self._queue.get()
+            _, _, job = jobs.get()
             try:
-                if item is None:
+                if job is None:
                     return
-                self._deliver(*item)
+                text, event, silent = job
+                self.sending = event
+                manager._send(self.channel, text, event, silent)
+                self.sending = None
             finally:
-                self._queue.task_done()
-
-    def flush(self) -> None:
-        """Wait until queued messages were delivered (background mode)."""
-        if self._queue is not None:
-            self._queue.join()
-
-    def close(self) -> None:
-        if self._queue is not None and self._thread is not None:
-            self._queue.put(None)
-            self._thread.join(timeout=10)
-            self._queue = self._thread = None
+                jobs.task_done()
 
 
 __all__ = [

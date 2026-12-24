@@ -20,6 +20,7 @@ from vietquant.backtest.margin import MarginEvent, MarginItem, MarginPolicy, ass
 from vietquant.core.domain import Fill, Instrument, Side
 from vietquant.data.fol import ForeignRoomRecord, RoomLedger, RoomRejected
 from vietquant.markets.base import MarketRules
+from vietquant.markets.vn_history import share_release
 
 if TYPE_CHECKING:
     from vietquant.backtest.config import BacktestConfig
@@ -172,6 +173,17 @@ class BarAccount:
         days = self.settlement.days
         return rules.settlement_days if days is None else days
 
+    def _proceeds_due(self, rules: MarketRules, today: date) -> date:
+        """Date the proceeds of a sale on ``today`` settle: ``CashSettlement.days`` trade dates
+        on, else the cycle the venue applied to that trade date
+        (:func:`~vietquant.markets.vn_history.share_release`, so the sales of 2022-08-25 and
+        2022-08-26 on the Vietnamese stock venues settle T+2, not T+3)."""
+        assert self.settlement is not None
+        days = self.settlement.days
+        if days is None:
+            return share_release(rules, today).day
+        return rules.calendar.add_trade_dates(today, days)
+
     def settlement_issue(
         self, fill: Fill, rules: MarketRules | None, today: date, leverage: Decimal
     ) -> str:
@@ -189,7 +201,9 @@ class BarAccount:
         mult = self._instruments[fill.symbol].multiplier
         cost = fill.quantity * fill.price * mult + fill.fee
         settled = p.cash - ledger.unsettled
-        allowance = max(p.equity, _ZERO) * max(leverage - _ONE, _ZERO)
+        # a dividend not paid yet is neither settled cash nor collateral for the allowance
+        usable = p.equity - max(p.dividends_receivable, _ZERO)
+        allowance = max(usable, _ZERO) * max(leverage - _ONE, _ZERO)
         short = cost - settled - allowance
         if short <= 0:
             return ""
@@ -225,7 +239,7 @@ class BarAccount:
             closed = min(fill.quantity, before)
             mult = self._instruments[fill.symbol].multiplier
             proceeds = closed * fill.price * mult - fill.fee * closed / fill.quantity
-            ledger.add(rules.calendar.add_trading_days(today, n), proceeds)
+            ledger.add(self._proceeds_due(rules, today), proceeds)
 
     # -- foreign room ---------------------------------------------------------------------
 
@@ -273,7 +287,7 @@ class BarAccount:
         if closed != closed.to_integral_value():
             return
         n = 0 if rules is None else rules.settlement_days
-        due = today if rules is None or n == 0 else rules.calendar.add_trading_days(today, n)
+        due = today if rules is None or n == 0 else share_release(rules, today).day
         ledger.sell(int(closed), due)
 
     # -- futures --------------------------------------------------------------------------

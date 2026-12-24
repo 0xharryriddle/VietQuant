@@ -15,8 +15,8 @@ plugins run in this process with the user's full permissions.
 
 from __future__ import annotations
 
-import configparser
 import hashlib
+import importlib.metadata
 import json
 import re
 import shlex
@@ -67,6 +67,8 @@ _HASH = re.compile(r"^[0-9a-f]{64}$")
 _URL = re.compile(r"^https://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]{1,500}$")
 # a superset of the name rules of the slots; each registry applies its own rule on load
 _EP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:-]{0,95}$")
+# what importlib.metadata reads as one entry-point value: module, optional :attr, optional [extras]
+_EP_TARGET = re.compile(r"[\w.]+\s*(?::\s*[\w.]+\s*)?(?:\[[^\[\]\n]*\]\s*)?")
 _FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,200}\.(whl|tar\.gz)$")
 _MAX_MEMBER = 1_048_576
 _KEYS = (
@@ -152,16 +154,38 @@ def entry_points_of(path: Path | str) -> dict[str, dict[str, str]]:
     return _entry_points(Path(path), _members(Path(path)))
 
 
+class _Metadata(importlib.metadata.Distribution):
+    """The metadata files of an artifact as :mod:`importlib.metadata` sees an installed
+    distribution: entry points are then read by the parser that loads plugins, line for line
+    (an indented ``[group]`` is a new group there, not the continuation of a value)."""
+
+    def __init__(self, members: Mapping[str, bytes]) -> None:
+        self._members = members
+
+    def read_text(self, filename: str) -> str | None:
+        raw = self._members.get(filename)
+        return None if raw is None else raw.decode("utf-8")
+
+    def locate_file(self, path: Any) -> Any:
+        raise NotImplementedError("an artifact read in place has no installed files")
+
+
 def _entry_points(path: Path, members: Mapping[str, bytes]) -> dict[str, dict[str, str]]:
     groups = set(plugin_groups())
     found: dict[str, dict[str, str]] = {}
     if "entry_points.txt" in members or path.name.endswith(".whl"):
-        parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
-        parser.optionxform = str  # type: ignore[assignment]
-        parser.read_string(members.get("entry_points.txt", b"").decode("utf-8"))
-        for group in parser.sections():
-            if group in groups:
-                found[group] = {k.strip(): v.strip() for k, v in parser.items(group)}
+        try:
+            points = _Metadata(members).entry_points
+        except (UnicodeError, ValueError, TypeError):  # not UTF-8, or a line without "="
+            raise MarketplaceError(f"{path.name}: entry_points.txt cannot be read") from None
+        for point in points:
+            if point.group not in groups:
+                continue
+            names = found.setdefault(point.group, {})
+            if names.setdefault(point.name, point.value) != point.value:
+                raise MarketplaceError(
+                    f"{path.name}: entry point {point.name!r} of {point.group} is declared twice"
+                )
     elif "pyproject.toml" in members:
         try:
             project = tomllib.loads(members["pyproject.toml"].decode("utf-8"))
@@ -263,7 +287,11 @@ def validate_entry(raw: Any, where: str = "entry") -> dict[str, Any]:
             raise MarketplaceError(f"{where}.entry_points.{group}: expected name: target pairs")
         clean_eps[group] = {}
         for ep_name, target in names.items():
-            if not _EP_NAME.fullmatch(str(ep_name)) or not isinstance(target, str) or not target:
+            if (
+                not _EP_NAME.fullmatch(str(ep_name))
+                or not isinstance(target, str)
+                or not _EP_TARGET.fullmatch(target)
+            ):
                 raise MarketplaceError(
                     f"{where}.entry_points.{group}: names match {_EP_NAME.pattern}, "
                     "targets are 'module:object'"

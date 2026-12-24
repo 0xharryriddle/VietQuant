@@ -22,7 +22,7 @@ import math
 import random
 from collections.abc import Sequence
 
-from vietquant.stats._validate import int_at_least
+from vietquant.stats._validate import int_at_least, is_flat
 
 _LOG_2PI = math.log(2.0 * math.pi)
 _FLOOR = 1e-10
@@ -56,6 +56,15 @@ class GaussianHMM:
     all ``n_iter`` iterations before the log-likelihood gain fell below ``tol``) and
     ``loglik_trace`` (the log-likelihood at the start of every iteration of that stage, then at
     the returned parameters; EM never decreases it).
+
+    ``min_variance`` is a fraction of each feature's variance over the data passed to
+    :meth:`fit`: no state variance of feature ``f`` falls below ``min_variance * var(x_f)``, so
+    the floor follows the units and scale of the features (returns as fractions or in percent,
+    one-minute or daily bars).  The default ``1e-4`` gives daily returns with 1% volatility the
+    floor of ``1e-8`` they had when the floor was absolute; a caller who passes an absolute
+    floor now gets that number times the feature variance (divide by the variance to keep the
+    old floor).  A feature that is constant over the training data, up to rounding (a range
+    of at most ``1e-9`` of its largest magnitude), is rejected.
     """
 
     def __init__(
@@ -66,7 +75,7 @@ class GaussianHMM:
         tol: float = 1e-6,
         restarts: int = 5,
         seed: int = 0,
-        min_variance: float = 1e-8,
+        min_variance: float = 1e-4,
     ) -> None:
         self.n_states = int_at_least(n_states, "n_states", 2)
         self.n_iter = int_at_least(n_iter, "n_iter")
@@ -166,8 +175,22 @@ class GaussianHMM:
             betas[t] = [sum(trans[i][j] * nxt[j] for j in range(k)) for i in range(k)]
         return betas
 
+    def _floors(self, rows: Rows) -> list[float]:
+        """Per-feature variance floor: ``min_variance`` times the feature's variance."""
+        n = len(rows)
+        floors = []
+        for f in range(len(rows[0])):
+            col = [r[f] for r in rows]
+            mean = math.fsum(col) / n
+            var = math.fsum((v - mean) ** 2 for v in col) / n
+            if var == 0.0 or is_flat(col):  # its variance would be the rounding of the mean
+                raise ValueError(f"feature {f} is constant over the data to fit")
+            floors.append(self.min_variance * var)
+        return floors
+
     def _initial(self, rows: Rows, attempt: int, rng: random.Random) -> tuple[Rows, Rows]:
         k, d, n = self.n_states, len(rows[0]), len(rows)
+        floors = self._floors(rows)
         mean0 = sum(r[0] for r in rows) / n
         if attempt == 0:
             order = sorted(range(n), key=lambda i: abs(rows[i][0] - mean0))
@@ -200,7 +223,7 @@ class GaussianHMM:
                 [
                     max(
                         sum((r[f] - m[f]) ** 2 for r in members) / len(members),
-                        self.min_variance,
+                        floors[f],
                     )
                     for f in range(d)
                 ]
@@ -218,6 +241,7 @@ class GaussianHMM:
         n_iter: int | None = None,
     ) -> tuple[float, Rows, Rows, Rows, list[float], bool, list[float]]:
         k, d, n = self.n_states, len(rows[0]), len(rows)
+        floors = self._floors(rows)
         stay = 0.9
         if trans is None or pi is None:
             trans = [
@@ -282,7 +306,7 @@ class GaussianHMM:
                     m = sum([g * x for g, x in zip(gj, cols[f], strict=True)]) / w
                     v = sum([g * (x - m) ** 2 for g, x in zip(gj, cols[f], strict=True)]) / w
                     means[j][f] = m
-                    variances[j][f] = max(v, self.min_variance)
+                    variances[j][f] = max(v, floors[f])
         else:
             # the last M-step ran after the last evaluation: score the parameters returned
             dens, scale = self._emissions(rows, (means, variances))

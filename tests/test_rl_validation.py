@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.rl.agents import QLearningAgent
 from vietquant.rl.validation import (
@@ -75,12 +76,14 @@ def test_walk_forward_is_causal_disjoint_and_stitches():
     )
     n_folds = result.config["n_folds"]
     assert n_folds == 3  # 330 bars: folds end at 203, 253, 303 (a 4th would need 353)
+    seen = seen[1:]  # the first call builds the whole-data env whose calendar plans the folds
     # per fold: a train env then a test env, in order, strictly later and separated by embargo
     for k in range(n_folds):
         train, test = seen[2 * k], seen[2 * k + 1]
         assert train[2][-1] < test[2][0]  # last train decision precedes first test decision
         ts = {d.isoformat(): i for i, d in enumerate(_iso_times(data))}
-        assert ts[test[0]] - ts[train[1]] == 4  # embargo bars skipped, then the next bar
+        # 3 embargo bars skipped: the test decides from the close of the last one
+        assert ts[test[0]] - ts[train[1]] == 3
     tests = [seen[2 * k + 1][2] for k in range(n_folds)]
     for a, b in itertools.pairwise(tests):
         assert not set(a) & set(b)  # test periods are disjoint
@@ -90,6 +93,7 @@ def test_walk_forward_is_causal_disjoint_and_stitches():
         compound = math.prod(1.0 + r["total_return"] for r in rows)
         assert result.stitched[name][-1] == pytest.approx(compound)
         assert len(result.stitched[name]) == 1 + sum(r["steps"] for r in rows)
+        assert [r["steps"] for r in rows] == [50] * n_folds  # one return per test bar
     assert len(result.stitched_ts) == len(result.stitched["agent"])
     assert result.stitched_ts == sorted(result.stitched_ts)
     # flat never trades: zero return, zero cost
@@ -123,24 +127,99 @@ def test_walk_forward_deterministic_and_frozen_agent():
     assert f0(first) == f0(retrained)
 
 
-def test_walk_forward_matches_manual_buy_and_hold_fold():
+def test_walk_forward_stitches_every_test_bar_once_after_costs():
     data = market()
-    result = walk_forward(
-        bar_env_factory(features=FEATURES, commission_bps=0.0, slippage_bps=0.0),
-        q_agent,
-        data,
-        train_bars=150,
-        test_bars=60,
-        episodes=1,
+    factory = bar_env_factory(
+        features=FEATURES,
+        commission_bps=5.0,
+        slippage_bps=3.0,
+        episode_length=30,  # training episodes are random 30-bar windows ...
+        random_start=True,
     )
-    # zero costs: buy-and-hold fold return is the product of (close/prev close) over test bars,
-    # except the first step which earns open->close only
-    row = next(r for r in result.folds if r["policy"] == "buy_and_hold" and r["fold"] == 0)
-    sliced = data.between(data.timeline[0], data.timeline[210 - 1])  # fold 0 test = bars [150, 210)
-    closes = [float(c) for c in sliced.series("AAA", "close")[1]][150:210]
-    opens = [float(c) for c in sliced.series("AAA", "open")[1]][150:210]
-    expected = closes[-1] / opens[1] - 1.0  # buy at the open of the second test bar
-    assert row["total_return"] == pytest.approx(expected, rel=1e-9)
+    result = walk_forward(factory, q_agent, data, train_bars=150, test_bars=60, episodes=2)
+    # ... but each test is the whole 60-bar window: it decides at the close of bar s - 1 and buys
+    # at the open of bar s, paying 8 bps on the whole equity once, then holds, so the equity at
+    # the close of bar t is (1 - 8 bps) * close[t] / open[s]; folds start at 150, 210, 270
+    closes = [float(c) for c in data.series("AAA", "close")[1]]
+    opens = [float(c) for c in data.series("AAA", "open")[1]]
+    keep = 1.0 - 8.0 / 1e4
+    rows = [r for r in result.folds if r["policy"] == "buy_and_hold"]
+    assert [(r["steps"], r["ruined"]) for r in rows] == [(60, False)] * 3
+    by_hand, level = [1.0], 1.0
+    for row, s in zip(rows, (150, 210, 270), strict=True):
+        assert row["total_return"] == pytest.approx(keep * closes[s + 59] / opens[s] - 1.0)
+        by_hand += [level * keep * closes[t] / opens[s] for t in range(s, s + 60)]
+        level = by_hand[-1]
+    assert result.stitched["buy_and_hold"] == pytest.approx(by_hand, rel=1e-12)
+    stamps = [d.isoformat() for d in _iso_times(data)]
+    assert result.stitched_ts == stamps[149:330]  # the close before the first test bar, then each
+    assert all(len(curve) == 181 for curve in result.stitched.values())
+
+
+def test_walk_forward_counts_the_bars_of_the_environment_not_of_every_symbol():
+    # AAA misses one bar (a halted day) that BBB has: Trading-v0 on AAA and PairsTrading-v0 on
+    # both trade only on AAA's 329 bars, so the folds are planned on those and the test windows
+    # hold each of those bars once (the union timeline has 330)
+    _, bars = synthetic_universe(["AAA", "BBB"], start=T0, periods=330, seed=1)
+    halted = sorted({b.ts_ns for b in bars})[200]
+    data = MarketData.from_bars([b for b in bars if not (b.symbol == "AAA" and b.ts_ns == halted)])
+    own = [from_ns(t).isoformat() for t in data.series("AAA", "close")[0]]
+    assert len(data.timeline) == 330 and len(own) == 329
+    trading = bar_env_factory(symbol="AAA", features=FEATURES, commission_bps=0.0, slippage_bps=0.0)
+    pairs = bar_env_factory("vietquant/PairsTrading-v0", symbols=["AAA", "BBB"])
+    results = {}
+    for name, factory in (("trading", trading), ("pairs", pairs)):
+        result = walk_forward(factory, q_agent, data, train_bars=150, test_bars=50, episodes=1)
+        assert result.config["n_folds"] == 3  # (329 - 150) // 50; folds start at 150, 200, 250
+        assert {r["steps"] for r in result.folds} == {50}
+        assert result.stitched_ts == own[149:300]
+        assert from_ns(halted).isoformat() not in result.stitched_ts
+        results[name] = result
+    # Trading-v0, zero costs: buy and hold earns close / open over AAA's own bars
+    closes = [float(c) for c in data.series("AAA", "close")[1]]
+    opens = [float(c) for c in data.series("AAA", "open")[1]]
+    expected = math.prod(closes[s + 49] / opens[s] for s in (150, 200, 250))
+    assert results["trading"].stitched["buy_and_hold"][-1] == pytest.approx(expected, rel=1e-12)
+
+
+def test_walk_forward_keeps_a_ruined_test_episode_flat_to_the_end_of_its_window():
+    data = market()
+    factory = bar_env_factory(
+        features=FEATURES, commission_bps=0.0, slippage_bps=0.0, stop_equity=0.95
+    )
+    result = walk_forward(factory, q_agent, data, train_bars=150, test_bars=60, episodes=1)
+    # zero costs: buy-and-hold equity is close[t] / open[s] until it first falls to 0.95
+    closes = [float(c) for c in data.series("AAA", "close")[1]]
+    opens = [float(c) for c in data.series("AAA", "open")[1]]
+    rows = [r for r in result.folds if r["policy"] == "buy_and_hold"]
+    by_hand, level, seen = [1.0], 1.0, []
+    for row, s in zip(rows, (150, 210, 270), strict=True):
+        path = [closes[t] / opens[s] for t in range(s, s + 60)]
+        end = next((i for i, e in enumerate(path) if e <= 0.95), None)
+        if end is not None:
+            path = path[: end + 1] + [path[end]] * (59 - end)
+        seen.append((row["ruined"], row["steps"]))
+        assert (row["ruined"], row["steps"]) == (end is not None, 60 if end is None else end + 1)
+        assert row["total_return"] == pytest.approx(path[-1] - 1.0)
+        by_hand += [level * e for e in path]
+        level = by_hand[-1]
+    assert [r for r, _ in seen] == [False, True, True]  # this market path ruins folds 1 and 2
+    assert result.stitched["buy_and_hold"] == pytest.approx(by_hand, rel=1e-12)
+    assert all(len(curve) == 181 for curve in result.stitched.values())
+
+
+def test_walk_forward_rejects_test_episodes_that_do_not_cover_the_window():
+    data = market()
+    short = bar_env_factory(features=FEATURES, episode_length=30)
+
+    def factory(sliced, start, end):  # no test_env method: its test episodes have 30 bars
+        return short(sliced, start, end)
+
+    expected = "fold 0: the test episode of 'agent' took 30 steps but the test window has 60 bars"
+    with pytest.raises(ValueError, match=expected):
+        walk_forward(factory, q_agent, data, train_bars=150, test_bars=60, episodes=1)
+    with pytest.raises(ValueError, match="step must be >= test_bars"):
+        walk_forward(short, q_agent, data, train_bars=150, test_bars=60, step=30, episodes=1)
 
 
 def test_episode_metrics_requires_equity_and_reports_costs():
@@ -159,8 +238,6 @@ def test_episode_metrics_requires_equity_and_reports_costs():
 
 
 def _iso_times(data):
-    from vietquant.core.domain import from_ns
-
     return [from_ns(t) for t in data.timeline]
 
 
@@ -322,10 +399,10 @@ def test_walk_forward_actions_ignore_future_bars():
             ]
         )
 
-    def test_env(source: MarketData):
+    def test_env(source: MarketData):  # as walk_forward builds it: first decision at bar s - 1
         sliced = source.between(timeline[plan.train_start], timeline[plan.test_end - 1])
         return factory(
-            sliced, _stamp(timeline[plan.test_start]), _stamp(timeline[plan.test_end - 1])
+            sliced, _stamp(timeline[plan.test_start - 1]), _stamp(timeline[plan.test_end - 1])
         )
 
     train = factory(
@@ -349,7 +426,7 @@ def test_walk_forward_actions_ignore_future_bars():
 
     base_obs, base_act = trace(test_env(data))
     for k in (0, 10, 30):
-        obs, act = trace(test_env(scaled(plan.test_start + k)))
+        obs, act = trace(test_env(scaled(plan.test_start - 1 + k)))
         assert obs[: k + 1] == base_obs[: k + 1]
         assert act[: k + 1] == base_act[: k + 1]
         assert obs[k + 1] != base_obs[k + 1]  # the perturbation is visible once it is the past

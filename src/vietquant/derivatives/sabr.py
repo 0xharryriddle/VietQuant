@@ -84,9 +84,14 @@ def _z_over_x(z: float, rho: float) -> float:
     if abs(z) < _SMALL_Z:
         return 1.0 - 0.5 * rho * z - (3.0 * rho * rho - 2.0) * z * z / 12.0
     root = math.sqrt(1.0 - 2.0 * rho * z + z * z)
-    # (root + z - rho)/(1 - rho) - 1 = z (1 + (z - 2 rho)/(root + 1)) / (1 - rho), no cancellation
-    x = math.log1p(z * (1.0 + (z - 2.0 * rho) / (root + 1.0)) / (1.0 - rho))
-    return z / x
+    # w = (root + z - rho)/(1 - rho) - 1 = z (root + 1 + z - 2 rho) / ((root + 1)(1 - rho)).  For
+    # z >= rho every term of root + (z - rho) + (1 - rho) is non-negative; for z < rho,
+    # root + z - rho = (1 - rho^2) / (root - z + rho), so neither form cancels.
+    if z >= rho:
+        w = z * (1.0 + (z - 2.0 * rho) / (root + 1.0)) / (1.0 - rho)
+    else:
+        w = z * ((1.0 + rho) / (root - z + rho) + 1.0) / (root + 1.0)
+    return z / math.log1p(w)
 
 
 def _time_term(
@@ -99,6 +104,69 @@ def _time_term(
         + 0.25 * rho * beta * nu * alpha / math.sqrt(fk)
         + (2.0 - 3.0 * rho * rho) * nu * nu / 24.0
     )
+
+
+def _hagan_lognormal(
+    f: float, k: float, expiry: float, alpha: float, beta: float, rho: float, nu: float
+) -> float:
+    """Hagan's Black vol at the shifted ``f`` and ``k``; non-positive outside its range."""
+    omb = 1.0 - beta
+    log_m = math.log(f / k)
+    sqrt_a = (f * k) ** (0.5 * omb)
+    z = nu / alpha * sqrt_a * log_m
+    c = omb * omb * log_m * log_m
+    d = sqrt_a * (1.0 + c / 24.0 + c * c / 1920.0)
+    return alpha / d * _z_over_x(z, rho) * _time_term(f, k, expiry, alpha, beta, rho, nu)
+
+
+def _obloj_lognormal(
+    f: float, k: float, expiry: float, alpha: float, beta: float, rho: float, nu: float
+) -> float:
+    """Obloj's Black vol at the shifted ``f`` and ``k``; non-positive outside its range."""
+    omb = 1.0 - beta
+    log_m = math.log(f / k)
+    if log_m == 0.0:
+        ratio_inv = f ** (-omb)  # L / q with q = (F^(1-b) - K^(1-b)) / (1-b) -> F^(-(1-b))
+        q_over_l = f**omb
+    else:
+        # q = F^(1-b) * (1 - e^(-(1-b) L)) / (1-b)
+        e = log_m if omb == 0.0 else -math.expm1(-omb * log_m) / omb
+        q_over_l = f**omb * e / log_m
+        ratio_inv = 1.0 / q_over_l
+    zeta = nu / alpha * q_over_l * log_m
+    return alpha * ratio_inv * _z_over_x(zeta, rho) * _time_term(f, k, expiry, alpha, beta, rho, nu)
+
+
+def _hagan_normal(
+    f: float, k: float, expiry: float, alpha: float, beta: float, rho: float, nu: float
+) -> float:
+    """Hagan's normal vol at the shifted ``f`` and ``k``; non-positive outside its range."""
+    omb = 1.0 - beta
+    log_m = math.log(f / k)
+    sqrt_a = (f * k) ** (0.5 * omb)
+    zeta = nu / alpha * sqrt_a * log_m
+    l2 = log_m * log_m
+    num = 1.0 + l2 / 24.0 + l2 * l2 / 1920.0
+    den = 1.0 + omb * omb * l2 / 24.0 + omb**4 * l2 * l2 / 1920.0
+    fk = (f * k) ** omb
+    corr = 1.0 + expiry * (
+        -beta * (2.0 - beta) * alpha * alpha / (24.0 * fk)
+        + 0.25 * rho * alpha * nu * beta / sqrt_a
+        + (2.0 - 3.0 * rho * rho) * nu * nu / 24.0
+    )
+    return alpha * (f * k) ** (0.5 * beta) * num / den * _z_over_x(zeta, rho) * corr
+
+
+_FORMULAS = {"hagan": _hagan_lognormal, "obloj": _obloj_lognormal, "normal": _hagan_normal}
+
+
+def _positive(vol: float) -> float:
+    if not vol > 0.0:
+        raise ValueError(
+            f"Hagan's expansion gives the volatility {vol}: the inputs are outside its range "
+            "(nu^2 T or |rho| nu alpha T too large)"
+        )
+    return vol
 
 
 def sabr_lognormal_vol(
@@ -115,15 +183,11 @@ def sabr_lognormal_vol(
 
     ``sigma_B = alpha / ((FK)^((1-beta)/2) (1 + (1-beta)^2/24 L^2 + (1-beta)^4/1920 L^4))
     * z/x(z) * (1 + T (...))`` with ``L = ln(F/K)``, ``z = nu/alpha (FK)^((1-beta)/2) L``.
+    Raises ``ValueError`` where the ``1 + T (...)`` factor makes the result non-positive
+    (long expiries with large ``nu`` or strongly negative ``rho``).
     """
     f, k = _check(forward, strike, expiry, alpha, beta, rho, nu, shift)
-    omb = 1.0 - beta
-    log_m = math.log(f / k)
-    sqrt_a = (f * k) ** (0.5 * omb)
-    z = nu / alpha * sqrt_a * log_m
-    c = omb * omb * log_m * log_m
-    d = sqrt_a * (1.0 + c / 24.0 + c * c / 1920.0)
-    return alpha / d * _z_over_x(z, rho) * _time_term(f, k, expiry, alpha, beta, rho, nu)
+    return _positive(_hagan_lognormal(f, k, expiry, alpha, beta, rho, nu))
 
 
 def sabr_lognormal_vol_obloj(
@@ -140,21 +204,11 @@ def sabr_lognormal_vol_obloj(
 
     ``sigma_B = nu L / x(zeta) * (1 + T (...))`` with
     ``zeta = nu (F^(1-beta) - K^(1-beta)) / (alpha (1 - beta))``; the ``O(T)`` bracket is
-    Hagan's.  Identical to :func:`sabr_lognormal_vol` for ``beta = 1`` and at the money.
+    Hagan's.  Identical to :func:`sabr_lognormal_vol` for ``beta = 1`` and at the money, and
+    raises ``ValueError`` where it is not positive in the same way.
     """
     f, k = _check(forward, strike, expiry, alpha, beta, rho, nu, shift)
-    omb = 1.0 - beta
-    log_m = math.log(f / k)
-    if log_m == 0.0:
-        ratio_inv = f ** (-omb)  # L / q with q = (F^(1-b) - K^(1-b)) / (1-b) -> F^(-(1-b))
-        q_over_l = f**omb
-    else:
-        # q = F^(1-b) * (1 - e^(-(1-b) L)) / (1-b)
-        e = log_m if omb == 0.0 else -math.expm1(-omb * log_m) / omb
-        q_over_l = f**omb * e / log_m
-        ratio_inv = 1.0 / q_over_l
-    zeta = nu / alpha * q_over_l * log_m
-    return alpha * ratio_inv * _z_over_x(zeta, rho) * _time_term(f, k, expiry, alpha, beta, rho, nu)
+    return _positive(_obloj_lognormal(f, k, expiry, alpha, beta, rho, nu))
 
 
 def sabr_normal_vol(
@@ -171,23 +225,32 @@ def sabr_normal_vol(
 
     Returned in price units per sqrt-year (e.g. index points).  With ``shift`` the model is
     shifted SABR and the result is the normal vol of the shifted forward (equal to the
-    normal vol of ``F`` itself since both move in parallel).
+    normal vol of ``F`` itself since both move in parallel).  Raises ``ValueError`` where the
+    expansion is not positive.
     """
     f, k = _check(forward, strike, expiry, alpha, beta, rho, nu, shift)
-    omb = 1.0 - beta
-    log_m = math.log(f / k)
-    sqrt_a = (f * k) ** (0.5 * omb)
-    zeta = nu / alpha * sqrt_a * log_m
-    l2 = log_m * log_m
-    num = 1.0 + l2 / 24.0 + l2 * l2 / 1920.0
-    den = 1.0 + omb * omb * l2 / 24.0 + omb**4 * l2 * l2 / 1920.0
-    fk = (f * k) ** omb
-    corr = 1.0 + expiry * (
-        -beta * (2.0 - beta) * alpha * alpha / (24.0 * fk)
-        + 0.25 * rho * alpha * nu * beta / sqrt_a
-        + (2.0 - 3.0 * rho * rho) * nu * nu / 24.0
-    )
-    return alpha * (f * k) ** (0.5 * beta) * num / den * _z_over_x(zeta, rho) * corr
+    return _positive(_hagan_normal(f, k, expiry, alpha, beta, rho, nu))
+
+
+def _atm_alpha(
+    f: float, expiry: float, atm_vol: float, beta: float, rho: float, nu: float
+) -> float | None:
+    """Smallest positive root of Hagan's ATM Black vol ``= atm_vol``, ``None`` if there is none."""
+
+    def gap(alpha: float) -> float:
+        return _hagan_lognormal(f, f, expiry, alpha, beta, rho, nu) - atm_vol
+
+    base = atm_vol * f ** (1.0 - beta)
+    lo = base * 1e-4
+    prev, a_prev = gap(lo), lo
+    a = lo
+    for _ in range(600):
+        a *= 1.03
+        g = gap(a)
+        if prev <= 0.0 <= g:
+            return brentq(gap, a_prev, a, xtol=1e-15)
+        prev, a_prev = g, a
+    return None
 
 
 def sabr_alpha_from_atm_vol(
@@ -211,21 +274,10 @@ def sabr_alpha_from_atm_vol(
         raise ValueError("forward + shift, expiry and atm_vol must be positive")
     if not 0.0 <= beta <= 1.0 or not -1.0 < rho < 1.0 or nu < 0.0:
         raise ValueError("need 0 <= beta <= 1, |rho| < 1 and nu >= 0")
-
-    def gap(alpha: float) -> float:
-        return sabr_lognormal_vol(forward, forward, expiry, alpha, beta, rho, nu, shift) - atm_vol
-
-    base = atm_vol * f ** (1.0 - beta)
-    lo = base * 1e-4
-    prev, a_prev = gap(lo), lo
-    a = lo
-    for _ in range(600):
-        a *= 1.03
-        g = gap(a)
-        if prev <= 0.0 <= g:
-            return brentq(gap, a_prev, a, xtol=1e-15)
-        prev, a_prev = g, a
-    raise ValueError("no positive alpha reproduces the ATM volatility")
+    alpha = _atm_alpha(f, expiry, atm_vol, beta, rho, nu)
+    if alpha is None:
+        raise ValueError("no positive alpha reproduces the ATM volatility")
+    return alpha
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +312,11 @@ def sabr_calibrate(
     from it by :func:`sabr_alpha_from_atm_vol` (Hagan formula) and only ``(rho, nu)`` are
     free.  Starts from several ``(rho, nu)`` guesses and keeps the best, deterministically.
     Needs at least 3 strikes (2 with ``atm_vol``).
+
+    A trial point at which the expansion gives a non-positive volatility at some quote, or
+    (with ``atm_vol``) no ``alpha`` reproduces the ATM volatility, has non-finite residuals,
+    so Levenberg-Marquardt rejects the step to it; a starting guess outside the range is
+    skipped, and ``ValueError`` is raised if every one is.
     """
     ks = [float(k) for k in strikes]
     vs = [float(v) for v in vols]
@@ -271,60 +328,60 @@ def sabr_calibrate(
     om = [1.0] * n if weights is None else [float(w) for w in weights]
     if len(om) != n or min(om) < 0.0 or sum(om) <= 0.0:
         raise ValueError("weights must be non-negative, match the quotes and not all be zero")
-    if formula not in ("hagan", "obloj", "normal"):
+    if formula not in _FORMULAS:
         raise ValueError("formula must be 'hagan', 'obloj' or 'normal'")
-    fn = {
-        "hagan": sabr_lognormal_vol,
-        "obloj": sabr_lognormal_vol_obloj,
-        "normal": sabr_normal_vol,
-    }[formula]
+    raw = _FORMULAS[formula]
+    shifted = [_check(forward, k, expiry, 1.0, beta, 0.0, 0.0, shift)[1] for k in ks]
     f = forward + shift
-    if f <= 0.0:
-        raise ValueError("forward + shift must be positive")
     sq = [math.sqrt(w) for w in om]
+    rejected = [math.nan] * n
+
+    def residuals(a: float, rho: float, nu: float) -> list[float]:
+        model = [raw(f, k, expiry, a, beta, rho, nu) for k in shifted]
+        if min(model) <= 0.0:
+            return rejected  # outside the range of the expansion
+        return [s * (m - v) for s, m, v in zip(sq, model, vs, strict=True)]
+
     eps = 1e-8
-    best = None
     if atm_vol is not None:
         if formula == "normal":
             raise ValueError("atm_vol is a Black volatility; use formula 'hagan' or 'obloj'")
+        if not (math.isfinite(atm_vol) and atm_vol > 0.0):
+            raise ValueError("atm_vol must be positive and finite")
+        atm = atm_vol
 
-        def res2(x: list[float]) -> list[float]:
-            rho, nu = x
-            a = sabr_alpha_from_atm_vol(forward, expiry, atm_vol, beta, rho, nu, shift)
-            return [
-                s * (fn(forward, k, expiry, a, beta, rho, nu, shift) - v)
-                for s, k, v in zip(sq, ks, vs, strict=True)
-            ]
+        def fun(x: list[float]) -> list[float]:
+            a = _atm_alpha(f, expiry, atm, beta, x[0], x[1])
+            return rejected if a is None else residuals(a, x[0], x[1])
 
-        for r0, n0 in ((-0.3, 0.4), (0.3, 1.0), (0.0, 0.2)):
-            res = levenberg_marquardt(res2, [r0, n0], lower=[-0.9999, eps], upper=[0.9999, 20.0])
-            if best is None or res.cost < best[0].cost:
-                best = (res, atm_vol)
-        assert best is not None
-        rho, nu = best[0].x
-        alpha = sabr_alpha_from_atm_vol(forward, expiry, atm_vol, beta, rho, nu, shift)
-        conv = best[0].converged
-        cost = best[0].cost
+        starts = [[-0.3, 0.4], [0.3, 1.0], [0.0, 0.2]]
+        lower, upper = [-0.9999, eps], [0.9999, 20.0]
     else:
         j = min(range(n), key=lambda i: abs(ks[i] - forward))
         base = vs[j] / f**beta if formula == "normal" else vs[j] * f ** (1.0 - beta)
 
-        def res3(x: list[float]) -> list[float]:
-            a, rho, nu = x
-            return [
-                s * (fn(forward, k, expiry, a, beta, rho, nu, shift) - v)
-                for s, k, v in zip(sq, ks, vs, strict=True)
-            ]
+        def fun(x: list[float]) -> list[float]:
+            return residuals(x[0], x[1], x[2])
 
-        for r0, n0 in ((-0.3, 0.4), (0.3, 1.0), (0.0, 0.2)):
-            res = levenberg_marquardt(
-                res3, [base, r0, n0], lower=[eps, -0.9999, eps], upper=[math.inf, 0.9999, 20.0]
-            )
-            if best is None or res.cost < best[0].cost:
-                best = (res, 0.0)
-        assert best is not None
-        alpha, rho, nu = best[0].x
-        conv = best[0].converged
-        cost = best[0].cost
-    rmse = math.sqrt(2.0 * cost / sum(om))
-    return SABRFit(alpha, beta, rho, nu, shift, rmse, conv)
+        starts = [[base, -0.3, 0.4], [base, 0.3, 1.0], [base, 0.0, 0.2]]
+        lower, upper = [eps, -0.9999, eps], [math.inf, 0.9999, 20.0]
+    best = None
+    for x0 in starts:
+        if not all(math.isfinite(v) for v in fun(x0)):
+            continue  # a starting guess outside the range of the expansion
+        res = levenberg_marquardt(fun, x0, lower=lower, upper=upper)
+        if best is None or res.cost < best.cost:
+            best = res
+    if best is None:
+        raise ValueError(
+            "no starting guess gives positive model volatilities at every quote: the smile is "
+            "outside the range of Hagan's expansion"
+        )
+    if atm_vol is not None:
+        rho, nu = best.x
+        alpha = _atm_alpha(f, expiry, atm_vol, beta, rho, nu)
+        assert alpha is not None  # every accepted point has finite residuals
+    else:
+        alpha, rho, nu = best.x
+    rmse = math.sqrt(2.0 * best.cost / sum(om))
+    return SABRFit(alpha, beta, rho, nu, shift, rmse, best.converged)

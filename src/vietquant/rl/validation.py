@@ -2,8 +2,9 @@
 
 **Walk-forward** (:func:`walk_forward`).  A bar environment is trained on a window of history and
 tested on the bars right after it (optionally separated by an ``embargo``), then the window
-moves forward by ``step`` bars; the test periods are disjoint, so the per-fold test equity
-curves can be stitched into one out-of-sample curve.  The window is *anchored* (train always
+moves forward by ``step >= test_bars`` bars; the test periods are disjoint, so the per-fold
+test equity curves are stitched into one out-of-sample curve that holds every test bar once,
+in order (and nothing else).  The window is *anchored* (train always
 starts at the first bar and grows) or *rolling* (fixed length).  With ``retrain=True`` a fresh
 agent is trained on every fold; with ``retrain=False`` the agent trained on the first fold is
 frozen and tested on every fold, which measures how fast a fixed policy decays.  Baselines
@@ -11,11 +12,22 @@ frozen and tested on every fold, which measures how fast a fixed policy decays. 
 played on the same test bars; the agent is compared with the first baseline by a paired
 bootstrap over the per-fold returns.
 
-Timing.  Fold ``k`` uses ``train_bars`` bars ``[a, e)`` and ``test_bars`` bars
-``[e + embargo, e + embargo + test_bars)``.  Decisions at the last train bar fill one bar later
-(still inside the train window's own last bar), so test decisions never trade on a bar the
-training episode used.  Features are causal, so the test environment sees the train bars only
-as history (its expanding normalisation statistics) - nothing from the future.
+Timing.  Bars are those of the environment's own calendar (``bar_times`` of an environment
+built over the whole data: its symbol's bars for ``Trading-v0``, the bars all its symbols share
+for pairs, stat-arb and VN trading; the union of every symbol's timestamps for an environment
+without ``bar_times``), so a day missing from one symbol is not a gap in a window.  Fold ``k``
+uses ``train_bars`` bars ``[a, e)`` and ``test_bars`` bars ``[s, s + test_bars)`` with
+``s = e + embargo``.  The training episodes decide up to bar
+``e - 2`` and fill at bar ``e - 1``, so no training reward covers a return after the close of
+``e - 1``; they keep the environment's ``episode_length`` and ``random_start``.  The test is
+one episode over the whole test window, whatever the training episodes use: it decides from
+the close of bar ``s - 1`` (the last train bar when ``embargo = 0``), so its rewards are
+exactly the ``test_bars`` returns into the closes of ``[s, s + test_bars)`` and consecutive
+folds join without a gap when ``step = test_bars``.  An episode ruined before the end of the
+window (``info["ruined"]``) stays flat for the rest of it, and its fold row says
+``ruined``; any other test episode that does not cover the window is an error.  Features are
+causal, so the test environment sees the earlier bars only as history (its expanding
+normalisation statistics) - nothing from the future.
 
 **Overfitting statistics** (:func:`cscv`, :func:`overfitting_report`).  Combinatorially
 Symmetric Cross-Validation and the Probability of Backtest Overfitting of Bailey, Borwein,
@@ -54,6 +66,7 @@ from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData
 from vietquant.rl.agents import Agent
 from vietquant.rl.core import Env
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.stats import bootstrap_ci, bootstrap_pvalue
 from vietquant.stats.overfitting import CSCVResult, cscv
 from vietquant.tables import Table
@@ -97,11 +110,12 @@ def episode_metrics(
     ``total_return`` (final equity / initial equity - 1), ``sharpe`` (annualised, from the
     per-step equity returns; ``None`` when undefined), ``max_drawdown`` (positive fraction),
     ``turnover``, ``cost`` (equity units), ``cost_pct`` (cost / initial equity), ``steps``,
-    ``equity`` (path including the initial value) and ``ts`` (``info["ts"]`` per equity point,
-    or ``None``).
+    ``ruined`` (the last ``info["ruined"]``, ``False`` when absent), ``equity`` (path including
+    the initial value) and ``ts`` (``info["ts"]`` per equity point, or ``None``).
     """
     _int("periods_per_year", periods_per_year, 1)
     observation, info = env.reset(seed=seed)
+    reset_policy_state(policy)
     if not isinstance(info.get("equity"), int | float):
         raise ValueError("the environment must report numeric info['equity']")
     equity = [float(info["equity"])]
@@ -136,12 +150,45 @@ def episode_metrics(
         "cost": cost,
         "cost_pct": cost / equity[0],
         "steps": steps,
+        "ruined": bool(info.get("ruined", False)),
         "equity": equity,
         "ts": stamps if all(s is not None for s in stamps) else None,
     }
 
 
 # ---------------------------------------------------------------------- walk-forward
+
+
+_EPISODE_KEYS = frozenset({"episode_length", "random_start"})
+
+
+class _BarEnvFactory:
+    """``factory(data, start, end)`` builds a training env; ``factory.test_env(...)`` a test env."""
+
+    __slots__ = ("config", "env_id")
+
+    def __init__(self, env_id: str, config: dict[str, Any]) -> None:
+        self.env_id = env_id
+        self.config = config
+
+    def __call__(self, data: MarketData, start: str, end: str) -> Env:
+        return self._build(data, start, end, self.config)
+
+    def test_env(self, data: MarketData, start: str, end: str) -> Env:
+        """One episode over the whole window: the config without its episode settings."""
+        config = {k: v for k, v in self.config.items() if k not in _EPISODE_KEYS}
+        return self._build(data, start, end, config)
+
+    def _build(self, data: MarketData, start: str, end: str, config: dict[str, Any]) -> Env:
+        from vietquant.rl.registry import env_class
+        from vietquant.rl.trading import BarEnv
+
+        cls: Any = env_class(self.env_id)
+        if issubclass(cls, BarEnv):
+            return cls(data, **config, start=start, end=end)  # type: ignore[no-any-return]
+        if not hasattr(cls, "split"):
+            raise ValueError(f"{self.env_id} cannot be restricted to a time window")
+        return cls(data, **config).split(start=start, end=end)  # type: ignore[no-any-return]
 
 
 def bar_env_factory(env_id: str = "vietquant/Trading-v0", **config: Any) -> EnvFactory:
@@ -151,23 +198,14 @@ def bar_env_factory(env_id: str = "vietquant/Trading-v0", **config: Any) -> EnvF
     ``actions``, ``commission_bps``, ``reward``...) except ``data``, ``start`` and ``end``.
     Bar environments (``Trading-v0``, ``Portfolio-v0``) are built as ``cls(data, **config,
     start=..., end=...)``; environments with a ``split`` method (``PairsTrading-v0``,
-    ``VNTrading-v0``) as ``cls(data, **config).split(start=..., end=...)``.
+    ``VNTrading-v0``) as ``cls(data, **config).split(start=..., end=...)``.  Calling the
+    factory builds a training env with ``config`` as given; its ``test_env(data, start, end)``
+    method builds one without ``episode_length`` and ``random_start``, so the test episode is
+    the whole window.
     """
     if {"data", "start", "end"} & set(config):
         raise ValueError("config must not contain data, start or end; walk_forward sets them")
-
-    def factory(data: MarketData, start: str, end: str) -> Env:
-        from vietquant.rl.registry import env_class
-        from vietquant.rl.trading import BarEnv
-
-        cls: Any = env_class(env_id)
-        if issubclass(cls, BarEnv):
-            return cls(data, **config, start=start, end=end)  # type: ignore[no-any-return]
-        if not hasattr(cls, "split"):
-            raise ValueError(f"{env_id} cannot be restricted to a time window")
-        return cls(data, **config).split(start=start, end=end)  # type: ignore[no-any-return]
-
-    return factory
+    return _BarEnvFactory(env_id, config)
 
 
 def default_baselines(env: Env) -> dict[str, Policy]:
@@ -185,7 +223,7 @@ def default_baselines(env: Env) -> dict[str, Policy]:
     if isinstance(base, PortfolioEnv):
         return {"equal_weight": policies.equal_weight(base)}
     module = importlib.import_module(type(base).__module__)
-    build = getattr(module, "baseline_policies", None)
+    build: Callable[[Env], Mapping[str, Policy]] | None = getattr(module, "baseline_policies", None)
     return dict(build(base)) if callable(build) else {}
 
 
@@ -278,6 +316,7 @@ _METRIC_KEYS = (
     "cost",
     "cost_pct",
     "steps",
+    "ruined",
 )
 
 
@@ -305,7 +344,10 @@ def walk_forward(
     ``env_factory(data_slice, start, end)`` builds an environment whose decision bars lie in
     ``[start, end]`` (ISO strings); ``data_slice`` holds the fold's bars (train start through
     test end), so a train env and a test env built from the same slice share causal features.
-    :func:`bar_env_factory` builds one from an environment id and config.
+    The test env comes from ``env_factory.test_env(data_slice, start, end)`` when the factory
+    has that method, else from ``env_factory`` itself; its episode must take one decision per
+    test bar (``ValueError`` naming the fold otherwise, unless ``info["ruined"]`` ends it).
+    :func:`bar_env_factory` builds such a factory from an environment id and config.
     ``agent_factory(train_env)`` returns an untrained agent.  The agent learns ``episodes``
     episodes (seed ``seed + fold``) on each train env and is tested greedily on the fold's test
     env with ``reset(seed=seed)``.  ``baselines(test_env)`` returns ``{name: policy}``
@@ -317,7 +359,15 @@ def walk_forward(
     _int("seed", seed, 0)
     if not agent_name:
         raise ValueError("agent_name must not be empty")
-    timeline = data.timeline
+    if step is not None and step < test_bars:
+        raise ValueError("step must be >= test_bars: overlapping test windows count bars twice")
+    make_baselines = default_baselines if baselines is None else baselines
+    make_test_env = getattr(env_factory, "test_env", env_factory)
+    # folds count the environment's own bars (``bar_times``), not the union of every symbol's
+    # timestamps: a bar missing from a symbol the environment trades is no bar of its calendar
+    union = data.timeline
+    whole = make_test_env(data, _stamp(union[0]), _stamp(union[-1]))
+    timeline = getattr(whole.unwrapped, "bar_times", None) or union
     plans = plan_folds(
         len(timeline),
         train_bars=train_bars,
@@ -326,11 +376,9 @@ def walk_forward(
         embargo=embargo,
         anchored=anchored,
     )
-    make_baselines = default_baselines if baselines is None else baselines
 
     folds: list[dict[str, Any]] = []
     paths: dict[str, list[list[float]]] = {}
-    stamps: list[str] = []
     agent: Agent | None = None
     for plan in plans:
         sliced = data.between(timeline[plan.train_start], timeline[plan.test_end - 1])
@@ -340,7 +388,8 @@ def walk_forward(
             train_env = env_factory(sliced, *train_span)
             agent = agent_factory(train_env)
             agent.learn(train_env, episodes, seed=seed + plan.fold)
-        test_env = env_factory(sliced, *test_span)
+        # the first test decision is at the close before the test window (see the docstring)
+        test_env = make_test_env(sliced, _stamp(timeline[plan.test_start - 1]), test_span[1])
         policies: dict[str, Policy] = {agent_name: agent.policy()}
         for name, policy in make_baselines(test_env).items():
             if name == agent_name:
@@ -348,6 +397,13 @@ def walk_forward(
             policies[name] = policy
         for name, policy in policies.items():
             result = episode_metrics(test_env, policy, seed=seed, periods_per_year=periods_per_year)
+            steps = result["steps"]
+            if steps > test_bars or (steps < test_bars and not result["ruined"]):
+                raise ValueError(
+                    f"fold {plan.fold}: the test episode of {name!r} took {steps} steps but the "
+                    f"test window has {test_bars} bars of the environment; walk_forward needs "
+                    "one test episode over the whole window"
+                )
             row: dict[str, Any] = {
                 "fold": plan.fold,
                 "policy": name,
@@ -360,10 +416,9 @@ def walk_forward(
             folds.append(row)
             equity = result["equity"]
             base = equity[0]
-            fold_paths = paths.setdefault(name, [])
-            fold_paths.append([e / base for e in equity])
-            if name == agent_name:
-                stamps.extend(result["ts"] if result["ts"] else [])
+            path = [e / base for e in equity]
+            path += [path[-1]] * (test_bars - steps)  # flat after ruin
+            paths.setdefault(name, []).append(path)
 
     stitched: dict[str, list[float]] = {}
     for name, parts in paths.items():
@@ -373,7 +428,8 @@ def walk_forward(
             curve.extend(level * v for v in part[1:])
             level = curve[-1]
         stitched[name] = curve
-    stitched_ts = _stitch_stamps(stamps, plans, folds, agent_name)
+    stitched_ts = [_stamp(timeline[plans[0].test_start - 1])]
+    stitched_ts += [_stamp(timeline[i]) for p in plans for i in range(p.test_start, p.test_end)]
     comparison = _compare(folds, stitched, agent_name, baseline, n_boot, seed, periods_per_year)
     config = {
         "train_bars": train_bars,
@@ -387,21 +443,6 @@ def walk_forward(
         "n_folds": len(plans),
     }
     return WalkForwardResult(folds, stitched, stitched_ts, comparison, config)
-
-
-def _stitch_stamps(
-    stamps: Sequence[str], plans: Sequence[FoldPlan], folds: Sequence[Mapping[str, Any]], agent: str
-) -> list[str]:
-    """Timestamps matching the stitched curve (initial point labelled with the first test bar)."""
-    if not stamps:
-        return []
-    steps = [row["steps"] for row in folds if row["policy"] == agent]
-    out = [stamps[0]]
-    cursor = 0
-    for n in steps:
-        out.extend(stamps[cursor + 1 : cursor + n + 1])
-        cursor += n + 1
-    return out
 
 
 def _compare(

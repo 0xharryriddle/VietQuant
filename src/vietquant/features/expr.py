@@ -5,7 +5,8 @@ tokenizer and recursive-descent parser (no ``eval``) into an AST of fixed operat
 ``.evaluate(data)`` returns a long :class:`~vietquant.tables.Table` ``symbol, ts, value``.  The
 syntax and the operator semantics follow Qlib's ``qlib.data.ops`` (see
 :mod:`vietquant.features.expr_kernels` for the exact rolling rules: ``min_periods=1`` windows,
-NaN / ``+-inf`` skipped, ``ddof=1``).
+NaN / ``+-inf`` skipped, ``ddof=1``; ``Slope`` / ``Rsquare`` / ``Resi`` regress the finite values
+on their positions in the window, so a missing bar keeps its position, as Qlib's ``rolling.pyx``).
 
 Fields: ``$open $high $low $close $volume $vwap`` (and ``$factor`` when you list it in
 ``fields``).  ``$vwap`` and ``$factor`` are not on :class:`~vietquant.core.domain.Bar`: supply them
@@ -1085,12 +1086,10 @@ class EvalContext:
             return K.ema(x, n)
         w = int(n)
         if op in _RAW_KERNELS:
-            return K.roll_raw(x, w, _RAW_KERNELS[op])
+            res = K.roll_raw(x, w, _RAW_KERNELS[op])
+            return K.flat_guard(res, [x], w) if op == "Rsquare" and w > 0 else res
         fn = K.k_quantile(0.5 if op == "Med" else params[1]) if op in ("Med", "Quantile") else None
-        res = K.roll(x, w, fn or _FINITE_KERNELS[op])
-        if op == "Rsquare" and w > 0:
-            res = K.flat_guard(res, [x], w)
-        return res
+        return K.roll(x, w, fn or _FINITE_KERNELS[op])
 
     def _pair(self, op: str, x: Any, y: Any, n: int) -> Any:
         if self._np is not None:
@@ -1173,14 +1172,14 @@ _FINITE_KERNELS: dict[str, Callable[[list[float]], float]] = {
     "Mad": K.k_mad,
     "Count": K.k_count,
     "WMA": K.k_wma,
-    "Slope": K.k_slope,
-    "Rsquare": K.k_rsquare,
 }
 _RAW_KERNELS: dict[str, Callable[[list[float]], float]] = {
     "IdxMax": K.k_idxmax,
     "IdxMin": K.k_idxmin,
     "Rank": K.k_rank,
     "Resi": K.k_resi,
+    "Slope": K.k_slope,
+    "Rsquare": K.k_rsquare,
 }
 
 

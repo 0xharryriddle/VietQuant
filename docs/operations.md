@@ -16,7 +16,7 @@ A protection reads the trades a strategy has *closed* and, when a pattern looks 
 
 ### Durations
 
-Durations are strings with a unit: `"30m"`, `"4h"`, `"2d"`, `"1w"` (calendar time), `"3 bars"` (needs `bar_ns`) and `"2 sessions"` (needs a trading calendar). A lock ends at the closing time of the trade that triggered it plus the duration, and on bar data it lifts at the first bar at or after that time (freqtrade's "round up to the next candle"). Sessions count from the session of the base time: `"1 session"` after a stop-out on Friday blocks the rest of Friday, `"2 sessions"` also blocks the next trading day. Locks use the calendar's local time zone.
+Durations are strings with a unit: `"30m"`, `"4h"`, `"2d"`, `"1w"` (calendar time), `"3 bars"` (needs `bar_ns`) and `"2 sessions"` (needs a trading calendar). A lock ends at the closing time of the trade that triggered it plus the duration, and on bar data it lifts at the first bar at or after that time (freqtrade's "round up to the next candle"). Sessions count from the session of the base time: `"1 session"` after a stop-out on Friday blocks the rest of Friday, `"2 sessions"` also blocks the next trading day. Sessions are trade dates of the calendar (`TradingCalendar.trade_dates`), so a CME Sunday evening or holiday does not count as one. Locks use the calendar's local time zone.
 
 ### Built-in protections
 
@@ -239,14 +239,14 @@ print(manager.enabled, manager.render(NotifyEvent.from_fill(fill)))
 
 ### `NotificationManager`
 
-`NotificationManager(channels=(), *, settings=None, templates=None, rate_limiter=None, bypass_rate_limit=("kill_switch",), background=False)`
+`NotificationManager(channels=(), *, settings=None, templates=None, rate_limiter=None, bypass_rate_limit=("kill_switch", "exit_waits.blocked"), background=False)`
 
 - `notify(event_or_kind, **fields) -> int`: deliver; returns how many channels accepted. `notify("error", component="feed", message="stale")` builds the event for you.
 - `settings`: a noise matrix. Keys are an event kind (`fill`, `lock`, `error`, `reject`, `kill_switch`, or your own) or `"<kind>.<reason>"` for events that carry a `reason` field. Values: `"on"`, `"silent"`, `"off"`. The most specific key wins; the default is `"on"`.
 - `templates`: `str.format` templates per kind; missing fields render as `?`. Defaults: `fill`, `lock`, `error`, `reject`, `kill_switch`. An unknown kind without a template renders `kind: field=value, ...`.
-- `RateLimiter(limit=20, window_s=60.0, clock=time.monotonic)`: sliding window. Suppressed messages are counted and reported on the next message that gets through. Kinds in `bypass_rate_limit` are never suppressed.
-- `background=True`: deliver on a daemon thread; `flush()` waits for the queue and `close()` stops the thread.
-- `NotificationManager.from_config(config, environ=None, clock=...)`: from a node config's `"notify"` object (keys `channels`, `settings`, `templates`, `rate_limit`, `bypass_rate_limit`, `background`). `None` or `{}` gives a disabled manager; unknown keys raise `ValueError`.
+- `RateLimiter(limit=20, window_s=60.0, clock=time.monotonic)`: sliding window. Suppressed messages are counted and reported on the next message that gets through. Kinds in `bypass_rate_limit`, or `<kind>.<state>` entries for events with a `state` field (default `exit_waits.blocked`), are never suppressed.
+- `background=True`: each channel delivers on its own daemon thread, so a slow or hanging channel holds up neither the caller nor another channel; messages of the kinds in `bypass_rate_limit` go before the ones queued earlier. `flush(timeout=10.0)` waits for the queues at most that long in all (`None`: no limit) and returns `False`, with a warning, when messages are still queued. `close(timeout=10.0)` gives every channel up to `timeout` seconds side by side for what it has queued, then stops the threads; what has not gone out is not sent, and one warning gives its number and kinds per channel. `close` blocks: call it off an event loop (a node does).
+- `NotificationManager.from_config(config, environ=None, clock=...)`: from a node config's `"notify"` object (keys `channels`, `settings`, `templates`, `rate_limit`, `bypass_rate_limit`, `background`). `background` defaults to `true` here: a node's event loop never waits for a channel (a webhook that does not answer would otherwise hold up the orders behind it by its timeout, 5 s per channel). `"background": false` delivers in the caller, on the event loop. `None` or `{}` gives a disabled manager; unknown keys raise `ValueError`.
 - Event builders: `NotifyEvent.from_fill(fill, reason="")` and `NotifyEvent.from_lock(lock)`.
 
 **Limits / not modelled.** Delivery is best effort with no retry or persistence. Commands from a chat are the [Telegram bot](bot.md)'s job, not this module's; a chat channel must never be the only key that lets a real order out. Inbound alerts are a separate feature: [webhook intake](#4-webhook-intake).

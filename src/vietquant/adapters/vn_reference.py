@@ -36,6 +36,7 @@ __all__ = [
     "check_index_members",
     "check_price_limits",
     "ensure",
+    "takes_orders",
 ]
 
 ICT = timezone(timedelta(hours=7))  # Vietnam has no DST
@@ -44,6 +45,18 @@ OPEN_TIME = time(8, 0)  # DNSE secdef sample is stamped 08:00:24: limits are kno
 
 EXCHANGES = ("HOSE", "HNX", "UPCOM")
 KINDS = ("stock", "etf", "cw", "future", "bond")
+
+
+def takes_orders(exchange: str, ts_ns: int) -> bool:
+    """False when the stock market ``exchange`` (one of :data:`EXCHANGES`) takes no orders on the
+    Vietnamese day of ``ts_ns``: its rulebook has ended or is suspended then, as HNX's is for
+    shares from 2026-12-24."""
+    from vietquant.markets import get_rulebook
+    from vietquant.markets.rulebook import halt_on
+
+    day = datetime.fromtimestamp(ts_ns // 1_000_000_000, ICT).date()
+    return halt_on(get_rulebook(f"vn.{exchange.lower()}"), day) is None
+
 
 LISTING_COLUMNS = (
     "symbol",

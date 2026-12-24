@@ -51,6 +51,8 @@ _ZERO = Decimal(0)
 
 
 def _dec(value: object, name: str) -> Decimal:
+    if isinstance(value, bool):  # True would otherwise read as 1
+        raise ValueError(f"{name} must be a Decimal, int or string, not a bool")
     if isinstance(value, float):
         raise ValueError(f"{name} must be a Decimal, int or string, not a float")
     try:

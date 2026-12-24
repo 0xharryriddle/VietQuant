@@ -104,6 +104,27 @@ def test_adx_trend_beats_chop_and_is_causal():
     assert adx(h2, lo, c, 14)[0][:80] == base[:80]
 
 
+def flat_then_trend(flat=30, trend=60):
+    """``flat`` bars with zero range at 100, then a steady climb of one point per bar."""
+    high = [100.0] * flat + [100.0 + i for i in range(1, trend + 1)]
+    low = [100.0] * flat + [99.0 + i for i in range(1, trend + 1)]
+    close = [100.0] * flat + [99.5 + i for i in range(1, trend + 1)]
+    return high, low, close
+
+
+def test_adx_starts_after_a_flat_start_as_talib_does():
+    # The first 2 * 14 bars have no true range, so no DX: the TA-Lib seed counts them as 0, the
+    # flat bars 28-29 keep it, and every trend bar from 30 on has DX = 100 (+DI > 0, -DI = 0).
+    # Wilder smoothing from 0 then gives ADX[30 + j] = 100 (1 - (13/14)^(j + 1)); TA-Lib 0.8.4
+    # ADX(14) prints 98.82802324567461 at the last bar (j = 59).
+    high, low, close = flat_then_trend()
+    a = adx(high, low, close, 14)[0]
+    assert a[:27] == [None] * 27 and a[27:30] == [0.0, 0.0, 0.0]
+    expected = [100.0 * (1.0 - (13 / 14) ** (j + 1)) for j in range(60)]
+    assert a[30:] == pytest.approx(expected, rel=1e-12)
+    assert a[-1] == pytest.approx(98.82802324567461, rel=1e-12)
+
+
 def test_adx_short_input_and_rejections():
     assert adx([1, 2], [0, 1], [0.5, 1.5], 14)[0] == [None, None]
     with pytest.raises(ValueError):

@@ -19,6 +19,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from vietquant.cli.hft_study import add_multiplier_argument, contract_multiplier
+
 
 def _add_source(p: argparse.ArgumentParser) -> None:
     p.add_argument(
@@ -26,6 +28,7 @@ def _add_source(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--tick-size", help="price grid (default: inferred from the data)")
     p.add_argument("--lot-size", help="size grid (default: inferred from the data)")
+    add_multiplier_argument(p)
     p.add_argument("--lake", action="store_true", help="the path is the root of a VietQuant lake")
 
 
@@ -94,18 +97,24 @@ def _events(path: Path, args: argparse.Namespace) -> list[Any]:
     return list(read_jsonl(path))
 
 
-def _asset(args: argparse.Namespace, events: list[Any]) -> Any:
+def _asset(args: argparse.Namespace, events: list[Any], orders: list[Any]) -> Any:
+    """The grid of the tape ``events`` and the multiplier of what ``orders`` traded."""
     from vietquant.hft.asset import HftAsset
     from vietquant.hft.calibrate import infer_asset
+    from vietquant.runtime.events import FillEvent, OrderEvent
 
+    names: set[str | None] = set()
+    if not args.instrument:
+        names = {e.instrument for e in orders if type(e) in (OrderEvent, FillEvent)}
+        names = names or {getattr(e, "instrument", None) for e in events}
+    multiplier = contract_multiplier(args, names)
     if args.tick_size and args.lot_size:
-        return HftAsset(args.instrument or "SIM", Decimal(args.tick_size), Decimal(args.lot_size))
-    inferred = infer_asset(events, args.instrument)
-    return HftAsset(
-        args.instrument or "SIM",
-        Decimal(args.tick_size) if args.tick_size else inferred.tick_size,
-        Decimal(args.lot_size) if args.lot_size else inferred.lot_size,
-    )
+        tick, lot = Decimal(args.tick_size), Decimal(args.lot_size)
+    else:
+        inferred = infer_asset(events, args.instrument)
+        tick = Decimal(args.tick_size) if args.tick_size else inferred.tick_size
+        lot = Decimal(args.lot_size) if args.lot_size else inferred.lot_size
+    return HftAsset(args.instrument or "SIM", tick, lot, multiplier=multiplier)
 
 
 def _calibrate(args: argparse.Namespace) -> int:
@@ -116,11 +125,16 @@ def _calibrate(args: argparse.Namespace) -> int:
         from vietquant.hft.asset import HftAsset
         from vietquant.hft.data import load_csv
 
-        asset = HftAsset("SIM", Decimal(args.tick_size or "0.01"), Decimal(args.lot_size or "1"))
+        asset = HftAsset(
+            "SIM",
+            Decimal(args.tick_size or "0.01"),
+            Decimal(args.lot_size or "1"),
+            multiplier=contract_multiplier(args),
+        )
         events: list[Any] = load_csv(args.tape, asset)
     else:
         events = _events(args.tape, args)
-        asset = _asset(args, events)
+        asset = _asset(args, events, events)
     schedules = hf.SCHEDULES[hf._venue_key(args.venue)] if args.venue else None
     cal = calibrate(
         events,
@@ -146,7 +160,7 @@ def _divergence(args: argparse.Namespace) -> int:
 
     order_events = _events(args.orders, args)
     tape_events = order_events if args.tape == args.orders else _events(args.tape, args)
-    asset = _asset(args, tape_events)
+    asset = _asset(args, tape_events, order_events)
     tifs = json.loads(args.tifs.read_text(encoding="utf-8")) if args.tifs else None
     real = orders_from_events(order_events, instrument=args.instrument, tifs=tifs)
     if not real:

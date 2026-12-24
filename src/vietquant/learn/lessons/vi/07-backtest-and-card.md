@@ -55,12 +55,21 @@ print(f"số lệnh {trading['trades']}, phí đã trả {trading['fees']:.0f}")
 
 ```output
 tổng lợi suất -5.77% so với chuẩn so sánh -10.33%
-Sharpe -0.28, sụt giảm tối đa -12.35%, số kỳ 399
+Sharpe -0.34, sụt giảm tối đa -12.35%, số kỳ 399
 số lệnh 4, phí đã trả 7827
 ```
 
 Bốn lệnh trong 400 thanh là quá ít để kết luận điều gì. Cách đọc đúng là xem số lệnh, chuẩn so
-sánh, chi phí và mức sụt giảm trước khi nhìn lợi suất chính.
+sánh, chi phí và mức sụt giảm trước khi nhìn lợi suất chính. Tệp có thanh giá cho mọi ngày trong
+tuần nên tỷ lệ Sharpe tính 365 thanh mỗi năm; thanh chỉ có ngày làm việc thì tính 252.
+
+Các bài tập so sánh lợi suất `r` của chiến lược với lợi suất `b` của chuẩn so sánh trên cùng các kỳ:
+
+- **Hệ số tương quan** là tương quan mẫu (Pearson) của `r` và `b`.
+- **Beta** là `cov(r, b) / var(b)`, hiệp phương sai mẫu chia cho phương sai mẫu: chiến lược dịch
+  chuyển bao nhiêu khi chuẩn so sánh dịch chuyển một đơn vị.
+- **Tỷ số thông tin** là trung bình lợi suất chủ động `r - b` chia cho độ lệch chuẩn mẫu của nó,
+  năm hóa bằng `√12` với lợi suất tháng.
 
 ## 3. Kiểm tra nhìn trước
 
@@ -68,8 +77,9 @@ sánh, chi phí và mức sụt giảm trước khi nhìn lợi suất chính.
 vietquant audit lookahead config.json
 ```
 
-Công cụ chạy lại cấu hình trên dữ liệu bị cắt bớt rồi so sánh các quyết định: quyết định nào thay
-đổi khi bỏ các thanh về sau đã dùng thông tin lẽ ra không được có.
+Công cụ chạy lại cấu hình sau khi bỏ các thanh về sau tại những thời điểm quyết định được lấy mẫu
+rồi so sánh các quyết định tại đó: quyết định nào thay đổi khi bỏ các thanh về sau đã dùng thông
+tin lẽ ra không được có. Kết quả đạt chỉ bao phủ các thời điểm đã kiểm tra.
 
 ## 4. Thẻ nghiên cứu
 

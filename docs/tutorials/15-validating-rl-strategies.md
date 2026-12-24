@@ -10,7 +10,7 @@ You test a trained policy the way you would test any backtested strategy, with m
 
 ## 1. Walk-forward: retrain and test on successive folds
 
-A single train/test split gives one number. Walk-forward trains on a window, tests on the bars right after it (with an embargo gap), moves forward and repeats, then stitches the disjoint test periods into one out-of-sample curve. `examples/rl/walk_forward.json` retrains a `linear_q` agent on a rolling 400-bar window and tests it on the next 150 bars, with 2 bars of embargo, on 1,500 synthetic bars.
+A single train/test split gives one number. Walk-forward trains on a window, tests on the bars right after it (with an embargo gap), moves forward and repeats, then stitches the disjoint test periods into one out-of-sample curve. `examples/rl/walk_forward.json` retrains a `linear_q` agent on a rolling 400-bar window and tests it on the next 150 bars, with 2 bars of embargo, on 1,500 synthetic bars. The agent trains on random 60-bar episodes (`episode_length` and `random_start` in the env config), but each test is one episode over the whole 150-bar window, so every one of the 1,050 test bars is in the stitched curve once.
 
 ```bash
 vietquant rl walk-forward examples/rl/walk_forward.json --export /tmp/wf
@@ -18,13 +18,13 @@ vietquant rl walk-forward examples/rl/walk_forward.json --export /tmp/wf
 
 ```text
 walk-forward: vietquant/Trading-v0, agent linear_q, 7 folds
-  linear_q               mean fold return -0.0709  stitched -0.4279
-  buy_and_hold           mean fold return -0.0168  stitched -0.1548
+  linear_q               mean fold return -0.1365  stitched -0.6569
+  buy_and_hold           mean fold return -0.0030  stitched -0.1069
   flat                   mean fold return +0.0000  stitched +0.0000
 exported 2 tables
 ```
 
-`folds.csv` has one row per fold and policy, `comparison.csv` one row per policy. The agent loses more than buy and hold in the stitched curve (-43% against -15%). The same from Python, which also gives you the paired comparison against the first baseline:
+`folds.csv` has one row per fold and policy, `comparison.csv` one row per policy. The agent loses more than buy and hold in the stitched curve (-66% against -11%). The same from Python, which also gives you the paired comparison against the first baseline:
 
 ```python
 import copy, json
@@ -46,14 +46,14 @@ print([(f["fold"], f["test_start"][:10], round(f["total_return"], 3)) for f in r
 ```
 
 ```text
-linear_q      folds 7  mean fold -0.0709  stitched -0.4279  diff -0.0541  p=0.023  win 0.29
-buy_and_hold  folds 7  mean fold -0.0168  stitched -0.1548  
-flat          folds 7  mean fold +0.0000  stitched +0.0000  diff +0.0168  p=0.683  win 0.57
+linear_q      folds 7  mean fold -0.1365  stitched -0.6569  diff -0.1335  p=0.134  win 0.14
+buy_and_hold  folds 7  mean fold -0.0030  stitched -0.1069  
+flat          folds 7  mean fold +0.0000  stitched +0.0000  diff +0.0030  p=0.935  win 0.57
 {'train_bars': 400, 'test_bars': 150, 'step': 150, 'embargo': 2, 'anchored': False, 'retrain': True, 'episodes': 60, 'seed': 0, 'n_folds': 7}
-[(0, '2020-02-07', 0.158), (1, '2020-07-06', -0.079), (2, '2020-12-03', -0.22), (3, '2021-05-02', -0.095), (4, '2021-09-29', -0.062), (5, '2022-02-26', -0.137), (6, '2022-07-26', -0.062)]
+[(0, '2020-02-07', -0.237), (1, '2020-07-06', -0.118), (2, '2020-12-03', -0.005), (3, '2021-05-02', -0.17), (4, '2021-09-29', -0.015), (5, '2022-02-26', -0.134), (6, '2022-07-26', -0.276)]
 ```
 
-The agent is 5.4 points per fold behind buy and hold, with a paired bootstrap p-value of 0.023 and a win rate of 0.29. The fold list shows the pattern: fold 0 makes +15.8%, and every later fold loses. That is what overfitting to the first window looks like when the data have no structure to find; the first fold is the one that happens to look good.
+The agent is 13.4 points per fold behind buy and hold and beats it in one fold of seven, yet the paired bootstrap p-value is 0.134: on seven folds whose returns swing this much, even a large average gap cannot be told from noise. The fold list shows every fold losing, from -0.5% to -27.6%. That is what a learner looks like when the data have no structure to find: it trades on noise and pays the costs.
 
 With `retrain` off, the agent trained on fold 0 is frozen and tested on every fold, which measures how fast a fixed policy decays (`anchored` grows the training window instead of rolling it):
 
@@ -64,12 +64,12 @@ show(run_walk_forward(frozen, base_dir="examples/rl"))
 ```
 
 ```text
-linear_q      folds 7  mean fold +0.0321  stitched +0.1934  diff +0.0489  p=0.323  win 0.86
-buy_and_hold  folds 7  mean fold -0.0168  stitched -0.1548  
-flat          folds 7  mean fold +0.0000  stitched +0.0000  diff +0.0168  p=0.683  win 0.57
+linear_q      folds 7  mean fold -0.1864  stitched -0.7735  diff -0.1834  p=0.001  win 0.00
+buy_and_hold  folds 7  mean fold -0.0030  stitched -0.1069  
+flat          folds 7  mean fold +0.0000  stitched +0.0000  diff +0.0030  p=0.935  win 0.57
 ```
 
-Frozen, the same agent wins in six of seven folds and ends at +19%. A tempting headline, and an unreliable one: the paired difference is +4.9 points per fold with p = 0.323 on seven folds. With 7 folds, even six wins cannot separate a policy from a coin flip, and the retrained and frozen variants are two different results from the same data, which is the point of the next section. Do not choose between them after looking.
+Frozen, the agent trained on fold 0 loses to buy and hold in every fold and ends at -77%, 18.3 points per fold behind (p = 0.001): a fixed policy fitted to one window of noise keeps paying for it. The retrained and frozen variants are two different results from the same data, which is the point of the next section. Do not choose between them after looking.
 
 ## 2. How many things did you try? CSCV, PBO and the deflated Sharpe ratio
 
@@ -266,17 +266,18 @@ best score -360.4 with {"lr": 0.011159568945832412, "clip": 0.3}
   n_configs: 49
   best_score: -360.4
   score_std_across_configs: 18.2
-  expected_max_null: 41.3
-  sharpe: 1.405
+  expected_max_null: -349
+  sharpe: 1.381
   sharpe_basis: excess_over_reference
   psr_zero: 1
   dsr: 1
   bootstrap_optimism: 1.092
   corrected_score: -361.5
   pvalue_bonferroni: 0.0196
+exported 1 tables
 ```
 
-The score here is a negative cost, so read the report accordingly. `bootstrap_optimism` is the estimated amount by which picking the best of 49 flatters its score (1.09, so the corrected score is -361.5). `pvalue_bonferroni` is the winner's paired p-value against random actions multiplied by the number of configurations: 0.0196, so the winner still beats the random-action baseline after correcting for 49 tries. Because every raw return of a cost objective is negative, `sharpe`, `psr_zero` and `dsr` are computed on the per-episode excess over the reference policy (`sharpe_basis: excess_over_reference`): a Sharpe of 1.4 for the winner's advantage over random actions, which survives the deflation for 49 trials (dsr 1). That says the winner is better than random actions, not that it is better than the Almgren–Chriss schedule. `expected_max_null` is computed around a zero reference, so it is only meaningful where 0 is the no-skill score; ignore it here. The `trials.csv` export lists every evaluation (`trial, config, bracket, rung, budget, score, seconds, params`).
+The score here is a negative cost, so read the report accordingly. `bootstrap_optimism` is the estimated amount by which picking the best of 49 flatters its score (1.09, so the corrected score is -361.5). `pvalue_bonferroni` is the winner's paired p-value against random actions multiplied by the number of configurations: 0.0196, so the winner still beats the random-action baseline after correcting for 49 tries. Because every raw return of a cost objective is negative, `sharpe`, `psr_zero` and `dsr` are computed on the per-episode excess over the reference policy (`sharpe_basis: excess_over_reference`): a Sharpe of 1.4 for the winner's advantage over random actions, which survives the deflation for 49 trials (dsr 1). That says the winner is better than random actions, not that it is better than the Almgren–Chriss schedule. `expected_max_null` (-349) is the best score to expect by luck alone if all 49 configurations were equally skilled: their mean score plus the expected maximum of 49 draws with the observed spread (18.2). The winner's -360.4 does not exceed it, so its lead over the average configuration is no larger than selection among equals would produce; the tuning found a configuration that beats random actions, not clearly a better learning rate. The `trials.csv` export lists every evaluation (`trial, config, bracket, rung, budget, score, seconds, params`).
 
 To see what the report is for, give it an objective with no skill at all: 50 configurations whose "score" is the annualised Sharpe of pure noise.
 
@@ -290,14 +291,14 @@ def noise(params, budget, seed):
     return {"score": statistics.fmean(returns) * 15.87, "returns": returns}   # ~ annualised Sharpe of N(0, 1) noise
 
 null = random_search(noise, {"x": Uniform(0.0, 1.0)}, n_trials=50, budget=1, seed=0)
-print({k: round(v, 3) for k, v in null.selection.items()})
+print({k: round(v, 3) if isinstance(v, float) else v for k, v in null.selection.items()})
 ```
 
 ```text
-{'n_configs': 50, 'best_score': 1.899, 'score_std_across_configs': 0.914, 'expected_max_null': 2.081, 'sharpe': 0.126, 'sharpe_basis': 'returns', 'psr_zero': 0.977, 'dsr': 0.454, 'bootstrap_optimism': 0.218, 'corrected_score': 1.681}
+{'n_configs': 50, 'best_score': 1.899, 'score_std_across_configs': 0.914, 'expected_max_null': 2.174, 'sharpe': 0.126, 'sharpe_basis': 'returns', 'psr_zero': 0.977, 'dsr': 0.454, 'bootstrap_optimism': 0.218, 'corrected_score': None, 'corrected_score_reason': 'the score is not the mean episode return, so the bootstrap optimism (in return units) cannot be subtracted from it'}
 ```
 
-The best of 50 noise strategies shows an annualised Sharpe of 1.9 and a probabilistic Sharpe ratio against zero of 0.98, which taken alone looks significant. The analytic expected maximum of 50 unskilled scores with this spread is 2.08, above the winner's score; and the deflated Sharpe ratio is 0.45, well under 0.95. That is the signature of selection, not skill. Always report the number of configurations behind a result, and confirm the winner on fresh seeds or later data.
+The best of 50 noise strategies shows an annualised Sharpe of 1.9 and a probabilistic Sharpe ratio against zero of 0.98, which taken alone looks significant. The best score to expect by luck from 50 equally skilled configurations (their mean score, 0.09, plus the expected maximum of 50 draws with this spread) is 2.17, above the winner's score; and the deflated Sharpe ratio is 0.45, well under 0.95. That is the signature of selection, not skill. There is no corrected score here: the bootstrap optimism (0.22) is measured in return units, and this score is an annualised Sharpe, so subtracting one from the other would mean nothing. Always report the number of configurations behind a result, and confirm the winner on fresh seeds or later data.
 
 ## What to take away
 

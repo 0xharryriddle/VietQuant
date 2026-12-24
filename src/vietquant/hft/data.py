@@ -218,6 +218,9 @@ def events_from_runtime(
     runtime venue holds (``quote_onto_depth``: the last quote, or the best prices of a newer book
     update): it cannot put a level through that touch, and the touch keeps its size.  Without
     that, a late delta would leave a better-than-touch level on the book until the next quote.
+
+    The prints of an exchange stamp are placed among its book changes (:func:`_trades_first`);
+    every event keeps both its stamps.
     """
     from vietquant.core.domain import Side
     from vietquant.runtime import events as rt
@@ -275,6 +278,8 @@ def events_from_runtime(
                     touch[side] = (p, q)
                     out.extend(shadow.quote(side, p, q, x, loc))
             elif isinstance(e, rt.TradeTick):
+                if e.off_book:  # not volume of the book's queue
+                    continue
                 price = ticks(e.price)
                 if e.aggressor is not None:
                     side = 1 if e.aggressor is Side.BUY else -1
@@ -294,49 +299,151 @@ def events_from_runtime(
 
 
 def _trades_first(events: list[Event]) -> list[Event]:
-    """Put each print right before the book change it caused when both carry the same exchange
-    stamp.
+    """Put each print before the first book change of its exchange stamp that its volume can
+    explain.
 
     Recordings keep trades and book updates in separate files that are merged by time only, and
     an exchange stamps a print and the book change it caused with the same time (a block time)
     but delivers them as separate messages, so their local stamps differ and which came first
-    depends on the network.  In a run of events with one exchange stamp the ``k``-th print at a
-    price goes just before the ``k``-th depth event at that price on the resting side (the
-    opposite of the aggressor), as :func:`events_from_snapshots` orders them; prints with no
-    such depth event stay first.  Runs without prints and runs already in that order are
-    unchanged.
+    depends on the network.  A change of the level a print traded at (on the resting side)
+    shows the level after some of the prints of its stamp: after each of them when the feed
+    sends a change per match (a book built from orders), after all of them when it sends the
+    state at the end of the block (snapshots, best bid and offer).  So within one exchange stamp
+    a print goes before the first change at its price that its volume can explain: the level
+    the tape showed before, less this print and the prints placed before it, is still at least
+    the size the change reports.  The end state takes every print still waiting: the last change
+    of the stamp at a price and the changes of the same size right before it (the state at the
+    end of the block sent twice, by a snapshot and by the best bid and offer).  A closing size
+    that raised the level was no print's change: the last change that lowered it takes them (a
+    match reported together with the new part an iceberg shows).  Without a known level (not
+    seen yet, or dropped by a ``CLEAR``) all prints of the stamp at that price go first.  A print
+    at a price without a change in its stamp goes first, once.  Book changes of one stamp keep
+    their order.
 
-    The moved events keep their local stamps, so the local clock of the tape may step back inside
-    a run; the engine sorts the local timeline anyway and ``HftBacktest`` does not count such a
-    step within one exchange stamp as disorder."""
-    out: list[Event] = []
+    A print that arrives after an event of a later stamp is first moved back to its own stamp
+    (:func:`_late_prints_back`).  Moved events keep their local stamps, so the local clock of
+    the tape may step back; the engine sorts the local timeline anyway and ``HftBacktest`` does
+    not count such a step within one exchange stamp as disorder."""
+    depth, trade = ev.DEPTH, ev.TRADE
+    events = _late_prints_back(events)
+    levels: dict[int, dict[int, int]] = {1: {}, -1: {}}  # side -> price -> lots the tape shows
+    out: list[Event] | None = None
     i, n = 0, len(events)
     while i < n:
+        stamp = events[i][1]
         j = i + 1
-        stamp = events[i].exch_ts
-        while j < n and events[j].exch_ts == stamp:
+        while j < n and events[j][1] == stamp:
             j += 1
         run = events[i:j]
-        if j - i > 1 and any(e.kind == ev.TRADE for e in run):
-            pending: dict[tuple[int, int], list[Event]] = {}
+        if j - i > 1 and any(e[0] == trade for e in run):
+            ordered = _place_prints(run, levels)
+            if ordered is not run and out is None:
+                out = events[:i]
+        else:
+            ordered = run
             for e in run:
-                if e.kind == ev.TRADE:
-                    pending.setdefault((-e.side, e.price), []).append(e)
-            matched = {(e.side, e.price) for e in run if e.kind in (ev.DEPTH, ev.SNAPSHOT)}
-            ordered = [t for key, ts in pending.items() if key not in matched for t in ts]
-            for e in run:
-                if e.kind == ev.TRADE:
-                    continue
-                queue = pending.get((e.side, e.price))
-                if queue and e.kind in (ev.DEPTH, ev.SNAPSHOT):
-                    ordered.append(queue.pop(0))
-                ordered.append(e)
-            for queue in pending.values():  # more prints than depth events at a price
-                ordered.extend(queue)
-            run = ordered
-        out.extend(run)
+                if e[0] == depth:  # the common case, inline
+                    if e[5]:
+                        levels[e[3]][e[4]] = e[5]
+                    else:
+                        levels[e[3]].pop(e[4], None)
+                elif e[0] != trade:
+                    _track(levels, e)
+        if out is not None:
+            out.extend(ordered)
         i = j
+    return events if out is None else out
+
+
+def _late_prints_back(events: list[Event]) -> list[Event]:
+    """``events`` with each print that arrived after an event of a later exchange stamp moved
+    back behind the events of its own stamp (``events`` itself when none did).  Book changes stay
+    in arrival order: each is a difference against the one before."""
+    trade = ev.TRADE
+    newest = -1
+    late: list[int] = []
+    for i, e in enumerate(events):
+        if e[1] >= newest:
+            newest = e[1]
+        elif e[0] == trade:
+            late.append(i)
+    if not late:
+        return events
+    waiting = sorted((events[i] for i in late), key=lambda e: e[1])
+    moved = set(late)
+    out: list[Event] = []
+    k, newest = 0, -1
+    for i, e in enumerate(events):
+        if i not in moved:
+            newest = max(newest, e[1])
+            while k < len(waiting) and waiting[k][1] < newest:
+                out.append(waiting[k])
+                k += 1
+            out.append(e)
+    out.extend(waiting[k:])
     return out
+
+
+def _track(levels: dict[int, dict[int, int]], e: Event) -> None:
+    """Follow the level of each price as the tape shows it (see :func:`_trades_first`)."""
+    if e.kind == ev.DEPTH:
+        if e.qty:
+            levels[e.side][e.price] = e.qty
+        else:
+            levels[e.side].pop(e.price, None)
+    elif e.kind == ev.CLEAR:
+        for side in (1, -1) if e.side == 0 else (e.side,):
+            levels[side].clear()
+
+
+def _takes_all(level: int | None, sizes: list[int]) -> int:
+    """Of the ``sizes`` that the changes at one price report in one exchange stamp (``level``
+    before them), the position from which a change takes every print still waiting (see
+    :func:`_trades_first`)."""
+    start = len(sizes) - 1
+    while start and sizes[start - 1] == sizes[-1]:
+        start -= 1
+    if start and sizes[-1] > sizes[start - 1]:
+        for k in range(start - 1, -1, -1):
+            before = sizes[k - 1] if k else level
+            if before is not None and sizes[k] < before:
+                return k
+    return start
+
+
+def _place_prints(run: list[Event], levels: dict[int, dict[int, int]]) -> list[Event]:
+    """One exchange stamp in the order of :func:`_trades_first` (``run`` itself when nothing
+    moves); follows the levels through it."""
+    pending: dict[tuple[int, int], list[Event]] = {}
+    for e in run:
+        if e.kind == ev.TRADE:
+            pending.setdefault((-e.side, e.price), []).append(e)
+    sizes: dict[tuple[int, int], list[int]] = {}  # what the changes at a price with prints show
+    for e in run:
+        if e.kind == ev.DEPTH and (e.side, e.price) in pending:
+            sizes.setdefault((e.side, e.price), []).append(e.qty)
+    takes_all = {k: _takes_all(levels[k[0]].get(k[1]), shown) for k, shown in sizes.items()}
+    seen = dict.fromkeys(sizes, 0)  # changes passed at each such price
+    ordered = [t for key, prints in pending.items() if key not in sizes for t in prints]
+    for e in run:
+        if e.kind == ev.TRADE:
+            continue
+        key = (e.side, e.price)
+        if e.kind == ev.DEPTH and key in sizes:
+            prints = pending[key]
+            level = levels[e.side].get(e.price)
+            take = len(prints)
+            if level is not None and seen[key] < takes_all[key]:
+                take = 0
+                while take < len(prints) and level - prints[take].qty >= e.qty:
+                    level -= prints[take].qty
+                    take += 1
+            ordered.extend(prints[:take])
+            del prints[:take]
+            seen[key] += 1
+        ordered.append(e)
+        _track(levels, e)
+    return run if ordered == run else ordered
 
 
 def load_jsonl(path: str | Path, asset: HftAsset, *, instrument: str | None = None) -> list[Event]:

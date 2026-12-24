@@ -4,8 +4,16 @@
 (`optimize`, `walk_forward_optimize`, evaluators, cache), `vietquant.research.splitter`
 (`Splitter`) and `vietquant.fast.sweep` (grid/random sweeps) search strategy parameters. All
 runtime code is stdlib only; NumPy is used when installed (GP sampler, fast engine).
-Every trial can be recorded in a [`Study`](studies.md), so the deflated Sharpe and PBO use the
-true number of configurations tried.
+Record every evaluation in a [`Study`](studies.md). DSR uses the recorded trials, PBO the
+aligned cohort; check `eligibility` first. Lab searches fix `analysis.periods_per_year` (inferred
+once from the whole timeline when the config has none, so every window shares it) and
+`analysis.risk_free` before ranking. Sharpe and Sortino use that hurdle in train and test
+windows, not in the stitched equity. A macro series must cover every period to rank a
+candidate. A lab config is scored as `lab.run_backtest_config` runs it: its `exits`, `regime`
+gate and `macro` feed apply to every evaluation, so the score of the config's own parameters is
+the lab's Sharpe ratio. Every result-cache key carries `SCORING_VERSION` (now 3), which changes
+whenever the same config and data would score differently, so scores cached by an older version
+are not reused.
 
 ## Spaces
 
@@ -96,14 +104,43 @@ window=None) -> OptimizeResult`.
 * `study`: every trial, cache hits and repeated points included, is recorded (`kind="sweep"`,
   `source="optimize:<sampler>"`). Parameter sets the engine rejects as invalid are counted in
   `n_invalid` but not recorded (they have no returns). A scalar-only callable cannot be recorded.
+  Trials of a lab config store the [data fingerprint](studies.md#python) of the bars searched;
+  `FastEvaluator` and callable trials store none.
+  On a sealed study the search sees only the bars before the lockbox, like
+  `lab.run_backtest_config(..., study=)`: the default window ends at the seal and a `window`
+  that reaches it is refused. Only a lab config or a `FastEvaluator` whose panel has market
+  timestamps can be cut there; a callable, a custom `Evaluator` or a panel with row-number
+  timestamps (`Panel.from_arrays` without `ts_ns`) is refused before anything runs.
+* A lab config evaluated on a window that ends before the data (a `window`, a walk-forward
+  train or test window) does not learn what happens to a listing after the window's last bar:
+  a delisting, payoff or ticker change dated later is not applied, as in the research view of a
+  sealed study ([studies](studies.md)). A window that reaches the end of the data settles a
+  later delisting at its last bar, as any run does.
 * `cache`: `True` (memory), a path (JSON lines) or `ResultCache`; the key is the applied config,
-  budget, window and a data fingerprint (callables need `fingerprint=`).
+  budget, window, whether trade statistics were computed (an objective such as
+  `profit_factor` needs them) and a data fingerprint. A Python function is not identified by
+  its name: a callable needs `fingerprint=`, which must change when the function does, and a
+  `FastEvaluator` with a signal function caches only with `signal_fingerprint=` (without it
+  each parameter set is still evaluated once per search, but nothing is stored). A lab config's
+  `corporate_actions.path`, `universe.listings_file` and `universe.memberships_file` files are
+  keyed by their SHA-256 (the path resolved against `base_dir`, as the engine resolves it), so
+  editing a file misses and an unchanged file hits. Any other file a config names
+  (`statuses.path`, `*_file` strategy parameters, intrabar `detail` bars) is not
+  identified by the key: those evaluations are never stored in or served from the cache. On a
+  sealed study a cached result is reused only if it ends before the seal. Lab searches take a fresh snapshot of
+  the configured bars per search, including when the same evaluator is used again. Workers
+  use that snapshot. Keep auxiliary files unchanged while a search runs.
 * `timeout`: no new evaluation starts after the deadline; `timed_out` is set.
 * Result: `best_params, best_score, best_metrics, trials, table(), to_dict()`, counts
   `n_trials, n_evaluated, n_cached, n_invalid, n_recorded`.
 
 `FastEvaluator(prices, signal, fixed=None, costs_bps=..., ...)` runs a fast-engine signal; any
-`fn(panel, **params)` returning `(T, N)` weights works.
+`fn(panel, **params)` returning `(T, N)` weights works. Without `periods_per_year` it infers the
+clock from the panel's market timestamps; a panel stamped with row numbers gets 252, and so do
+daily bars on every day of the week, since a panel does not say whether its bars are real: they
+also raise a `UserWarning` (pass 365 for a market that trades every day, 252 for calendar-day
+synthetic bars). A lab config's evaluator knows its data source and gives real daily bars on
+every day of the week 365.
 
 ## Walk-forward optimisation
 
@@ -130,7 +167,8 @@ mid-rank among them (about 0.5 when selection carries no information). `stabilit
 values, change rate and a 0..1 score per parameter. `test_objective` may use return-based metrics
 only. All search trials of all folds are recorded in `study`; the confirmation runs are not.
 Callables must accept `window=(lo, hi)`, return `returns` for bars `lo+1..hi-1`, and
-`timestamps=` (timeline or bar count) must be given.
+`timestamps=` (timeline or bar count) must be given. On a sealed study the folds split only the
+bars before the lockbox, with the evaluator rules of `optimize`.
 
 ## fast.sweep
 
@@ -138,7 +176,9 @@ Callables must accept `window=(lo, hi)`, return `returns` for bars `lo+1..hi-1`,
 engine=None)` (`engine` is `"auto"` when `workers > 1`):
 `condition` (callable or expression) filters sets, `search="random"` evaluates a seeded subset
 of `n` in grid order, `workers`/`engine` run chunks on threads or processes with rows identical
-to serial. Defaults keep the old behaviour.
+to serial. Defaults keep the old behaviour. With a sealed `study` the panel must carry market
+timestamps (from `MarketData` or `ts_ns=`) and end before the seal; otherwise the sweep is
+refused before any set runs. It is not cut for you: sweep `study.research_view(data)`.
 
 ```python
 import numpy as np
@@ -250,8 +290,10 @@ metrics, not the simulator); on 50 symbols it is 9-10x faster.
 
 ## Limits / not modelled
 
-* Trial counts: a repeated point counts as a trial (cheap via the memo/cache). DSR treats trials
-  as independent; neighbouring parameters are correlated, so it is conservative.
+* Trial counts: a repeated point counts as a trial (cheap via the memo/cache). DSR counts trials
+  as independent. Neighbouring parameters are correlated, but their Sharpe ratios then also
+  differ little, which lowers the luck benchmark, so the DSR is not conservative on a dense grid
+  (see [performance](performance.md)).
 * Multi-fidelity budgets are data prefixes; halving's partial-budget trials are recorded too.
 * TPE is per-dimension (no joint model); CMA-ES is diagonal; the GP uses an isotropic
   Matern-5/2 kernel with a coarse hyper-parameter grid and a capped history.

@@ -46,6 +46,7 @@ from typing import Literal
 
 from vietquant.rates.bonds import (
     DayCount,
+    _calendar_date,
     _check_finite,
     _check_frequency,
     _check_positive,
@@ -123,11 +124,13 @@ def forward_rate_dates(
 
     Curve times are ``year_fraction(valuation, d, curve_convention)``; the accrual of the rate
     is ``year_fraction(start, end, convention)``.  Returns
-    ``(P(start) / P(end) - 1) / accrual``.  No calendar or business-day rule is applied.
+    ``(P(start) / P(end) - 1) / accrual``.  No calendar or business-day rule is applied.  A
+    ``datetime`` counts as its calendar date.
     """
     _check_curve(curve)
-    if not all(isinstance(d, date) for d in (valuation, start, end)):
-        raise ValueError("valuation, start and end must be datetime.date objects")
+    valuation = _calendar_date(valuation, "valuation")
+    start = _calendar_date(start, "start")
+    end = _calendar_date(end, "end")
     if start < valuation:
         raise ValueError("start must not be before valuation")
     if end <= start:

@@ -449,6 +449,71 @@ def test_topn_study_end_to_end_with_a_light_model() -> None:
 
 
 @pytest.mark.skipif(not HAS_NUMPY, reason="the [ml] extra is not installed")
+def test_topn_study_purges_a_halted_names_label_to_the_bar_it_ends_on() -> None:
+    import numpy as np
+
+    from vietquant.data.bars import MarketData
+    from vietquant.features.alpha158 import alpha158, alpha158_names
+
+    full, bench, instruments = synthetic_bars(6, 200, seed=2)
+    halt = set(full.timeline[90:105])  # S001 is suspended for 15 bars
+    data = MarketData.from_bars(
+        [b for s in full.symbols for b in full.rows(s) if not (s == "S001" and b.ts_ns in halt)]
+    )
+    stocks = [s for s in data.symbols if s != bench]
+    panel = alpha158(data, symbols=stocks, label=True)
+    names = list(alpha158_names())
+    row_of: dict[tuple[float, ...], Any] = {}  # feature vector -> (symbol, ts) of its row
+    for i in range(len(panel)):
+        x = [panel[n][i] for n in names]
+        if all(v is not None for v in x):
+            key = tuple(float(v) for v in x)  # type: ignore[arg-type]
+            row_of[key] = (panel["symbol"][i], panel["ts"][i])
+    ordinal = {t: k for k, t in enumerate(sorted(set(panel["ts"])))}  # type: ignore[type-var]
+    end_of: dict[tuple[str, datetime], int | None] = {}  # LABEL0 is known two own bars later
+    for s in stocks:
+        own = [from_ns(t) for t in data.series(s, "close")[0]]
+        for k, t in enumerate(own):
+            end_of[(s, t)] = ordinal[own[k + 2]] if k + 2 < len(own) else None
+    models: list[Any] = []
+
+    class Spy:
+        def __init__(self) -> None:
+            self.train: list[tuple[str, datetime]] = []
+            self.test: list[tuple[str, datetime]] = []
+            models.append(self)
+
+        def fit(self, X: Any, y: Any) -> Spy:
+            self.train = [row_of[tuple(float(v) for v in r)] for r in np.asarray(X)]
+            return self
+
+        def predict(self, X: Any) -> Any:
+            self.test.extend(row_of[tuple(float(v) for v in r)] for r in np.asarray(X))
+            return np.asarray(X, dtype=float)[:, 0]
+
+    embargo = 2
+    study = topn_study(
+        data, bench, instruments=instruments, top=3, buffer=4, model=Spy, min_train=100,
+        test_size=20, embargo=embargo, min_rows=50,
+    )  # fmt: skip
+    fitted = [m for m in models if m.train and m.test]
+    assert study.setup["folds"] >= 3 and len(fitted) >= 3
+    stretched = 0
+    for m in fitted:
+        cutoff = min(ordinal[t] for _, t in m.test) - embargo
+        for key in m.train:  # every training label is known before the embargoed block start
+            end = end_of[key]
+            assert end is not None and end < cutoff, key
+        # S001 rows that two timeline bars would call known: the check above can fail
+        stretched += sum(
+            1
+            for (s, t), end in end_of.items()
+            if s == "S001" and end is not None and ordinal[t] + 2 < cutoff <= end
+        )
+    assert stretched > 0
+
+
+@pytest.mark.skipif(not HAS_NUMPY, reason="the [ml] extra is not installed")
 def test_random_control_model_is_seeded_and_really_changes_its_picks() -> None:
     bars, bench, instruments = synthetic_bars(10, 330, seed=6)
     kwargs: dict[str, Any] = {"top": 3, "model": "random", "test_size": 40, "start": "2015-07-01"}
@@ -501,6 +566,20 @@ def test_cli_rejects_bad_input_with_exit_2(capsys: pytest.CaptureFixture[str]) -
     assert (
         main(["factor", "topn", "--bars", "/nonexistent/bars.csv", "--benchmark-symbol", "X"]) == 2
     )
+
+
+@pytest.mark.skipif(not HAS_NUMPY, reason="the [ml] extra is not installed")
+def test_cli_json_refuses_to_replace_an_input(
+    tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bars, index = tmp_path / "bars.csv", tmp_path / "index.csv"
+    bars.write_text("symbol,ts,open,high,low,close,volume\n")
+    index.write_text("symbol,ts,open,high,low,close,volume\n")
+    for target in (bars, index):
+        argv = ["factor", "topn", "--bars", str(bars), "--benchmark", str(index)]
+        assert main([*argv, "--json", str(target)]) == 2
+        assert f"--json {target} is an input of this command" in capsys.readouterr().err
+    assert bars.read_text() == index.read_text() == "symbol,ts,open,high,low,close,volume\n"
 
 
 @pytest.mark.skipif(HAS_NUMPY, reason="checks the message when the [ml] extra is missing")

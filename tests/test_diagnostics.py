@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import random
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -12,6 +13,7 @@ import pytest
 
 from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.engine import run_backtest
+from vietquant.backtest.execution import SyntheticFill
 from vietquant.backtest.margin import MarginEvent
 from vietquant.backtest.result import BacktestResult, OrderRecord
 from vietquant.backtest.strategy import build_strategy
@@ -116,6 +118,9 @@ def test_lucky_curve() -> None:
     assert f["evidence"]["count"] > 80
     steady = [100.0 * 1.002**i for i in range(200)]
     assert "lucky_curve" not in ids(make(steady))
+    # A positive raw mean can be negative against the cash rate.
+    assert "lucky_curve" not in ids(make(noisy), risk_free=[0.1] * 199)
+    assert "lucky_curve" not in ids(make(noisy), risk_free=0.5, periods_per_year=12)
 
 
 @pytest.mark.parametrize(
@@ -155,6 +160,37 @@ def test_cost_drag() -> None:
     f = ids(make(eq, fills=fills))["high_turnover"]
     assert f["severity"] == "warn"
     assert "high_turnover" not in ids(make(eq))
+
+
+def test_cash_flows_do_not_create_fee_capacity_or_change_dollar_cost_drag():
+    # A deposit of 1,000 is not profit. The two fills traded 100 + 110.
+    result = replace(make([1000, 2000, 2010], fills=trade(0, 10)), flows=(D(0), D(1000), D(0)))
+    note = ids(result)["costs_not_modelled"]["evidence"]
+    assert note["count"] == 2 and "476.19 bps" in note["samples"][1]
+    summary = summarize(result, INSTR, config=BacktestConfig(max_leverage=D(2)))
+    assert summary["trading"]["turnover"] == pytest.approx(210 / 1670)
+    for phrase in (
+        "No venue rules",
+        "No slippage model",
+        "No transaction fees",
+        "maintenance margin",
+    ):
+        assert any(phrase in text for text in summary["warnings"])
+    paid = replace(
+        result,
+        equity=(D(1000), D(2000), D(1998)),
+        fills=tuple(replace(f, fee=D(6)) for f in result.fills),
+    )
+    assert ids(paid)["high_turnover"]["severity"] == "high"  # fees 12 > gross 10
+    assert "costs_not_modelled" not in ids(paid)
+
+
+def test_synthetic_cashout_is_not_a_fee_bearing_trade():
+    closed = SyntheticFill(2, "AAA", Side.SELL, D(1), D(110), T0 + NS_PER_DAY)
+    result = make([1000, 1010], fills=(trade(0, 10)[0], closed))
+    evidence = ids(result)["costs_not_modelled"]["evidence"]
+    assert evidence["count"] == 1 and "1000.00 bps" in evidence["samples"][1]
+    assert "costs_not_modelled" not in ids(replace(result, fills=(closed,)))
 
 
 def test_idle_capital() -> None:
@@ -271,6 +307,8 @@ def test_mcp_backtest_payload_conforms(tmp_path) -> None:
             },
         )
         assert "diagnostics" in out and set(out["diagnostics"]) == {"findings", "truncated"}
+        assert any("No dated universe" in w for w in out["warnings"])
+        assert any("No venue rules" in w for w in out["warnings"])
         assert validate(out, schema) is None
     finally:
         client.proc.kill()

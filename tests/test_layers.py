@@ -59,6 +59,14 @@ def test_stack_is_ordered_and_each_package_has_one_layer() -> None:
             assert layers.layer_of(module.split(".")[0]).order < item.order
 
 
+def test_every_public_package_of_the_stack_is_a_lazy_attribute() -> None:
+    import vietquant
+
+    public = {name for item in layers.STACK for name in item.packages if not name.startswith("_")}
+    assert vietquant._SUBPACKAGES == public
+    assert vietquant.macro.__name__ == "vietquant.macro"
+
+
 def test_layer_of_resolves_packages_bridges_and_the_root() -> None:
     assert layers.layer_of("vietquant.stats.evt").id == "foundation"
     assert layers.layer_of("ml.models").id == "models"
@@ -95,6 +103,36 @@ def test_check_reports_upward_and_unlisted_deferred_imports(tmp_path: Path) -> N
     assert problems[1:] == [
         "stats.bad (foundation) reaches mcp (cards) inside a function; list it in layers.DEFERRED",
         "stats.bad (foundation) reaches viz (runs) inside a function; list it in layers.DEFERRED",
+    ]
+
+
+def test_check_sees_relative_imports_dunder_import_and_negated_type_checking(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "stats").mkdir()
+    (tmp_path / "stats" / "__init__.py").write_text("")
+    (tmp_path / "stats" / "sneaky.py").write_text(
+        "import typing\n"
+        "from ..backtest.engine import run\n"  # relative, module level, upward
+        "if not typing.TYPE_CHECKING:\n"
+        "    from vietquant.lab import runner\n"  # runs on import: upward
+        "else:\n"
+        "    from vietquant.viz import charts\n"  # typing only: ignored
+        "if typing.TYPE_CHECKING:\n"
+        "    from vietquant.lake import store\n"  # typing only: ignored
+        "def later():\n"
+        "    return __import__('vietquant.mcp.tools')\n"  # deferred, not listed
+    )
+    (tmp_path / "backtest").mkdir()
+    (tmp_path / "backtest" / "__init__.py").write_text("from . import engine\n")  # same layer
+    (tmp_path / "backtest" / "engine.py").write_text("from .. import stats\n")  # downward
+    problems = [p for p in layers.check_imports(tmp_path) if "no longer exists" not in p]
+    assert problems == [
+        "stats/sneaky.py:2: stats.sneaky (foundation) imports backtest.engine (engines) at "
+        "module level",
+        "stats/sneaky.py:4: stats.sneaky (foundation) imports lab (runs) at module level",
+        "stats.sneaky (foundation) reaches mcp (cards) inside a function; list it in "
+        "layers.DEFERRED",
     ]
 
 

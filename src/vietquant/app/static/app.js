@@ -86,6 +86,28 @@ function h(tag, attrs, ...kids) {
   }
   return node;
 }
+/** Replace a node's children, skipping null and false as `h` does (native replaceChildren writes them as text). */
+const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+/** A table box scrolls when its table needs more room than the screen gives. While it scrolls it is a
+ * named group in the tab order, so the arrow keys can scroll it (WCAG 2.1.1); when all fits it is not a stop.
+ * A group, not a region: several on one page would be landmarks with the same name. */
+const shownBoxes = new WeakSet();
+const SCROLL_WATCH = new ResizeObserver((entries) => {
+  for (const { target: box } of entries) {
+    if (!box.isConnected) { if (shownBoxes.has(box)) SCROLL_WATCH.unobserve(box); continue; }
+    shownBoxes.add(box);
+    if (box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1) {
+      box.tabIndex = 0; box.setAttribute('role', 'group'); box.setAttribute('aria-label', t('scrollable_table'));
+    } else { box.removeAttribute('tabindex'); box.removeAttribute('role'); box.removeAttribute('aria-label'); }
+  }
+});
+function scrollBox(attrs, ...kids) {
+  const box = h('div', attrs, ...kids);
+  SCROLL_WATCH.observe(box);
+  return box;
+}
+/** The header of a column of row buttons: no visible text, a name for screen readers. */
+const actsHead = () => h('th', { class: 'acts' }, h('span', { class: 'sr-only', text: t('actions') }));
 const SVGNS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs, ...kids) {
   const node = document.createElementNS(SVGNS, tag);
@@ -130,6 +152,7 @@ function fmtMetric(m) {
   switch (m.format) {
     case 'pct': return fmtPct(v);
     case 'int': case 'periods': return fmtInt(v);
+    case 'ratio': return fmtNum(v, 2);
     case 'bps': return fmtNum(v, 2) + '\u00a0bp';
     case 'money': return fmtNum(v, 2);
     default: return Math.abs(v) >= 1e4 ? fmtNum(v, 0) : fmtNum(v, Math.abs(v) < 1 ? 3 : 2);
@@ -367,7 +390,9 @@ function makeFields(getCfg, onChange = () => {}) {
     const control = ctl.matches && ctl.matches('input,select,textarea') ? ctl : ctl.querySelector('input,select,textarea');
     if (control) control.id = id;
     const hintNode = hint ? h('span', { class: 'hint', id: id + '-h', text: hint }) : null;
-    if (control && hintNode) control.setAttribute('aria-describedby', id + '-h');
+    if (err) err.id = id + '-e';
+    const described = [err && err.id, hintNode && hintNode.id].filter(Boolean).join(' ');
+    if (control && described) control.setAttribute('aria-describedby', described);
     return h('div', { class: 'field' + (wide ? ' wide' : '') }, h('label', { for: id }, labelNode(label, optional)), ctl, err, hintNode);
   };
   function numCheck(raw, { kind, min, max, optional }) {
@@ -560,6 +585,21 @@ function makeStage() {
   };
 }
 
+/**
+ * A run button while its run works: it stays focusable (a disabled button would drop focus to the page) and
+ * says it is busy; the run functions ignore a second press while one is in flight.
+ */
+function busyButton(btn, on) {
+  if (on) { btn.setAttribute('aria-busy', 'true'); btn.setAttribute('aria-disabled', 'true'); }
+  else { btn.removeAttribute('aria-busy'); btn.removeAttribute('aria-disabled'); }
+}
+/** Reveal results below settings on mobile. After navigation the demo launcher no longer exists. */
+function showResults(section) {
+  const stacked = window.matchMedia('(max-width: 1100px)').matches;
+  if (stacked) section.scrollIntoView({ block: 'start' });
+  if (stacked || document.activeElement === document.body) section.focus({ preventScroll: true });
+}
+
 // ---------------------------------------------------------------- configure | results workbench
 /**
  * spec: key, title, lede, action ("Run backtest"), busy ("Running backtest"), noun ("backtest"), path,
@@ -583,8 +623,8 @@ function configPage(box, intent, spec) {
   const bar = h('div', { class: 'run-bar' });
   const F = makeFields(() => st.cfg, () => onEdit());
   const formBox = h('div');
-  const jsonArea = h('textarea', { rows: 28, spellcheck: 'false', 'aria-label': t('configuration_as_json') });
-  const jsonErr = h('div', { class: 'json-err', role: 'status' });
+  const jsonArea = h('textarea', { rows: 28, spellcheck: 'false', 'aria-label': t('configuration_as_json'), 'aria-describedby': 'cfg-json-e' });
+  const jsonErr = h('div', { class: 'json-err', id: 'cfg-json-e', role: 'status' });
   const jsonBox = h('div', { class: 'json-wrap', hidden: true }, jsonArea, jsonErr,
     h('p', { class: 'hint faint', text: t('the_server_checks_the_configuration_when_you') }));
   const runBtn = h('button', { class: 'btn btn-primary', type: 'button' }, spec.action, h('kbd', { text: MOD + '\u00a0\u21b5' }));
@@ -679,10 +719,14 @@ function configPage(box, intent, spec) {
     const acts = [];
     for (const ex of spec.exports || []) {
       acts.push(h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: async (e) => {
-        const b = e.currentTarget; b.disabled = true;
-        try { const res = await api(typeof ex.path === 'function' ? ex.path(st.runConfig) : ex.path, { method: 'POST', body: bodyOf(st.runConfig) }); download(await res.blob(), `vietquant-${spec.key}${ex.suffix}.html`); }
+        const b = e.currentTarget;
+        if (b.getAttribute('aria-busy')) return;
+        busyButton(b, true);
+        // the report is written in the page language, like the dashboard on screen
+        const path = `${typeof ex.path === 'function' ? ex.path(st.runConfig) : ex.path}?lang=${LANG}`;
+        try { const res = await api(path, { method: 'POST', body: bodyOf(st.runConfig) }); download(await res.blob(), `vietquant-${spec.key}${ex.suffix}.html`); }
         catch (err) { toast(t('failed', { label: ex.label, message: err.message })); }
-        finally { b.disabled = false; }
+        finally { busyButton(b, false); }
       } }, ex.label));
     }
     if (st.result.payload) acts.push(h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: () => download(new Blob([JSON.stringify(st.result.payload)], { type: 'application/json' }), `vietquant-${spec.key}-payload.json`) }, t('download_data')));
@@ -711,9 +755,9 @@ function configPage(box, intent, spec) {
   }
   function cancel() { if (ctl) { ctl.abort(); } }
   function setRunning(on) {
-    runBtn.disabled = on;
-    if (on) { runBtn.setAttribute('aria-busy', 'true'); runBtn.replaceChildren(h('span', { class: 'spin' }), spec.action); }
-    else { runBtn.removeAttribute('aria-busy'); runBtn.replaceChildren(spec.action, h('kbd', { text: MOD + '\u00a0\u21b5' })); }
+    busyButton(runBtn, on);
+    if (on) runBtn.replaceChildren(h('span', { class: 'spin' }), spec.action);
+    else runBtn.replaceChildren(spec.action, h('kbd', { text: MOD + '\u00a0\u21b5' }));
   }
   async function runNow() {
     if (ctl) return;
@@ -730,6 +774,7 @@ function configPage(box, intent, spec) {
     setRunning(true);
     if (st.result && stage.hasContent()) stage.busy(true); else stage.skeleton();
     renderBar();
+    showResults(resultsBox);
     announce(spec.busy + '\u2026');
     try {
       const result = await apiJson(spec.path, { method: 'POST', body: bodyOf(config), signal: mine.signal });
@@ -758,14 +803,15 @@ function configPage(box, intent, spec) {
   }
   runBtn.onclick = runNow;
 
-  const config = h('section', { class: 'config', 'aria-label': t('settings') },
+  const config = h('section', { class: 'config', 'aria-label': t('settings') }, h('h2', { class: 'sr-only', text: t('settings') }),
     h('div', { class: 'config-head' },
       h('div', { class: 'field' }, h('label', { class: 'lab', for: presetId, text: t('start_from') }), presetSel), modeBtn),
     h('div', { class: 'config-body' }, formBox, jsonBox),
     h('div', { class: 'config-foot' }, runBtn, undoBtn, resetBtn));
+  const resultsBox = h('section', { class: 'results', 'aria-label': t('results'), tabindex: '-1' }, h('h2', { class: 'sr-only', text: t('results') }), bar, stage.root);
   box.append(h('div', { class: 'page' },
     h('header', { class: 'page-head' }, h('h1', { text: spec.title }), spec.lede ? h('p', { class: 'lede', text: spec.lede }) : null),
-    h('div', { class: 'workbench' }, config, h('section', { class: 'results', 'aria-label': t('results') }, bar, stage.root))));
+    h('div', { class: 'workbench' }, config, resultsBox)));
   rerender();
   if (st.mode === 'json') { st.mode = 'form'; setMode('json'); }
   if (st.state === 'failed' && st.error) showError(st.error);
@@ -780,11 +826,19 @@ function configPage(box, intent, spec) {
 }
 
 // ---------------------------------------------------------------- backtest page
+/** What the backend uses when a backtest config leaves `account.initial_cash` out (`/api/catalog` defaults). */
+const backendCash = () => S.catalog.defaults.account.initial_cash;
+/** A bundled backtest demo as the server sends it, with its title in the page language. */
+function backtestDemo(key) {
+  const d = clone(S.catalog.demos.backtests[key]);
+  d.title = tk('demo_title', key, d.title);
+  return d;
+}
 const DEFAULT_BACKTEST = () => ({
   title: t('sma_crossover_backtest'),
   data: { synthetic: { symbols: ['IDX', 'TECH', 'BANK', 'ENERGY'], periods: 1260, seed: 11 } },
   strategy: { name: 'sma_crossover', params: { fast: 20, slow: 100 } },
-  account: { initial_cash: '1000000' },
+  account: { initial_cash: backendCash() },
   costs: { commission_bps: '5' },
   slippage: { model: 'fixed_bps', bps: '2' },
   benchmark: 'IDX',
@@ -865,7 +919,7 @@ function backtestForm(F, st, rerender) {
     const cur = getPath(c, 'strategy.params.' + k);
     strat.push(F.input(label, 'strategy.params.' + k, {
       kind, unit: STRAT_UNITS[k] || paramUnit(k), min: kind === 'int' ? 0 : undefined, optional: true, def: v == null ? null : v,
-      placeholder: v == null ? (DEC_PARAMS.includes(k) ? t('no_limit') : 'All') : undefined, hint: STRAT_HELP[k] || paramHelp(k) || (v == null ? null : cur == null ? t('default', { v0: fmtVal(v) }) : null),
+      placeholder: v == null ? (DEC_PARAMS.includes(k) ? t('no_limit') : t('all')) : undefined, hint: STRAT_HELP[k] || paramHelp(k) || (v == null ? null : cur == null ? t('default', { v0: fmtVal(v) }) : null),
       wide: v == null || typeof v === 'string',
     }));
   }
@@ -1004,7 +1058,8 @@ function backtestForm(F, st, rerender) {
     group(t('data'), dataFields),
     group(t('strategy'), strat),
     group(t('account'), [
-      F.input(t('initial_cash'), 'account.initial_cash', { kind: 'dec', min: 0 }),
+      // optional like on the server: an empty field runs with the backend's default
+      F.input(t('initial_cash'), 'account.initial_cash', { kind: 'dec', min: 0, optional: true, def: Number(backendCash()) }),
       F.input(t('max_leverage'), 'account.max_leverage', { kind: 'dec', min: 0, optional: true, def: 1, unit: '\u00d7' }),
       F.bool(t('allow_short_selling'), 'account.allow_short')]),
     group(t('financing_and_margin'), financing, { collapsible: true, open: financingOn, summary: financingOn ? t('on') : t('off') }),
@@ -1030,10 +1085,10 @@ function describeBacktest(c) {
   } else if (d.source) items.push(t('bars_from_the_data_source_plugin', { v0: d.source.name || 'selected' }));
   else if (d.synthetic) {
     const syn = d.synthetic, syms = syn.symbols || [];
-    items.push(t('seed_2', { v0: plural(syms.length, 'noun_synthetic_symbol_synthetic_symbols'), v1: syms.join(', '), v2: plural(syn.periods || 0, 'noun_daily_bar_daily_bars'), v3: fmtVal(syn.seed ?? 0), v4: syn.start ? t('from', { v0: String(syn.start).slice(0, 10) }) : '' }));
+    items.push(t('seed_2', { v0: plural(syms.length, 'noun_synthetic_symbol_synthetic_symbols'), v1: syms.join(', '), v2: plural(syn.periods || 0, 'noun_daily_bar_daily_bars'), v3: seedText(syn.seed), v4: syn.start ? t('from', { v0: String(syn.start).slice(0, 10) }) : '' }));
   }
   const acct = c.account || {};
-  items.push(t('starts_with_in_cash', { v0: fmtNum(Number(acct.initial_cash || 0), 0), v1: acct.max_leverage ? t('leverage_up_to', { v0: localDec(acct.max_leverage) }) : '', v2: acct.allow_short ? t('short_selling_allowed') : t('long_only_2') }));
+  items.push(t('starts_with_in_cash', { v0: fmtNum(Number(acct.initial_cash ?? backendCash()), 0), v1: acct.max_leverage ? t('leverage_up_to', { v0: localDec(acct.max_leverage) }) : '', v2: acct.allow_short ? t('short_selling_allowed') : t('long_only_2') }));
   const costs = c.costs || {};
   const slip = c.slippage || { model: 'none' };
   const slipBits = Object.entries(slip).filter(([k]) => k !== 'model' && k !== 'params').map(([k, v]) => `${paramLabel(k).toLowerCase()} ${localDec(v)}`);
@@ -1083,7 +1138,7 @@ const backtestPage = (box, intent) => configPage(box, intent, {
   defaults: DEFAULT_BACKTEST,
   presets: () => ({
     [t('default_2')]: DEFAULT_BACKTEST(),
-    ...Object.fromEntries(Object.entries(S.catalog.demos.backtests).map(([k, v]) => [t('demo', { v0: humanize(k) }), v])),
+    ...Object.fromEntries(Object.keys(S.catalog.demos.backtests).map((k) => [t('demo', { v0: humanize(k) }), backtestDemo(k)])),
     [t('pipeline_demo')]: { ...DEFAULT_BACKTEST(), title: t('algo_pipeline_monthly_top_2_momentum_risk'), strategy: { name: 'pipeline', params: clone(STRATEGY_STARTERS.pipeline) } },
     [t('executor_controller_demo')]: { ...DEFAULT_BACKTEST(), title: t('executor_controller_position_with_stop_target'), strategy: { name: 'executor_controller', params: clone(STRATEGY_STARTERS.executor_controller) } },
     [t('exits_demo')]: { ...DEFAULT_BACKTEST(), title: t('sma_crossover_with_stop_target_and_trailing'), exits: { stop_loss_pct: 0.05, take_profit_pct: 0.12, trailing_pct: 0.06 } },
@@ -1221,7 +1276,7 @@ function describeRegime(c) {
   const sp = c.spec || {};
   const lab = (list, v) => (list.find(([k]) => k === v) || [v, v || t('n_a')])[1];
   const d = c.data || {};
-  const src = d.csv !== undefined ? t('from_2', { v0: c.symbol || t('the_first_symbol'), v1: d.csv || t('a_workspace_file') }) : t('seed_3', { v0: c.symbol || 'IDX', v1: plural(getPath(c, 'data.synthetic.periods') || 0, 'noun_synthetic_daily_bar_synthetic_daily_bars'), v2: fmtVal(getPath(c, 'data.synthetic.seed') ?? 0) });
+  const src = d.csv !== undefined ? t('from_2', { v0: c.symbol || t('the_first_symbol'), v1: d.csv || t('a_workspace_file') }) : t('seed_3', { v0: c.symbol || 'IDX', v1: plural(getPath(c, 'data.synthetic.periods') || 0, 'noun_synthetic_daily_bar_synthetic_daily_bars'), v2: seedText(getPath(c, 'data.synthetic.seed')) });
   const items = [
     t('data_2', { src }),
     t('volatility_over_bars_high_above_the_quantile', { v0: lab(REGIME_VOL, sp.volatility).toLowerCase(), v1: sp.vol_window || 20, v2: fmtVal(sp.vol_quantile ?? 0.7) }),
@@ -1442,7 +1497,7 @@ function bookForm(F, st, rerender) {
 }
 function describeBook(c) {
   const sym = getPath(c, 'instrument.symbol') || t('the_instrument');
-  const items = [t('s_of_hawkes_order_flow_with_price', { v0: fmtVal(c.duration_s || 0), v1: fmtVal(c.seed ?? 0) }),
+  const items = [t('s_of_hawkes_order_flow_with_price', { v0: fmtVal(c.duration_s || 0), v1: seedText(c.seed) }),
     t('recorded_every_ms_tick_size', { v0: plural(c.depth || 0, 'noun_price_level_price_levels'), v1: fmtInt(c.snapshot_interval_ms || 0), v2: localDec(getPath(c, 'instrument.tick_size') || t('n_a')) }),
     c.agent ? t('market_maker_quotes_both_sides', { v0: c.agent.type === 'avellaneda_stoikov' ? t('an_avellaneda_stoikov') : t('the', { type: c.agent.type }) }) : t('no_market_maker')];
   return { title: t('simulate_the_order_book', { sym }), items };
@@ -1464,7 +1519,8 @@ function livePage(box, intent) {
   const state = h('span', { class: 'stream-state', role: 'status' });
   const speeds = [0.5, 1, 2, 5, 10, 25, 50, 100, 250, 1000];
   const speed = h('select', { id: 'live-speed' }, speeds.map((s) => h('option', { value: s, selected: s === st.speed }, fmtVal(s) + '\u00d7')));
-  const seed = h('input', { id: 'live-seed', type: 'text', inputmode: 'numeric', class: 'num-in', value: String(st.seed), autocomplete: 'off' });
+  const seed = h('input', { id: 'live-seed', type: 'text', inputmode: 'numeric', class: 'num-in', value: String(st.seed), autocomplete: 'off', 'aria-describedby': 'live-seed-e' });
+  const seedErr = h('div', { class: 'err', id: 'live-seed-e', hidden: true, 'aria-live': 'polite' });
   const maker = h('input', { type: 'checkbox', checked: st.maker });
   const url = () => `/api/live?seed=${encodeURIComponent(st.seed)}&speed=${encodeURIComponent(st.speed)}&duration=${encodeURIComponent(st.duration)}&maker=${st.maker ? 1 : 0}`;
   const label = () => { btn.replaceChildren(st.running ? t('stop_stream') : t('start_stream'), h('kbd', { text: MOD + '\u00a0\u21b5' })); btn.className = st.running ? 'btn' : 'btn btn-primary'; };
@@ -1474,8 +1530,11 @@ function livePage(box, intent) {
       h('li', { text: t('events_arrive_over_server_sent_events_from') }))));
   function start() {
     const s = Number(seed.value);
-    if (!Number.isInteger(s) || s < 0) { seed.setAttribute('aria-invalid', 'true'); seed.focus(); state.textContent = t('enter_a_whole_number_of_0_or'); return; }
-    seed.removeAttribute('aria-invalid');
+    if (!Number.isInteger(s) || s < 0) {
+      seed.setAttribute('aria-invalid', 'true'); put(seedErr, icon('alert'), h('span', { text: t('enter_a_whole_number_of_0_or') })); seedErr.hidden = false;
+      seed.focus(); return;
+    }
+    seed.removeAttribute('aria-invalid'); seedErr.hidden = true; seedErr.replaceChildren();
     st.seed = s; st.speed = Number(speed.value); st.maker = maker.checked; st.running = true;
     label();
     state.textContent = t('streaming_seed_at', { seed: st.seed, v0: fmtVal(st.speed) });
@@ -1497,7 +1556,7 @@ function livePage(box, intent) {
     h('header', { class: 'page-head' }, h('h1', { text: t('live_stream') }), h('p', { class: 'lede', text: t('a_simulated_order_book_streamed_in_real') })),
     h('div', { class: 'toolbar' }, btn,
       h('div', { class: 'field' }, h('label', { class: 'lab', for: 'live-speed', text: t('speed') }), speed),
-      h('div', { class: 'field' }, h('label', { class: 'lab', for: 'live-seed', text: t('seed') }), seed),
+      h('div', { class: 'field' }, h('label', { class: 'lab', for: 'live-seed', text: t('seed') }), seed, seedErr),
       h('label', { class: 'field check' }, maker, h('span', { class: 'lab', text: t('market_maker') })), state),
     stage.root));
   st.running = false;
@@ -1511,6 +1570,8 @@ function livePage(box, intent) {
 // ---------------------------------------------------------------- market making page
 const POLICY_NAMES = lazy(() => ({ tight_symmetric: t('tight_symmetric_quotes'), wide_symmetric: t('wide_symmetric_quotes'), inventory_skew: t('inventory_skew_2'), avellaneda_stoikov: t('avellaneda_stoikov') }));
 const policyLabel = (n) => POLICY_NAMES[n] || humanize(n);
+/** Decimals per figure, the same in the statement, the table and the bars (rewards and P&L in money). */
+const MM_DIGITS = { mean_reward: 2, std_reward: 2, mean_final_pnl: 2, mean_abs_inventory: 2, mean_fills_per_step: 3 };
 /** Horizontal bars from a shared zero line, drawn in HTML so labels stay at text size. */
 function mmChart(title, policies, key, better) {
   const names = Object.keys(policies), vals = names.map((n) => policies[n][key]);
@@ -1519,26 +1580,27 @@ function mmChart(title, policies, key, better) {
   const zero = pct(0);
   const best = vals.indexOf(better === 'max' ? Math.max(...vals) : Math.min(...vals));
   return h('section', { class: 'mm-chart' }, h('h3', { text: title }), h('p', { text: better === 'max' ? t('higher_is_better') : t('lower_is_better') }),
-    h('div', { class: 'bars', role: 'img', 'aria-label': `${title}: ` + names.map((n, i) => `${policyLabel(n)} ${fmtNum(vals[i], 3)}`).join(', ') },
+    h('div', { class: 'bars', role: 'img', 'aria-label': `${title}: ` + names.map((n, i) => `${policyLabel(n)} ${fmtNum(vals[i], MM_DIGITS[key])}`).join(', ') },
       names.map((n, i) => h('div', { class: 'bar-row' + (i === best ? ' best' : '') },
         h('span', { class: 'bar-label' }, policyLabel(n), i === best ? h('span', { class: 'faint', text: ' ' + t('best') }) : null),
         h('span', { class: 'bar-track' },
           h('span', { class: 'bar-fill', style: `left:${Math.min(zero, pct(vals[i]))}%;width:${Math.max(0.5, Math.abs(pct(vals[i]) - zero))}%` }),
           h('span', { class: 'bar-zero', style: `left:${zero}%` })),
-        h('span', { class: 'bar-val num', text: fmtNum(vals[i], Math.abs(vals[i]) < 10 ? 3 : 1) })))));
+        h('span', { class: 'bar-val num', text: fmtNum(vals[i], MM_DIGITS[key]) })))));
 }
 function mmResult(r) {
   const cols = [['mean_reward', t('mean_reward')], ['std_reward', t('reward_std')], ['mean_final_pnl', t('mean_final_p_l')], ['mean_abs_inventory', t('mean_inventory')], ['mean_fills_per_step', t('fills_per_step')]];
   const ranked = Object.entries(r.policies).sort((a, b) => b[1].mean_reward - a[1].mean_reward);
   const [bestName, best] = ranked[0];
   return h('div', {},
-    h('p', { class: 'statement', text: t('earned_the_highest_mean_reward_over_of', { v0: policyLabel(bestName), v1: fmtNum(best.mean_reward, 3), v2: plural(r.episodes, 'noun_episode_episodes'), v3: fmtVal(r.episode_s) }) }),
-    h('p', { class: 'mono faint', style: 'margin-bottom: var(--sp-4)', text: t('seeds_to', { seed: r.seed, v0: r.seed + r.episodes - 1 }) }),
-    h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+    h('p', { class: 'statement', text: t('earned_the_highest_mean_reward_over_of', { v0: policyLabel(bestName), v1: fmtNum(best.mean_reward, MM_DIGITS.mean_reward), v2: plural(r.episodes, 'noun_episode_episodes'), v3: fmtVal(r.episode_s) }) }),
+    h('p', { class: 'mono faint', style: 'margin-bottom: var(--sp-2)', text: t('seeds_to', { seed: r.seed, v0: r.seed + r.episodes - 1 }) }),
+    h('p', { class: 'fine', style: 'margin: 0 0 var(--sp-4)', text: t('simulated_market_order_flow_is_generated') }),
+    scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
       h('thead', {}, h('tr', {}, h('th', { text: t('policy') }), cols.map(([, l]) => h('th', { class: 'n', text: l })))),
       h('tbody', {}, ranked.map(([name, p]) => h('tr', {},
         h('td', {}, policyLabel(name), name === bestName ? h('span', { class: 'faint', text: t('best_reward') }) : null),
-        cols.map(([k]) => h('td', { class: 'n', text: fmtNum(p[k], Math.abs(p[k]) < 10 ? 3 : 2) }))))))),
+        cols.map(([k]) => h('td', { class: 'n', text: fmtNum(p[k], MM_DIGITS[k]) }))))))),
     h('div', { class: 'charts' }, mmChart(t('mean_reward'), r.policies, 'mean_reward', 'max'), mmChart(t('mean_absolute_inventory'), r.policies, 'mean_abs_inventory', 'min'), mmChart(t('fills_per_step'), r.policies, 'mean_fills_per_step', 'max')),
     h('p', { class: 'fine', text: t('these_reference_policies_are_the_baselines') }));
 }
@@ -1558,7 +1620,7 @@ function mmPage(box, intent) {
       t('each_episode_lasts_s_of_market_time', { v0: fmtVal(c.episode_s || 0), v1: fmtVal(c.seed ?? 0), v2: fmtVal((c.seed || 0) + (c.episodes || 1) - 1) }),
       t('reports_mean_reward_p_l_inventory_and')] }),
     render: mmResult,
-    headline: (r) => { const b = Object.entries(r.policies).sort((a, c) => c[1].mean_reward - a[1].mean_reward)[0]; return t('best_2', { v0: policyLabel(b[0]), v1: fmtNum(b[1].mean_reward, 3) }); },
+    headline: (r) => { const b = Object.entries(r.policies).sort((a, c) => c[1].mean_reward - a[1].mean_reward)[0]; return t('best_2', { v0: policyLabel(b[0]), v1: fmtNum(b[1].mean_reward, MM_DIGITS.mean_reward) }); },
   });
 }
 
@@ -1575,7 +1637,8 @@ async function refreshFiles() {
   return r;
 }
 function dataPage(box) {
-  const st = (S.pages.data ??= { preview: null });
+  const st = (S.pages.data ??= { preview: null, market: '' });
+  let inspected = null;
   const tableBox = h('div'), previewBox = h('div', { class: 'data-block' }), inspectBox = h('div', { class: 'data-block' });
   const stage = makeStage();
   const nameIn = h('input', { id: 'up-name', type: 'text', placeholder: 'bars.csv', spellcheck: 'false', autocomplete: 'off' });
@@ -1616,7 +1679,7 @@ function dataPage(box) {
   up.onclick = upload;
   const drop = h('section', { class: 'upload', 'aria-label': t('add_a_csv_file') },
     h('h2', { text: t('add_bars') }),
-    h('p', { text: t('columns_symbol_timestamp_open_high_low_close') }),
+    h('p', {}, rich('columns_symbol_timestamp_open_high_low_close', { stamp: h('span', { class: 'mono stamp', text: '2024-01-02T15:00:00+07:00' }) })),
     h('div', { class: 'row pick' }, pick, picked, fileIn),
     h('div', { class: 'row' },
       h('div', { class: 'field' }, h('label', { class: 'lab', for: 'up-name', text: t('save_as') }), nameIn),
@@ -1633,12 +1696,14 @@ function dataPage(box) {
       previewBox.scrollIntoView({ block: 'nearest' });
     } catch (err) { toast(err.message); }
   }
-  async function inspect(name) {
+  /** The quality report of one file, dated on the chosen venue's calendar (none: UTC dates). */
+  async function inspect(name, reveal = true) {
+    inspected = name;
     inspectBox.replaceChildren(h('div', { class: 'run-bar' }, h('span', { class: 'run-state', role: 'status' }, h('span', { class: 'spin' }), t('inspecting', { name }))), stage.root);
     stage.skeleton();
-    inspectBox.scrollIntoView({ block: 'start' });
+    if (reveal) inspectBox.scrollIntoView({ block: 'start' });
     try {
-      const r = await apiJson(`/api/data/${encodeURIComponent(name)}/inspect`, { method: 'POST', body: {} });
+      const r = await apiJson(`/api/data/${encodeURIComponent(name)}/inspect`, { method: 'POST', body: st.market ? { market: st.market } : {} });
       inspectBox.querySelector('.run-bar').remove();
       stage.show(r.payload);
       announce(t('inspection_finished'));
@@ -1650,9 +1715,9 @@ function dataPage(box) {
   function renderPreview() {
     const p = st.preview;
     if (!p) { previewBox.replaceChildren(); return; }
-    previewBox.replaceChildren(h('h2', { class: 'section-title', text: t('first_rows_of', { name: p.name }) }),
+    put(previewBox, h('h2', { class: 'section-title', text: t('first_rows_of', { name: p.name }) }),
       p.error ? h('p', { class: 'note-block', style: 'margin-bottom: var(--sp-3)' }, h('b', { text: t('note') }), p.error) : null,
-      h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, p.header.map((c, i) => h('th', { class: i >= 2 ? 'n' : '', text: c })))),
         h('tbody', {}, p.preview.map((r) => h('tr', {}, r.map((c, i) => h('td', { class: i >= 2 ? 'n' : i === 1 ? 'num' : '', text: c }))))))));
   }
@@ -1664,8 +1729,8 @@ function dataPage(box) {
         h('p', {}, t('add_a_bar_file_above_or_start'), h('span', { class: 'mono', text: '--workspace DIR' }), t('to_use_a_folder_that_already_has'))));
       return;
     }
-    tableBox.replaceChildren(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
-      h('thead', {}, h('tr', {}, [[t('file')], [t('size'), 'n'], [t('symbols_2')], [t('rows'), 'n'], [t('from_3')], [t('to_2')], ['', 'acts']].map(([t, cls]) => h('th', { class: cls || null, text: t })))),
+    tableBox.replaceChildren(scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, [[t('file')], [t('size'), 'n'], [t('symbols_2')], [t('rows'), 'n'], [t('from_3')], [t('to_2')]].map(([t, cls]) => h('th', { class: cls || null, text: t })), actsHead())),
       h('tbody', {}, S.files.map((f) => h('tr', {},
         h('td', { class: 'file', text: f.name }), h('td', { class: 'n', text: fmtBytes(f.size) }),
         f.error
@@ -1682,9 +1747,15 @@ function dataPage(box) {
     try { await refreshFiles(); } catch (err) { tableBox.replaceChildren(h('section', { class: 'alert', role: 'alert' }, h('h2', {}, icon('alert'), t('the_workspace_could_not_be_read')), h('p', { text: err.message }))); return; }
     renderTable();
   }
+  // Inspect reads daily bars on this venue's calendar; changing it redoes the report on screen.
+  const marketSel = h('select', { id: 'inspect-market', 'aria-describedby': 'inspect-market-h' },
+    h('option', { value: '' }, t('none_utc_dates')), S.catalog.markets.map((m) => h('option', { value: m, selected: m === st.market }, m)));
+  marketSel.onchange = () => { st.market = marketSel.value; if (inspected) inspect(inspected, false); };
+  const marketField = h('div', { class: 'field inspect-on' }, h('label', { class: 'lab', for: 'inspect-market', text: t('trading_calendar_for_inspect') }), marketSel,
+    h('span', { class: 'hint', id: 'inspect-market-h', text: t('with_a_venue_inspect_dates_each_daily_bar') }));
   box.append(h('div', { class: 'page' },
     h('header', { class: 'page-head' }, h('h1', { text: t('data') }), h('p', { class: 'lede', text: t('csv_bar_files_in_the_workspace_folder') }), wsLabel),
-    drop, tableBox, previewBox, inspectBox));
+    drop, marketField, tableBox, previewBox, inspectBox));
   tableBox.append(h('p', { class: 'faint', text: t('reading_the_workspace') }));
   renderPreview();
   load();
@@ -1694,7 +1765,7 @@ function dataPage(box) {
 // ---------------------------------------------------------------- runs (home)
 const START = lazy(() => ([
   { route: 'ask', title: t('ask_a_research_question'), text: t('write_a_question_in_vietnamese_or_english') },
-  { route: 'backtest', title: t('backtest_a_strategy'), text: t('event_driven_bars_with_next_bar_fills_2'), demo: () => S.catalog.demos.backtests.trend, demoLabel: t('run_the_trend_demo') },
+  { route: 'backtest', title: t('backtest_a_strategy'), text: t('event_driven_bars_with_next_bar_fills_2'), demo: () => backtestDemo('trend'), demoLabel: t('run_the_trend_demo') },
   { route: 'optimize', title: t('optimize_parameters'), text: t('search_strategy_and_exit_parameters_with_grid'), demo: () => optimizeFrom(DEFAULT_BACKTEST()), demoLabel: t('optimize_the_demo_strategy') },
   { route: 'factor', title: t('test_a_factor'), text: t('write_an_expression_read_its_information'), demo: () => DEFAULT_FACTOR(), demoLabel: t('evaluate_the_demo_factor') },
   { route: 'portfolio', title: t('allocate_a_portfolio'), text: t('minimum_variance_mean_risk_risk_parity_and'), demo: () => DEFAULT_PORTFOLIO(), demoLabel: t('allocate_the_demo_portfolio') },
@@ -1712,8 +1783,8 @@ function homePage(box) {
     h('a', { href: '#/' + s.route, text: s.title }), h('p', { text: s.text }),
     s.demoLabel ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => go(s.route, { config: s.demo ? clone(s.demo()) : undefined, run: true }) }, s.demoLabel) : h('span'))));
   const recent = history.length
-    ? h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
-      h('thead', {}, h('tr', {}, h('th', { text: t('run') }), h('th', { text: t('kind') }), h('th', { text: t('result') }), h('th', { text: t('when') }), h('th', { class: 'acts', text: '' }))),
+    ? scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, h('th', { text: t('run') }), h('th', { text: t('kind') }), h('th', { text: t('result') }), h('th', { text: t('when') }), actsHead())),
       h('tbody', {}, history.map((e) => h('tr', {},
         h('td', { class: 'wrap', text: e.title }), h('td', { class: 'kind', text: KIND_NAMES[e.kind] || e.kind }),
         h('td', { class: 'num', text: e.headline || '' }), h('td', { class: 'num faint', text: ago(e.at) }),
@@ -1736,6 +1807,18 @@ const VERDICTS = lazy(() => ({
   not_significant: t('not_significant_once_every_trial_is_counted'),
   insufficient: t('not_testable_yet_the_study_has_too'),
 }));
+/** How far a study's numerical verdict may be relied on; a summary without it (an older run) reads as limited. */
+const ELIGIBILITY = lazy(() => ({
+  blocked: t('eligibility_blocked'),
+  limited: t('eligibility_limited'),
+  eligible_within_record: t('eligibility_eligible_within_record'),
+}));
+const eligibilityText = (s) => ELIGIBILITY[s.eligibility || 'limited'] || s.eligibility;
+/** The server's reasons for the eligibility, as fine print under the statement. */
+function eligibilityNotes(s) {
+  const text = window.VietQuantDashboard.studyReasons(s);
+  return text ? [h('p', { class: 'fine', style: 'margin: 0 0 var(--sp-2)', text })] : [];
+}
 const msNs = { enc: (r) => Math.round(Number(r) * 1e6), dec: (v) => String(trimNum(Number(v) / 1e6)) };
 const numCell = (v, d = 3) => h('td', { class: 'n', text: v == null ? t('n_a') : fmtNum(v, d) });
 
@@ -1768,8 +1851,10 @@ function dataText(d) {
     return d.csv ? (f && !f.error ? `${d.csv} (${plural(f.symbols.length, 'noun_symbol_symbols')}, ${plural(f.rows, 'noun_row_rows')})` : d.csv) : t('a_workspace_csv_file');
   }
   const s = (d && d.synthetic) || {};
-  return t('seed_3', { v0: plural((s.symbols || []).length, 'noun_synthetic_symbol_synthetic_symbols'), v1: plural(s.periods || 0, 'noun_daily_bar_daily_bars'), v2: fmtVal(s.seed ?? 0) });
+  return t('seed_3', { v0: plural((s.symbols || []).length, 'noun_synthetic_symbol_synthetic_symbols'), v1: plural(s.periods || 0, 'noun_daily_bar_daily_bars'), v2: seedText(s.seed) });
 }
+/** A data seed for the plan: the configured one, never a made-up default (the run needs one). */
+const seedText = (seed) => (seed == null || seed === '' ? t('not_set') : fmtVal(seed));
 
 // ---------------------------------------------------------------- optimize page
 const OPT_EXITS = lazy(() => ({
@@ -1960,7 +2045,8 @@ function optimizeLead(r) {
   const s = r.summary, out = [];
   if (s.study) {
     const dsr = s.study.deflated_sharpe;
-    out.push(h('p', { class: 'prose', style: 'margin-bottom: var(--sp-3)', text: t('study_now_counts_the_best_result_is', { name: s.study.name, v0: plural(s.study.n_trials, 'noun_trial_trials'), v1: dsr != null ? t('the_deflated_sharpe_ratio_is', { v0: fmtNum(dsr, 2) }) : '', v2: VERDICTS[s.study.verdict] || s.study.verdict }) }));
+    out.push(h('p', { class: 'prose', style: 'margin-bottom: var(--sp-3)', text: t('study_now_counts_the_best_result_is', { name: s.study.name, v0: plural(s.study.n_trials, 'noun_trial_trials'), v1: dsr != null ? t('the_deflated_sharpe_ratio_is', { v0: fmtNum(dsr, 2) }) : '', v2: VERDICTS[s.study.verdict] || s.study.verdict, v3: eligibilityText(s.study) }) }),
+      ...eligibilityNotes(s.study));
   }
   if (s.timed_out) out.push(h('p', { class: 'prose', style: 'margin-bottom: var(--sp-3)', text: t('the_second_limit_stopped_the_search_early', { v0: fmtInt(S.catalog.limits.opt_max_seconds) }) }));
   return out;
@@ -2091,15 +2177,16 @@ function factorLead(r, cfg) {
   const dsr = s.deflated_sharpe;
   const out = [
     statement(best
-      ? t('scored_the_best_has_study_now_counts', { v0: plural(s.n_recorded, 'noun_new_expression_new_expressions'), expr: best.expr, v1: (METRIC_NAMES[s.metric] || s.metric).toLowerCase(), v2: fmtNum(best.score, 3), study: s.study, v3: plural(s.n_trials, 'noun_trial_trials'), v4: VERDICTS[s.verdict] || s.verdict, v5: dsr != null ? t('deflated_sharpe', { v0: fmtNum(dsr, 2) }) : '' })
+      ? t('scored_the_best_has_study_now_counts', { v0: plural(s.n_recorded, 'noun_new_expression_new_expressions'), expr: best.expr, v1: (METRIC_NAMES[s.metric] || s.metric).toLowerCase(), v2: fmtNum(best.score, 3), study: s.study, v3: plural(s.n_trials, 'noun_trial_trials'), v4: VERDICTS[s.verdict] || s.verdict, v5: dsr != null ? t('deflated_sharpe', { v0: fmtNum(dsr, 2) }) : '', v6: eligibilityText(s) })
       : t('no_expression_scored_could_not_be_evaluated', { v0: plural(s.n_invalid, 'noun_proposal_proposals') })),
+    ...(best ? eligibilityNotes(s) : []),
     h('p', { class: 'fine', style: 'margin-top: 0', text: t('a_leaderboard_of_random_expressions_always') }),
     provenance(t('seed_recorded_repeats_invalid', { proposer: s.proposer, v0: fmtVal(cfg.seed ?? 0), v1: plural(s.rounds, 'noun_round_rounds'), v2: fmtInt(s.n_recorded), v3: fmtInt(s.n_duplicates), v4: fmtInt(s.n_invalid) })),
   ];
   for (const note of s.notes || []) out.push(h('p', { class: 'fine', style: 'margin: 0 0 var(--sp-2)', text: note }));
   if (rows.length) {
-    out.push(h('h2', { class: 'section-title', text: t('leaderboard') }), h('div', { class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
-      h('thead', {}, h('tr', {}, h('th', { class: 'n', text: t('rank') }), h('th', { text: t('expression') }), [t('score'), t('mean_ic'), t('ic_ratio'), t('sharpe'), t('deflated_sharpe_2')].map((t) => h('th', { class: 'n', text: t })), holdout ? h('th', { class: 'n', text: t('holdout_ic') }) : null, h('th', { class: 'acts', text: '' }))),
+    out.push(h('h2', { class: 'section-title', text: t('leaderboard') }), scrollBox({ class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'n', text: t('rank') }), h('th', { text: t('expression') }), [t('score'), t('mean_ic'), t('ic_ratio'), t('sharpe'), t('deflated_sharpe_2')].map((t) => h('th', { class: 'n', text: t })), holdout ? h('th', { class: 'n', text: t('holdout_ic') }) : null, actsHead())),
       h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'n', text: fmtInt(x.rank) }), h('td', { class: 'wrap mono', text: x.expr }),
         numCell(x.score), numCell(x.ic_mean), numCell(x.ic_ir, 2), numCell(x.sharpe, 2), numCell(x.dsr, 2), holdout ? numCell(x.holdout_ic) : null,
         h('td', { class: 'acts' }, h('button', { class: 'btn btn-small', type: 'button', onclick: () => go('factor', { config: { ...clone(cfg), mode: 'eval', expression: x.expr, title: t('factor', { v0: x.expr.slice(0, 40) }) } }) }, t('evaluate')))))))));
@@ -2119,7 +2206,7 @@ const factorPage = (box, intent) => configPage(box, intent, {
     [t('mining_demo')]: { ...DEFAULT_FACTOR(), title: t('mine_expressions'), mode: 'mine' },
   }),
   form: factorForm, describe: describeFactor, lead: factorLead,
-  headline: (r) => (r.leaderboard ? t('scored', { v0: plural(r.summary.n_recorded, 'noun_expression_expressions'), v1: String(r.summary.verdict).replace('_', ' ') }) : t('mean_ic_spread', { v0: fmtNum(r.summary.mean_ic, 3), v1: fmtPct(r.summary.spread) })),
+  headline: (r) => (r.leaderboard ? t('scored', { v0: plural(r.summary.n_recorded, 'noun_expression_expressions'), v1: VERDICTS[r.summary.verdict] || r.summary.verdict, v2: eligibilityText(r.summary) }) : t('mean_ic_spread', { v0: fmtNum(r.summary.mean_ic, 3), v1: fmtPct(r.summary.spread) })),
 });
 
 // ---------------------------------------------------------------- portfolio page
@@ -2200,7 +2287,7 @@ function portfolioTrail(r) {
   if (!a) return [];
   return [h('h2', { class: 'section-title', text: t('whole_lot_allocation') }),
     h('p', { class: 'prose', style: 'margin-bottom: var(--sp-3)', text: t('of_is_spent_is_left_over_and', { v0: fmtNum(Number(a.spent), 0), v1: fmtNum(Number(a.cash), 0), v2: fmtNum(Number(a.leftover), 0), v3: fmtPct(a.tracking_gap), v4: a.optimal ? '' : t('the_rounding_is_not_proven_the_closest') }) }),
-    h('div', { class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
+    scrollBox({ class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
       h('thead', {}, h('tr', {}, h('th', { text: t('symbol') }), [t('last_close'), t('lots'), t('shares_3'), t('value'), t('target_weight'), t('held_weight')].map((t) => h('th', { class: 'n', text: t })))),
       h('tbody', {}, a.rows.map((x) => h('tr', {}, h('td', { text: x.symbol }), numCell(x.price, 2), numCell(x.lots, 0), numCell(x.shares, 0), numCell(Number(x.notional), 0), h('td', { class: 'n', text: fmtPct(x.target_weight, 1) }), h('td', { class: 'n', text: fmtPct(x.weight, 1) }))))))];
 }
@@ -2385,18 +2472,22 @@ function timeBands(t0, t1, maxN) {
 
 /**
  * Line chart of dated points, as SVG that follows the theme through CSS classes. Each point is drawn
- * where its period sits on a calendar axis and carries the shape of its PIT kind. `spec`: lines
- * [{label, cls, points: [{t0, t1, y, row}]}], onHover(point|null), onPick(point), label.
+ * where its period sits on a calendar axis; a point whose row has a PIT kind carries its shape, with a
+ * strip of the kinds under the axis. `spec`: lines [{label, cls, points: [{t0, t1, y, row}]}],
+ * onHover(point|null), onPick(point) (optional), label, fmt(value) for the axis (default fmtValue),
+ * compact (a shorter chart on wide screens).
  */
 function lineChart(host, spec) {
   let hover = -1, picked = null, ro = null;
   const main = spec.lines[0].points;
   const all = spec.lines.flatMap((l) => l.points);
+  const pit = 'pit' in main[0].row;
+  const fmt = spec.fmt || fmtValue;
   const wrap = h('div', { class: 'wc' });
   host.replaceChildren(wrap);
   function draw() {
-    const W = Math.max(260, Math.floor(wrap.clientWidth || 640)), H = W < 520 ? 250 : 330;
-    const m = { l: 56, r: 14, t: 12, b: 50 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const W = Math.max(260, Math.floor(wrap.clientWidth || 640)), H = W < 520 ? 250 : spec.compact ? 240 : 330;
+    const m = { l: 56, r: 14, t: 12, b: pit ? 50 : 30 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
     const t0 = Math.min(...all.map((p) => p.t0)), t1 = Math.max(...all.map((p) => p.t1));
     let lo = Math.min(...all.map((p) => p.y)), hi = Math.max(...all.map((p) => p.y));
     const pad = (hi - lo || Math.abs(hi) || 1) * 0.06;
@@ -2408,7 +2499,7 @@ function lineChart(host, spec) {
     const g = svg('svg', { class: 'wc-svg', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: '0', 'aria-label': spec.label });
     for (const v of yt) {
       g.append(svg('line', { class: 'wc-grid' + (v === 0 ? ' zero' : ''), x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v) }),
-        svg('text', { class: 'wc-tick', x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end' }, fmtValue(v)));
+        svg('text', { class: 'wc-tick', x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end' }, fmt(v)));
     }
     for (const b of timeBands(t0, t1, Math.max(2, Math.floor(pw / 56)))) {
       const a = Math.max(t0, b.a), z = Math.min(t1, b.b);
@@ -2421,13 +2512,15 @@ function lineChart(host, spec) {
       const d = line.points.map((p, i) => (i ? 'L' : 'M') + px(p).toFixed(1) + ' ' + Y(p.y).toFixed(1)).join('');
       g.append(svg('path', { class: 'wc-line ' + line.cls, d }));
     }
-    if (main.length <= 160) {
-      for (const line of spec.lines) for (const p of line.points) g.append(pitMark(p.row.pit, px(p), Y(p.y), line === spec.lines[0] ? 3.5 : 2.5));
+    if (pit) {
+      if (main.length <= 160) {
+        for (const line of spec.lines) for (const p of line.points) g.append(pitMark(p.row.pit, px(p), Y(p.y), line === spec.lines[0] ? 3.5 : 2.5));
+      }
+      const stripY = m.t + ph + 30;
+      g.append(svg('text', { class: 'wc-tick', x: m.l - 8, y: stripY + 4, 'text-anchor': 'end' }, t('dated')));
+      const bw = Math.max(1.5, Math.min(6, pw / (main.length || 1) - 0.5));
+      for (const p of main) g.append(svg('rect', { class: 'pit-mk pit-' + p.row.pit, x: px(p) - bw / 2, y: stripY - 5, width: bw, height: 10 }));
     }
-    const stripY = m.t + ph + 30;
-    g.append(svg('text', { class: 'wc-tick', x: m.l - 8, y: stripY + 4, 'text-anchor': 'end' }, t('dated')));
-    const bw = Math.max(1.5, Math.min(6, pw / (main.length || 1) - 0.5));
-    for (const p of main) g.append(svg('rect', { class: 'pit-mk pit-' + p.row.pit, x: px(p) - bw / 2, y: stripY - 5, width: bw, height: 10 }));
     const cur = hover >= 0 ? main[hover] : null;
     if (cur) g.append(svg('line', { class: 'wc-cursor', x1: px(cur), x2: px(cur), y1: m.t, y2: m.t + ph }), svg('circle', { class: 'wc-ring', cx: px(cur), cy: Y(cur.y), r: 7 }));
     if (picked) {
@@ -2443,10 +2536,15 @@ function lineChart(host, spec) {
     const set = (i) => { if (i !== hover) { hover = i; draw(); spec.onHover(i >= 0 ? main[i] : null); } };
     g.addEventListener('pointermove', (e) => set(at(e.clientX)));
     g.addEventListener('pointerleave', () => { if (document.activeElement !== g) set(-1); });
-    g.addEventListener('click', (e) => { const i = at(e.clientX); picked = main[i].row.period; hover = i; draw(); spec.onHover(main[i]); spec.onPick(main[i]); });
+    g.addEventListener('click', (e) => {
+      const i = at(e.clientX);
+      if (spec.onPick) picked = main[i].row.period;
+      hover = i; draw(); spec.onHover(main[i]);
+      if (spec.onPick) spec.onPick(main[i]);
+    });
     g.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); set(Math.max(0, Math.min(main.length - 1, (hover < 0 ? main.length : hover) + (e.key === 'ArrowLeft' ? -1 : 1)))); g.focus(); }
-      else if (e.key === 'Enter' && hover >= 0) { e.preventDefault(); picked = main[hover].row.period; draw(); spec.onPick(main[hover]); g.focus(); }
+      else if (e.key === 'Enter' && hover >= 0 && spec.onPick) { e.preventDefault(); picked = main[hover].row.period; draw(); spec.onPick(main[hover]); g.focus(); }
     });
     const hadFocus = wrap.contains(document.activeElement);
     wrap.replaceChildren(g);
@@ -2483,7 +2581,6 @@ function worldPage(box) {
   });
   const env = { providers: [], stored: [], concepts: null, presets: [], status: null };
   let alive = true, timer = null, chart = null, view = null, panel = null, searching = false;
-  const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
   const control = (id, label, node, hint) => h('div', { class: 'field' }, h('label', { class: 'lab', for: id, text: label }), node, hint ? h('span', { class: 'hint', text: hint }) : null);
   const errorBlock = (title, message) => h('section', { class: 'alert', role: 'alert' }, h('h2', {}, icon('alert'), title), h('p', { text: message }));
 
@@ -2536,8 +2633,8 @@ function worldPage(box) {
     if (!r.series.length) { resultsBox.replaceChildren(h('div', { class: 'empty-state' }, h('p', { text: t('has_no_series_matching_try_a_shorter', { v0: provider() ? provider().title : t('the_provider'), query: r.query }) }))); return; }
     const stored = new Set(env.stored.map((m) => m.id));
     resultsBox.replaceChildren(h('p', { class: 'faint', style: 'margin-bottom: var(--sp-2)', text: t('for', { v0: plural(r.series.length, 'noun_result_results'), query: r.query }) }),
-      h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
-        h('thead', {}, h('tr', {}, [t('series'), t('title'), t('freq'), t('area'), t('unit'), ''].map((t, i) => h('th', { class: i === 5 ? 'acts' : null, text: t })))),
+      scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+        h('thead', {}, h('tr', {}, [t('series'), t('title'), t('freq'), t('area'), t('unit')].map((t) => h('th', { text: t })), actsHead())),
         h('tbody', {}, r.series.map((m) => h('tr', {},
           h('td', { class: 'file', text: m.id }), h('td', { class: 'wrap', text: m.title }), h('td', { text: m.frequency }), h('td', { text: m.area }), h('td', { class: 'wrap', text: m.unit }),
           h('td', { class: 'acts' },
@@ -2685,7 +2782,7 @@ function worldPage(box) {
         if (!alive || st.period !== period) return;
         revBox.replaceChildren(h('h3', { class: 'section-title', text: t('revisions_of', { period }) }),
           h('p', { class: 'faint', style: 'margin-bottom: var(--sp-2)', text: r.rows.length > 1 ? t('stored_each_row_is_what_a_reader', { v0: plural(r.rows.length, 'noun_value_values') }) : t('only_one_value_is_stored_for_this') }),
-          h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+          scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
             h('thead', {}, h('tr', {}, [t('known_from'), t('value'), t('dated_by'), t('revision')].map((t, i) => h('th', { class: i === 1 ? 'n' : null, text: t })))),
             h('tbody', {}, r.rows.map((x) => h('tr', {}, h('td', { class: 'num', text: fmtAt(x.available_at) }), h('td', { class: 'n', text: x.value }), h('td', {}, pitBadge(x.pit)), h('td', { class: 'mono', text: x.revision || '' })))))));
       } catch (err) { revBox.replaceChildren(errorBlock(t('revisions_could_not_be_read'), err.message)); }
@@ -2701,7 +2798,7 @@ function worldPage(box) {
   }
   function valuesTable(v, onRevs) {
     const rows = v.rows.slice(-200).reverse();
-    return h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+    return scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
       h('thead', {}, h('tr', {}, [t('period'), t('value'), t('known_from'), t('dated_by'), t('revisions')].map((t, i) => h('th', { class: i === 1 || i === 4 ? 'n' : null, text: t })))),
       h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { class: 'num', text: r.period }), h('td', { class: 'n', text: r.value }), h('td', { class: 'num', text: fmtAt(r.available_at) }), h('td', {}, pitBadge(r.pit)),
         h('td', { class: 'n' }, r.revisions > 1 ? h('button', { class: 'linkish', type: 'button', 'aria-label': t('show_the_revisions_of', { revisions: r.revisions, period: r.period }), onclick: () => onRevs(r.period) }, String(r.revisions)) : '1'))))));
@@ -2709,7 +2806,7 @@ function worldPage(box) {
   async function loadFetches(details) {
     try {
       const r = await apiJson('/api/world/series/fetches?id=' + encodeURIComponent(st.sid));
-      details.append(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      details.append(scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, [t('fetched'), t('source'), t('points'), t('new'), t('revised'), t('unchanged'), t('content_hash')].map((t, i) => h('th', { class: i >= 2 && i <= 5 ? 'n' : null, text: t })))),
         h('tbody', {}, r.fetches.slice().reverse().map((f) => h('tr', {}, h('td', { class: 'num', text: fmtAt(f.fetched_at) }), h('td', { text: f.source }), h('td', { class: 'n', text: fmtInt(f.points) }), h('td', { class: 'n', text: fmtInt(f.new_periods) }), h('td', { class: 'n', text: fmtInt(f.revisions) }), h('td', { class: 'n', text: fmtInt(f.unchanged) }), h('td', { class: 'mono', title: f.content_hash, text: f.content_hash.slice(0, 12) })))))));
     } catch (err) { details.append(errorBlock(t('the_fetch_log_could_not_be_read'), err.message)); }
@@ -2807,7 +2904,7 @@ function worldPage(box) {
       p.notes.length ? h('p', { class: 'faint', text: p.notes.join(' ') }) : null,
       h('div', { class: 'wd-legends' }, pitLegend(null)),
       h('div', { class: 'wd-panel-grid' },
-        h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+        scrollBox({ class: 'tbl-wrap' }, h('table', { class: 'tbl' },
           h('thead', {}, h('tr', {}, cols.map(([key, label, cls]) => h('th', { class: cls || null, 'aria-sort': st.sort.key === key ? (st.sort.dir > 0 ? 'ascending' : 'descending') : 'none' },
             h('button', { class: 'sortbtn', type: 'button', onclick: () => { st.sort = { key, dir: st.sort.key === key ? -st.sort.dir : (key === 'value' ? -1 : 1) }; renderPanel(); } }, label, st.sort.key === key ? h('span', { 'aria-hidden': 'true', text: st.sort.dir > 0 ? '\u2191' : '\u2193' }) : null))))),
           h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { class: 'wrap' }, r.name, ' ', h('span', { class: 'faint mono', text: r.area })), h('td', { class: 'n', text: fmtValue(r.value) }), h('td', { class: 'num', text: r.period }), h('td', { class: 'num', text: fmtAt(r.available_at) }), h('td', {}, pitBadge(r.pit)),
@@ -2944,45 +3041,106 @@ function cardMetricText(m, lang) {
 const CARD_TONE = { supported: 'ok', not_supported: 'bad', refused: 'bad', inconclusive: 'wait', descriptive: '' };
 const safeUrl = (u) => (/^https?:\/\//i.test(String(u)) ? String(u) : null);
 
-/** The Research Card from its JSON, in its own language, with the app's tokens (same sections as `vietquant.card.render.to_html`). */
-function renderCard(card) {
+/** `synthetic(seed=7)` as "synthetic, seed 7" in the card's language; other sources as sent. */
+function cardSource(source, w) {
+  const m = /^([^(]*)\(seed=(.*)\)$/.exec(source);
+  if (!m) return source;
+  return `${m[1] === 'synthetic' ? w('card_source_synthetic') : m[1]}, seed ${m[2]}`;
+}
+/**
+ * The provenance line of a card, item for item as `vietquant.card.render` writes it in the exported HTML:
+ * data source and seed, data hash, dataset, period, code version, pack, config and result hashes (cut to 12).
+ */
+function cardProvItems(card, w) {
+  const p = card.provenance || {}, items = [];
+  const data = p.data;
+  let period = p.period;
+  const isObj = data && typeof data === 'object';
+  if (isObj) {
+    if (data.source) items.push(`${w('card_prov_data')}: ${cardSource(String(data.source), w)}`);
+    period = data.period || period;
+    if (data.fingerprint) items.push(`${w('card_prov_fingerprint')} ${String(data.fingerprint).slice(0, 12)}`);
+  } else if (data) items.push(`${w('card_prov_data')}: ${data}`);
+  if (p.dataset) items.push(`${w('card_prov_dataset')}: ${p.dataset}`);
+  if (period) items.push(String(period).replace(CATALOG.en.card_prov_to, w('card_prov_to')));
+  const seeded = isObj && String(data.source || '').includes('seed=');
+  if (p.seed != null && p.seed !== '' && !seeded) items.push(`${w('card_prov_seed')} ${p.seed}`);
+  if (p.code_version) items.push(`VietQuant ${p.code_version}`);
+  if (p.pack) items.push(`${w('card_prov_pack')}: ${p.pack}`);
+  if (p.config_hash) items.push(`${w('card_prov_config')} ${String(p.config_hash).slice(0, 12)}`);
+  items.push(card.result_sha256 ? `${w('card_prov_result')} ${card.result_sha256.slice(0, 12)}` : w('card_prov_unsealed'));
+  return items;
+}
+/**
+ * The card's equity series (its `equity` artifact) as the app's line chart, named for screen readers with the
+ * same words and numbers as the picture in `vietquant.card.render`; null when the card carries no series.
+ */
+function cardEquity(card, w, lang) {
+  const series = (card.artifacts || []).find((a) => a.kind === 'series' && (a.role === 'equity' || a.id === 'equity'));
+  if (!series || !Array.isArray(series.points) || series.points.length < 2) return null;
+  const num = (v) => cardDigits(lang, v, 1);
+  const points = series.points.map(([day, v]) => { const t0 = Date.parse(day + 'T00:00:00Z'); return { t0, t1: t0 + DAY_MS, y: Number(v), row: { period: String(day) } }; });
+  const ys = points.map((p) => p.y), first = points[0], last = points[points.length - 1];
+  const label = `${w('card_equity')}${series.name ? ': ' + series.name : ''}. ${first.row.period} ${num(first.y)}, ${last.row.period} ${num(last.y)}, `
+    + `${w('card_low')} ${num(Math.min(...ys))}, ${w('card_high')} ${num(Math.max(...ys))}`;
+  const host = h('div');
+  const readout = h('p', { class: 'wd-readout num', role: 'status', text: w('card_read_a_point') });
+  const chart = lineChart(host, {
+    lines: [{ label: w('card_equity'), cls: 'wc-latest', points }], label, compact: true,
+    fmt: (v) => cardDigits(lang, v, Number.isInteger(v) ? 0 : 1),
+    onHover: (p) => { if (p) readout.textContent = `${p.row.period} ${num(p.y)}`; },
+  });
+  return { host, readout, chart };
+}
+/** The Research Card from its JSON, in its own language, with the app's tokens (same sections as `vietquant.card.render.to_html`): `{node, destroy}`. */
+function renderCard(card, assessment, findings) {
   const lang = LANGS.includes(card.lang) ? card.lang : LANG;
   const w = (id, vars) => tl(lang, id, vars);
   const ev = card.evidence || {}, prov = card.provenance || {};
   const sec = (title, ...kids) => h('section', { class: 'rc-sec' }, h('h3', { text: title }), ...kids);
   const rows = (pairs) => h('dl', { class: 'vq-dl' }, pairs.map(([k, v]) => h('div', {}, h('dt', { text: k }), h('dd', { text: v }))));
-  const prob = (v) => (v == null ? w('card_none') : cardMetricText({ value: v, unit: 'number', decimals: 3 }, lang));
+  const prob = (v) => (v == null ? w('card_not_computed') : cardMetricText({ value: v, unit: 'pct', decimals: 0 }, lang));
+  const shown = new Set(card.metrics.map((m) => m.key));
   const choice = (prefix, v) => { const id = `${prefix}_${v}`; return tl(lang, id) === id ? String(v) : tl(lang, id); };
   const heads = card.metrics.filter((m) => m.headline).slice(0, 4);
   const rest = card.metrics.filter((m) => !heads.includes(m));
   const evRows = [];
   if (ev.trials && typeof ev.trials === 'object') evRows.push([w('card_trials'), `${fmtInt(ev.trials.n)}${ev.trials.budget ? ` / ${fmtInt(ev.trials.budget)}` : ''}`]);
-  for (const [key, id] of [['deflated_sharpe', 'card_dsr'], ['psr', 'card_psr'], ['pbo', 'card_pbo']]) if (key in ev) evRows.push([w(id), prob(ev[key])]);
-  if ('lookahead_audit' in ev) evRows.push([w('card_audit'), choice('card_audit', ev.lookahead_audit)]);
+  // The PBO metric already carries its sampling error, so pbo_se gets a row only without it.
+  for (const [key, id, metric = key] of [['deflated_sharpe', 'card_dsr'], ['deflated_sharpe_iid', 'card_dsr_iid'], ['psr', 'card_psr'], ['pbo', 'card_pbo'], ['pbo_se', 'card_pbo_se', 'pbo'], ['prob_oos_loss', 'card_prob_oos_loss']]) {
+    if (key in ev && !shown.has(metric)) evRows.push([w(id), prob(ev[key])]);
+  }
+  if (ev.autocorrelation != null) evRows.push([w('card_autocorrelation'), cardDigits(lang, ev.autocorrelation, 2)]);
+  if ('lookahead_audit' in ev) {
+    const coverage = 'lookahead_checked' in ev && 'lookahead_candidates' in ev ? ` (${ev.lookahead_checked}/${ev.lookahead_candidates})` : '';
+    evRows.push([w('card_audit'), choice('card_audit', ev.lookahead_audit) + coverage]);
+  }
   if ('lockbox' in ev) evRows.push([w('card_lockbox'), choice('card_lockbox', ev.lockbox)]);
-  if ('n_obs' in ev) evRows.push([w('card_n_obs'), cardDigits(lang, ev.n_obs, 0)]);
+  if ('n_obs' in ev && !shown.has('n_obs')) evRows.push([w('card_n_obs'), cardDigits(lang, ev.n_obs, 0)]);
+  if ('periods_per_year' in ev) evRows.push([w('periods_per_year'), cardDigits(lang, ev.periods_per_year, 0)]);
+  if ('return_basis' in ev) evRows.push([w('card_return_basis'), choice('card_basis', ev.return_basis)]);
   if ('reproducible' in ev) evRows.push([w('card_reproducible'), w(ev.reproducible ? 'card_yes' : 'card_no')]);
-  const known = new Set(['trials', 'deflated_sharpe', 'psr', 'pbo', 'lookahead_audit', 'lockbox', 'n_obs', 'reproducible', 'findings', 'rejection_rule']);
+  const known = new Set(['trials', 'deflated_sharpe', 'deflated_sharpe_iid', 'autocorrelation', 'psr', 'pbo', 'pbo_se', 'prob_oos_loss', 'lookahead_audit', 'lookahead_checked', 'lookahead_candidates', 'lookahead_scope', 'lockbox', 'n_obs', 'reproducible', 'findings', 'rejection_rule', 'eligibility', 'eligibility_reasons', 'periods_per_year', 'return_basis']);
   for (const [key, v] of Object.entries(ev)) if (!known.has(key) && v != null) evRows.push([humanize(key), plain(v)]);
-  const findings = (ev.findings || []).map((f) => (typeof f === 'object' && f ? f : { title: String(f) }));
-  const provItems = ['data', 'dataset', 'period', 'seed', 'config_hash', 'code_version', 'pack']
-    .filter((k) => prov[k] != null && prov[k] !== '')
-    .map((k) => (typeof prov[k] === 'object' ? `${k}: ${Object.entries(prov[k]).filter(([, x]) => x != null && x !== '').map(([a, x]) => `${a}=${x}`).join(', ')}` : `${k}=${k === 'config_hash' ? String(prov[k]).slice(0, 12) : prov[k]}`));
-  provItems.push(`result=${card.result_sha256 ? card.result_sha256.slice(0, 12) : '\u2014'}`);
+  const reasons = ev.eligibility_reasons?.length ? window.VietQuantDashboard.studyReasons(ev, lang) : '';
+  const provItems = cardProvItems(card, w);
   const cost = card.cost || {};
   const kids = [
     h('h2', { class: 'rc-title', text: card.title }),
     h('p', { class: 'statement', text: card.claim }),
     h('ul', { class: 'vq-prov' }, provItems.map((x) => h('li', { text: x }))),
     h('p', { class: 'vq-status rc-verdict' }, h('span', { class: 'vq-dot ' + (CARD_TONE[card.verdict] || ''), 'aria-hidden': 'true' }), `${w('card_verdict')}: `, h('b', { text: w('card_v_' + card.verdict) })),
+    ev.eligibility ? h('div', { class: 'fine', text: `${w('card_eligibility')}: ${choice('eligibility', ev.eligibility)}${reasons ? ' · ' + reasons : ''}` }) : null,
     h('dl', { class: 'rc-qa' }, h('dt', { text: w('card_question') }), h('dd', { text: card.question }), card.hypothesis ? h('dt', { text: w('card_hypothesis') }) : null, card.hypothesis ? h('dd', { text: card.hypothesis }) : null,
       ev.rejection_rule ? h('dt', { text: w('card_rejection_rule') }) : null, ev.rejection_rule ? h('dd', { text: ev.rejection_rule }) : null),
   ];
   if (heads.length) kids.push(h('div', { class: 'rc-heads' }, heads.map((m) => h('div', { class: 'vq-kpi' }, h('div', { class: 'l', text: m.label }), h('div', { class: 'v', title: cardMetricText(m, lang), text: cardMetricText(m, lang) }), m.context ? h('div', { class: 'c', text: m.context }) : null))));
+  const equity = cardEquity(card, w, lang);
+  if (equity) kids.push(sec(w('card_equity'), equity.host, equity.readout));
   if (rest.length) kids.push(sec(w('card_metrics'), rows(rest.map((m) => [m.label + (m.context ? ` (${m.context})` : ''), cardMetricText(m, lang)]))));
   if (evRows.length || findings.length) {
     kids.push(sec(w('card_evidence'), evRows.length ? rows(evRows) : null));
-    if (findings.length) kids.push(sec(w('card_findings'), h('ul', { class: 'rc-list' }, findings.map((f) => h('li', {}, h('b', { text: `${choice('card_sev', f.severity || '')} ` }), f.title || f.id || '', f.fix ? ` \u2014 ${f.fix}` : '')))));
+    if (findings.length) kids.push(sec(w('card_findings'), h('ul', { class: 'rc-list' }, findings.map(([severity, title, fix]) => h('li', {}, h('b', { text: `${severity} ` }), title, fix ? ` \u2014 ${fix}` : '')))));
   }
   if ((card.limits || []).length) kids.push(sec(w('card_limits'), h('ul', { class: 'rc-list' }, card.limits.map((x) => h('li', { text: x })))));
   if ((card.sources || []).length) kids.push(sec(w('card_sources'), h('ul', { class: 'rc-list' }, card.sources.map((s) => {
@@ -2990,13 +3148,14 @@ function renderCard(card) {
     return h('li', {}, url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: name }) : name);
   }))));
   kids.push(sec(w('card_cost'), rows([
-    [w('card_wall'), `${cardDigits(lang, cost.wall_s || 0, 2)}\u00a0${w('card_unit_s')}`], [w('card_cpu'), `${cardDigits(lang, cost.cpu_s || 0, 2)}\u00a0${w('card_unit_s')}`],
+    [w('card_wall'), `${cardDigits(lang, cost.wall_s || 0, 3)}\u00a0${w('card_unit_s')}`], [w('card_cpu'), `${cardDigits(lang, cost.cpu_s || 0, 3)}\u00a0${w('card_unit_s')}`],
     [w('card_trial_count'), cardDigits(lang, cost.trials || 0, 0)], [w('card_tokens'), cardDigits(lang, cost.llm_tokens || 0, 0)],
   ])));
-  if (prov.command) kids.push(sec(w('card_reproduce'), h('pre', { class: 'rc-cmd', text: String(prov.command) })));
+  if (prov.command) kids.push(sec(w(assessment?.replay_supported ? 'card_reproduce' : 'card_recorded_command'), h('pre', { class: 'rc-cmd', text: String(prov.command) })));
+  if (assessment?.prose_unchecked) kids.push(h('p', { class: 'fine', text: w('card_prose_unchecked') }));
   const seals = ['card', String(card.card_sha256 || '').slice(0, 16), '\u00b7', 'result', String(card.result_sha256 || '').slice(0, 16)].join(' ');
   kids.push(h('p', { class: 'fine', text: `${w('card_disclaimer')} ${seals}` }));
-  return h('article', { class: 'rc', lang, 'aria-label': 'Research Card' }, kids);
+  return { node: h('article', { class: 'rc', lang, 'aria-label': 'Research Card' }, kids), destroy() { if (equity) equity.chart.destroy(); } };
 }
 
 /** Any JSON value of a plan or a transcript as one line of text. */
@@ -3038,11 +3197,11 @@ function askPage(box, intent) {
   }
   if (st.state === 'running' || st.state === 'planning') st.state = st.result ? 'done' : st.plan ? 'planned' : 'idle';
   const limits = S.catalog.limits;
-  let alive = true, ctl = null, planCtl = null, planTimer = 0, clock = 0;
+  let alive = true, ctl = null, planCtl = null, planTimer = 0, clock = 0, shownCard = null;
   const stage = h('div', { class: 'stage' });
   const bar = h('div', { class: 'run-bar' });
-  const qIn = h('textarea', { id: 'ask-q', class: 'ask-in', rows: 6, maxlength: String(limits.ask_max_chars), spellcheck: 'false', autocomplete: 'off', value: st.question, 'aria-describedby': 'ask-q-h' });
-  const qErr = h('div', { class: 'err', hidden: true, 'aria-live': 'polite' });
+  const qIn = h('textarea', { id: 'ask-q', class: 'ask-in', rows: 6, maxlength: String(limits.ask_max_chars), spellcheck: 'false', autocomplete: 'off', value: st.question, 'aria-describedby': 'ask-q-e ask-q-h' });
+  const qErr = h('div', { class: 'err', id: 'ask-q-e', hidden: true, 'aria-live': 'polite' });
   const runBtn = h('button', { class: 'btn btn-primary', type: 'button' });
   const clearBtn = h('button', { class: 'btn btn-quiet', type: 'button' }, t('clear_question'));
   const catSel = h('select', { id: 'ask-cat' });
@@ -3094,17 +3253,19 @@ function askPage(box, intent) {
   }
   function renderStage() {
     stage.removeAttribute('aria-busy');
+    if (shownCard) { shownCard.destroy(); shownCard = null; }
     const s = st.state;
     if (s === 'done') {
       const r = st.result;
-      stage.replaceChildren(renderCard(r.card),
+      shownCard = renderCard(r.card, r.assessment, r.findings);
+      put(stage, shownCard.node,
         (r.transcript || []).length ? h('details', { class: 'wd-details' }, h('summary', { text: t('how_it_was_computed') }),
           h('ol', { class: 'rc-steps' }, r.transcript.map((x) => h('li', {}, h('span', { class: 'mono', text: plain(x).slice(0, 600) }))))) : null);
     } else if ((s === 'planned' || s === 'running' || s === 'cancelled') && st.plan) {
       stage.replaceChildren(planView(st.plan));
       if (s === 'running') stage.setAttribute('aria-busy', 'true');
     } else if (s === 'unclear') {
-      stage.replaceChildren(h('section', { class: 'note-block', role: 'status' }, h('b', { text: t('not_understood') }), h('p', { text: t('ask_unclear_hint') })), suggestionList(st.error));
+      put(stage, h('section', { class: 'note-block', role: 'status' }, h('b', { text: t('not_understood') }), h('p', { text: t('ask_unclear_hint') })), suggestionList(st.error));
     } else if (s === 'failed') {
       stage.replaceChildren(h('section', { class: 'alert', role: 'alert' }, h('h2', {}, icon('alert'), t('the_question_did_not_run_2')), h('p', { text: st.error.message }),
         h('p', { class: 'muted', text: t('your_question_is_unchanged_adjust_it_and') }),
@@ -3161,6 +3322,7 @@ function askPage(box, intent) {
     st.state = 'running'; st.started = performance.now(); st.result = null;
     setRunning(true);
     render();
+    showResults(resultsBox);
     announce(t('running_question'));
     try {
       const r = await apiJson('/api/ask/run', { method: 'POST', body: { question: q }, signal: mine.signal });
@@ -3181,9 +3343,9 @@ function askPage(box, intent) {
     }
   }
   function setRunning(on) {
-    runBtn.disabled = on;
-    if (on) { runBtn.setAttribute('aria-busy', 'true'); runBtn.replaceChildren(h('span', { class: 'spin' }), t('run_question')); }
-    else { runBtn.removeAttribute('aria-busy'); runBtn.replaceChildren(t('run_question'), h('kbd', { text: MOD + '\u00a0\u21b5' })); }
+    busyButton(runBtn, on);
+    if (on) runBtn.replaceChildren(h('span', { class: 'spin' }), t('run_question'));
+    else runBtn.replaceChildren(t('run_question'), h('kbd', { text: MOD + '\u00a0\u21b5' }));
   }
   runBtn.onclick = run;
   qIn.addEventListener('input', onType);
@@ -3203,9 +3365,10 @@ function askPage(box, intent) {
   }
   catSel.onchange = () => { st.category = catSel.value; renderExamples(); };
 
+  const resultsBox = h('section', { class: 'results', 'aria-label': t('results'), tabindex: '-1' }, h('h2', { class: 'sr-only', text: t('results') }), bar, stage);
   const config = h('section', { class: 'config', 'aria-label': t('question') },
     h('div', { class: 'config-body' },
-      h('section', { class: 'group' }, h('h3', { text: t('question') }),
+      h('section', { class: 'group' }, h('h2', { text: t('question') }),
         h('div', { class: 'fields' }, h('div', { class: 'field wide' }, h('label', { class: 'lab', for: 'ask-q', text: t('your_question') }), qIn, qErr,
           h('span', { class: 'hint', id: 'ask-q-h', text: t('one_question_about_a_market_a_strategy', { v0: fmtInt(limits.ask_max_chars) }) })))),
       h('details', { class: 'group', open: !st.question }, h('summary', {}, t('example_questions')),
@@ -3214,7 +3377,7 @@ function askPage(box, intent) {
   box.append(h('div', { class: 'page' },
     h('header', { class: 'page-head' }, h('h1', { text: t('ask_a_research_question') }),
       h('p', { class: 'lede', text: t('write_a_question_vietquant_plans_the_test') })),
-    h('div', { class: 'workbench' }, config, h('section', { class: 'results', 'aria-label': t('results') }, bar, stage)),
+    h('div', { class: 'workbench' }, config, resultsBox),
     h('p', { class: 'fine', text: t('results_are_statistics_on_historical_or') })));
   setRunning(false);
   render();
@@ -3225,7 +3388,7 @@ function askPage(box, intent) {
   return {
     run,
     retheme() {},
-    destroy() { alive = false; clearTimeout(planTimer); stopClock(); if (ctl) ctl.abort(); if (planCtl) planCtl.abort(); },
+    destroy() { alive = false; clearTimeout(planTimer); stopClock(); if (ctl) ctl.abort(); if (planCtl) planCtl.abort(); if (shownCard) shownCard.destroy(); },
   };
 }
 
@@ -3260,6 +3423,7 @@ function route() {
     if (a.dataset.id === page.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   document.title = `${page.title} \u2013 VietQuant`;
+  main.scrollTop = 0;
   try {
     current = page.mount(main, intent);
   } catch (err) {
@@ -3267,7 +3431,6 @@ function route() {
     main.append(h('div', { class: 'page' }, h('section', { class: 'alert', role: 'alert' }, h('h2', {}, icon('alert'), t('this_page_could_not_be_shown')), h('p', { text: err.message }),
       h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, t('reload_the_app'))))));
   }
-  main.scrollTop = 0;
   announce(page.title);
 }
 function go(id, intent) {
@@ -3288,7 +3451,7 @@ function openPalette() {
   const cmds = [
     ...PAGES.map((p) => ({ group: t('go_to'), label: p.title, run: () => go(p.id) })),
     { group: t('run'), label: t('run_the_current_page'), run: () => current && current.run && current.run() },
-    { group: t('run'), label: t('backtest_the_trend_demo'), run: () => go('backtest', { config: clone(S.catalog.demos.backtests.trend), run: true }) },
+    { group: t('run'), label: t('backtest_the_trend_demo'), run: () => go('backtest', { config: backtestDemo('trend'), run: true }) },
     { group: t('run'), label: t('simulate_the_demo_order_book'), run: () => go('book', { config: clone(demo('book')), run: true }) },
     { group: t('run'), label: t('train_the_demo_rl_agent'), run: () => go('rl', { config: demo('rl'), run: true }) },
     { group: t('run'), label: t('optimize_the_demo_strategy'), run: () => go('optimize', { config: optimizeFrom(DEFAULT_BACKTEST()), run: true }) },
@@ -3342,6 +3505,9 @@ function buildNav() {
   const pref = themePref();
   const seg = (id, label, buttons) => h('div', { class: 'field' }, h('span', { class: 'lab', id: id + '-lab', text: label }),
     h('div', { class: 'seg full', id: id + '-seg', role: 'group', 'aria-labelledby': id + '-lab' }, buttons));
+  document.querySelector('.skip').textContent = t('skip_to_content');
+  nav.setAttribute('aria-label', t('sections'));
+  document.getElementById('toasts').setAttribute('aria-label', t('notifications'));
   nav.append(h('a', { class: 'wordmark', href: '#/home' }, h('b', { text: 'VietQuant' }), h('span', { id: 'ver', text: S.catalog ? S.catalog.version : '' })));
   const items = h('div', { class: 'nav-items' });
   for (const [title, ids] of NAV) {
@@ -3383,6 +3549,8 @@ const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: 
 if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', () => { if (themePref() === 'system' && current && current.retheme) current.retheme(); });
 
 async function init() {
+  // The hash names the page, so the skip link moves focus itself: following its #main would route to Runs.
+  document.querySelector('.skip').addEventListener('click', (e) => { e.preventDefault(); document.getElementById('main').focus(); });
   buildNav();
   try {
     S.catalog = await apiJson('/api/catalog');

@@ -74,7 +74,9 @@ def run_learn_command(args: argparse.Namespace) -> int:
     except LearnError as exc:
         return _fail(str(exc))
     except OSError as exc:
-        return _fail(f"unable to read or write a local file ({exc.strerror or exc})")
+        from vietquant.cli.common import _file_error
+
+        return _fail(_file_error(exc))
 
 
 def _list(args: argparse.Namespace) -> int:

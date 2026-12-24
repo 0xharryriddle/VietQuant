@@ -124,7 +124,15 @@ def _market_maker(spec: object, instrument: Instrument, params: FlowParams) -> M
     for key, value in values_spec.items():
         values[key] = _number(value, f"agent.{key}", 0.0, 1e9)
     try:
-        return AvellanedaStoikovMaker(**values)
+        return AvellanedaStoikovMaker(
+            gamma=values["gamma"],
+            k=values["k"],
+            sigma=values["sigma"],
+            horizon_s=values["horizon_s"],
+            order_size=values["order_size"],
+            max_inventory=values["max_inventory"],
+            refresh_s=values["refresh_s"],
+        )
     except (TypeError, ValueError) as exc:
         raise LabConfigError(f"invalid agent params: {exc}") from None
 

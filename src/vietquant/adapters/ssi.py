@@ -20,9 +20,12 @@ What the docs say or show, and what this module does with it:
 * Trading API prices (orders, fills, positions) are VND.  Derivative prices are index points and
   are never scaled.
 
-**Instruments.**  ``VENUE:SYMBOL`` with ``HOSE``, ``HNX``, ``UPCOM`` and ``HNXDS`` (VN30 futures,
-SSI codes like ``VN30F2612``; the WebSocket calls this board ``DER``/``DERIVATIVES``).  Stream
-and bar calls need the venue prefix because SSI messages carry no exchange.
+**Instruments.**  ``VENUE:SYMBOL`` with ``HOSE``, ``HNX``, ``UPCOM`` and ``HNXDS`` (VN30 futures;
+the WebSocket calls this board ``DER``/``DERIVATIVES``).  Stream and bar calls need the venue
+prefix because SSI messages carry no exchange.  Contracts listed since KRX (2025-05-05) have an
+exchange code like ``41I1GC000`` besides the old name ``VN30F2612``; which of the two SSI's API
+and stream use is not documented, so orders go out with the code you give, and a message that
+names the other code of a contract you subscribed or traded is that instrument's.
 
 **Authentication.**  ``POST /api/v3/auth/token`` with ``apiKey`` + ``apiSecret`` gives a Bearer
 JWT (market data); adding ``otp`` (SMS/email OTP) or ``transactionId`` (Smart OTP) gives trading
@@ -67,10 +70,13 @@ from vietquant.adapters.base import (
     MissingCredentials,
     OrderRequest,
     ProviderInfo,
+    UnknownOutcome,
     credential,
 )
 from vietquant.core.domain import Side
 from vietquant.data.provenance import sourced, sourced_bars
+from vietquant.data.sessions import daily_close
+from vietquant.distribution import extra_install_command
 from vietquant.runtime.events import (
     AccountEvent,
     BarEvent,
@@ -121,20 +127,45 @@ _BOARD_VENUES = {
 }
 _INTERVALS = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "1d": 86400}
 _CHANNELS = ("trades", "quotes", "book", "bars", "status")
-_SESSION_FLAGS = {"ATO": InstrumentStatus.AUCTION, "ATC": InstrumentStatus.AUCTION}
+#: ``market.FLAG`` session flags.  The V2 guide ("Trading session") lists "ATO: Opening Call
+#: Auction", "LO: Continuous Trading", "ATC: Closing All Auction", "PT: Put-through", "C: Market
+#: Close", "BREAK: Lunch Break", "HALT: Market Halt"; v3 says "ATO, LO, ATC, etc.".  No
+#: InstrumentStatus means a lunch break: PRE_OPEN (no matching) keeps the day orders that
+#: CLOSED would expire in a simulated venue.  Any other flag is logged once and changes nothing.
+_SESSION_FLAGS = {
+    "ATO": InstrumentStatus.AUCTION,
+    "ATC": InstrumentStatus.AUCTION,
+    "LO": InstrumentStatus.TRADING,
+    "HALT": InstrumentStatus.HALTED,
+    "C": InstrumentStatus.CLOSED,
+    "BREAK": InstrumentStatus.PRE_OPEN,
+}
 _SYMBOL = re.compile(r"[A-Z0-9]+")
 _NOT_A_PRICE = frozenset({"ATO", "ATC", "MP", "MTL", "MOK", "MAK", "PLO"})
+#: sections of a subscribe acknowledgement that name refused topics; the server answers
+#: ``status: ok`` even then (SDK: ". Invalid: ...", ". Denied (scope): ...", ". Rejected
+#: (subscription limit reached): N topic(s)")
+_ACK_REFUSED = re.compile(r"\b(Invalid|Denied|Rejected)\b")
+#: HTTP 409 codes of a plain refusal (error codes page): 409102 "Insufficient Buying Power",
+#: 409103 "Insufficient Account Balance".  409100 "Duplicate request — already submitted earlier
+#: with the same RequestId" says an order may exist, so it stays an unknown outcome.
+_REFUSED_409 = frozenset({409102, 409103})
+BOOK_PAGE_SIZE = 100  # rows per orderBook page; pages are read until one comes back empty
+BOOK_PAGES = 50  # at most this many pages are read for one order_status
 
-#: order types per venue.  SSI lists LO, ATO, ATC, MP, MAK, MOK, MTL, PLO and its SDK says MTL is
-#: the HOSE market order, MP the HNX one, MOK/MAK/PLO HNX-only; UPCoM takes LO only (exchange
-#: rule, as DNSE documents).  The portal does not tabulate per-board support for derivatives.
+#: order types per venue.  The V2 order type table says "MP - only applied for HOSE", "MTL -
+#: only applied for HNX, UPCOM, Derivatives" (MOK and MAK the same), SSI's HNX rules page lists
+#: LO, MTL, MOK, MAK and its derivatives FAQ describes MTL; the SDK calls MTL the HOSE and MP
+#: the HNX/UPCoM market order.  Since KRX (2025-05-05) HOSE takes MTL as well (DNSE's table).
+#: UPCoM takes LO only (exchange rule, as DNSE documents).  MP stays accepted where SSI's SDK
+#: names it; the generic "market" is MTL everywhere, the best evidence: confirm it with one lot.
 ORDER_TYPES = {
     "HOSE": frozenset({"LO", "ATO", "ATC", "MTL", "MP"}),
     "HNX": frozenset({"LO", "ATC", "MP", "MTL", "MOK", "MAK", "PLO"}),
     "UPCOM": frozenset({"LO"}),
-    "HNXDS": frozenset({"LO", "ATO", "ATC", "MP", "MOK", "MAK"}),
+    "HNXDS": frozenset({"LO", "ATO", "ATC", "MTL", "MP", "MOK", "MAK"}),
 }
-MARKET_ORDER = {"HOSE": "MTL", "HNX": "MP", "HNXDS": "MP"}  # generic "market" -> venue type
+MARKET_ORDER = {"HOSE": "MTL", "HNX": "MTL", "HNXDS": "MTL"}  # generic "market" -> venue type
 
 _INFO = ProviderInfo(
     name="ssi",
@@ -162,8 +193,9 @@ _INFO = ProviderInfo(
         "bar ts = bar close; tradingDate is taken as the bar open (not stated by SSI)",
         "streamed bars are closed 1m bars synthesised when the next candle starts "
         "(trade.<sym>@1m is a forming candle); no bar is emitted without a following tick",
-        "market.<sym> (ceiling/floor/ref) -> StatusEvent TRADING; market.flag ATO/ATC -> AUCTION, "
-        "LO -> TRADING for the subscribed instruments of that board",
+        "market.<sym> (ceiling/floor/ref) -> StatusEvent with the board's session state of that "
+        "day (TRADING without one); market.flag ATO/ATC -> AUCTION, LO -> TRADING, HALT -> "
+        "HALTED, C -> CLOSED, BREAK -> PRE_OPEN for the subscribed instruments of that board",
         "quote placeholder levels (ATO/ATC/MP) are skipped; indices, room, put, oddlot ignored",
         "response X-RATELIMIT-* headers are not exposed by the shared HTTP helper; a 429 raises",
     ),
@@ -229,6 +261,16 @@ def _split(symbol: str) -> tuple[str, str]:
     if venue not in VENUES:
         raise ValueError(f"unknown SSI venue {venue!r}; use one of {list(VENUES)}")
     return venue, ticker.upper()
+
+
+def _contract(symbol: str) -> tuple[int, int] | None:
+    """``(year, month)`` of a VN30 futures code, old (``VN30F2612``) or KRX (``41I1GC000``)."""
+    from vietquant.markets.vn import parse_vn30f_symbol
+
+    try:
+        return parse_vn30f_symbol(symbol)
+    except ValueError:
+        return None
 
 
 # --------------------------------------------------------------------------- signing
@@ -472,9 +514,13 @@ def subscribe_frames(channel: str, topics: Sequence[str]) -> list[dict[str, Any]
     return frames
 
 
-def _levels(raw: object, scale: Decimal | int, reverse: bool) -> tuple[BookLevel, ...]:
+def _levels(raw: object, scale: Decimal | int, reverse: bool, field: str) -> tuple[BookLevel, ...]:
+    if not raw:  # no levels, however the empty side is written
+        return ()
+    if not isinstance(raw, list):
+        raise AdapterError(f"SSI quote field {field!r} is not a list of levels: {raw!r}")
     levels: list[BookLevel] = []
-    for item in raw or ():
+    for item in raw:
         if not isinstance(item, list | tuple) or len(item) < 2:
             raise AdapterError(f"SSI quote level is not [price, quantity]: {item!r}")
         if isinstance(item[0], str) and item[0].strip().upper() in _NOT_A_PRICE:
@@ -500,9 +546,26 @@ class _Mapper:
         self.trade_scale = trade_scale
         self.quote_scale = quote_scale
         self._candles: dict[str, dict[str, Any]] = {}
+        # venue -> the status of its latest flag, the flag's venue date and its time (ns)
+        self._flags: dict[str, tuple[InstrumentStatus, date, int]] = {}
+        self._kept: set[str] = set()  # venues whose HALT flag was kept through a reconnect
+        self._logged: set[str] = set()
+        # (year, month) of each subscribed futures contract -> the code it was subscribed under
+        self._contracts = {
+            key: symbol
+            for symbol, venue in self.venues.items()
+            if venue == "HNXDS" and (key := _contract(symbol)) is not None
+        }
 
     def _venue(self, symbol: str) -> str | None:
         return self.venues.get(symbol)
+
+    def _subscribed(self, symbol: str) -> str:
+        """``symbol``, or the subscribed code of the same futures contract (the other of its
+        old and KRX codes)."""
+        if symbol in self.venues or not self._contracts:
+            return symbol
+        return self._contracts.get(_contract(symbol), symbol)  # type: ignore[arg-type]
 
     def _scale(self, venue: str, base: Decimal) -> Decimal | int:
         return 1 if venue == "HNXDS" else base
@@ -529,6 +592,7 @@ class _Mapper:
         return []
 
     def _instrument(self, symbol: str) -> tuple[str, str] | None:
+        symbol = self._subscribed(symbol)
         venue = self._venue(symbol)
         return (venue, instrument_id(venue, symbol)) if venue else None
 
@@ -558,8 +622,8 @@ class _Mapper:
         venue, instrument = found
         scale = self._scale(venue, self.quote_scale)
         ts_event = _ns(ssi_time(_need(data, "t"), "t"))
-        bids = _levels(data.get("bids"), scale, True)
-        asks = _levels(data.get("asks"), scale, False)
+        bids = _levels(data.get("bids"), scale, True, "bids")
+        asks = _levels(data.get("asks"), scale, False, "asks")
         out: list[Event] = []
         if "quotes" in self.wanted:
             out.append(
@@ -593,16 +657,21 @@ class _Mapper:
         scale = self._scale(venue, self.quote_scale)
         stamp = _need(data, "t")
         moment = ssi_time(stamp if " " in str(stamp) else f"{stamp} 00:00:00", "t")
+        flag = self._flags.get(venue)  # a session flag of that day stands (HALT stays HALTED)
+        if flag is not None and flag[1] != moment.astimezone(_ICT).date():
+            flag = None
         return [
             StatusEvent(
-                ts_event=_ns(moment),
+                # a standing flag's status holds since the flag, not since the master data
+                ts_event=_ns(moment) if flag is None else flag[2],
                 ts_init=ts_init,
                 instrument=instrument,
-                status=InstrumentStatus.TRADING,
+                status=InstrumentStatus.TRADING if flag is None else flag[0],
                 reference=_price(_need(data, "ref"), scale, "ref"),
                 floor=_price(_need(data, "fl"), scale, "fl"),
                 ceiling=_price(_need(data, "ce"), scale, "ce"),
-                detail="market master data (ceiling/floor/reference)",
+                detail="market master data (ceiling/floor/reference)"
+                + ("; exchange halt kept through a reconnect" if venue in self._kept else ""),
             )
         ]
 
@@ -612,10 +681,17 @@ class _Mapper:
         venue = _BOARD_VENUES.get(board)
         if venue is None:
             return [_log("warning", f"session flag for unknown board {board!r}", ts_init)]
-        status = _SESSION_FLAGS.get(flag, InstrumentStatus.TRADING if flag == "LO" else None)
+        status = _SESSION_FLAGS.get(flag)
         if status is None:
-            return [_log("info", f"unmapped session flag {flag!r} on {board}", ts_init)]
-        ts_event = _ns(ssi_time(_need(data, "t"), "t"))
+            if flag in self._logged:
+                return []
+            self._logged.add(flag)
+            text = f"unmapped session flag {flag!r} on {board}: status unchanged"
+            return [_log("info", text, ts_init)]
+        moment = ssi_time(_need(data, "t"), "t")
+        ts_event = _ns(moment)
+        self._flags[venue] = (status, moment.astimezone(_ICT).date(), ts_event)
+        self._kept.discard(venue)
         return [
             StatusEvent(
                 ts_event=ts_event,
@@ -626,6 +702,42 @@ class _Mapper:
             )
             for symbol, v in self.venues.items()
             if v == venue
+        ]
+
+    def reconnected(self, ts_init: int) -> list[Event]:
+        """Forget the auction flags (the gap can have lost the flag that ended one) and report a
+        neutral status for those instruments.  A break, a close and a halt stay: the risk engine
+        ends them when the data shows that the exchange trades again.  A halt is said again as
+        kept (``vietquant.runtime.risk.EXCHANGE_HALT_KEPT``)."""
+        halts = {
+            v: (f[0], f[1], ts_init)
+            for v, f in self._flags.items()
+            if f[0] is InstrumentStatus.HALTED
+        }
+        auctions = {v for v, f in self._flags.items() if f[0] is InstrumentStatus.AUCTION}
+        self._kept = set(halts)
+        self._flags = {v: f for v, f in self._flags.items() if v not in auctions} | halts
+        kept: list[Event] = [
+            StatusEvent(
+                ts_event=ts_init,
+                ts_init=ts_init,
+                instrument=instrument_id(venue, symbol),
+                status=InstrumentStatus.HALTED,
+                detail="exchange halt kept through a reconnect",
+            )
+            for symbol, venue in self.venues.items()
+            if venue in halts
+        ]
+        return kept + [
+            StatusEvent(
+                ts_event=ts_init,
+                ts_init=ts_init,
+                instrument=instrument_id(venue, symbol),
+                status=InstrumentStatus.TRADING,
+                detail="session unknown since the stream reconnected",
+            )
+            for symbol, venue in self.venues.items()
+            if venue in auctions
         ]
 
     def _candle(self, data: Mapping[str, Any], ts_init: int) -> list[Event]:
@@ -662,7 +774,7 @@ def _open(url: str, headers: Mapping[str, str]) -> Any:
         import websockets
     except ImportError:
         raise AdapterError(
-            "streaming needs the live extra: pip install 'vietquant[live]'"
+            f"streaming needs the live extra: {extra_install_command('live')}"
         ) from None
     return websockets.connect(
         url, additional_headers=dict(headers), ping_interval=None, max_size=2**24
@@ -693,13 +805,17 @@ async def frames(
     connect).  Server ``PING`` heartbeats are answered with ``PONG``, the client sends
     ``ping_pong`` every 30 s, an ``error`` acknowledgement or ``{"code", "msg"}`` rejection
     raises ``AdapterError`` (category only: the texts can name accounts), and dropped sockets
-    reconnect with capped exponential backoff.
+    reconnect with capped exponential backoff.  An ``ok`` acknowledgement that lists refused
+    topics (``Invalid``, ``Denied``, ``Rejected (subscription limit reached)``) raises too, with
+    the server's text on the DATA channel and the refusal categories on TRADING (whose topics
+    name the account).  A frame with a ``topic`` or a ``type`` (the documented ``fcoEvent``
+    frame has no topic) is yielded.
     """
     try:
         from websockets.exceptions import WebSocketException
     except ImportError:
         raise AdapterError(
-            "streaming needs the live extra: pip install 'vietquant[live]'"
+            f"streaming needs the live extra: {extra_install_command('live')}"
         ) from None
     attempt = 0
     first = True
@@ -734,13 +850,21 @@ async def frames(
                     if "code" in message and "msg" in message and "channel" not in message:
                         raise AdapterError(f"SSI stream rejected the connection: {message['code']}")
                     if "method" in message and "status" in message and "topic" not in message:
+                        channel = message.get("channel")
                         if str(message["status"]).lower() == "error":
                             raise AdapterError(
-                                f"SSI stream refused {message.get('method')} "
-                                f"on {message.get('channel')}"
+                                f"SSI stream refused {message.get('method')} on {channel}"
+                            )
+                        text = str(message.get("message") or "")
+                        refused = sorted(set(_ACK_REFUSED.findall(text)))
+                        if refused:
+                            detail = text if channel == "DATA" else ", ".join(refused)
+                            raise AdapterError(
+                                f"SSI stream refused topics of {message.get('method')} on "
+                                f"{channel}: {detail}"
                             )
                         continue
-                    if "topic" not in message:
+                    if "topic" not in message and "type" not in message:
                         continue  # LIST_SUBSCRIPTION reply
                     yield message
         except asyncio.CancelledError:
@@ -789,7 +913,9 @@ class SsiData:
         """Historical bars from ``GET /api/v3/data/ohlc`` (close-stamped; prices in VND).
 
         ``symbol`` is ``HOSE:SSI``-style.  Intervals: 1m, 3m, 5m, 15m, 30m, 1h (last year only)
-        and 1d.  ``tradingDate`` is taken as the bar open, so ``ts = tradingDate + interval``.
+        and 1d.  An intraday ``tradingDate`` is taken as the bar open, so
+        ``ts = tradingDate + interval``; a daily bar is stamped at 15:00 Vietnam time (08:00 UTC)
+        of its trading date, the Vietnamese daily close of :mod:`vietquant.data.sessions`.
         """
         start, end = g.check_window(start, end)
         if interval not in _INTERVALS:
@@ -881,6 +1007,7 @@ class SsiData:
         topics, venues, wanted = build_topics(symbols, channels)
         mapper = _Mapper(venues, wanted, self._trade_scale, self._quote_scale)
         session = self._api.session
+        skipped: set[str] = set()
         async for item in frames(
             self._stream_url,
             session.token,
@@ -890,8 +1017,18 @@ class SsiData:
             now = g.now_ns()
             if item is RECONNECTED:
                 yield _log("warning", "ssi stream reconnected; ticks in the gap are lost", now)
+                for event in mapper.reconnected(now):
+                    yield event
                 continue
-            for event in mapper.map(item, now):
+            try:
+                events = mapper.map(item, now)
+            except (AdapterError, ArithmeticError, AttributeError, TypeError, ValueError) as exc:
+                why = str(exc).split(":")[0]
+                if why in skipped:
+                    continue
+                skipped.add(why)
+                events = [_log("warning", f"SSI message skipped: {exc}", now)]
+            for event in events:
                 yield event
 
     async def close(self) -> None:
@@ -900,7 +1037,10 @@ class SsiData:
 
 def _ohlc_row(item: Mapping[str, Any], scale: int, seconds: int) -> tuple[Any, ...]:
     opened = ssi_time(_need(item, "tradingDate"), "tradingDate")
-    close = g.ns_to_datetime(_ns(opened) + seconds * 1_000_000_000)
+    if seconds == 86400:  # the trading date's session close, not the next local midnight
+        close = daily_close(opened.astimezone(_ICT).date(), "vn")
+    else:
+        close = g.ns_to_datetime(_ns(opened) + seconds * 1_000_000_000)
     return (
         close,
         _price(_need(item, "open"), scale, "open"),
@@ -1453,8 +1593,10 @@ def build_order(
     """``(venue, POST /api/v3/trading/order body)``; ``ValueError`` names the offending field.
 
     The body follows the SDK's ``PlaceOrderRequest``: ``side`` B/S, integer ``quantity``, string
-    ``price`` (VND; ``"0"`` for market-priced types) and the caller's ``client_order_id`` as
-    ``clientRequestId`` (at most 20 characters).  Stock prices must be whole VND: a price like
+    ``price`` (VND; ``"0"`` for every type but LO) and the caller's ``client_order_id`` as
+    ``clientRequestId`` (at most 20 characters).  PLO is sent with ``"0"`` as the server's error
+    table asks ("400116: The order price must be = 0 for ATO, ATC, MTL, MAK, MOK, and PLO order
+    types"; the SDK wants a price for PLO).  Stock prices must be whole VND: a price like
     ``45.5`` is a thousands-of-VND value and is refused.  SSI orders have no time in force: only
     ``"day"`` is accepted.
     """
@@ -1487,7 +1629,7 @@ def build_order(
             f"order_type {order.order_type!r} is not supported on {venue}; "
             f"SSI lists {sorted(ORDER_TYPES[venue])}"
         )
-    if kind in ("LO", "PLO"):
+    if kind == "LO":
         if order.price is None or order.price <= 0:
             raise ValueError(f"{kind} orders need a positive price")
         if not derivative and order.price != order.price.to_integral_value():
@@ -1572,6 +1714,21 @@ def order_event(
     )
 
 
+def _error_code(body: object) -> int | None:
+    """The numeric ``code`` of an SSI error body (``{"code", "msg"}``; JSON text or parsed)."""
+    if isinstance(body, str | bytes):
+        try:
+            body = json.loads(body)
+        except ValueError:
+            return None
+    if not isinstance(body, Mapping):
+        return None
+    try:
+        return int(str(body.get("code")))
+    except ValueError:
+        return None
+
+
 def _opt_price(value: object) -> Decimal | None:
     """The order price in VND, or ``None`` for market-priced orders (``"0"``, ``"ATO"``, ...)."""
     if value is None or (isinstance(value, str) and not value.strip()):
@@ -1584,7 +1741,16 @@ def _opt_price(value: object) -> Decimal | None:
 
 
 def fill_event(payload: Mapping[str, Any], *, instrument: str, ts_init: int) -> FillEvent:
-    """Map an ``orderMatchEvent`` to a ``FillEvent`` (price and quantity as reported)."""
+    """Map an ``orderMatchEvent`` to a ``FillEvent`` (price and quantity as reported).
+
+    ``trade_id`` is ``<orderId>:<notifyId>``: the match event carries no match id, and
+    ``notifyId`` is the "Serial number of the event message".  A match without a ``notifyId``,
+    or with ``0`` (which the SDK accepts and V2 resets to every day), gets an empty one: two such
+    matches of an order could not be told from one repeated report, so the runtime quarantines
+    it instead of booking it."""
+    notify = payload.get("notifyId")
+    missing = notify is None or str(notify).strip() in ("", "0")
+    trade_id = "" if missing else f"{payload.get('orderId', '')}:{notify}"
     return FillEvent(
         ts_event=_ns(ssi_time(_need(payload, "matchTime"), "matchTime")),
         ts_init=ts_init,
@@ -1593,7 +1759,7 @@ def fill_event(payload: Mapping[str, Any], *, instrument: str, ts_init: int) -> 
         side=Side.BUY if payload.get("side") == "B" else Side.SELL,
         price=_price(_need(payload, "matchPrice"), 1, "matchPrice"),
         quantity=_size(_need(payload, "matchQty"), "matchQty"),
-        trade_id=f"{payload.get('orderId', '')}:{payload.get('notifyId', '')}",
+        trade_id=trade_id,
     )
 
 
@@ -1631,6 +1797,13 @@ class SsiBroker:
     DERIVATIVE) is read from ``/api/v3/account/info`` by :meth:`connect`.  Trading rights need an
     OTP: pass it to :meth:`connect` (or set ``SSI_OTP``), or for Smart OTP call
     :meth:`request_otp`, approve in iBoard and pass the transaction id.
+
+    A send refused with HTTP 400 or 422, or with HTTP 409 and code 409102/409103 (buying power,
+    balance), is ``REJECTED``; any other 409 (409100: the clientRequestId was used today), a
+    5xx, a timeout or a lost reply is an unknown outcome, which :meth:`order_status` can resolve
+    from the day's order book.  Conditional-order events (``fcoEvent``, documented as
+    ``{"type": "fcoEvent", "data": {...}}``, flat ``data.eventType`` in the SDK) are logged once
+    per conditional order and never become orders.
     """
 
     info = ProviderInfo(
@@ -1648,12 +1821,15 @@ class SsiBroker:
         env=(KEY_ENV, SECRET_ENV, PRIVATE_KEY_ENV, ACCOUNT_ENV, OTP_ENV),
         extras=("live",),
         verified="",
+        time_in_force=("day",),
+        limit_only=tuple(sorted(set(ORDER_TYPES) - set(MARKET_ORDER))),
         notes=(
             "orders are real: SSI documents no paper environment (UAT 'to be announced')",
             "X-Signature = RSA PKCS#1 v1.5 SHA-256 hex of the exact JSON body, pure stdlib",
             "order types: HOSE LO/ATO/ATC/MTL/MP, HNX LO/ATC/MP/MTL/MOK/MAK/PLO, UPCoM LO "
             "(SSI does not tabulate it per board: derived from its docs and SDK, exchange rules)",
-            "generic 'market' maps to MTL on HOSE and MP on HNX/VN30F; only time_in_force 'day'",
+            "generic 'market' maps to MTL on HOSE, HNX and VN30F (MTL is also accepted on VN30F); "
+            "only time_in_force 'day'; every type but LO is sent with price '0', PLO included",
             "client_order_id <= 20 chars is sent as clientRequestId, so cancel()/amend() work for "
             "orders of earlier sessions; never resend a timed-out order under a new id",
             "trading prices are VND; stock prices must be whole VND (thousands are refused)",
@@ -1685,7 +1861,10 @@ class SsiBroker:
         self._pump = g.EventPump()
         self._account_type: str | None = None
         self._known: dict[str, str] = {}  # client id -> instrument
+        # (year, month) of a futures contract -> the one instrument this broker reports it as
+        self._futures: dict[tuple[int, int], str] = {}
         self._venues: dict[str, str] = {}
+        self._logged: set[str] = set()  # conditional orders and event types already logged
 
     # -- configuration -----------------------------------------------------------------
 
@@ -1731,6 +1910,15 @@ class SsiBroker:
             raise AdapterError("the SSI account number is not among the accounts of this API key")
         self._account_type = str(mine.get("accountType", ""))
 
+    def expect_instruments(self, instruments: Sequence[str]) -> None:
+        """The instruments the node trades (the node calls this before the first
+        ``positions``): a futures contract is reported under the code named here, old or KRX,
+        whichever code SSI uses."""
+        for instrument in instruments:
+            venue, ticker = split_instrument(instrument)
+            if venue == "HNXDS":
+                self._future(ticker)
+
     async def submit(self, order: OrderRequest) -> None:
         venue, body = build_order(
             order,
@@ -1740,31 +1928,37 @@ class SsiBroker:
             market_orders=self._market_orders,
             user_agent=self._user_agent,
         )
+        if venue == "HNXDS":
+            self._future(body["symbol"])  # names the contract, unless it already has a name
         # a missing/invalid key raises MissingCredentials in _signed, before any request
         try:
             placed = await asyncio.to_thread(self._signed, "POST", "/api/v3/trading/order", body)
         except AdapterError as exc:
             status, detail = g.http_failure(exc)
-            if status not in (400, 422):
-                raise  # incl. 409 duplicate id: never resend under a new id
-            now = g.now_ns()
-            self._pump.put(
-                OrderEvent(
-                    ts_event=now,
-                    ts_init=now,
-                    client_order_id=order.client_order_id,
-                    instrument=order.instrument,
-                    state=OrderState.REJECTED,
-                    side=order.side,
-                    quantity=order.quantity,
-                    order_type=body["orderType"],
-                    price=order.price,
-                    reason=g.json_message(detail),
-                )
+            refused = status in (400, 422) or (
+                status == 409 and _error_code(detail) in _REFUSED_409
             )
+            if not refused:
+                if g.ambiguous_submit(exc, status):
+                    self._known.setdefault(order.client_order_id, order.instrument)
+                    raise UnknownOutcome(str(exc)) from None
+                raise
+            self._refuse(order, body["orderType"], g.json_message(detail))
             return
+        reply = placed.get("data", placed) if isinstance(placed, dict) else None
+        if not isinstance(reply, dict) or not (reply.get("orderId") or reply.get("orderStatus")):
+            # a 2xx body with an error code ({"code", "msg"}, which the SDK reads as an error)
+            # and no order: a plain refusal as above; anything else cannot prove there is none
+            if isinstance(placed, Mapping):
+                err = _error_code(placed)
+                status = None if err is None else err // 1000 if err >= 1000 else err
+                if err is not None and (status in (400, 422) or err in _REFUSED_409):
+                    reason = str(placed.get("msg") or placed.get("message") or err)
+                    self._refuse(order, body["orderType"], reason)
+                    return
+            self._known[order.client_order_id] = order.instrument
+            raise UnknownOutcome("SSI submit reply lacks an order id and status")
         self._known[order.client_order_id] = order.instrument
-        reply = placed.get("data", placed) if isinstance(placed, dict) else {}
         code = str(reply.get("orderStatus") or "PD").upper()
         now = g.now_ns()
         self._pump.put(
@@ -1781,6 +1975,61 @@ class SsiBroker:
                 venue_order_id=str(reply.get("orderId") or ""),
             )
         )
+
+    def _refuse(self, order: OrderRequest, order_type: str, reason: str) -> None:
+        now = g.now_ns()
+        self._pump.put(
+            OrderEvent(
+                ts_event=now,
+                ts_init=now,
+                client_order_id=order.client_order_id,
+                instrument=order.instrument,
+                state=OrderState.REJECTED,
+                side=order.side,
+                quantity=order.quantity,
+                order_type=order_type,
+                price=order.price,
+                reason=reason,
+            )
+        )
+
+    async def order_status(self, order: OrderRequest) -> OrderEvent | None:
+        """SSI's report of ``order`` from today's order book (``GET /api/v3/trading/orderBook``,
+        rows matched by ``clientRequestId``), or ``None`` when the book does not list it, which
+        does not prove that SSI refused it.  What the runtime asks after a submit whose outcome
+        is unknown.  ``from``/``to`` are today's date as ``YYYY/MM/DD`` (the SDK's form; the
+        portal shows ISO 8601), and pages are read until one comes back empty (the SDK: do not
+        trust ``totalRecord``), at most ``BOOK_PAGES``."""
+        day = datetime.now(_ICT).strftime("%Y/%m/%d")
+        for page in range(1, BOOK_PAGES + 1):
+            reply = await asyncio.to_thread(
+                self._trading.call,
+                "GET",
+                "/api/v3/trading/orderBook",
+                query={
+                    "accountNo": self._account_no(),
+                    "from": day,
+                    "to": day,
+                    "pageIndex": page,
+                    "pageSize": BOOK_PAGE_SIZE,
+                },
+            )
+            data = reply.get("data", reply) if isinstance(reply, dict) else None
+            rows = data.get("orderList") if isinstance(data, Mapping) else None
+            if not rows:
+                return None
+            for row in rows:
+                if str(row.get("clientRequestId")) != order.client_order_id:
+                    continue
+                found = {**row, "side": row.get("side") or row.get("buySell")}  # SDK: buySell
+                event = order_event(found, instrument=order.instrument, ts_init=g.now_ns())
+                if isinstance(event, OrderEvent):
+                    return event
+                raise AdapterError(
+                    f"SSI order book: order {order.client_order_id} has the unmapped status "
+                    f"{row.get('orderStatus')!r}"
+                )
+        return None
 
     async def cancel(self, client_order_id: str) -> None:
         body = {
@@ -1858,19 +2107,30 @@ class SsiBroker:
         )
 
     def _venue_of_symbol(self, symbol: str) -> str:
+        """The market a stock trades on, from the boards SSI lists it on.  A market that takes no
+        orders today (HNX shares moved to HOSE) does not decide while another board lists the
+        stock too, and is asked about again: the listing moves.  A stock listed on two markets
+        that both trade is refused: the market cannot be told."""
         if self._derivative:
             return "HNXDS"
-        if symbol not in self._venues:
-            reply = self._data.call(
-                "GET", "/api/v3/data/securitiesByBoard", query={"symbol": symbol}
-            )
-            rows = reply.get("data", reply) if isinstance(reply, dict) else reply
-            board = str(_need((rows or [{}])[0], "board")).upper()
+        now = g.now_ns()
+        known = self._venues.get(symbol)
+        if known is not None and ref.takes_orders(known, now):
+            return known
+        reply = self._data.call("GET", "/api/v3/data/securitiesByBoard", query={"symbol": symbol})
+        rows = reply.get("data", reply) if isinstance(reply, dict) else reply
+        venues = set()
+        for row in rows or [{}]:
+            board = str(_need(row, "board")).upper()
             venue = _BOARD_VENUES.get(board)
-            if venue is None:
+            if venue not in ref.EXCHANGES:
                 raise AdapterError(f"unknown SSI board {board!r} for {symbol}")
-            self._venues[symbol] = venue
-        return self._venues[symbol]
+            venues.add(venue)
+        markets = sorted(v for v in venues if ref.takes_orders(v, now)) or sorted(venues)
+        if len(markets) != 1:
+            raise AdapterError(f"SSI lists {symbol} on {markets}: cannot tell where it trades")
+        self._venues[symbol] = markets[0]
+        return markets[0]
 
     async def positions(self) -> list[PositionEvent]:
         reply = await asyncio.to_thread(
@@ -1888,9 +2148,17 @@ class SsiBroker:
             out.append(_equity_position(row, instrument=instrument_id(venue, symbol), ts_init=now))
         derivative = data.get("derivative") or {}
         for row in derivative.get("derOpenPositions") or []:
-            instrument = instrument_id("HNXDS", str(_need(row, "symbol")))
+            instrument = self._future(str(_need(row, "symbol")))
             out.append(portfolio_event(row, instrument=instrument, ts_init=now))
         return out
+
+    def _future(self, symbol: str) -> str:
+        """The instrument of a futures code.  The first name a contract gets (by the node's
+        instruments, an order or a report) stays for the run: a change would move a position
+        between instruments."""
+        instrument = instrument_id("HNXDS", symbol)
+        key = _contract(symbol)
+        return instrument if key is None else self._futures.setdefault(key, instrument)
 
     async def _updates(self) -> AsyncIterator[Event]:
         account = self._account_no()
@@ -1915,22 +2183,39 @@ class SsiBroker:
         data = frame.get("data")
         if not isinstance(data, Mapping):
             return []
+        if frame.get("type") == "fcoEvent" or data.get("eventType") == "fcoEvent":
+            return self._conditional_order(data, now)
         kind = data.get("eventType")
-        if kind == "fcoEvent":
-            return []  # conditional orders are not supported by this adapter
+        if kind not in ("orderEvent", "orderMatchEvent", "clientPortfolioEvent"):
+            raw = kind if kind is not None else frame.get("type")
+            if f"kind:{raw}" in self._logged:
+                return []
+            self._logged.add(f"kind:{raw}")
+            return [_log("warning", f"unrecognised SSI trading event {raw!r}: ignored", now)]
         symbol = str(_need(data, "symbol"))
         if kind == "clientPortfolioEvent":
-            return [portfolio_event(data, instrument=instrument_id("HNXDS", symbol), ts_init=now)]
-        if kind not in ("orderEvent", "orderMatchEvent"):
-            return [_log("warning", f"unrecognised SSI trading event {kind!r}", now)]
+            return [portfolio_event(data, instrument=self._future(symbol), ts_init=now)]
         client_id = str(_need(data, "clientRequestId"))
         instrument = self._known.get(client_id)
         if instrument is None:
             venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
-            instrument = instrument_id(venue, symbol)
+            instrument = self._future(symbol) if venue == "HNXDS" else instrument_id(venue, symbol)
         if kind == "orderMatchEvent":
             return [fill_event(data, instrument=instrument, ts_init=now)]
         return [order_event(data, instrument=instrument, ts_init=now)]
+
+    def _conditional_order(self, data: Mapping[str, Any], now: int) -> list[Event]:
+        """A conditional-order (FCO) event: logged once per ``fcoId``, never an order."""
+        fco = str(data.get("fcoId") or "")
+        if f"fco:{fco}" in self._logged:
+            return []
+        self._logged.add(f"fco:{fco}")
+        symbol = data.get("instrumentID", data.get("symbol"))  # portal: instrumentID; SDK: symbol
+        text = (
+            f"SSI conditional order {fco} ({symbol}, {data.get('processStatus')}) is not traded "
+            "or tracked by this adapter; an order it places is reported on its own"
+        )
+        return [_log("warning", text, now)]
 
     async def events(self) -> AsyncIterator[Event]:
         self._pump.start(self._updates)

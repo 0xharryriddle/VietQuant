@@ -54,9 +54,9 @@ vq_backtest <- function(config, base_dir = NULL, data = NULL) {
   keys <- c("equity", "weights", "orders", "fills", "trades", "positions")
   tables <- stats::setNames(lapply(keys, function(k) table_to_df(py_item(tabs, k))), keys)
   out <- c(
-    list(summary = reticulate::py_to_r(run$summary)),
+    list(summary = py_r(run$summary)),
     tables,
-    list(payload = reticulate::py_to_r(run$payload))
+    list(payload = py_r(run$payload))
   )
   structure(out, class = "vq_backtest", py = run)
 }

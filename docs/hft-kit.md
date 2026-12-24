@@ -12,7 +12,7 @@ on orders in flight. Each is off by default. With all of them off, both makers q
 **What the validation shows, in one paragraph.** The kit was tuned on one recording (`rec3fix`, six hours) and tested,
 with the setting frozen first, on three tapes it was not tuned on. The frozen kit setting **did not beat v2**, the
 current setting of the cross-venue page: it lost on all three test tapes. One kit setting built on top of v2 and
-run once on each test tape after those results were in beat v2 on two of them and was level on the third. A
+run once on each test tape after those results were in beat v2 on two of them and was below it on the third. A
 three-hour paper A/B of that setting against v2 in the Docker bot then measured no difference, and neither arm showed
 an edge. Nothing here has run live. [The validation](#validation) has the protocol, the trial counts and every table.
 
@@ -167,10 +167,16 @@ of 4.0 bps each.
   `rec4` and the last one were never used to choose anything. `paper1` was development data for v2 (see the
   [cross-venue page](cross-venue.md#how-they-were-chosen-and-on-which-data)), so v2 has seen it and the kit has not.
 * **Simulator:** `HftBacktest`, risk-averse queue, 100 ms of order latency each way, 1.5 bps maker fee charged on every
-  fill, quotes 0.021 BTC and 0.7 ETH, at most five quotes, `requote_ticks` 3.
-  The driver scripts ran outside the repository; with the settings below and the loaders of
-  [Cross-venue market making](cross-venue.md) they reproduce the earlier page's numbers: old settings on `rec3fix`
-  +20.62, on `paper1` −117.05, on `rec4` −47.02 USD; v2 +17.75, +7.55, −7.01.
+  fill, quotes 0.021 BTC and 0.7 ETH, at most five quotes, `requote_ticks` 3. The feed-age guard
+  (`max_feed_lag_ns`, on at 2 s by default since 2026-12-15) is off, as it did not exist when the settings were
+  frozen; the totals at today's default follow the test table.
+* **Runs:** the settings were frozen and first run on 2026-12-11. The tuning and test tables below, and the text
+  that quotes them, are from a rerun on 2026-12-24 with the replay as it is now: a print and the book change of its
+  exchange block in the right order, each print counted once (also one that arrives after the next block), and the
+  engine and maker fixes of 2026-12-15 and 2026-12-23. The driver scripts ran outside the
+  repository; with the code of 2026-12-11 they reproduce that day's `rec4` cells exactly. Nothing was chosen again.
+  The largest change of a net is 12.9 USD in a test cell (kit_all on `rec4`, +12.7 → −0.2)
+  and 35.9 USD in a tuning cell (lead 5 + `as1`, 46.8 → 82.7).
 * **Rule, written before any kit run:** the kit setting is the one with the highest `rec3fix` net among settings with at
   least one kit component on. **Trials: 23 kit settings** (15 single components, 8 combinations), each on BTC and
   ETH, plus the baselines. Then **one frozen kit setting** was run on each test tape, together with two other
@@ -181,40 +187,44 @@ of 4.0 bps each.
 All kit settings are on top of F1 (half spread 3.5 bps, skew 3.5, `requote_ticks` 3, no trend pull), `quote_model`
 `fixed` with `maker_fee_bps` 1.5, except the two marked v2. Alpha: `ref_lead`, `queue_imbalance`, `ofi`, 1 s horizon,
 cap 3 bps. `as1`: `as_premium` with a 1 s horizon. `lN`: `cancel_on_lead_bps` 5 with a 100 ms window (`l2`: 2 and 50 ms,
-`l3`: 3 and 100). Net in USD after fees, both instruments, six hours, 2026-12-11 runs.
+`l3`: 3 and 100). Net in USD after fees, both instruments, six hours (rerun, see the protocol).
 
 | Setting | Fills B / E | Gross | Fees | **Net** | *t* (10 min) |
 |---|---|---:|---:|---:|---:|
-| old (2 bps) | 776 / 342 | 135.6 | 114.9 | 20.6 | 0.45 |
-| v2 | 80 / 23 | 30.1 | 12.3 | 17.8 | 0.72 |
-| F1 = `fixed` alone (the kit with nothing on is identical) | 222 / 73 | 122.9 | 30.1 | 92.8 | 3.26 |
-| alpha | 280 / 84 | 117.5 | 35.4 | 82.1 | 2.63 |
-| `as1` | 134 / 34 | 100.2 | 16.2 | 84.1 | 2.02 |
-| `as_premium` 10 s | 52 / 19 | 39.9 | 7.3 | 32.6 | 1.13 |
-| lead 2 bps, 50 ms | 197 / 49 | 106.1 | 26.0 | 80.2 | 2.44 |
-| lead 3 bps, 100 ms | 226 / 62 | 107.0 | 29.0 | 78.1 | 2.30 |
-| **lead 5 bps, 100 ms (chosen)** | 222 / 71 | 119.5 | 29.8 | **89.7** | 3.10 |
-| `pending_fence` | 105 / 42 | 47.6 | 13.4 | 34.1 | 0.95 |
-| `glft` gamma 0.005 | 235 / 89 | 102.6 | 31.7 | 70.8 | 2.57 |
-| `glft` gamma 0.01 | 244 / 80 | 57.4 | 32.0 | 25.4 | 1.24 |
-| `glft` gamma 0.02 | 269 / 83 | 30.2 | 34.6 | −4.3 | −0.12 |
-| `avellaneda_stoikov` gamma 0.02 | 215 / 58 | 66.3 | 29.2 | 37.1 | 1.34 |
-| `avellaneda_stoikov` gamma 0.04 | 237 / 73 | 23.1 | 30.0 | −6.9 | −0.32 |
-| lead 5 + `as1` | 145 / 26 | 63.5 | 16.8 | 46.8 | 1.01 |
-| lead 5 + fence | 103 / 42 | 47.6 | 13.1 | 34.5 | 0.96 |
-| lead 5 + alpha | 279 / 88 | 122.4 | 34.8 | 87.6 | 2.74 |
-| lead 2 + `as1` + fence | 37 / 18 | −20.6 | 5.4 | −26.0 | −0.47 |
-| lead 5 + `as1` + alpha | 36 / 34 | 65.0 | 6.7 | 58.2 | 1.31 |
-| lead 5 + `as1` + alpha + fence | 20 / 23 | 50.7 | 4.0 | 46.7 | 1.69 |
-| v2 + lead 5 + `as1` | 48 / 21 | 49.5 | 7.8 | 41.7 | 1.49 |
-| v2 + lead 5 + `as1` + alpha + fence | 30 / 6 | 14.7 | 3.5 | 11.2 | 0.46 |
+| old (2 bps) | 561 / 235 | 130.4 | 102.9 | 27.6 | 0.54 |
+| v2 | 66 / 16 | 38.0 | 11.4 | 26.6 | 0.99 |
+| F1 = `fixed` alone (the kit with nothing on is identical) | 183 / 46 | 105.4 | 26.2 | 79.2 | 2.24 |
+| alpha | 207 / 54 | 119.6 | 31.8 | 87.8 | 2.65 |
+| `as1` | 80 / 25 | 105.4 | 14.1 | 91.3 | 2.03 |
+| `as_premium` 10 s | 90 / 17 | 65.0 | 11.7 | 53.3 | 2.08 |
+| lead 2 bps, 50 ms | 166 / 48 | 103.2 | 24.7 | 78.5 | 2.13 |
+| lead 3 bps, 100 ms | 172 / 46 | 104.3 | 24.8 | 79.5 | 1.99 |
+| **lead 5 bps, 100 ms (chosen)** | 183 / 50 | 108.5 | 26.5 | **82.0** | 2.40 |
+| `pending_fence` | 66 / 31 | 22.5 | 11.6 | 10.9 | 0.39 |
+| `glft` gamma 0.005 | 191 / 57 | 74.4 | 29.1 | 45.3 | 2.11 |
+| `glft` gamma 0.01 | 189 / 51 | 60.7 | 31.0 | 29.7 | 1.24 |
+| `glft` gamma 0.02 | 205 / 66 | 41.8 | 34.7 | 7.1 | 0.35 |
+| `avellaneda_stoikov` gamma 0.02 | 179 / 36 | 69.0 | 26.9 | 42.1 | 1.44 |
+| `avellaneda_stoikov` gamma 0.04 | 172 / 41 | 31.3 | 28.5 | 2.8 | 0.13 |
+| lead 5 + `as1` | 85 / 23 | 96.5 | 13.8 | 82.7 | 2.35 |
+| lead 5 + fence | 66 / 36 | 19.6 | 11.4 | 8.3 | 0.29 |
+| lead 5 + alpha | 207 / 48 | 123.5 | 31.1 | 92.4 | 2.90 |
+| lead 2 + `as1` + fence | 29 / 15 | 11.3 | 5.5 | 5.8 | 0.10 |
+| lead 5 + `as1` + alpha | 57 / 37 | 81.0 | 10.3 | 70.7 | 1.74 |
+| lead 5 + `as1` + alpha + fence | 16 / 29 | 32.6 | 4.8 | 27.7 | 0.97 |
+| v2 + lead 5 + `as1` | 34 / 11 | 81.1 | 6.4 | 74.7 | 1.68 |
+| v2 + lead 5 + `as1` + alpha + fence | 16 / 5 | 42.0 | 3.1 | 38.9 | 0.95 |
 
 The `glft` settings use `a` 0.05, `k_bps` 0.7 and `min_margin_bps` 2.0; the `avellaneda_stoikov` ones `k_bps` 0.7,
 `horizon_s` 10 and the same margin. `glft` and `avellaneda_stoikov` take their `A`, `k` and `gamma` from the config;
-the `intensity` fit is not used (see [below](#measurements-on-the-tuning-tape)). Alone, no kit component raised the net
-result above F1's 92.8, and by itself a lead guard at 5 bps, the best of the kit settings, left it about 3 USD lower.
-The `fixed` model on its own, with nothing else on, equals F1 in every column of the table, as the unit test of the
-old formula says it should.
+the `intensity` fit is not used (see [below](#measurements-on-the-tuning-tape)). The `fixed` model on its own, with
+nothing else on, equals F1 in every column of the table, as the unit test of the old formula says it should.
+
+On 2026-12-11 no kit component on its own was above F1 (92.8), and lead 5 bps had the highest net of the kit settings
+(89.7). The rerun says otherwise: `as1` (91.3), alpha (87.8) and the lead guards at 5 and 3 bps (82.0, 79.5) are above
+F1's 79.2, and the highest kit setting is lead 5 + alpha (92.4), so the rule would pick that one today. Nothing was
+chosen again: the frozen kit below is what was frozen. Gaps of this size on one tape of six hours do not rank these
+settings.
 
 Frozen before any test run, 2026-12-11 04:25 UTC: **the kit** = F1 + `fixed` + `cancel_on_lead_bps` 5,
 `lead_window_ms` 100. Declared at the same time for the test tapes, not chosen on them: F1 alone, and **kit_all** =
@@ -231,45 +241,54 @@ frozen results were known.
 
 | Tape | Setting | Fills B / E | Turnover | Gross | Fees | Net BTC | Net ETH | **Net** | Markout 1 s / 10 s (BTC; ETH) | Max inv. BTC / ETH | Max DD BTC / ETH | *t* |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|---|---|---:|
-| `paper1` 4 h | old | 383 / 198 | 493,444 | −43.0 | 74.0 | −43.1 | −73.9 | **−117.0** | 3.55 / 0.83; 2.58 / 0.39 | 0.105 / 3.5 | 67.4 / 82.8 | −0.93 |
-| | v2 | 81 / 46 | 112,348 | 24.4 | 16.9 | −8.1 | 15.6 | **7.6** | 3.12 / 1.65; 1.33 / 0.50 | 0.105 / 3.5 | 25.7 / 8.5 | 0.17 |
-| | F1 | 108 / 72 | 151,983 | −103.0 | 22.8 | −68.0 | −57.8 | **−125.8** | 4.86 / 1.58; 5.69 / 0.75 | 0.105 / 4.2 | 84.1 / 78.7 | −1.04 |
-| | **kit** | 108 / 71 | 149,877 | −106.8 | 22.5 | −68.0 | −61.3 | **−129.3** | 4.86 / 1.58; 6.08 / 0.66 | 0.105 / 4.2 | 84.1 / 80.5 | −1.07 |
-| | kit_all | 57 / 34 | 69,935 | −22.8 | 10.5 | −0.6 | −32.7 | **−33.3** | 6.85 / −0.90; 7.37 / −1.67 | 0.105 / 3.5 | 50.6 / 62.5 | −0.87 |
-| | v2 + lead 5 + `as1` * | 32 / 18 | 40,392 | 87.8 | 6.1 | 49.1 | 32.7 | **81.8** | 3.14 / 0.24; 0.78 / 0.38 | 0.105 / 3.5 | 48.2 / 12.8 | 1.26 |
-| `rec4` 3 h | old | 289 / 171 | 259,143 | −8.1 | 38.9 | −41.2 | −5.8 | **−47.0** | 0.40 / −0.28; 0.29 / −0.91 | 0.120 / 3.05 | 51.5 / 19.1 | −1.40 |
-| | v2 | 74 / 20 | 54,123 | 1.1 | 8.1 | 16.1 | −23.1 | **−7.0** | 0.89 / 1.86; 1.42 / −0.61 | 0.067 / 2.1 | 11.1 / 25.8 | −0.46 |
-| | F1 | 101 / 35 | 77,546 | −24.7 | 11.6 | −10.9 | −25.4 | **−36.3** | 0.72 / −0.08; 1.20 / −1.94 | 0.101 / 2.1 | 24.8 / 30.0 | −1.58 |
-| | **kit** | 92 / 35 | 75,521 | −23.8 | 11.3 | −10.0 | −25.1 | **−35.1** | 0.80 / −0.70; 1.18 / −1.61 | 0.101 / 2.1 | 23.9 / 29.7 | −1.59 |
-| | kit_all | 25 / 13 | 18,854 | 15.5 | 2.8 | 15.0 | −2.3 | **12.7** | 1.05 / 0.36; 0.52 / −0.81 | 0.033 / 1.4 | 14.5 / 11.2 | 0.53 |
-| | v2 + lead 5 + `as1` * | 16 / 10 | 14,392 | 38.1 | 2.2 | 36.2 | −0.2 | **36.0** | 1.91 / 1.26; 0.84 / −0.13 | 0.067 / 0.7 | 16.4 / 2.6 | 1.60 |
-| `dockrec1` 1.19 h | old | 71 / 74 | 99,226 | −23.4 | 14.9 | −9.3 | −28.9 | **−38.2** | 0.44 / −0.19; 1.03 / −0.33 | 0.105 / 3.4 | 18.0 / 32.0 | −1.51 |
-| | v2 | 16 / 6 | 14,904 | 7.0 | 2.2 | −0.4 | 5.2 | **4.7** | 2.71 / 4.53; 0.63 / 0.69 | 0.063 / 2.1 | 12.2 / 12.7 | 0.61 |
-| | F1 | 35 / 18 | 35,780 | −6.2 | 5.4 | −6.5 | −5.1 | **−11.6** | 1.30 / 1.08; −0.15 / −3.73 | 0.083 / 3.5 | 14.6 / 16.9 | −0.61 |
-| | **kit** | 47 / 22 | 35,780 | −3.6 | 5.4 | −5.3 | −3.7 | **−9.0** | 2.24 / 5.47; −1.09 / −2.01 | 0.083 / 3.5 | 13.4 / 16.1 | −0.49 |
-| | kit_all | 13 / 16 | 14,980 | −10.4 | 2.2 | −4.2 | −8.5 | **−12.7** | −0.44 / 3.19; −1.42 / −4.19 | 0.063 / 2.1 | 16.3 / 15.9 | −0.55 |
-| | v2 + lead 5 + `as1` * | 14 / 5 | 12,906 | 4.3 | 1.9 | 1.7 | 0.7 | **2.4** | 2.54 / 4.65; 0.76 / 0.76 | 0.063 / 2.1 | 15.2 / 12.7 | 0.39 |
+| `paper1` 4 h | old | 354 / 183 | 452,482 | −49.5 | 67.9 | −50.1 | −67.2 | **−117.3** | 3.61 / 0.63; 3.44 / 0.57 | 0.105 / 3.5 | 73.8 / 80.9 | −0.91 |
+| | v2 | 78 / 40 | 106,223 | 18.4 | 15.9 | −8.0 | 10.4 | **2.4** | 3.30 / 1.80; 1.14 / −0.04 | 0.105 / 3.5 | 25.1 / 8.5 | −0.06 |
+| | F1 | 111 / 66 | 145,171 | −101.1 | 21.8 | −65.0 | −57.9 | **−122.9** | 5.26 / 1.39; 5.96 / 1.02 | 0.105 / 4.2 | 80.3 / 80.3 | −1.03 |
+| | **kit** | 111 / 65 | 143,063 | −102.5 | 21.5 | −65.0 | −59.0 | **−124.0** | 5.26 / 1.39; 6.48 / 0.96 | 0.105 / 4.2 | 80.3 / 82.1 | −1.03 |
+| | kit_all | 57 / 42 | 70,958 | −32.1 | 10.6 | −0.6 | −42.1 | **−42.7** | 6.85 / −0.90; 10.90 / −0.19 | 0.105 / 3.5 | 50.6 / 62.5 | −1.03 |
+| | v2 + lead 5 + `as1` * | 34 / 15 | 36,699 | 80.2 | 5.5 | 44.6 | 30.1 | **74.7** | 3.27 / 0.37; 0.64 / 0.20 | 0.105 / 3.5 | 45.0 / 12.8 | 1.22 |
+| `rec4` 3 h | old | 211 / 113 | 235,179 | −22.5 | 35.3 | −40.1 | −17.7 | **−57.8** | 0.49 / −0.67; 0.25 / −0.17 | 0.115 / 3.1 | 50.5 / 23.4 | −1.67 |
+| | v2 | 56 / 11 | 51,076 | 7.2 | 7.7 | 14.4 | −14.9 | **−0.5** | 0.87 / 1.79; 1.93 / 0.10 | 0.066 / 2.1 | 12.5 / 19.4 | −0.20 |
+| | F1 | 95 / 22 | 77,244 | −14.2 | 11.6 | −8.7 | −17.1 | **−25.8** | 0.59 / −1.04; 0.73 / −2.00 | 0.101 / 2.1 | 25.7 / 19.9 | −1.38 |
+| | **kit** | 93 / 24 | 77,268 | −12.7 | 11.6 | −7.8 | −16.5 | **−24.3** | 0.72 / −1.11; 1.21 / −1.21 | 0.101 / 2.1 | 24.8 / 19.3 | −1.38 |
+| | kit_all | 40 / 6 | 31,598 | 4.5 | 4.7 | 4.3 | −4.6 | **−0.2** | 1.39 / 1.46; −0.28 / −3.40 | 0.059 / 1.4 | 14.6 / 8.8 | −0.36 |
+| | v2 + lead 5 + `as1` * | 18 / 9 | 22,792 | 40.9 | 3.4 | 37.0 | 0.5 | **37.5** | 1.73 / 0.93; 1.76 / 1.11 | 0.067 / 0.7 | 16.4 / 8.3 | 1.82 |
+| `dockrec1` 1.19 h | old | 55 / 47 | 90,422 | −20.8 | 13.6 | −13.1 | −21.2 | **−34.3** | 0.85 / −0.23; 0.62 / −1.01 | 0.105 / 3.3 | 18.0 / 24.2 | −1.88 |
+| | v2 | 12 / 6 | 14,771 | 7.5 | 2.2 | 0.1 | 5.2 | **5.3** | 2.25 / 3.29; 0.63 / 0.69 | 0.063 / 2.1 | 12.2 / 12.7 | 0.66 |
+| | F1 | 29 / 17 | 35,644 | −2.1 | 5.3 | −2.5 | −5.0 | **−7.4** | 1.19 / 0.34; −0.02 / −4.26 | 0.083 / 3.5 | 11.9 / 16.8 | −0.35 |
+| | **kit** | 41 / 17 | 35,642 | −1.0 | 5.3 | −1.3 | −5.1 | **−6.4** | 2.30 / 5.59; −0.10 / −4.34 | 0.083 / 3.5 | 11.9 / 16.9 | −0.30 |
+| | kit_all | 7 / 10 | 13,020 | −10.3 | 2.0 | −3.8 | −8.5 | **−12.3** | −0.20 / 1.73; 0.42 / −5.60 | 0.042 / 2.1 | 16.3 / 15.9 | −0.53 |
+| | v2 + lead 5 + `as1` * | 11 / 5 | 12,764 | −1.3 | 1.9 | 2.2 | −5.4 | **−3.2** | 2.32 / 3.38; 0.76 / −0.50 | 0.063 / 0.7 | 15.2 / 12.7 | −0.08 |
 
-Summed over the three test tapes (USD): old −202.3, F1 −173.7, **kit −173.4**, kit_all −33.3, **v2 +5.3**,
-v2 + lead 5 + `as1` * +120.1.
+Summed over the three test tapes (USD): old −209.4, F1 −156.1, **kit −154.7**, kit_all −55.2, **v2 +7.2**,
+v2 + lead 5 + `as1` * +109.0.
+
+With the feed-age guard at its default of 2 s, which a config gets today, the same settings make (net USD; `paper1`'s
+Hyperliquid book is 12 s old most of the time, so the guard keeps v2 out of the market there, 7 fills in four hours):
+
+| Tape | old | v2 | F1 | kit | kit_all | v2 + lead 5 + `as1` * |
+|---|---:|---:|---:|---:|---:|---:|
+| `paper1` | −103.5 | 7.9 | −61.1 | −60.9 | −7.2 | 7.9 |
+| `rec4` | −69.1 | −24.6 | −40.9 | −44.6 | −19.3 | −9.8 |
+| `dockrec1` | −14.4 | 0.1 | −9.5 | −12.4 | −12.3 | −1.9 |
 
 What this says:
 
-* **The frozen kit does not beat v2.** Its net is within 3.5 USD of F1's on each tape (the guard pulled a side at 4,212
-  to 23,404 wake-ups a tape, and the fills moved by a few). Its failure is F1's failure: a plain 3.5 bps maker beat
-  v2 by 75 USD on the tuning tape and lost to it by 133 USD on `paper1` and 29 USD on `rec4`, where v2's trend pull
-  kept it out of the way. The tuning tape did not show that.
-* **kit_all** has 2 to 3 times fewer fills than F1. It lost less than F1 on `paper1` and `rec4` (where it was the only
-  frozen kit setting above zero, +12.7) and a little more on `dockrec1` (−12.7 against −11.6); it is below v2 on
-  `paper1` and `dockrec1` and above it on `rec4`.
-* **v2 + lead 5 + `as1`** beat v2 on `paper1` (+81.8 against +7.6) and `rec4` (+36.0 against −7.0) and was
-  below it on `dockrec1` (+2.4 against +4.7), at 16 to 50 fills a tape. It was also higher than v2 on the tuning tape
-  (+41.7 against +17.8). No *t* of any test row exceeds 1.6, so none of these differences is significant, and it
-  was picked after the frozen results were known: it is the setting `examples/live/paper_hft_kit.json` runs, as a
-  candidate for a live A/B against v2, not as a finding.
-* Markouts are positive at 1 s for most settings and tapes. At 10 s F1 and the kit are negative for ETH on `rec4` and
-  `dockrec1` (−1.94 and −1.61 on `rec4`, −3.73 and −2.01 on `dockrec1`), and kit_all is negative at 10 s on
-  `paper1`: those fills are adversely selected beyond the first second.
+* **The frozen kit does not beat v2.** Its net is within about 1.5 USD of F1's on each tape (the guard pulled a side at
+  3,826 to 22,817 wake-ups a tape, and the fills moved by a few). Its failure is F1's failure: a plain 3.5 bps maker
+  beat v2 by 53 USD on the tuning tape and lost to it by 125 USD on `paper1`, 25 USD on `rec4` and 13 USD on
+  `dockrec1`, where v2's trend pull kept it out of the way. The tuning tape did not show that.
+* **kit_all** has about 2 to 3 times fewer fills than F1. It lost less than F1 on `paper1` and `rec4` and more on
+  `dockrec1` (−12.3 against −7.4). No frozen kit setting is above zero on any test tape. It is below v2 on `paper1`
+  and `dockrec1` and level with it on `rec4` (−0.2 against −0.5).
+* **v2 + lead 5 + `as1`** beat v2 on `paper1` (+74.7 against +2.4) and `rec4` (+37.5 against −0.5) and was
+  below it on `dockrec1` (−3.2 against +5.3), at 16 to 49 fills a tape. It was also higher than v2 on the tuning tape
+  (+74.7 against +26.6). The block *t* of every test row is between −1.9 and 1.9, so none of these differences is
+  established, and it was picked after the frozen results were known: it is the setting
+  `examples/live/paper_hft_kit.json` runs, as a candidate for a live A/B against v2, not as a finding.
+* Markouts are positive at 1 s for most settings and tapes. At 10 s F1 and the kit are negative on `rec4` for both
+  instruments (−1.04 and −2.00 bps for F1, −1.11 and −1.21 for the kit, BTC and ETH) and for ETH on `dockrec1` (−4.26
+  and −4.34), and kit_all is negative at 10 s on `paper1`: those fills are adversely selected beyond the first second.
 * The `dockrec1` rows are a replay in the tick simulator, with its own latency and queue model, not the Docker session's
   own paper P&L.
 
@@ -327,7 +346,8 @@ as taker against stale depth. So did the earlier Docker session of the same day 
 * **The fix.** The paper venue now keeps one book ([live trading](live.md#simulated-and-paper-venue)).
 * **Replay check.** The `dockrec1` tape was replayed through the paper venue with v2, in backtest mode with the generic
   `crypto.perp` rules. Before the fix it gave 805 fills, 480 of them taker. After the fix it gave 76, all maker. The
-  tick simulator gives 15 on the same tape.
+  tick simulator gave 15 on the same tape then; it gives 18 today with the feed-age guard off, 11 with it at its
+  default.
 
 Paper results recorded with both channels before the fix are not evidence.
 
@@ -339,15 +359,16 @@ Run on 2026-12-11 on `rec3fix` only, 1 s horizon, signals `ref_lead`, `queue_imb
   standard deviation of about 0.3 bps, so it is well under the 3 bps cap. The raw signals correlate *negatively* with the 1 s
   residual (`ref_lead` −0.18 and −0.19, `queue_imbalance` −0.26 and −0.31 on BTC and ETH): the residual is the traded
   mid's move beyond the fair value, so the fair value overshoots a little. Used as a quote shift
-  the alpha did not improve F1 (82.1 against 92.8).
+  the alpha made 87.8 against F1's 79.2 in the rerun of the table above (82.1 against 92.8 on 2026-12-11): one tape
+  does not say whether it helps.
 * **The flicker and disagreement guard does not help here.** It tripped on 30 to 78 % of samples, and the alpha's
   correlation was the same inside and outside the tripped state (BTC 0.33 and 0.33; ETH 0.36 and 0.41). It is
   therefore off by default (`"guard": false`). The tripping thresholds are a first guess, not tuned.
 * **`intensity` does not identify well.** Fitting `A` and `k` to the maker's own exposure and fills on this tape gave a
   fit that failed or an implausible one (BTC, 3.5 bps: `A` = 0.0045, `k` = 0.0037; ETH, 2 bps: `A` = 0.0076,
   `k` = 0.028; BTC, 2 bps: no fit). The code is tested and shipped, but no setting here uses it.
-* **The fence cuts fills by more than half** on this tape (105 / 42 against 222 / 73) and the net with it
-  (34.1 against 92.8); with 100 ms each way a side is blocked for 200 ms or more after each order.
+* **The fence cuts fills by more than half** on this tape (66 / 31 against 183 / 46) and the net with it
+  (10.9 against 79.2); with 100 ms each way a side is blocked for 200 ms or more after each order.
 
 ## What the principles say, and what the kit does with them
 
@@ -375,7 +396,7 @@ threads, re-read on 2026-12-11:
 ## Limits
 
 * One tuning tape of six hours, three test tapes of 1.2 to 4 hours, one simulator. Every `t` of an out-of-sample row is
-  below 1.7; the comparison between the settings is not statistically established.
+  between −1.9 and 1.9; the comparison between the settings is not statistically established.
 * The replay does not model market impact, the venue's real queue priority, or the venue's real ordering of
   cancels; simulated latency is a constant 100 ms each way.
 * `paper1` was development data for v2, so it favours v2 against the frozen kit.

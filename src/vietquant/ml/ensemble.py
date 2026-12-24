@@ -28,6 +28,7 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
+from vietquant.ml.importance import _impurity_vectors
 from vietquant.ml.models import ModelFactory, _fit_model, _import, _score, model_factory
 
 ModelSpec = str | ModelFactory
@@ -107,9 +108,11 @@ class AveragingEnsemble:
 class StackingEnsemble:
     """Meta model over forward out-of-fold member scores (see module docs).
 
-    ``gap`` rows before each scored block are left out of the members' training (use the label
-    horizon times the number of symbols to purge overlapping labels).  Needs rows in time order,
-    as :func:`~vietquant.ml.fit_predict_walk_forward` provides.
+    ``gap`` rows before each scored block are left out of the members' training (to purge
+    overlapping labels, use the number of rows the longest label spans: the label horizon times
+    the number of symbols on a panel where every symbol trades every bar, more when a symbol is
+    halted, since its label then spans more timestamps).  Needs rows in time order, as
+    :func:`~vietquant.ml.fit_predict_walk_forward` provides.
     """
 
     def __init__(
@@ -316,12 +319,17 @@ class DoubleEnsemble:
 
     @property
     def feature_importances_(self) -> Any:
-        """Mean of the sub-models' normalised importances (0 for features a sub-model dropped)."""
+        """Mean of the sub-models' normalised importances (0 for features a sub-model dropped).
+
+        A tree sub-model counts by the rule of :func:`vietquant.ml.importance.mdi` (LightGBM and
+        XGBoost by total split gain, not split counts), a linear one by ``|coef|``.
+        """
         np = _np()
         total, used = np.zeros(self.n_features_in_), 0
         for cols, model in self.subs_:
             if hasattr(model, "feature_importances_"):
-                raw = np.asarray(model.feature_importances_, dtype=float)
+                vectors = _impurity_vectors(model)
+                raw = np.mean(vectors, axis=0) if vectors else np.zeros(len(cols))
             elif hasattr(model, "coef_"):
                 raw = np.abs(np.asarray(model.coef_, dtype=float).ravel())
             else:

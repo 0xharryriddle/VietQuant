@@ -4,7 +4,9 @@
 directories written by :class:`~vietquant.runtime.recorder.JsonlSink`) in ``ts_init`` order.
 Ties break by source position, then by order within the source, so the merge is stable and
 reproducible.  Every source must itself be sorted by ``ts_init``; a source that goes backwards
-raises ``ValueError`` (replaying it would break causality).  A Parquet reader only has to be an
+raises ``ValueError`` (replaying it would break causality).  A trade or fill whose
+``(kind, instrument, trade_id)`` another source already supplied is dropped with a warning (two
+recordings of one feed, one run folder given twice).  A Parquet reader only has to be an
 ``Iterator[Event]`` to plug in.
 
 :func:`bar_events` converts :class:`~vietquant.data.bars.MarketData` (or bars) into
@@ -28,6 +30,7 @@ from vietquant.runtime.events import BarEvent, Event, event_from_dict, instrumen
 
 Source = Iterable[Event] | str | Path
 
+_ID_MEMORY_NS = 3600 * 10**9  # how long merge_events remembers a trade id, at least
 
 _MAGIC = b"\x1f\x8b\x08"
 _CHUNK = 1 << 20
@@ -267,7 +270,15 @@ def _sorted(source: Iterable[Event], label: str) -> Iterator[Event]:
 def merge_events(*sources: Source, start_ns: int | None = None) -> Iterator[Event]:
     """Merge sources by ``ts_init`` with stable tie-breaking (see the module docstring).
     ``start_ns`` lets file sources skip earlier lines undecoded (see ``read_jsonl``); other
-    sources are merged whole, so filter the result with ``window``."""
+    sources are merged whole, so filter the result with ``window``.
+
+    A trade or fill whose ``(kind, instrument, trade_id)`` an earlier event of *another* source
+    carried is dropped, and one ``RuntimeWarning`` counts the drops: two recordings of one
+    feed, or one run folder merged twice, must not double the traded volume.  A fill also
+    needs the same client order id, because every paper run numbers its fills from 1.  Events
+    without a trade id are always kept, and so are repeats inside one source (what the recorded
+    run itself received).  Ids are remembered for at least one hour of ``ts_init``, so a long
+    replay does not keep every id it passed; a repeat that arrives later than that is kept."""
 
     def tagged(index: int, source: Source) -> Iterator[tuple[int, int, int, Event]]:
         events = read_jsonl(source, start_ns=start_ns) if isinstance(source, str | Path) else source
@@ -275,8 +286,42 @@ def merge_events(*sources: Source, start_ns: int | None = None) -> Iterator[Even
         for n, event in enumerate(_sorted(events, label)):
             yield event.ts_init, index, n, event
 
-    for _, _, _, event in heapq.merge(*(tagged(i, s) for i, s in enumerate(sources))):
-        yield event
+    merged = heapq.merge(*(tagged(i, s) for i, s in enumerate(sources)))
+    if len(sources) < 2:
+        for _, _, _, event in merged:
+            yield event
+        return
+    # which source supplied the event with this identity first, in two generations of an hour each
+    recent: dict[tuple[str, str, str, str], int] = {}
+    older = recent
+    renew: int | None = None
+    dropped = 0
+    first = ""
+    try:
+        for ts, index, _, event in merged:
+            trade_id = getattr(event, "trade_id", "")
+            if trade_id:
+                if renew is None or ts >= renew:
+                    older, recent, renew = recent, {}, ts + _ID_MEMORY_NS
+                order_id = getattr(event, "client_order_id", "")
+                key = (event.kind, getattr(event, "instrument", ""), trade_id, order_id)
+                source = recent.get(key)
+                if source is None:
+                    source = recent[key] = older.get(key, index)
+                if source != index:
+                    if not dropped:
+                        first = f"{key[0]} {trade_id} of {key[1]}"
+                    dropped += 1
+                    continue
+            yield event
+    finally:
+        if dropped:
+            warnings.warn(
+                f"merge_events dropped {dropped} event(s) that another source already supplied "
+                f"(same kind, instrument and trade id; the first: {first})",
+                RuntimeWarning,
+                2,
+            )
 
 
 def window(

@@ -154,6 +154,29 @@ def test_partial_release_policy_and_parent_endings():
     assert isinstance(release, o.Release) and release.cap == D(3)
 
 
+def test_forgetting_ended_orders_changes_nothing_for_their_open_relatives():
+    m: o.ContingencyManager[int] = o.ContingencyManager()
+    # entry 1 with a stop, a target and a second target that close it
+    for cid in (2, 3, 4):
+        m.register(cid, Contingency(ContingencyKind.OCO, "exit", parent_id=1))
+    assert [a.id for a in m.on_fill(1, D(5), D(5), True)] == [2, 3, 4]
+    m.on_terminal(1, "filled", D(5))
+    m.on_terminal(2, "cancelled", D(0))
+    m.forget(1)
+    m.forget(2)
+    assert not m.is_held(3) and not m.is_held(4)
+    # the filled entry is not cancelled, nor the ended stop: only the other open target
+    assert [a.id for a in m.on_fill(3, D(1), D(1), False, reduce_only=True)] == [4]
+    m.on_terminal(3, "filled", D(5))
+    m.forget(3)
+    m.on_terminal(4, "cancelled", D(0))
+    m.forget(4)
+    m.on_terminal(9, "filled", D(1))  # an order without links
+    m.forget(9)
+    m.forget(77)  # never seen
+    assert not any(vars(m).values())
+
+
 def test_group_registration_errors():
     m = o.ContingencyManager[int]()
     m.register(1, Contingency(ContingencyKind.OCO, "g"))

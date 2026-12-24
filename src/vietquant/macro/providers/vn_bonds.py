@@ -312,7 +312,11 @@ class VnHnxBonds:
             extra_ca_pem=_INTERMEDIATE_PEM,
         )
         result = (parse_curve(body), body)
-        self._days[day] = result
+        # The last two days may still change, and a day without a curve may still get one in its
+        # first week (published late); older days are final, with or without a curve.
+        settled = timedelta(days=1 if result[0] is not None else 7)
+        if day < self._today() - settled:
+            self._days[day] = result
         return result
 
     def search(self, query: str, *, limit: int = 50) -> list[SeriesMeta]:

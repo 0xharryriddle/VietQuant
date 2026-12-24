@@ -1,16 +1,21 @@
 """Benchmark suite behind ``vietquant bench`` and ``tools/bench/run.py``.
 
 Every benchmark is deterministic (fixed seeds), times only the measured call (data generation
-is outside the clock) and reports the best of ``repeats`` runs, so numbers are comparable
-between runs on one machine, not across machines.  The report is plain JSON-ready data plus
-a Markdown rendering; numbers are whatever this machine measured.  A benchmark whose
-dependency is missing is reported as skipped with the reason, never faked.
+is outside the clock), runs it once untimed to warm up and reports the best of ``repeats``
+timed runs; both engines get the same number of runs at every size.  Numbers are comparable
+between runs on one machine, not across machines, so the report records what changes them: the
+code version, whether the native core was loaded, the load average and the collector settings.
+The report is plain JSON-ready data plus a Markdown rendering; numbers are whatever this
+machine measured.  A benchmark whose dependency is missing is reported as skipped with the
+reason, never faked.
 """
 
 from __future__ import annotations
 
+import gc
 import importlib
 import json
+import os
 import platform
 import random
 import subprocess
@@ -21,12 +26,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 SUITES = ("event", "fast", "sweep", "book", "rl", "runtime")
-_SYMBOL_COUNTS = {"full": (10, 50, 100, 500), "quick": (10, 50)}
+_SYMBOL_COUNTS = {"full": (1, 10, 50, 100, 500), "quick": (1, 10, 50)}
+_WARMUP = 1
 
 
 def machine_info() -> dict[str, Any]:
-    """Facts that change the numbers: CPU, cores, Python, numpy."""
-    import os
+    """Facts that change the numbers: CPU, cores, Python, numpy, the code version, the native
+    core, the load average now and the garbage collector settings."""
+    from vietquant import _native
+    from vietquant.experiments.registry import code_version
 
     cpu = platform.processor() or platform.machine()
     if sys.platform == "darwin":
@@ -46,6 +54,11 @@ def machine_info() -> dict[str, Any]:
         numpy_version: str | None = numpy.__version__
     except ModuleNotFoundError:
         numpy_version = None
+    try:
+        core = _native.load()
+        native = f"vietquant_core {core.VERSION}, protocol {core.PROTOCOL}"
+    except ImportError as exc:
+        native = f"not loaded: {exc}"
     return {
         "platform": platform.platform(),
         "machine": platform.machine(),
@@ -54,11 +67,22 @@ def machine_info() -> dict[str, Any]:
         "python": platform.python_version(),
         "implementation": platform.python_implementation(),
         "numpy": numpy_version,
+        "code_version": code_version(),
+        "native": native,
+        "load_average": list(os.getloadavg()) if hasattr(os, "getloadavg") else None,
+        "gc": {
+            "enabled": gc.isenabled(),
+            "threshold": list(gc.get_threshold()),
+            "freeze_in_event_runs": os.environ.get("VIETQUANT_GC_FREEZE") != "0",
+        },
     }
 
 
 def _best(fn: Callable[[], Any], repeats: int) -> tuple[float, Any]:
-    """Smallest wall time of ``repeats`` calls and the last return value."""
+    """Smallest wall time of ``repeats`` calls after ``_WARMUP`` untimed ones, and the last
+    return value."""
+    for _ in range(_WARMUP):
+        fn()
     best, value = float("inf"), None
     for _ in range(repeats):
         start = time.perf_counter()
@@ -83,6 +107,10 @@ def _skip(name: str, reason: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- engines
+
+
+#: ``synthetic_universe`` bars fall on calendar days whose year is 252 bars by construction.
+_SYNTHETIC_PPY = 252
 
 
 def _universe(n: int, periods: int, seed: int = 5) -> Any:
@@ -121,9 +149,9 @@ def bench_event(quick: bool, repeats: int) -> list[dict[str, Any]]:
         )
         seconds, result = _best(
             lambda data=data, instruments=instruments, config=config: run_backtest(
-                data, instruments, SmaCrossover(**_SMA), config
+                data, instruments, SmaCrossover(_SMA["fast"], _SMA["slow"]), config
             ),
-            repeats if n <= 100 else 1,
+            repeats,
         )
         rows.append(
             _row(
@@ -157,6 +185,7 @@ def bench_fast(quick: bool, repeats: int) -> list[dict[str, Any]]:
                 sma_crossover(panel, **_SMA),
                 costs_bps=_COST_BPS,
                 slippage_bps=_SLIP_BPS,
+                periods_per_year=_SYNTHETIC_PPY,
             )
 
         seconds, _ = _best(run, repeats)
@@ -205,11 +234,25 @@ def bench_sweep(quick: bool, repeats: int) -> list[dict[str, Any]]:
     }
     rows = []
     seconds, result = _best(
-        lambda: sweep(panel, "sma_crossover", sma_grid, costs_bps=_COST_BPS), repeats
+        lambda: sweep(
+            panel,
+            "sma_crossover",
+            sma_grid,
+            costs_bps=_COST_BPS,
+            periods_per_year=_SYNTHETIC_PPY,
+        ),
+        repeats,
     )
     rows.append(_row("sweep sma_crossover (window grid)", len(result.sets), "sets/s", seconds))
     seconds, result = _best(
-        lambda: sweep(panel, "zscore_reversion", z_grid, batched=True, costs_bps=_COST_BPS),
+        lambda: sweep(
+            panel,
+            "zscore_reversion",
+            z_grid,
+            batched=True,
+            costs_bps=_COST_BPS,
+            periods_per_year=_SYNTHETIC_PPY,
+        ),
         repeats,
     )
     rows.append(_row("sweep zscore_reversion (batched)", len(result.sets), "sets/s", seconds))
@@ -405,6 +448,7 @@ def run_suite(
     if repeats < 1:
         raise ValueError("repeats must be positive")
     _EVENT_CACHE.clear()
+    machine = machine_info()
     results: list[dict[str, Any]] = []
     for suite in chosen:
         started = time.perf_counter()
@@ -418,11 +462,13 @@ def run_suite(
             row["suite"] = suite
         results.append({"suite": suite, "wall_seconds": time.perf_counter() - started})
         results.extend(rows)
+    machine["load_average_end"] = list(os.getloadavg()) if hasattr(os, "getloadavg") else None
     return {
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "mode": "quick" if quick else "full",
         "repeats": repeats,
-        "machine": machine_info(),
+        "warmup": _WARMUP,
+        "machine": machine,
         "results": [r for r in results if "name" in r],
         "suite_seconds": {r["suite"]: r["wall_seconds"] for r in results if "wall_seconds" in r},
     }
@@ -431,11 +477,17 @@ def run_suite(
 def to_markdown(report: dict[str, Any]) -> str:
     """Render the report as Markdown tables."""
     machine = report["machine"]
+    load = [machine["load_average"], machine.get("load_average_end")]
+    shown = [", ".join(f"{x:.2f}" for x in one) for one in load if one]
     lines = [
-        f"# VietQuant benchmarks ({report['mode']}, best of {report['repeats']})",
+        f"# VietQuant benchmarks ({report['mode']}, best of {report['repeats']} after "
+        f"{report['warmup']} warm-up)",
         "",
         f"Created {report['created']} on {machine['cpu']} ({machine['cpu_count']} logical CPUs), "
         f"{machine['platform']}, Python {machine['python']}, numpy {machine['numpy']}.",
+        f"Code {machine['code_version']}; native core: {machine['native']}; load average "
+        f"{' -> '.join(shown) or 'unknown'} (start -> end); collector "
+        f"{'frozen during event runs' if machine['gc']['freeze_in_event_runs'] else 'untouched'}.",
         "",
         "| benchmark | work | seconds | rate | notes |",
         "|---|---:|---:|---:|---|",

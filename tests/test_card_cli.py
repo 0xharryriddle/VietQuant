@@ -4,17 +4,29 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 from dataclasses import replace
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
-from vietquant.card import CardError, ResearchCard, load_card, verify_card
+from vietquant import lab
+from vietquant.card import CardError, Metric, ResearchCard, load_card, verify_card
+from vietquant.card.adapters import card_from_lab_payload
 from vietquant.cli.ask import add_ask_parsers, run_ask_command
-from vietquant.cli.card import add_card_parser, card_text, reproduce_card, run_card_command
+from vietquant.cli.card import (
+    add_card_parser,
+    card_text,
+    lab_card,
+    reproduce_card,
+    run_card_command,
+)
 from vietquant.cli.main import main
+from vietquant.core.payload import SIMULATION_WARNING
+from vietquant.recipes import run_recipe
 
 
 def cli(*argv: str) -> tuple[int, str, str]:
@@ -83,6 +95,11 @@ def test_a_rerun_that_differs_is_reported_not_trusted(jan_card: Path):
     result = reproduce_card(forged)
     assert result["ok"] is False and result["result_sha256"] != result["expected"]
     assert result["problems"] == ["the rerun gives a different result_sha256"]
+    # a card of another version says so: the code may have changed, not the card
+    older = replace(card, provenance={**forged.provenance, "code_version": "0.3.1"}).sealed()
+    _, versions = reproduce_card(older)["problems"]
+    now = card.provenance["code_version"]
+    assert f"made by VietQuant 0.3.1, this is {now}" in versions
 
 
 @pytest.mark.parametrize(
@@ -105,6 +122,120 @@ def test_reproduce_only_runs_allowed_commands_and_never_a_shell(jan_card: Path, 
     forged = replace(card, provenance=prov).sealed()
     with pytest.raises(CardError, match=message):
         reproduce_card(forged)
+
+
+@pytest.mark.parametrize("seed", [0, 7, 11])
+def test_a_recipe_card_reruns_with_the_seed_it_records(seed):
+    card = run_recipe("january-effect", seed=seed).card
+    assert card.provenance["seed"] == seed
+    assert card.provenance["command"].endswith(f"--seed {seed}")
+    result = reproduce_card(card)
+    assert result["ok"] is True and result["result_sha256"] == card.result_sha256
+
+
+def test_seed_zero_is_not_replaced_by_the_default():
+    zero, default = (run_recipe("january-effect", seed=s).card for s in (0, 7))
+    assert zero.result_sha256 != default.result_sha256  # seed 0 is its own data set
+    assert reproduce_card(zero)["result_sha256"] == zero.result_sha256
+
+
+def test_a_command_without_a_seed_uses_the_recipe_default():
+    default = run_recipe("january-effect").card  # the recipe default, seed 7
+    bare = "vietquant recipes run january-effect --lang en"
+    unseeded = replace(default, provenance={**default.provenance, "command": bare}).sealed()
+    assert reproduce_card(unseeded)["ok"] is True
+    zero = run_recipe("january-effect", seed=0).card
+    forged = replace(zero, provenance={**zero.provenance, "command": bare}).sealed()
+    result = reproduce_card(forged)  # the command no longer says 0, so the default 7 is rerun
+    assert result["ok"] is False and result["result_sha256"] == default.result_sha256
+
+
+def test_verify_compares_the_visible_text_of_rendered_cards(jan_card: Path, tmp_path: Path):
+    card = load_card(jan_card)
+    md, html = card.write(tmp_path / "c.md"), card.write(tmp_path / "c.html")
+    code, out, _ = cli("card", "verify", str(md), str(html))
+    assert code == 0 and out.count("this version's rendering of the sealed card") == 2
+    text = md.read_text(encoding="utf-8")
+    md.write_text(text.replace(f"**{card.claim}**", "**The effect is real.**"), encoding="utf-8")
+    page = html.read_text(encoding="utf-8")
+    html.write_text(page.replace(">Not supported<", ">Supported<"), encoding="utf-8")
+    assert verify_card(load_card(md)) == [] and verify_card(load_card(html)) == []  # JSON intact
+    code, out, _ = cli("card", "verify", str(md), str(html))
+    assert code == 1
+    assert f"FAIL {md}: the visible claim differs from the sealed claim" in out
+    assert f"FAIL {html}" in out and "the visible verdict differs" in out
+
+
+def p01_card(tmp_path: Path, trials: dict | None = None) -> Path:
+    """Review probe P01: NAV 100 -> 80 is -20% (hand oracle), the claim says +20%, 2 trials
+    were counted against a budget of 1, and the command does not exist."""
+    card = ResearchCard(
+        kind="backtest", title="Arithmetic", question="Did NAV grow?",
+        claim="NAV increased by 20 percent.", verdict="supported",
+        metrics=(Metric("net", "Net return", (80 - 100) / 100, "pct"),),
+        limits=("Simulation only",),
+        evidence={"trials": trials or {"n": 2, "budget": 1}, "pbo": 0.99,
+                  "deflated_sharpe": 0.01, "lookahead_audit": "pass", "lockbox": "opened"},
+        provenance={"command": "vietquant imaginary", "config_hash": "x"},
+    )  # fmt: skip
+    return card.write(tmp_path / ("p01.json" if trials is None else "p01-within.json"))
+
+
+def test_check_reports_each_part_and_does_not_confirm_probe_p01(tmp_path: Path):
+    path = p01_card(tmp_path)
+    code, out, _ = cli("card", "check", str(path))
+    assert code == 1  # 2 trials counted against a budget of 1: the evidence contradicts itself
+    assert "integrity: sealed" in out
+    assert "replay:    not supported: command 'vietquant imaginary' cannot be reproduced" in out
+    assert "claim:     unchecked" in out  # the prose is reported, not confirmed
+    budget = "evidence:  contradicted: evidence.trials.n is 2 but evidence.trials.budget is 1"
+    assert budget in out
+    assert "lockbox:   opened (reported by the card itself)" in out
+    assert "badge checked: not earned: replay_command, evidence_consistent" in out
+    assert "badge lockbox: not earned: consistent_lockbox" in out
+    code, out, _ = cli("card", "check", str(path), "--json")
+    (report,) = json.loads(out)
+    assert report["replay_supported"] is False and report["prose_unchecked"] is True
+    assert report["claim"]["status"] == "unchecked" and report["display"]["status"] == (
+        "not_applicable"
+    )
+    assert report["contradicted"] is True and len(report["evidence"]["contradictions"]) == 1
+    assert report["lockbox"] == {"state": "opened", "self_reported": True}
+    within = p01_card(tmp_path, trials={"n": 1, "budget": 1})
+    code, out, _ = cli("card", "check", str(within))
+    assert code == 0 and "evidence:  no contradiction" in out
+
+
+def test_check_never_runs_the_command_of_a_valid_card(jan_card: Path, monkeypatch):
+    import vietquant.cli.card as card_cli
+
+    def never(*args, **kwargs):
+        raise AssertionError("card check ran the card's command")
+
+    monkeypatch.setattr(card_cli, "_rerun", never)
+    code, out, _ = cli("card", "check", str(jan_card))
+    assert code == 0 and "replay:    supported (the command was parsed, not run)" in out
+    assert "claim:     partly checked" in out
+
+
+def test_check_exits_1_for_a_tampered_or_self_contradicting_card(jan_card: Path, tmp_path: Path):
+    data = json.loads(jan_card.read_text(encoding="utf-8"))
+    data["title"] = "Edited title"
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    code, out, _ = cli("card", "check", str(edited))
+    assert code == 1 and "integrity: tampered" in out
+    card = load_card(jan_card)
+    flipped = replace(card, verdict="supported").sealed()  # the claim still says not supported
+    code, out, _ = cli("card", "check", str(flipped.write(tmp_path / "flipped.json")))
+    assert code == 1 and "claim:     contradicted" in out
+
+
+def test_show_labels_a_command_card_reproduce_cannot_rerun(tmp_path: Path):
+    card = load_card(p01_card(tmp_path))
+    text = card_text(card)
+    assert "Recorded command (not rerun by vietquant card reproduce): vietquant imaginary" in text
+    assert "Rerun command" not in text
 
 
 def test_card_commands_report_unusable_input_with_exit_status_2(tmp_path: Path):
@@ -182,6 +313,55 @@ def test_research_auto_command_writes_cards(tmp_path: Path):
 
 
 # ------------------------------------------------------------------------- --card flags
+
+
+def _actions_lab(tmp_path: Path) -> Path:
+    """60 weekday bars of one symbol and a config that reads ``actions.csv`` beside it."""
+    lines = ["symbol,timestamp,open,high,low,close,volume"]
+    day, n = date(2026, 1, 5), 0
+    while n < 60:
+        if day.weekday() < 5:
+            p = 100 + (n % 7) - 3 + n * 0.2
+            lines.append(f"AAA,{day.isoformat()}T08:00:00+00:00,{p:.2f},{p + 1:.2f},"
+                         f"{p - 1:.2f},{p:.2f},100000")  # fmt: skip
+            n += 1
+        day += timedelta(days=1)
+    (tmp_path / "bars.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    config = {
+        "data": {"csv": "bars.csv"},
+        "strategy": {"name": "buy_and_hold", "params": {}},
+        "corporate_actions": {"path": "actions.csv"},
+    }
+    path = tmp_path / "lab.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path
+
+
+def test_lab_card_provenance_digests_the_actions_file(tmp_path: Path):
+    path = _actions_lab(tmp_path)
+    actions = tmp_path / "actions.csv"
+    cards = []
+    for row in ("AAA,2026-02-02,dividend,5", "AAA,2026-02-02,split,2"):
+        actions.write_text(f"symbol,ex_date,type,value\n{row}\n", encoding="utf-8")
+        cards.append(lab_card(path))
+        digest = hashlib.sha256(actions.read_bytes()).hexdigest()
+        assert cards[-1].provenance["data"]["inputs"] == {"corporate_actions.path": digest}
+    # same bars and config text, different actions: different results and different provenance
+    assert cards[0].provenance["config"] == cards[1].provenance["config"]
+    assert cards[0].provenance["data"] != cards[1].provenance["data"]
+    assert cards[0].result_sha256 != cards[1].result_sha256
+
+
+def test_lab_card_keeps_the_run_warnings_after_the_simulation_notice(tmp_path: Path):
+    path = _actions_lab(tmp_path)
+    (tmp_path / "actions.csv").write_text("symbol,ex_date,type,value\n", encoding="utf-8")
+    run = lab.run_backtest_config(json.loads(path.read_text()), base_dir=tmp_path)
+    summary = dict(run.summary, warnings=[SIMULATION_WARNING, "fees warning", "delisted warning"])
+    card = card_from_lab_payload(run.payload, summary, config={}, command="x", inputs={})
+    assert card.limits[2:] == ("fees warning", "delisted warning")
+    assert "inputs" not in card.provenance["data"]  # as in the cards of 0.4.0, which still replay
+    unknown = card_from_lab_payload(run.payload, summary, config={}, command="x", inputs=None)
+    assert unknown.provenance["data"]["inputs"] is None
 
 
 def test_lab_backtest_card_carries_the_config_and_equity_series(tmp_path: Path):

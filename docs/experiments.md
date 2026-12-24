@@ -6,15 +6,15 @@ Everything below runs on synthetic data. The ML section needs the `ml` extra (`p
 
 ## 1. The experiment registry
 
-The registry is one SQLite file with a `runs` table. Each operation opens its own short connection, so several processes can log to the same file. The location is `$VIETQUANT_EXPERIMENTS`, or `~/.vietquant/experiments.db`; `ExperimentStore(path)` and `vietquant exp --db PATH` override it.
+The registry is one SQLite file with a `runs` table. Each operation opens its own short connection, so several processes can log to the same file. The location is `$VIETQUANT_EXPERIMENTS`, or `~/.vietquant/experiments.db`; `ExperimentStore(path)` and `vietquant exp --db PATH` override it. `ExperimentStore(path, create=False)` opens an existing file only and raises when it is missing, as `vietquant exp` does.
 
 A run stores:
 
 | Field | Content |
 |---|---|
 | `id`, `name`, `kind`, `created` | A random 12-digit hexadecimal id, a label, the kind (`backtest`, `regime`, `rl`, `ml`, `custom`) and the UTC creation time. |
-| `config`, `config_hash` | The config as JSON and the SHA-256 of its canonical form (sorted keys, no NaN). |
-| `code_version` | The package version plus `+g<sha12>` for the git commit of the source tree, with `.dirty` when it has uncommitted changes. |
+| `config`, `config_hash` | The config as JSON and the SHA-256 of its canonical form (sorted keys, no NaN). The hash is of the JSON text, so equal numbers written differently give different hashes: `1` and `1.0`, or `0.1` and `Decimal("0.1")` (written as the text `"0.1"`). |
+| `code_version` | The package version plus `+g<sha12>` for the git commit of the source tree, with `.dirty` when it has uncommitted changes. The suffix is added only when the imported package is `src/vietquant` of that git checkout: a wheel installed in a virtual environment inside another repository records the plain version. |
 | `data_fingerprint` | A SHA-256 over the inputs you name: `MarketData`, a `Table`, a file, bytes or any JSON value. Empty when you name none. |
 | `params`, `metrics`, `tags` | Free-form parameters, finite float metrics and tags. |
 | `artifacts` | Files recorded by absolute path, size and SHA-256. They are not copied. |
@@ -22,7 +22,11 @@ A run stores:
 
 ### Log a backtest
 
-`log_backtest(run, config, ...)` takes a finished `BacktestRun` and the config that made it. The data fingerprint hashes the bars that the run actually used. Metrics come from the summary: every `performance` key keeps its name, `trading` keys get a `trade_` prefix, and there are `probabilistic_sharpe`, `fills` and `orders`. `log_rl` and `log_regime` do the same for RL experiments and regime studies.
+**Fingerprint migration.** `experiments.fingerprint` now hashes a versioned stream (`vietquant.fingerprint/2`), with separate input types and unambiguous field, row and input boundaries. The return type stays a SHA-256 hex string (or empty for no inputs). Previously, a close of 12 with volume 34 and a close of 123 with volume 4 could contribute the same bytes. Equal numbers hash alike whatever their written form: a bar volume of `1000`, `1000.0` or `1E+3`, and a table cell of `1000` or `1000.0`, give the same fingerprint, so a CSV and its Parquet copy match.
+
+Keep the original files, run records and sealed cards. Old fingerprints are not comparable with new ones; a mismatch across versions alone does not show that prices changed. Recompute from original inputs and compare metrics and source files separately. Do not rewrite old seals or treat an old hash as a valid cache key. The bar fingerprint alone does not cover corporate actions, costs or the full execution environment.
+
+`log_backtest(run, config, ...)` takes a finished `BacktestRun` and the config that made it. The data fingerprint hashes the bars that the run actually used. Metrics come from the summary: every `performance` key keeps its name, `trading` keys get a `trade_` prefix, and there are `probabilistic_sharpe`, `fills` and `orders`. `log_regime` fingerprints the bars the study ran on (`study.data`). `log_rl` stores the experiment's `data_fingerprint`: the `env` config together with what its environments read during the run, namely the bars of `env.config.data`, the lake files scanned for the `env.config.lake` window, and the `csv.path` and `files` of `env.config.node.replay` (in a directory, the `.jsonl` and `.jsonl.gz` recordings). Neither loads the data a second time, so a source whose bars change from one fetch to the next gives `data_match` `False` when the run is reproduced.
 
 ```python
 import json
@@ -43,8 +47,8 @@ for optimizer in ("min_variance", "risk_parity"):
 ```
 
 ```text
-portfolio min_variance ok 0.4909 1b3f914e9ead ae630ffee24b
-portfolio risk_parity ok 0.41 c276be1b3277 ae630ffee24b
+portfolio min_variance ok 0.4909 1b3f914e9ead 87596a488f90
+portfolio risk_parity ok 0.41 c276be1b3277 87596a488f90
 ```
 
 Both runs share the data fingerprint and differ in the config hash, which is what you want from a comparison. Pass `duration_s=` if you time the run yourself; otherwise it stays empty. If the config reads relative files, pass `base_dir=` so that `reproduce` can find them again.
@@ -106,7 +110,7 @@ print(report.ok, report.compared, report.config_hash_match, report.data_match)
 True 35 True True
 ```
 
-A match proves that the current code and data still give the same numbers on this machine. It says nothing about other platforms or library versions. A difference is reported per metric (`report.differences`), together with the stored and current `code_version`. Only `backtest`, `rl` and `regime` runs can be re-run; `ml` and `custom` runs raise.
+A match proves that the current code and data still give the same numbers on this machine. It says nothing about other platforms or library versions. A difference is reported per metric (`report.differences`), together with the stored and current `code_version`. Only `backtest`, `rl` and `regime` runs can be re-run; `ml` and `custom` runs raise. `report.data_match` is `None` when the stored fingerprint cannot be compared, and `report.data_note` says why: no fingerprint was stored, or an RL or regime run was logged by an older version that hashed only the data settings (such as `{"csv": "bars.csv"}`), not the bars. Log such a run again to compare its data.
 
 ## 2. From the command line
 
@@ -114,10 +118,10 @@ A match proves that the current code and data still give the same numbers on thi
 
 ```bash
 vietquant exp ls --tag portfolio --metric 'sharpe>0.45'
-vietquant exp show 145ec9b44bb9
-vietquant exp compare 145ec9b44bb9 1be31741fbf8
-vietquant exp reproduce 145ec9b44bb9        # exit 1 if any metric differs
-vietquant exp rm 89e43f166b61               # artifact files are kept
+vietquant exp show 226d08b72b28
+vietquant exp compare 226d08b72b28 c70a14b38207
+vietquant exp reproduce 226d08b72b28        # exit 1 if any metric differs
+vietquant exp rm 522530db519c               # artifact files are kept
 ```
 
 Add `--json` to `ls`, `show`, `compare` and `reproduce` for scripts.
@@ -143,12 +147,12 @@ print(panel.columns, len(panel))
 ```
 
 ```text
-('symbol', 'ts', 'momentum_20_1', 'rsi_14', 'realized_volatility_20', 'fwd_ret_5') 4200
+('symbol', 'ts', 'momentum_20_1', 'rsi_14', 'realized_volatility_20', 'fwd_ret_5', 'label_end_5') 4200
 ```
 
 ### Purged and walk-forward splits
 
-Splits are by time, never by row: every symbol at one timestamp falls on the same side. `purged_kfold` cuts the timeline into contiguous blocks. For each block, it removes the training samples whose label window `[t, t + horizon]` overlaps a test sample's label window (**purging**: before the block, and after it up to the block's last label end) and the `embargo` timestamps after that last label end, where serial correlation leaks backwards. `walk_forward_splits` starts the first test block at ordinal `min_train`, then moves forward `test_size` timestamps at a time with an expanding training set (or a rolling one with `train_size`).
+Splits are by time, never by row: every symbol at one timestamp falls on the same side. `purged_kfold` cuts the timeline into contiguous blocks. For each block, it removes the training samples whose label window (from `t` to the close `horizon` bars of the sample's own symbol later) overlaps a test sample's label window (**purging**: before the block, and after it up to the block's last label end) and the `embargo` timestamps after that last label end, where serial correlation leaks backwards. `walk_forward_splits` starts the first test block at ordinal `min_train`, then moves forward `test_size` timestamps at a time with an expanding training set (or a rolling one with `train_size`).
 
 ```python
 for s in purged_kfold(panel, 4, horizon=5, embargo=2):
@@ -168,11 +172,13 @@ walk-forward 2: train 2970 test 600 purged 30
 walk-forward 3: train 3570 test 600 purged 30
 ```
 
-Each split is a `Split` with row indices into the panel (`train`, `test`), the test interval and the counts of purged and embargoed rows. Here 30 rows are purged on each side of a test block that has a neighbour: 5 label bars times 6 symbols (the first and last folds have one side). Pass `label_end=` (a column with the time each label becomes known) instead of `horizon` when labels do not end exactly `horizon` bars later.
+Each split is a `Split` with row indices into the panel (`train`, `test`), the test interval and the counts of purged and embargoed rows. Here 30 rows are purged on each side of a test block that has a neighbour: 5 label bars times 6 symbols (the first and last folds have one side).
+
+A label counts bars of its own symbol. When a symbol is halted or suspended while the others trade, its `fwd_ret_5` closes more than 5 panel timestamps later, and a window of `horizon` panel timestamps would cut it short: training rows whose label overlaps the test block would stay in. `horizon=5` therefore takes each row's real end from the panel's `label_end_5` column, with 5 timestamps as a floor. On a panel where every symbol trades every bar, as here, that is exactly the 5-timestamp window, so the splits above are unchanged. Rows without a label (`label_end_5` is `None`) keep the 5-timestamp window. Without `label_end_5`, a panel where a symbol has no row at a timestamp between its first and last rows reads a generic `label_end` column instead. A `None` in that column raises, because it cannot tell a row without a label from a missing end. A panel with neither column is refused with a `ValueError`. No other column (`t1`, or the `label_end_<k>` of another horizon) is used. Pass `label_end=` (a column with the time each label becomes known) when labels do not end a fixed number of bars later, such as triple-barrier labels; that column is used exactly as given, so every row needs a time and `horizon` is not used.
 
 ### Walk-forward prediction
 
-`fit_predict_walk_forward` builds a fresh model for each fold, fits it on the purged training rows and predicts the following test block. Only the features of each test row enter its prediction. `model_factory(name, **params)` returns a zero-argument callable for any name in `available_models()`: `ridge`, `lasso`, `elasticnet`, `linear`, `random_forest`, `gbr`, `lightgbm` and the families below. They are seeded and single-threaded, so a rerun gives identical predictions. Any callable that returns an object with `fit(X, y)` and `predict(X)` also works, for example a scikit-learn `Pipeline`.
+`fit_predict_walk_forward` builds a fresh model for each fold, fits it on the purged training rows and predicts the following test block. Unless you pass `label_end=`, a `fwd_ret_<h>` label is purged by the panel's `label_end_<h>` as above, also when you pass a different `horizon` (which is then a floor). On a panel with a halted symbol, a row with a known label but no end raises. Only the features of each test row enter its prediction. `model_factory(name, **params)` returns a zero-argument callable for any name in `available_models()`: `ridge`, `lasso`, `elasticnet`, `linear`, `random_forest`, `gbr`, `lightgbm` and the families below. They are seeded and single-threaded, so a rerun gives identical predictions. Any callable that returns an object with `fit(X, y)` and `predict(X)` also works, for example a scikit-learn `Pipeline`.
 
 ```python
 result = fit_predict_walk_forward(panel, features, "fwd_ret_5", model_factory("ridge", alpha=10.0),
@@ -219,7 +225,7 @@ True True
 
 ### Sequence windows and deep models
 
-`TSDataset(panel, features, label, step_len)` builds `(N, step_len, n_features)` windows: the `step_len` consecutive bars of one symbol ending at each sample. A window never crosses a symbol, never bridges a missing bar and, by default, holds only finite features. `ds.restrict(rows)` keeps the windows made entirely of allowed rows, and `ds.to_flat_panel()` returns a normal panel (columns `<feature>@<lag>`, lag 0 = the sample's own bar) that the walk-forward, purging and embargo handle unchanged.
+`TSDataset(panel, features, label, step_len)` builds `(N, step_len, n_features)` windows: the `step_len` consecutive bars of one symbol ending at each sample. A window never crosses a symbol, never bridges a missing bar and, by default, holds only finite features. `ds.restrict(rows)` keeps the windows made entirely of allowed rows, and `ds.to_flat_panel()` returns a normal panel (columns `<feature>@<lag>`, lag 0 = the sample's own bar, plus the `label_end_<h>` of a `fwd_ret_<h>` label) that the walk-forward, purging and embargo handle unchanged. Windows skip the missing bars of a halted symbol, so that column is what keeps its labels purged to their real end.
 
 `vietquant.ml.torch_models` (needs PyTorch, `vietquant[drl]`) provides `mlp`, `gru`, `lstm`, `alstm`, `tcn`, `transformer` and the `_clf` classifiers through `model_factory`. They are seeded, standardise inputs on the fitted rows, and stop early on a validation split taken from the end of the training rows (`val_fraction`, `val_gap`); the best-validation weights are restored.
 
@@ -256,7 +262,7 @@ print(len(ens.predictions))
 
 ### Outlier gating
 
-`dissimilarity_index(train, x)` is FreqAI's DI: the distance from each probe row to its nearest training row, divided by the mean pairwise training distance (the zero diagonal included). `DIGate`, `IsolationForestGate` and `OneClassSVMGate` flag rows far from the training data; `gated_factory(base, gate)` wraps any model so it returns no prediction on flagged rows and drops detected outliers from training (unless that would drop more than `outlier_protection_pct`, default 30). Use a `scaler` so the features are comparable.
+`dissimilarity_index(train, x)` is FreqAI's DI: the distance from each probe row to its nearest training row, divided by the mean pairwise training distance (the zero diagonal left out, as in FreqAI). `DIGate`, `IsolationForestGate` and `OneClassSVMGate` flag rows far from the training data; `gated_factory(base, gate)` wraps any model so it returns no prediction on flagged rows and drops detected outliers from training (unless that would drop more than `outlier_protection_pct`, default 30). Use a `scaler` so the features are comparable.
 
 ```python
 from vietquant.ml import dissimilarity_index, gated_factory
@@ -268,7 +274,7 @@ print(sum(gated.folds["abstained"]) >= 0)
 ```
 
 ```text
-[1.0, 0.0, 2.0]
+[0.5, 0.0, 1.0]
 True
 ```
 
@@ -304,7 +310,7 @@ print({k: (round(v, 4) if isinstance(v, float) else v) for k, v in evaluation.to
 {'n': 2370, 'ic_pooled': -0.0192, 'ic_cross_sectional': 0.0193, 'hit_rate': 0.4945, 'long_short_return': 0.0059}
 ```
 
-`ic_pooled` is the Spearman correlation over all rows; `ic_cross_sectional` is the mean per-timestamp Spearman correlation (it needs at least 3 symbols per timestamp). `hit_rate` is the share of rows whose prediction has the sign of the label. `long_short_return` is the mean forward return of the top quantile minus the bottom one, and `evaluation.report` holds the full [factor report](features.md#factor-report). On this synthetic noise, the information coefficients and the hit rate are indistinguishable from zero and 0.5, which is correct: there is nothing to find.
+`ic_pooled` is the Spearman correlation over all rows; `ic_cross_sectional` is the mean per-timestamp Spearman correlation (it needs at least 3 symbols per timestamp). `hit_rate` is the share of rows whose prediction has the sign of the label; for a 0/1 classifier, a hit is a probability above 0.5 on a label of 1. `long_short_return` is the mean forward return of the top quantile minus the bottom one, and `evaluation.report` holds the full [factor report](features.md#factor-report). On this synthetic noise, the information coefficients and the hit rate are indistinguishable from zero and 0.5, which is correct: there is nothing to find.
 
 ### Trade the predictions
 
@@ -388,8 +394,8 @@ The backtest run stores the SHA-256 of the predictions in `params` (`strategy.pr
 - Artifacts are referenced by path and hash. If you move or delete the file, the record keeps the hash but not the file.
 - The data fingerprint covers only the inputs that you name. A backtest logged with `log_backtest` fingerprints the bars; an `ml` run fingerprints whatever you pass in `data=`.
 - `reproduce` covers backtest, RL and regime runs. For the ML kit, rerun the notebook or script and compare the metrics yourself.
-- The ML kit has no hyper-parameter search; put one in the factory and keep it inside the training window of each fold. Quantile models predict one quantile each. The xgboost and catboost factories are untested here when those packages are not installed. Deep models are CPU-only and rarely beat gradient boosting on universes as small as Vietnam's (an inference, not benchmarked); there are no graph or cross-sectional models. `OnlineManager` treats `available_at` as the time a row's features became known and purges labels by `horizon` bars; late rows for a timestamp that no other row has can shift its timeline.
-- Cross-symbol label overlap is purged because splits are by time, but the timeline comes from the panel's own timestamps: a timestamp missing for every symbol shortens real label windows. Use `label_end` when that matters.
+- The ML kit has no hyper-parameter search; put one in the factory and keep it inside the training window of each fold. Quantile models predict one quantile each. The xgboost and catboost factories are untested here when those packages are not installed. Deep models are CPU-only and rarely beat gradient boosting on universes as small as Vietnam's (an inference, not benchmarked); there are no graph or cross-sectional models. `OnlineManager` treats `available_at` as the time a row's features became known and purges labels by their `label_end_<h>` column (by `horizon` timeline bars on a panel without one); late rows for a timestamp that no other row has can shift its timeline.
+- Cross-symbol label overlap is purged because splits are by time. Without a `label_end` column, label windows count panel timestamps. A halted symbol is detected only as a missing row between a symbol's first and last rows. If rows were dropped (`dropna`, a universe filter), a halt at the edge of a symbol's remaining rows goes unseen and its labels are under-purged. Keep the `label_end_<h>` columns of `compute_features`.
 - A walk-forward score from one synthetic or real sample is one draw. Repeating it over many model and feature choices selects noise, so count your trials and apply the corrections in [methodology](methodology.md).
 
 References: López de Prado (2018), *Advances in Financial Machine Learning*, chapter 7 (purging and embargo).

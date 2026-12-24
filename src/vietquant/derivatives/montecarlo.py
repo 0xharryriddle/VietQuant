@@ -146,7 +146,9 @@ def barrier_knock_out_price(
         spot, strike, barrier: price units; ``barrier`` must be below spot for ``down`` and
             above spot for ``up``.  maturity: years.  rate, dividend, vol: annual decimals.
         direction: ``"up"`` (knocked out when S rises to the barrier) or ``"down"``.
-        rebate: cash paid on knock-out, price units.
+        rebate: cash paid on knock-out, price units.  Its closed form needs
+            ``mu^2 + 2 r / vol^2 >= 0``; below that a positive rebate raises ``ValueError``
+            (:func:`vietquant.derivatives.exotics.barrier_price` prices it by quadrature).
 
     Returns:
         Present value in price units.
@@ -164,12 +166,10 @@ def barrier_knock_out_price(
     eta = 1.0 if direction == "down" else -1.0
     st = sg * math.sqrt(t)
     mu = (b - 0.5 * sg * sg) / (sg * sg)
-    lam = math.sqrt(mu * mu + 2.0 * r / (sg * sg))
     x1 = math.log(s / x) / st + (1 + mu) * st
     x2 = math.log(s / h) / st + (1 + mu) * st
     y1 = math.log(h * h / (s * x)) / st + (1 + mu) * st
     y2 = math.log(h / s) / st + (1 + mu) * st
-    z = math.log(h / s) / st + lam * st
     carry, disc = math.exp((b - r) * t), math.exp(-r * t)
     n = normal_cdf
 
@@ -181,9 +181,20 @@ def barrier_knock_out_price(
             h / s
         ) ** (2 * mu) * n(eta * yy - eta * st)
 
-    f = rebate * (
-        (h / s) ** (mu + lam) * n(eta * z) + (h / s) ** (mu - lam) * n(eta * z - 2 * eta * lam * st)
-    )
+    f = 0.0
+    if rebate != 0.0:
+        lam2 = mu * mu + 2.0 * r / (sg * sg)
+        if lam2 < 0.0:
+            raise ValueError(
+                "r is too negative for this closed form of a rebate paid at the hit; "
+                "use exotics.barrier_price"
+            )
+        lam = math.sqrt(lam2)
+        z = math.log(h / s) / st + lam * st
+        f = rebate * (
+            (h / s) ** (mu + lam) * n(eta * z)
+            + (h / s) ** (mu - lam) * n(eta * z - 2 * eta * lam * st)
+        )
     a, bb, c, d = term_ab(x1), term_ab(x2), term_cd(y1), term_cd(y2)
     if kind == "call" and direction == "down":
         return (a - c + f) if x > h else (bb - d + f)
@@ -991,8 +1002,9 @@ def mlmc_gbm(
         if rem <= epsilon / math.sqrt(2.0) or L >= max_level:
             break
         L += 1
-        for arr in (n_l, s1, s2, p1, p2):
-            arr.append(0 if arr is n_l else 0.0)
+        n_l.append(0)
+        for arr in (s1, s2, p1, p2):
+            arr.append(0.0)
         todo = [0] * L + [n_initial]
     price = disc * math.fsum(mean)
     stderr = disc * math.sqrt(math.fsum(var[i] / n_l[i] for i in range(L + 1)))

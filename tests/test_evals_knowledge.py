@@ -302,6 +302,7 @@ def test_bizfin_partial_credit_and_strict_rules() -> None:
     partial = Target("bizfin", [1, 2, 3, 4], meta={"kind": "ids_partial"})
     assert score(partial, '{"Irrelevant Content Numbers": [1, 2]}').value == 0.5
     assert score(partial, '{"answer": [1, 2, 9]}').value == 0.0
+    assert score(partial, '{"answer": [1, 1, 1, 1, 1]}').value == 0.25  # one id, five times
     assert score(partial, '<think>[1,2,3,4]</think>{"answer": [4,3,2,1]}').value == 1.0
     exact = Target("bizfin", [], meta={"kind": "ids_exact"})
     assert score(exact, '{"answer": []}').value == 1.0
@@ -314,6 +315,9 @@ def test_bizfin_partial_credit_and_strict_rules() -> None:
     )
     reply = '[{"description_id":1,"answer":[2]},{"description_id":2,"answer":[9]}]'
     assert score(dialog, reply).value == 0.5
+    named = '[{"description_id":"mô tả 1","answer":[2]},{"description_id":null,"answer":[1]}]'
+    assert score(dialog, named).value == 0.5
+    assert score(dialog, f'[{{"description_id":1,"answer":[{"9" * 5_000}]}}]').value == 0.0
     letters = Target("bizfin", "A,B", meta={"kind": "letters"})
     assert score(letters, "so \\boxed{A, B}").value == 1.0
     assert score(letters, "so \\boxed{B,A}").value == 0.0

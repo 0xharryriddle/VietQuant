@@ -12,13 +12,15 @@ what the core implements: market-by-price events, :class:`~vietquant.hft.queue.R
 :class:`~vietquant.hft.queue.FrontQueue`, :class:`~vietquant.hft.queue.StrictCrossQueue` or a
 :class:`~vietquant.hft.queue.ProbQueue` built from the stock power/log functions,
 :class:`~vietquant.hft.exchange.NoPartialFill` / :class:`~vietquant.hft.exchange.PartialFill` and
-:class:`~vietquant.hft.latency.ConstantLatency`.  Anything else runs in Python.  Pass
-``native=False`` to force the reference engine or ``native=True`` to fail instead of falling back.
+:class:`~vietquant.hft.latency.ConstantLatency`.  Anything else runs in Python, and
+``HftBacktest.native_reason`` says why.  Pass ``native=False`` to force the reference engine or
+``native=True`` to fail instead of falling back.
 """
 
 from __future__ import annotations
 
 import sys
+import warnings
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -69,13 +71,22 @@ def unsupported(bt: HftBacktest) -> str | None:
 
 def build_core(
     bt: HftBacktest, tape: list[Any], record_interval_ns: int | None, *, required: bool
-) -> Any | None:
-    """The native core for ``bt``, or ``None`` to use the Python engine (error if ``required``)."""
+) -> tuple[Any | None, str | None]:
+    """``(core, None)`` with the native core for ``bt``, or ``(None, reason)`` to use the Python
+    engine (``ValueError`` with the reason if ``required``).  An installed core of another
+    protocol also warns (``RuntimeWarning``) when the choice is automatic."""
     from vietquant import _native
 
     reason = unsupported(bt)
-    if reason is None and not _native.hft_available():
-        reason = "the native core is not built, or disabled by VIETQUANT_NATIVE=0"
+    if reason is None:
+        try:
+            _native.load()
+        except _native.ProtocolMismatch as exc:
+            reason = str(exc)
+            if not required:
+                warnings.warn(reason, RuntimeWarning, stacklevel=3)
+        except ImportError as exc:
+            reason = str(exc)
     if reason is None:
         q = bt.queue
         spec = (_SIMPLE_QUEUES.get(type(q), _PROB), 0, 1.0)
@@ -95,7 +106,7 @@ def build_core(
             )
         )
         try:
-            return _native.make_hft_core(
+            core = _native.make_hft_core(
                 tape,
                 queue_kind=spec[0],
                 prob_fn=spec[1],
@@ -109,9 +120,11 @@ def build_core(
             )
         except (ValueError, TypeError, OverflowError) as exc:
             reason = str(exc)
+        else:
+            return core, None
     if required:
         raise ValueError(f"native=True but the native HFT core cannot be used: {reason}")
-    return None
+    return None, reason
 
 
 class NativeDepth:

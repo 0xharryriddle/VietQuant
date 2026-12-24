@@ -290,8 +290,10 @@ Pitfalls:
 | scipy `minimize_scalar` | Sharpe-optimal threshold distance | 8e-12 |
 | closed form `sqrt(2 pi) e^(w^2/2) Phi(w)` | Laplace function `F` at `rate = kappa` | below 1e-15 |
 | scipy Nelder–Mead and numpy Hessian | OU MLE parameters; standard errors | 2e-8; 3.5e-7 relative |
+| simulated OU paths (exact transitions, `dt = 1/252`) | spread of the estimates against the mean reported standard error: 2,000 paths of 750 points (`kappa = 12`), 800 of 5,000 (`kappa = 12`), 1,000 of 2,520 (`kappa = 2`) | within 5% for `kappa`, `theta` and `sigma` when `kappa T` is 36 or more; at `kappa T = 20` the spread of `kappa` and `theta` is 12% and 11% larger than reported. Nominal 95% intervals for the half-life cover 86%, 93% and 79%, because `kappa` is biased upwards |
 | independent finite-difference free-boundary solver | `b*`, `d*`, `b_L`, `[a_L, d_L]` | within two grid steps |
 | Monte Carlo, 4 standard errors | `E[exp(-rτ)]` for `F` and `G`, round-trip value, Bertram cycle mean and variance | within the bounds |
+| simulated cycles, exact OU transitions with a Brownian-bridge crossing check, 40,000 to 60,000 cycles per case | Bertram `E[T]` and `Var[T]`, four threshold pairs, exit up to two stationary deviations above `theta` | within 2.7 standard errors, 1.6 or less in three of the four cases. At `kappa = 0.5` the simulated `Var[T]` is 4% higher, while a separate nested quadrature agrees with the code to 1e-10 there, so the gap is put down to the simulation's time step |
 | Avellaneda–Lee (2010) | s-score thresholds | defaults 1.25, 1.25, 0.75, 0.50 |
 
 **Leung–Li caveat.** The paper's Figure 7 values (`b_L = 0.5570`, `d_L = 0.4978` for `theta = 0.5388`, `mu = 16.6677`, `sigma = 0.1599`, `r = 0.05`, `c = 0.05`) are **not reproduced**. This implementation gives `b_L = 0.5673`, and at `c = 0.05` with the stop-loss on it finds no profitable entry. `b_L` is near 0.557 only around `r = 0.2`, so the printed parameters probably differ from the ones stated. The stop-loss solver was therefore checked by other means: the independent finite-difference free-boundary solver, the Monte Carlo of the strategy, and the value-matching and smooth-pasting conditions themselves (rows above). Treat the stop-loss levels as verified against those, not against the paper's figure.
@@ -359,7 +361,7 @@ Pitfalls:
 - Pseudo-observations are rank based and use the whole sample: fit and evaluate on separate windows. `copula_pairs_signals` does.
 - `CopulaFit.se` ignores the estimation of the margins and understates the uncertainty.
 - Rotations 90/270 need negative sample tau; `select_copula` fits them anyway and they score badly if the sign is wrong. `tail_dependence()` returns `(0, 0)` for them because their dependence sits in the anti-diagonal corners.
-- The `nu` of the t copula is searched on `[2.5, 100]`; above about 30 it is practically Gaussian. `bvt_cdf` is validated for `nu >= 1`; for `nu >= 1e7` it returns the normal cdf (the difference is below 1e-7) and `nu = inf` is treated as Gaussian. The t copula needs a finite `nu`; `Copula("t", rho, inf)` raises, so use the Gaussian family. Clayton `cond_ppf` and sampling work in logs and stay finite for large `theta` (seeded Clayton draws with `theta > 20` use the log sampler). The t copula's `spearman_rho` is a quadrature with absolute error about 1e-3 (others about 1e-6).
+- The `nu` of the t copula is searched on `[2.5, 100]`; above about 30 it is practically Gaussian. `bvt_cdf` is validated for `nu >= 1`; for `nu >= 1e7` it returns the normal cdf (the difference is below 1e-7) and `nu = inf` is treated as Gaussian. The t copula needs a finite `nu`; `Copula("t", rho, inf)` raises, so use the Gaussian family. Clayton, Frank, Gumbel and Joe sampling and `cond_ppf` work in logs, over the whole range that `Copula` accepts, and stay finite for large `theta` (seeded Clayton draws with `theta > 20` use the log sampler). The t copula's `spearman_rho` is a quadrature with absolute error about 1e-3 (others about 1e-6).
 - `mvn_cdf` and `mvt_cdf` for `d >= 3` are Monte Carlo; `fit_gaussian_copula` is the normal-scores correlation, close to but not exactly the ML estimate; `fit_t_copula` uses Kendall-tau inversion for the correlation matrix and ML only for `nu`.
 
 ### Validation
@@ -651,7 +653,7 @@ The Benjamini–Hochberg guard keeps the planted pair and lets one false pair (C
 Command (2026-12-11, this repository, pure Python, several minutes on one core; every draw is seeded):
 
 ```bash
-uv run --no-sync python examples/statarb/measure_statarb.py synthetic
+python examples/statarb/measure_statarb.py synthetic
 ```
 
 **Setup.** Both worlds have a planted mean-reverting component and a control without it. `stat_arb_pca`: 20 stocks, 1,250 daily bars, two common factors (daily volatility 1.0 % and 0.6 %, loadings drawn per stock) plus white noise of 0.4 % a day, and an OU deviation per stock with stationary standard deviation 1.5 % and AR(1) coefficient 0.9 (half-life 6.6 bars) that the stock's returns undo. `pairs_trading`: 12 random-walk log prices (idiosyncratic 1.2 %, common 0.8 % a day), 1,500 bars, two planted pairs (`beta` 1 and 0.8) with a 3 % OU spread of AR(1) coefficient 0.8 (half-life 3.1 bars); `formation = 250`, `trading = 125`, `top = 2`. Fills are at the open of the bar after the decision and the synthetic bars open at the previous close (no gap noise), so a fill is at the decision close. Every fill pays a 5 bps commission (Avellaneda and Lee's assumption); there is no slippage, borrow cost or financing. Sharpe ratios are annualised from daily equity returns.
@@ -706,7 +708,7 @@ On 40 universes of random walks (12 symbols, no planted pair) the guarded select
 
 ```bash
 # prices.csv: wide file, date,AAPL,...,SPY; sectors.json: {"AAPL": "tech", ...}
-uv run --no-sync python examples/statarb/measure_statarb.py csv prices.csv --sectors sectors.json --factor SPY
+python examples/statarb/measure_statarb.py csv prices.csv --sectors sectors.json --factor SPY
 ```
 
 | Configuration (net of 5 bps per side) | Gross Sharpe | Net Sharpe | Net ann. return | Ann. vol | Turnover (x/yr) | Max drawdown | Net Sharpe, 2010 to 2017 | Net Sharpe, 2018 to 2025 |

@@ -76,7 +76,11 @@ def _providers(args: argparse.Namespace) -> int:
 
 
 def _markets(args: argparse.Namespace) -> int:
-    from vietquant.markets import get_market, get_rulebook, list_markets
+    """List the profiles or print one; every page carries ``suspended``, ``suspended_from`` and
+    ``halt_reason`` (:func:`vietquant.markets.rulebook.halt_status`), so a market that ended,
+    such as ``vn.hnx`` after 2026-12-23, says so wherever its rules are shown."""
+    from vietquant.markets import get_market, get_rulebook, list_markets, resolve_market
+    from vietquant.markets.rulebook import halt_status
 
     if args.html and not args.id:
         raise ValueError("--html needs a market id")
@@ -88,7 +92,8 @@ def _markets(args: argparse.Namespace) -> int:
             print(json.dumps(versions, indent=2, sort_keys=True))
             return 0
         for version in versions:
-            print(f"{version['effective']}  {version['summary']}")
+            mark = "[suspended] " if version["suspended"] else ""
+            print(f"{version['effective']}  {mark}{version['summary']}")
             for source in version["sources"]:
                 print(f"            {source}")
         return 0
@@ -97,9 +102,11 @@ def _markets(args: argparse.Namespace) -> int:
             import datetime
 
             day = datetime.date.fromisoformat(args.on)
-            description = get_rulebook(args.id).at(day).rules.describe()
-        else:
-            description = get_market(args.id).describe()
+            book = get_rulebook(args.id)
+            description = {**book.at(day).rules.describe(), **halt_status(book, day)}
+        else:  # a market id, or a rulebook-only id such as "vn.hnx->vn.hose"
+            status = halt_status(get_rulebook(args.id))
+            description = {**resolve_market(args.id).describe(), "id": args.id, **status}
         if args.html:
             import datetime
 
@@ -116,11 +123,14 @@ def _markets(args: argparse.Namespace) -> int:
             for key, value in description.items():
                 print(f"{key:<17} {_text(value)}")
         return 0
-    rows = [get_market(market_id).describe() for market_id in list_markets()]
+    rows = [
+        {**get_market(market_id).describe(), **halt_status(get_rulebook(market_id))}
+        for market_id in list_markets()
+    ]
     if args.json:
         print(json.dumps(rows, indent=2, sort_keys=True))
         return 0
-    header = ("id", "name", "currency", "timezone", "band", "lot", "settlement")
+    header = ("id", "name", "currency", "timezone", "band", "lot", "settlement", "status")
     table = [
         (
             row["id"],
@@ -130,6 +140,7 @@ def _markets(args: argparse.Namespace) -> int:
             row["band_pct"] or "-",
             row["lot_size"],
             f"T+{row['settlement_days']}",
+            f"suspended from {row['suspended_from']}" if row["suspended"] else "trading",
         )
         for row in rows
     ]

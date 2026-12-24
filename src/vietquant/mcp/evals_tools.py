@@ -215,9 +215,10 @@ def install(session: ResearchSession) -> None:
     ))  # fmt: skip
     session.add_tool(Tool(
         "evals_compare", "Compare two eval runs",
-        "Paired, group-clustered bootstrap of mean(B) - mean(A) over the items two result files "
-        "share, with a confidence interval and, for pass/fail scores, McNemar's test. Both files "
-        "are `vietquant.evals.result/1` JSON under the server's --root.",
+        "Paired, group-clustered bootstrap of mean(B) - mean(A) over the items graded in both "
+        "result files, with a confidence interval and, for pass/fail scores, McNemar's test. Items "
+        "whose request or judge failed are left out (`n_failed_a`, `n_failed_b`). Both files are "
+        "`vietquant.evals.result/1` JSON under the server's --root.",
         _obj({"a_path": _STR, "b_path": _STR}, ["a_path", "b_path"]),
         _out({"benchmark": _STR, "diff": {"type": "number"}, "significant": _BOOL},
              ["benchmark", "diff", "significant"]),

@@ -156,8 +156,8 @@ def kontoyiannis_entropy(msg: Sequence[Hashable], window: int | None = None) -> 
     For each position ``i`` find the longest string starting at ``i`` that also starts somewhere
     in the previous ``window`` symbols (``window=None``: since the start, over positions
     ``1..n/2``); with ``L_i`` that length plus one, the estimate is the mean of
-    ``log2(window or i + 1) / L_i``.  Needs long messages (hundreds of symbols); it is
-    biased for short ones.
+    ``log2(i + 1) / L_i`` (``window=None``) or ``log2(window + 1) / L_i`` (AFML snippet 18.4).
+    Needs long messages (hundreds of symbols); it is biased for short ones.
     """
     n = len(msg)
     if n < 4:
@@ -170,7 +170,7 @@ def kontoyiannis_entropy(msg: Sequence[Hashable], window: int | None = None) -> 
         _int(window, "window", 1)
         w = min(window, n // 2)
         points = [(i, w) for i in range(w, n - w + 1)]
-        scale = [math.log2(w)] * len(points)
+        scale = [math.log2(w + 1)] * len(points)
     total = 0.0
     for (i, back), log_term in zip(points, scale, strict=True):
         length = 0

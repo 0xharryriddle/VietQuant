@@ -80,6 +80,49 @@ test_that("vq_rl_compare compares rule baselines on shared seeds", {
   expect_error(vq_rl_compare("vietquant/Trading-v0", list(bogus = 1), "flat"), class = "vq_error")
 })
 
+test_that("policies that replay one path get no interval, and print says why", {
+  skip_without("vietquant.rl.experiment", "available_baselines")
+  # without random_start every episode is the same data window: the rule baselines replay it
+  cmp <- vq_rl_compare("vietquant/Trading-v0", list(episode_length = 30),
+                       c("buy_and_hold", "flat", "random"), episodes = 4, seed = 1)
+  expect_equal(cmp$distinct_episodes[1:2], c(1, 1))
+  expect_gt(cmp$distinct_episodes[3], 1)
+  expect_true(all(is.na(c(cmp$ci_low[1:2], cmp$ci_high[1:2], cmp$diff_pvalue[2]))))
+  expect_false(anyNA(c(cmp$ci_low[3], cmp$diff_pvalue[3])))
+  expect_output(print(cmp), "no interval for buy_and_hold, flat: every episode replayed")
+  expect_output(print(cmp[, 1:7]), "no interval for buy_and_hold, flat")
+  moving <- vq_rl_compare("vietquant/Trading-v0", list(episode_length = 30, random_start = TRUE),
+                          c("buy_and_hold", "flat", "random"), episodes = 4, seed = 1)
+  expect_equal(moving$distinct_episodes, c(4, 4, 4))
+  expect_false(any(grepl("no interval", capture.output(print(moving)))))
+})
+
+test_that("an experiment whose test episodes replay one path prints and plots without intervals", {
+  skip_without("vietquant.rl.experiment", "run_rl_experiment")
+  # the synthetic data ends 2023-02-08, so the test period has 31 tradable steps: one window
+  ex <- vq_rl_experiment(list(
+    env = list(id = "vietquant/Trading-v0",
+               config = list(episode_length = 31, random_start = TRUE)),
+    split = list(train_end = "2023-01-07T00:00:00Z"),
+    agent = list(name = "linear_q"),
+    train = list(episodes = 10, eval_every = 5, eval_episodes = 3),
+    evaluate = list(episodes = 6, n_boot = 100)
+  ))
+  cmp <- ex$tables$comparison
+  one <- cmp$distinct_episodes == 1
+  expect_equal(cmp$policy[!one], "random")  # every deterministic policy replays the window
+  expect_true(all(is.na(c(cmp$ci_low[one], cmp$ci_high[one]))))
+  out <- capture.output(print(ex))
+  expect_match(out, "flat +0\\.0000 \\[NA, NA\\], 1 distinct", all = FALSE)
+  expect_match(out, "no interval for agent, buy_and_hold, flat, sma_trend", all = FALSE)
+  pdf(NULL)
+  on.exit(grDevices::dev.off())
+  plot(ex, "comparison")
+  expect_gte(graphics::par("usr")[4], max(cmp$mean_return))  # the tallest bar fits
+  skip_if_not_installed("ggplot2")
+  expect_s3_class(ggplot2::autoplot(ex, "comparison"), "ggplot")
+})
+
 test_that("vq_rl_agents lists the agents", {
   skip_without("vietquant.rl.agents", "agent_names")
   a <- vq_rl_agents()

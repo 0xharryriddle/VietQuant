@@ -206,7 +206,7 @@ def aroon(high: Series, low: Series, window: int = 25) -> tuple[Out, Out]:
 def aroon_osc(high: Series, low: Series, window: int = 25) -> Out:
     """Aroon oscillator ``up - down`` in ``[-100, 100]``."""
     up, down = aroon(high, low, window)
-    return [None if u is None else u - d for u, d in zip(up, down, strict=True)]
+    return [None if u is None or d is None else u - d for u, d in zip(up, down, strict=True)]
 
 
 def stoch_rsi(
@@ -262,9 +262,10 @@ def ultimate_oscillator(
     for i in range(long, n):
         avgs = []
         for sb, st in sums:
-            if sb[i] is None or not st[i]:
+            b, t = sb[i], st[i]
+            if b is None or not t:
                 break
-            avgs.append(sb[i] / st[i])
+            avgs.append(b / t)
         else:
             out[i] = 100.0 * (4.0 * avgs[0] + 2.0 * avgs[1] + avgs[2]) / 7.0
     return out
@@ -277,8 +278,9 @@ def trix(close: Series, window: int = 15) -> Out:
     e3 = _ema(_ema(_ema(close, window), window), window)
     out: Out = [None] * len(e3)
     for i in range(1, len(e3)):
-        if e3[i] is not None and e3[i - 1] not in (None, 0.0):
-            out[i] = 100.0 * (e3[i] / e3[i - 1] - 1.0)
+        cur, prev = e3[i], e3[i - 1]
+        if cur is not None and prev:
+            out[i] = 100.0 * (cur / prev - 1.0)
     return out
 
 
@@ -353,9 +355,7 @@ def dpo(close: Series, window: int = 20) -> Out:
     _positive_int(window, "window")
     shift = window // 2 + 1
     average = sma(close, window)
-    return [
-        None if average[i] is None else close[i - shift] - average[i] for i in range(len(close))
-    ]
+    return [None if a is None or i < shift else close[i - shift] - a for i, a in enumerate(average)]
 
 
 # --------------------------------------------------------------------------- moving averages
@@ -367,7 +367,7 @@ def dema(close: Series, window: int = 30) -> Out:
     _finite(close, "close")
     e1 = _ema(close, window)
     e2 = _ema(e1, window)
-    return [None if b is None else 2.0 * a - b for a, b in zip(e1, e2, strict=True)]
+    return [None if a is None or b is None else 2.0 * a - b for a, b in zip(e1, e2, strict=True)]
 
 
 def tema(close: Series, window: int = 30) -> Out:
@@ -378,7 +378,8 @@ def tema(close: Series, window: int = 30) -> Out:
     e2 = _ema(e1, window)
     e3 = _ema(e2, window)
     return [
-        None if c is None else 3.0 * a - 3.0 * b + c for a, b, c in zip(e1, e2, e3, strict=True)
+        None if a is None or b is None or c is None else 3.0 * a - 3.0 * b + c
+        for a, b, c in zip(e1, e2, e3, strict=True)
     ]
 
 
@@ -440,7 +441,7 @@ def hma(close: Series, window: int = 16) -> Out:
     _finite(close, "close")
     half, root = max(1, window // 2), max(1, round(math.sqrt(window)))
     a, b = _wma_n(close, half), _wma_n(close, window)
-    raw: Out = [None if y is None else 2.0 * x - y for x, y in zip(a, b, strict=True)]
+    raw: Out = [None if x is None or y is None else 2.0 * x - y for x, y in zip(a, b, strict=True)]
     return _wma_n(raw, root)
 
 
@@ -541,8 +542,12 @@ def standard_error_bands(
     _positive_float(num_se, "num_se")
     _, _, se, end = _linreg(close, window)
     mid, width = _sma_n(end, smooth), _sma_n(se, smooth)
-    upper: Out = [None if m is None else m + num_se * w for m, w in zip(mid, width, strict=True)]
-    lower: Out = [None if m is None else m - num_se * w for m, w in zip(mid, width, strict=True)]
+    upper: Out = [
+        None if m is None or w is None else m + num_se * w for m, w in zip(mid, width, strict=True)
+    ]
+    lower: Out = [
+        None if m is None or w is None else m - num_se * w for m, w in zip(mid, width, strict=True)
+    ]
     return mid, upper, lower
 
 
@@ -691,8 +696,12 @@ def vortex(high: Series, low: Series, close: Series, window: int = 14) -> tuple[
         vmm[i] = abs(low[i] - high[i - 1])
     trs: Out = [None, *tr[1:]] if n else []
     sp, sm, st = _sum_n(vmp, window), _sum_n(vmm, window), _sum_n(trs, window)
-    plus: Out = [None if t is None or t <= 0.0 else p / t for p, t in zip(sp, st, strict=True)]
-    minus: Out = [None if t is None or t <= 0.0 else m / t for m, t in zip(sm, st, strict=True)]
+    plus: Out = [
+        None if p is None or t is None or t <= 0.0 else p / t for p, t in zip(sp, st, strict=True)
+    ]
+    minus: Out = [
+        None if m is None or t is None or t <= 0.0 else m / t for m, t in zip(sm, st, strict=True)
+    ]
     return plus, minus
 
 
@@ -704,7 +713,7 @@ def mass_index(high: Series, low: Series, ema_window: int = 9, sum_window: int =
     rng = [h - low_ for h, low_ in zip(high, low, strict=True)]
     e1 = _ema(rng, ema_window)
     e2 = _ema(e1, ema_window)
-    ratio: Out = [None if b in (None, 0.0) else a / b for a, b in zip(e1, e2, strict=True)]
+    ratio: Out = [None if a is None or not b else a / b for a, b in zip(e1, e2, strict=True)]
     return _sum_n(ratio, sum_window)
 
 
@@ -793,10 +802,11 @@ def supertrend(
     fu = fl = 0.0
     trend = 0
     for i in range(n):
-        if a[i] is None:
+        band = a[i]
+        if band is None:
             continue
         mid = (high[i] + low[i]) / 2.0
-        bu, bl = mid + multiplier * a[i], mid - multiplier * a[i]
+        bu, bl = mid + multiplier * band, mid - multiplier * band
         if trend == 0:
             fu, fl = bu, bl
             trend = 1 if close[i] >= mid else -1
@@ -963,7 +973,8 @@ def pivot_points(
             continue
         for col, v in zip(cols, _pivot_levels(*prev, kind), strict=True):
             col[i] = v
-    return tuple(cols)
+    pp, r1, r2, r3, s1, s2, s3 = cols
+    return pp, r1, r2, r3, s1, s2, s3
 
 
 def _pivot_levels(h: float, low: float, c: float, kind: str) -> tuple[float, ...]:
@@ -1060,6 +1071,6 @@ def ht_trendline(close: Series) -> Out:
     out: Out = [None] * n
     for i in range(63, n):
         a, b, c, d = it[i], it[i - 1], it[i - 2], it[i - 3]
-        if None not in (a, b, c, d):
+        if a is not None and b is not None and c is not None and d is not None:
             out[i] = (4 * a + 3 * b + 2 * c + d) / 10.0
     return out

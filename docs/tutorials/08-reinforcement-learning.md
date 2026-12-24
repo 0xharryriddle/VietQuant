@@ -16,21 +16,28 @@ vietquant rl envs
 ```
 
 ```text
+vietquant/AmericanOption-v0: American/Bermudan exercise as optimal stopping, with LSM and binomial baselines.
+  observation (3): time_to_maturity, moneyness, can_exercise
+  action: 2 discrete (continue, exercise)
 vietquant/Execution-v0: Optimal execution of a parent order in the limit-order-book simulator.
   observation (10): remaining_fraction, time_remaining, spread_ticks, imbalance_top, imbalance_depth5, ofi, mid_return_ticks, mid_drift_ticks, has_resting_order, own_order_distance_ticks
   action: 9 discrete (wait, post_inside, post_touch, post_touch2, post_back, cross_half, ...)
+…
 vietquant/MarketMaking-v0: Two-sided quoting in the limit-order-book simulator with inventory limits.
   observation (7): inventory, spread_ticks, imbalance_top, imbalance_depth5, ofi, mid_return_ticks, time_remaining
   action: 36 discrete (none, bid-1/ask+1, bid-1/ask+2, bid-1/ask+3, bid-1/ask+4, bid-1/ask+5, ...)
+…
 vietquant/Portfolio-v0: Multi-asset allocation: target weights, turnover costs, leverage limits.
   observation (30): AAA:returns_1, AAA:returns_5, AAA:returns_21, AAA:rsi_14, …
   action: 4-d box (softmax:AAA, softmax:BBB, softmax:CCC, softmax:DDD)
+…
 vietquant/Trading-v0: Single-asset position taking on OHLCV bars with costs and next-bar fills.
   observation (9): returns_1, returns_5, returns_21, rsi_14, realized_volatility_21, efficiency_ratio_20, position, time_remaining, drawdown
   action: 3 discrete (short, flat, long)
+…
 ```
 
-Four tasks: one asset on bars, several assets on bars, executing a parent order and quoting both sides of a book. Each environment ships with synthetic data, so none needs a data source to start. `vietquant rl check` runs the contract check, `rl.check_env`, on random actions:
+The list has 15 environments, in alphabetical order; the `…` lines stand for the ones this tutorial does not use. It works with four tasks: one asset on bars (`Trading-v0`), several assets on bars (`Portfolio-v0`), executing a parent order (`Execution-v0`) and quoting both sides of a book (`MarketMaking-v0`). Each environment ships with synthetic data, so none needs a data source to start. `vietquant rl check` runs the contract check, `rl.check_env`, on random actions:
 
 ```bash
 vietquant rl check vietquant/Trading-v0
@@ -74,9 +81,9 @@ print(info)
 
 ```text
 {'returns_1': -0.005, 'returns_5': 1.875, 'returns_21': 1.695, 'rsi_14': 1.971, 'realized_volatility_21': 1.6, 'efficiency_ratio_20': -1.522, 'position': 0.0, 'time_remaining': 1.0, 'drawdown': 0.0}
-{'ts': '2019-02-11T00:00:00+00:00', 'equity': 1.0, 'position': 0.0, 'target_position': 0.0, 'price': 70.93, 'cost': 0.0, 'turnover': 0.0, 'pnl': 0.0, 'drawdown': 0.0, 'step': 0, 'episode_seed': 1515981520}
+{'ts': '2019-02-11T00:00:00+00:00', 'equity': 1.0, 'position': 0.0, 'target_position': 0.0, 'price': 70.93, 'cost': 0.0, 'turnover': 0.0, 'pnl': 0.0, 'drawdown': 0.0, 'step': 0, 'episode_seed': 1515981520, 'ruined': False}
 0.02544 False False
-{'ts': '2019-02-12T00:00:00+00:00', 'equity': 1.0257690012785907, 'position': 1.0, 'target_position': 1.0, 'price': 72.24, 'cost': 0.0005, 'turnover': 1.0, 'pnl': 0.02626900127859072, 'drawdown': 0.0, 'step': 1, 'episode_seed': 1515981520}
+{'ts': '2019-02-12T00:00:00+00:00', 'equity': 1.0257690012785907, 'position': 1.0, 'target_position': 1.0, 'price': 72.24, 'cost': 0.0005, 'turnover': 1.0, 'pnl': 0.02626900127859072, 'drawdown': 0.0, 'step': 1, 'episode_seed': 1515981520, 'ruined': False}
 ```
 
 The features are z-scored with each feature's own history up to the current bar (the default `normalize: expanding`), so nothing is fitted on future data. The observation belongs to the close of **2019-02-11** at 70.93. The agent chose to go long. That order was not filled at 70.93, which the agent has already seen. It was filled at the **open of 2019-02-12**, and the reward runs from the close of the 11th to the close of the 12th. Recompute it from the raw bars:
@@ -231,8 +238,8 @@ print(result.to_pandas()[["policy", "mean_return", "diff_mean", "diff_pvalue"]].
 [-0.14, -0.39, -0.84, -0.4, -0.13, 1.72, -0.99]
 statistics unchanged on the test period: True
          policy  mean_return  diff_mean  diff_pvalue
-0  buy_and_hold        0.122        NaN        NaN
-1               agent       -0.088      -0.210        0.001
+0  buy_and_hold        0.122        NaN          NaN
+1         agent       -0.088      -0.21        0.001
 ```
 
 Normalisation did not rescue the agent: it is again reliably below buy-and-hold on the test period (−0.088 against +0.122). It changed the numbers, not the verdict. `FrameStack` and `NormalizeObservation` compose (`rl.NormalizeObservation(rl.FrameStack(env, 4))`), and the experiment runner of step 8 builds the same chain from a `wrappers` list in the config. `rl.RecordEpisode` collects every step into a table and `rl.TimeLimit` shortens episodes.
@@ -384,7 +391,7 @@ The numbers equal those of the training run, because the evaluation episodes are
 
 ## 9. Use Gymnasium
 
-With the optional extra, importing `vietquant.rl.gym` registers the four environments with [Gymnasium](https://gymnasium.farama.org/). Observations become `float32` NumPy arrays and the spaces become Gymnasium spaces:
+With the optional extra, importing `vietquant.rl.gym` registers every environment of `vietquant rl envs` with [Gymnasium](https://gymnasium.farama.org/). Observations become `float32` NumPy arrays and the spaces become Gymnasium spaces:
 
 ```python
 import gymnasium as gym

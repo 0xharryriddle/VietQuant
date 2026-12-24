@@ -66,13 +66,31 @@ def test_entry_is_after_the_publish_date_and_drawdown_on_a_falling_book(tmp_path
 
 def test_timestamp_date_is_the_date_as_written(tmp_path: Path) -> None:
     feed = new_feed(tmp_path)
-    # 2026-01-05 23:30 in +07:00 is still 5 Jan for the publisher, 4 Jan in UTC
+    # 2026-01-05 23:30 in +07:00 is 16:30 UTC on 5 Jan: 5 Jan as written and in UTC
     add_signal(feed, "z1", "AAA", 1.0, 5, "2026-01-05T23:30:00+07:00")
     prices, _ = load_prices(write_prices(tmp_path / "p.csv"))
     assert (
         compute_track(feed_state(feed)["signals"], prices).results[0].entry_date.isoformat()
         == "2026-01-06"
     )
+
+
+def test_a_western_offset_never_enters_or_exits_at_a_close_already_printed(
+    tmp_path: Path,
+) -> None:
+    """23:00 on 5 Jan in California is 07:00 UTC on 6 Jan, after the 6 Jan close of every
+    Asian exchange (Tokyo 06:30 UTC): the first close the signal can take is 7 Jan.  The close
+    entry, 23:00 on 9 Jan in California (07:00 UTC on 10 Jan), exits at the 11 Jan close."""
+    feed = new_feed(tmp_path)
+    add_signal(feed, "jp1", "AAA", 1.0, 30, "2026-01-05T23:00:00-08:00")
+    close_signal(feed, signal_id="jp1", price=110.0, at="2026-01-09T23:00:00-08:00")
+    prices, _ = load_prices(write_prices(tmp_path / "p.csv"))
+    result = compute_track(feed_state(feed)["signals"], prices).results[0]
+    assert (result.entry_date.isoformat(), result.exit_date.isoformat()) == (
+        "2026-01-07",
+        "2026-01-11",
+    )
+    assert result.ret == pytest.approx(1.01**4 - 1)  # AAA rises 1% a calendar day
 
 
 def test_track_card_contract_and_determinism(tmp_path: Path) -> None:

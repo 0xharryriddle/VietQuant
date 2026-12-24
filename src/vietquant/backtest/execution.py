@@ -9,9 +9,20 @@ from __future__ import annotations
 
 import hashlib
 import math
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from dataclasses import dataclass, field, replace
+from decimal import (
+    ROUND_CEILING,
+    ROUND_FLOOR,
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    localcontext,
+)
 from typing import Protocol
 
 from vietquant.core.domain import (
@@ -30,10 +41,17 @@ from vietquant.markets.base import MarketRules, TickLadder
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
 _VOLUME_QUANTUM = Decimal("1e-9")
-_LADDER_EPS = Decimal("1e-12")
 _BPS = Decimal(10_000)
-# Parkinson range-volatility constant: sigma = ln(H/L) / (2 sqrt(ln 2)).
-_PARKINSON = 2 * Decimal(2).ln().sqrt()
+# The same precision at import and during a bar run, independent of notebook settings.
+BAR_CONTEXT = Context(
+    prec=28,
+    rounding=ROUND_HALF_EVEN,
+    Emin=-999999,
+    Emax=999999,
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
+with localcontext(BAR_CONTEXT):
+    _PARKINSON = 2 * Decimal(2).ln().sqrt()
 
 
 def _nonnegative(value: Decimal, name: str) -> Decimal:
@@ -172,10 +190,11 @@ class SlippageModel(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class LadderInstrument(Instrument):
-    """``instrument`` priced on a venue's tick ladder: ``round_price`` snaps to the ladder step in
-    force at the price (HOSE: 10 / 50 / 100 VND by price band), not to the flat ``tick_size``
-    that sizes orders.  The engine hands it to the fill models of symbols with market rules, so
-    slippage, trailing levels and ``TouchFill`` never produce an off-ladder price.  ``board_lot``
+    """``instrument`` priced on a venue's tick ladder: ``round_price``, ``tick_at`` and
+    ``shift_price`` use the step in force at the price (HOSE: 10 / 50 / 100 VND by price band),
+    not the flat ``tick_size`` that sizes orders.  Both engines hand it to the fill models of
+    symbols with market rules (strategies get it from ``Context.priced``), so slippage, trailing
+    levels, volume profiles and ``TouchFill`` never produce an off-ladder price.  ``board_lot``
     is the venue's board lot: a partial fill of an order of at least one board lot is cut to a
     multiple of it (an odd-lot remainder below it trades in any size)."""
 
@@ -185,6 +204,14 @@ class LadderInstrument(Instrument):
     def round_price(self, price: Decimal, side: Side | None = None) -> Decimal:
         assert self.ladder is not None
         return self.ladder.round(price, side)
+
+    def tick_at(self, price: Decimal) -> Decimal:
+        assert self.ladder is not None
+        return self.ladder.tick(price)
+
+    def shift_price(self, price: Decimal, ticks: Decimal | int) -> Decimal:
+        assert self.ladder is not None
+        return self.ladder.shift(price, ticks)
 
 
 def on_ladder(
@@ -426,9 +453,9 @@ class TransientImpact:
     displacement only accumulates); ``resilience -> infinity`` is purely temporary impact
     ``kappa * share / 2``.  Trades in the same bar (equal timestamps) do not decay.
 
-    The model is stateful: it updates its displacement on every quote, so use one instance per
-    run (``reset()`` clears it, and a timestamp that goes backwards resets it).  A fill the engine
-    later rejects still leaves its impact behind.
+    Direct calls to ``adjust`` book displacement. The bar engines start each run with a fresh
+    model, quote all-or-none baskets on a private copy and roll back refused fills. As with
+    the other volume-share models, participation is capped at one.
     """
 
     __slots__ = ("_state", "kappa", "resilience", "unit_ns")
@@ -450,6 +477,19 @@ class TransientImpact:
 
     def reset(self) -> None:
         self._state.clear()
+
+    def fresh(self) -> TransientImpact:
+        """Same parameters without displacements from another run."""
+        return TransientImpact(self.kappa, self.resilience, self.unit_ns)
+
+    def checkpoint(self, symbol: str) -> tuple[int, Decimal] | None:
+        return self._state.get(symbol)
+
+    def restore(self, symbol: str, state: tuple[int, Decimal] | None) -> None:
+        if state is None:
+            self._state.pop(symbol, None)
+        else:
+            self._state[symbol] = state
 
     def displacement(self, symbol: str, ts_ns: int) -> Decimal:
         """Signed price displacement (fraction of price) still in force at ``ts_ns``."""
@@ -482,15 +522,32 @@ class TransientImpact:
 # -- limit-fill policies -----------------------------------------------------------------
 
 
-def _levels(bar: Bar, instrument: Instrument, max_levels: int) -> tuple[int, int, int]:
-    """``(first_tick, last_tick, step)`` of the price levels inside ``[low, high]``."""
-    tick = instrument.tick_size
-    first = int((bar.low / tick).to_integral_value(rounding=ROUND_CEILING))
-    last = int((bar.high / tick).to_integral_value(rounding=ROUND_FLOOR))
-    if first > last:  # off-grid bar narrower than a tick: one level at the low
-        first = last = int((bar.low / tick).to_integral_value(rounding=ROUND_FLOOR))
-    step = max(1, -(-(last - first + 1) // max_levels))
-    return first, last, step
+def _levels(bar: Bar, instrument: Instrument, max_levels: int) -> tuple[list[Decimal], Decimal]:
+    """The price levels inside ``[low, high]``, ascending, on the instrument's grid (its tick
+    ladder where it has one) and the spacing at the top.  A bar with more than ``max_levels``
+    keeps every n-th level and the highest."""
+    ladder = getattr(instrument, "ladder", None)
+    steps = ((_ZERO, instrument.tick_size),) if ladder is None else ladder.steps
+    runs: list[tuple[range, Decimal]] = []
+    for i, (bound, tick) in enumerate(steps):
+        first = (max(bar.low, bound) / tick).to_integral_value(rounding=ROUND_CEILING)
+        last = (bar.high / tick).to_integral_value(rounding=ROUND_FLOOR)
+        if i + 1 < len(steps):  # the next bound itself is quoted in the next tick
+            last = min(last, (steps[i + 1][0] / tick).to_integral_value(rounding=ROUND_CEILING) - 1)
+        if first <= last:
+            runs.append((range(int(first), int(last) + 1), tick))
+    if not runs:  # off-grid bar narrower than a tick: one level at the low
+        return [instrument.round_price(bar.low, Side.BUY)], instrument.tick_at(bar.low)
+    every = max(1, -(-sum(len(run) for run, _ in runs) // max_levels))
+    prices: list[Decimal] = []
+    skip = 0
+    for run, tick in runs:
+        prices += [n * tick for n in run[skip::every]]
+        skip = (skip - len(run)) % every
+    run, tick = runs[-1]
+    if prices[-1] != run[-1] * tick:
+        prices.append(run[-1] * tick)
+    return prices, every * tick
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,9 +558,10 @@ class VolumeProfile:
     price ``(high + low + close) / 3``) or ``"path"`` (the bar is walked open -> low -> high ->
     close for an up bar, open -> high -> low -> close for a down bar, each leg carrying a third
     of the volume spread evenly over the levels it crosses).  The distributed volumes always sum
-    to the bar volume exactly.  Levels are the instrument's own tick grid; a bar with more than
-    ``max_levels`` levels is coarsened to a multiple of the tick.  This is a model of where
-    volume traded, not an observation: no intrabar data is used.
+    to the bar volume exactly.  Levels are the instrument's own tick grid (the venue's tick
+    ladder for a symbol with market rules); a bar with more than ``max_levels`` levels is
+    coarsened to a multiple of the tick.  This is a model of where volume traded, not an
+    observation: no intrabar data is used.
     """
 
     shape: str = "uniform"
@@ -517,13 +575,8 @@ class VolumeProfile:
 
     def distribute(self, bar: Bar, instrument: Instrument) -> tuple[tuple[Decimal, Decimal], ...]:
         """``((price, volume), ...)`` in ascending price order."""
-        first, last, step = _levels(bar, instrument, self.max_levels)
-        ticks = list(range(first, last + 1, step))
-        if ticks[-1] != last:
-            ticks.append(last)
-        tick = instrument.tick_size
-        prices = [t * tick for t in ticks]
-        weights = self._weights(bar, prices, tick * step)
+        prices, spacing = _levels(bar, instrument, self.max_levels)
+        weights = self._weights(bar, prices, spacing)
         total_weight = sum(weights)
         out: list[tuple[Decimal, Decimal]] = []
         left = bar.volume
@@ -534,12 +587,12 @@ class VolumeProfile:
         out.append((prices[-1], left))
         return tuple(out)
 
-    def _weights(self, bar: Bar, prices: list[Decimal], tick: Decimal) -> list[Decimal]:
+    def _weights(self, bar: Bar, prices: list[Decimal], spacing: Decimal) -> list[Decimal]:
         if self.shape == "uniform" or len(prices) == 1:
             return [_ONE] * len(prices)
         if self.shape == "triangular":
             mode = (bar.high + bar.low + bar.close) / 3
-            span = max(mode - bar.low, bar.high - mode) + tick
+            span = max(mode - bar.low, bar.high - mode) + spacing
             return [span - abs(p - mode) for p in prices]
         legs = (
             (bar.open, bar.low, bar.high, bar.close)
@@ -549,9 +602,9 @@ class VolumeProfile:
         weights = [_ZERO] * len(prices)
         for a, b in zip(legs, legs[1:], strict=False):
             lo, hi = min(a, b), max(a, b)
-            hit = [i for i, p in enumerate(prices) if lo - tick < p <= hi or p == lo]
+            hit = range(max(bisect_right(prices, lo) - 1, 0), bisect_right(prices, hi))
             if not hit:
-                hit = [min(range(len(prices)), key=lambda i: abs(prices[i] - lo))]
+                hit = range(1)  # a leg below the lowest level: that level
             for i in hit:
                 weights[i] += _ONE / len(hit)
         return [w if w else Decimal("1e-12") for w in weights]
@@ -582,7 +635,8 @@ class TouchFill:
       otherwise at the limit as a maker.
     * ``"through"``: the market must trade through the limit by ``through_ticks`` ticks (buy:
       ``low <= limit - through_ticks * tick``).  ``tick`` optionally maps a price to the tick in
-      force there (e.g. ``rules.ladder.tick``); the default is ``instrument.tick_size``.
+      force there; the default is the instrument's own (:meth:`Instrument.shift_price`: the
+      venue's ladder for a symbol with market rules).
     * ``"prob"``: a touch fills with probability ``p``, drawn from ``(seed, order id, bar
       timestamp)`` so the outcome is reproducible and does not depend on other orders or on the
       order of processing.  An open that is already marketable still fills at the open.
@@ -628,16 +682,12 @@ class TouchFill:
 
     def _through_level(self, limit: Decimal, buy: bool, instrument: Instrument) -> Decimal:
         """The price ``through_ticks`` ticks beyond ``limit``; every step uses the tick in force
-        where it starts (a buy steps down, so from a ladder bound it takes the lower tick)."""
-        ladder = getattr(instrument, "ladder", None)
+        where it starts."""
+        if self.tick is None:
+            return instrument.shift_price(limit, -self.through_ticks if buy else self.through_ticks)
         level = limit
         for _ in range(self.through_ticks):
-            if self.tick is not None:
-                tick = self.tick(level)
-            elif ladder is not None:
-                tick = ladder.tick(level - _LADDER_EPS if buy else level)
-            else:
-                tick = instrument.tick_size
+            tick = self.tick(level)
             level = level - tick if buy else level + tick
         return level
 
@@ -714,14 +764,62 @@ class ZeroVolumeGuard:
     volume in the data seen so far carries no volume data at all (``Bar`` cannot tell "unknown"
     from "zero"): its bars keep filling and the symbol is listed in :attr:`unknown`.  The owner
     calls :meth:`observe` for every bar it sees; :attr:`refused` counts the refused attempts per
-    symbol."""
+    symbol.
 
-    __slots__ = ("positive", "refused", "unknown")
+    It also counts the fills that deserve a warning: more than the bar's volume
+    (:attr:`exceeded`), and buys at the day's ceiling or sells at its floor (:attr:`at_limit`);
+    and it lists the symbols whose daily limits are approximate (:attr:`averaged`)."""
+
+    __slots__ = ("at_limit", "averaged", "exceeded", "positive", "refused", "unknown")
 
     def __init__(self) -> None:
         self.positive: set[str] = set()
         self.refused: dict[str, int] = {}
         self.unknown: dict[str, int] = {}  # symbol -> fills attempted on a zero-volume bar
+        self.exceeded: dict[str, int] = {}  # symbol -> bars over the reported main-board volume
+        self.at_limit: dict[str, int] = {}  # symbol -> buys at the ceiling, sells at the floor
+        self.averaged: set[str] = set()  # ordered symbols whose band is centred on an average
+
+    def booked(self, symbol: str, used: Decimal, total: Decimal, volume: Decimal) -> None:
+        """Only accepted fills count. Report the first crossing on each positive-volume bar."""
+        if volume > 0 and used <= volume < total:
+            self.exceeded[symbol] = self.exceeded.get(symbol, 0) + 1
+
+    def exceeded_note(self) -> str:
+        names = ", ".join(f"{s}: {n}" for s, n in sorted(self.exceeded.items()))
+        return (
+            f"Simulated fills exceeded reported bar volume ({names}). "
+            "Check volume units and set max_participation before relying on these fills."
+        )
+
+    def limit_fill(self, fill: Fill, limits: tuple[Decimal, Decimal] | None) -> None:
+        """Count an accepted ``fill`` that bought at the ceiling or sold at the floor of the day's
+        ``(floor, ceiling)``."""
+        if limits is None:
+            return
+        buy = fill.side is Side.BUY
+        if fill.price >= limits[1] if buy else fill.price <= limits[0]:
+            self.at_limit[fill.symbol] = self.at_limit.get(fill.symbol, 0) + 1
+
+    def at_limit_note(self) -> str:
+        names = ", ".join(f"{s}: {n}" for s, n in sorted(self.at_limit.items()))
+        return (
+            f"{sum(self.at_limit.values())} fill(s) at the day's price limit ({names}): a buy at "
+            "the ceiling or a sell at the floor waits behind a queue that bars do not show, so "
+            "these fills are optimistic; max_participation caps their size"
+        )
+
+    def ordered(self, symbol: str, rules: MarketRules) -> None:
+        """Note an order checked against limits that bars can only approximate."""
+        if rules.reference_price == "average" and rules.band is not None:
+            self.averaged.add(symbol)
+
+    def averaged_note(self) -> str:
+        return (
+            f"{', '.join(sorted(self.averaged))}: price limits were taken from the last close, "
+            "but the exchange centres them on the previous session's average matched price; an "
+            "order or a bar near a limit can be judged wrongly by the gap between the two prices"
+        )
 
     def observe(self, symbol: str, volume: Decimal) -> None:
         if volume > 0:
@@ -751,10 +849,13 @@ class ZeroVolumeGuard:
         )
 
     def notes(self) -> tuple[str, ...]:
-        """One line for the refusals and one for the volume-unknown instruments (empty if none)."""
+        """One message per observed issue, never an estimate of executable size."""
         return (
             *((self.refused_note(),) if self.refused else ()),
             *((self.unknown_note(),) if self.unknown else ()),
+            *((self.exceeded_note(),) if self.exceeded else ()),
+            *((self.at_limit_note(),) if self.at_limit else ()),
+            *((self.averaged_note(),) if self.averaged else ()),
         )
 
 
@@ -807,6 +908,25 @@ class BarExecutionModel:
                 raise ValueError("type_participation values must lie in (0, 1]")
         object.__setattr__(self, "slip_types", _slip_kinds(self.slip_types))
         _nonnegative(self.auction_bps, "auction_bps")
+
+    def for_run(self) -> BarExecutionModel:
+        """A fresh queue, guard and built-in price impact for an independent bar venue."""
+        model = self.slippage
+        return replace(
+            self,
+            fill=replace(self.fill),
+            slippage=model.fresh() if isinstance(model, TransientImpact) else model,
+            guard=ZeroVolumeGuard(),
+        )
+
+    def basket_trial(self) -> BarExecutionModel:
+        """Advance displacement across preview legs, never on the real execution path."""
+        model = self.slippage
+        if not isinstance(model, TransientImpact):
+            return self
+        trial = model.fresh()
+        trial._state.update(model._state)
+        return replace(self, slippage=trial)
 
     def execute(
         self,

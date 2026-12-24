@@ -78,7 +78,7 @@ agent beats round_robin: +12.82, p=0.002
 agent beats cheapest_fee: +19.82, p=0.002
 agent does not beat oracle: -9.948, p=0.002
 warning: Simulated results on caller-supplied or synthetic data; not evidence of tradable performance, venue rules or execution quality.
-warning: The agent does not beat oracle: -9.948, p=0.002
+warning: The agent does not beat oracle (mean difference -9.948, paired p = 0.002).
 ```
 
 Here a learner works: the linear Q-agent beats the observation-only greedy router by 8.9 basis points per episode (p = 0.002 on the same 60 episodes), beats round robin and the naive cheapest-fee rule, and stays 9.9 behind the oracle, which no real router can match because it reads hidden state. The environment reports pseudo-regret per step in `info["regret"]`. For the rule baselines:

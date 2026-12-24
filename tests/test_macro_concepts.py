@@ -23,7 +23,9 @@ Templates, each fetched for at least three countries:
   plus USA, IND, ZAF, MEX, KOR for the government-finance ones (sparse for some countries).
 
 Overrides, keyless ones fetched once: ``bls`` CPI-U, core CPI, unemployment (WPSFD4 hit the BLS
-daily quota); ``boe`` Bank rate, SONIA, 10y gilt; ``snb`` policy rate, SARON, 10y, CHF/USD;
+daily quota; the NSA ids CUUR0000SA0, CUUR0000SA0L1E and WPUFD4 behind the 12-month concepts
+were fetched on 2026-12-23, WPUFD4 2026-11 = 159.184 as FRED PPIFID shows);
+``boe`` Bank rate, SONIA, 10y gilt; ``snb`` policy rate, SARON, 10y, CHF/USD;
 ``bcb`` 432, 13522, 24369, 1; ``boj`` FM01/STRDCLUCON, FM08/FXERD04, MD02/MAM1YAM2M2MO;
 ``hkma`` HIBOR 3m and spot HKD/USD; ``bnm:opr``; ``ecb`` MRR, EXR, M3, Euribor; DBnomics NBS
 (China: data stops in 2026-02 on DBnomics).  ``bnm:kl-usd-reference-rate`` was refused by
@@ -201,9 +203,9 @@ def test_vietnamese_catalogues_use_canonical_concepts_and_chain() -> None:
 
 def test_chain_order_national_regional_global() -> None:
     usa = concepts.candidates("cpi_yoy", "USA")
-    assert usa[0] == "bls:CUSR0000SA0|yoy"
-    assert usa[-2:] == ("worldbank:USA.FP.CPI.TOTL.ZG", "fred:CPIAUCSL|yoy")  # keyed: last
-    assert usa.index("imf:CPI/USA.CPI._T.YOY_PCH_PA_PT.M") < usa.index("fred:CPIAUCSL|yoy")
+    assert usa[0] == "bls:CUUR0000SA0|yoy"
+    assert usa[-2:] == ("worldbank:USA.FP.CPI.TOTL.ZG", "fred:CPIAUCNS|yoy")  # keyed: last
+    assert usa.index("imf:CPI/USA.CPI._T.YOY_PCH_PA_PT.M") < usa.index("fred:CPIAUCNS|yoy")
 
     deu = concepts.candidates("cpi_yoy", "DEU")
     assert deu[0] == "eurostat:prc_hicp_minr/M.RCH_A.TOTAL.DE"
@@ -221,6 +223,42 @@ def test_chain_order_national_regional_global() -> None:
     assert len(set(vnm)) == len(vnm)
     with pytest.raises(MacroError):
         concepts.candidates("cpi_yoy", "XXX")
+
+
+def test_us_cpi_yoy_matches_the_published_12_month_change(store: MacroStore) -> None:
+    # BLS index values (api.bls.gov v1, read 2026-12-23).  The CPI news release for August 2024
+    # gives the 12-month change of all items before seasonal adjustment as 2.5 percent; the
+    # seasonally adjusted index would give 2.6.
+    for code, august_2023, august_2024 in (
+        ("CUSR0000SA0", "306.082", "314.062"),
+        ("CUUR0000SA0", "307.026", "314.796"),
+    ):
+        store.ingest(
+            result(
+                f"bls:{code}",
+                "M",
+                [
+                    pt("2023-08", august_2023, "2023-09-13T12:30:00"),
+                    pt("2024-08", august_2024, "2024-09-11T12:30:00"),
+                ],
+            )
+        )
+    got = concepts.world_panel(store, "cpi_yoy", ["USA"], prefer="chain")
+    assert round(got["value"][0], 1) == 2.5
+
+
+def test_euro_area_series_serve_only_members_on_the_as_of_day(store: MacroStore) -> None:
+    # Bulgaria joined the euro area on 2026-01-01.  Before, its currency was the lev, pegged at
+    # 1.95583 per euro, so with 1.14 USD per EUR one dollar cost 1.95583 / 1.14 = 1.7156 lev.
+    ecb = "ecb:EXR/D.USD.EUR.SP00.A"
+    store.ingest(result(ecb, "D", [pt("2025-05-30", "1.14", "2025-05-30T15:00:00")]))
+    imf = "imf:ER/BGR.XDC_USD.PA_RT.M"
+    store.ingest(result(imf, "M", [pt("2025-04", "1.7156", "2025-05-20T00:00:00")]))
+    june = concepts.world_panel(store, "fx_usd", ["BGR"], as_of=at("2025-06-01T00:00:00"))
+    assert list(june["series_id"]) == [imf]
+    assert june["value"][0] == pytest.approx(1.95583 / 1.14, abs=1e-4)
+    assert ecb + "|inv" not in concepts.candidates("fx_usd", "BGR", date(2025, 12, 31))
+    assert concepts.candidates("fx_usd", "BGR", date(2026, 1, 1))[0] == ecb + "|inv"
 
 
 def test_bis_is_skipped_without_an_iso2_code() -> None:
@@ -403,7 +441,7 @@ def test_sync_falls_back_skips_keys_and_stops_at_first_success(
     ok_id = "imf:CPI/USA.CPI._T.YOY_PCH_PA_PT.M"
     assert chain.index(ok_id) == 1
     plan = {
-        "bls:CUSR0000SA0": AdapterError("bls: daily threshold reached"),
+        "bls:CUUR0000SA0": AdapterError("bls: daily threshold reached"),
         ok_id.replace("|yoy", ""): ("M", [pt("2026-09", "3.7")]),
     }
     seen: list[tuple[int, int]] = []
@@ -416,7 +454,7 @@ def test_sync_falls_back_skips_keys_and_stops_at_first_success(
     )
     (row,) = report.rows
     assert row[:4] == ("cpi_yoy", "USA", ok_id, "ok")
-    assert "bls:CUSR0000SA0: bls: daily threshold reached" in row[4]
+    assert "bls:CUUR0000SA0: bls: daily threshold reached" in row[4]
     assert "fred" not in row[4]  # the keyed candidates come last and are never reached
     assert [c[0] for c in Fake.calls] == [
         "bls",
@@ -469,6 +507,16 @@ def test_sync_widens_start_for_transforms_and_shares_fetches(store: MacroStore) 
     rep = concepts.sync(store, ["policy_rate"], ["DEU", "FRA", "ITA"], provider_factory=factory(ea))
     assert [r[3] for r in rep.rows] == ["ok"] * 3
     assert len([c for c in Fake.calls if c[0] == "ecb"]) == 1
+
+
+def test_sync_widens_a_leap_day_start_to_28_february(store: MacroStore) -> None:
+    sid = "imf:CPI/THA.CPI._T.IX.M"
+    plan = {sid: ("M", [pt("2023-02", "100"), pt("2024-02", "101")])}
+    rep = concepts.sync(
+        store, ["cpi_yoy"], ["THA"], start="2024-02-29", provider_factory=factory(plan)
+    )
+    assert rep.rows[0][2] == sid + "|yoy"
+    assert ("imf", "CPI/THA.CPI._T.IX.M", "2023-02-28") in Fake.calls
 
 
 def test_sync_then_world_panel_round_trip(store: MacroStore) -> None:

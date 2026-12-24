@@ -63,6 +63,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, ClassVar
 
+from vietquant.distribution import extra_install_command
 from vietquant.rl.agents import Agent, Record, _argmax, _check_mask, _int, _num
 from vietquant.rl.core import Env
 from vietquant.rl.spaces import Box, Discrete
@@ -83,7 +84,6 @@ __all__ = [
 ]
 
 _STATE_VERSION = 1
-_EXTRA_HINT = "install the optional [drl] extra: pip install 'vietquant[drl]'"
 _DISTRIBUTIONS = ("none", "c51", "qr")
 
 
@@ -96,7 +96,7 @@ def _torch() -> Any:
     try:
         import torch
     except ModuleNotFoundError:
-        raise ValueError(f"torch agents need PyTorch; {_EXTRA_HINT}") from None
+        raise ValueError(f"torch agents need PyTorch; {extra_install_command('drl')}") from None
     return torch
 
 
@@ -521,7 +521,8 @@ class TorchDQNAgent(Agent):
         z = self._support()
         dz = (self.v_max - self.v_min) / (self.n_atoms - 1)
         tz = (r[:, None] + bootstrap[:, None] * z[None, :]).clamp(self.v_min, self.v_max)
-        b = (tz - self.v_min) / dz
+        # float rounding can put tz = v_max a hair above the last atom: keep b inside the support
+        b = ((tz - self.v_min) / dz).clamp(0, self.n_atoms - 1)
         lower, upper = b.floor().long(), b.ceil().long()
         probs = torch.softmax(next_logits, dim=-1)
         # when b is an integer, lower == upper and both weights below would be 0: give it all

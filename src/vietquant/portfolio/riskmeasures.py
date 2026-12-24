@@ -205,7 +205,11 @@ def drawdown_path(r: Sequence[float], compounded: bool = False) -> list[float]:
 
 
 def max_drawdown(r: Sequence[float], compounded: bool = False) -> float:
-    """Largest drawdown of the path (see :func:`drawdown_path`)."""
+    """Largest drawdown of the path (see :func:`drawdown_path`).
+
+    The default additive path is not the drawdown reports show, which compounds wealth
+    (:func:`vietquant.analytics.max_drawdown`); ``compounded=True`` gives that number as a
+    positive loss."""
     return max(drawdown_path(r, compounded))
 
 

@@ -16,6 +16,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
+from vietquant.distribution import extra_install_command
+
 _INDEX_COLUMNS = ("ts", "timestamp", "date", "t")
 
 
@@ -106,13 +109,15 @@ def run_methods(args: argparse.Namespace) -> int:
     from vietquant.data.frames import DataError
 
     try:
+        inputs = ["data_file", "assets", "candidates", "controls", "panel"]
+        _refuse_input_overwrite(args, inputs, ["out"])
         return _HANDLERS[args.methods_command](args)
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] == "pyarrow":
-            return _fail("Parquet input needs optional packages: install vietquant[data]")
+            return _fail(f"Parquet input needs optional packages: {extra_install_command('data')}")
         raise
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
     except DataError as exc:
         return _fail(str(exc))
     except (ValueError, TypeError) as exc:

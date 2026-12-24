@@ -512,6 +512,8 @@ def test_rejected_inputs():
         fit_gev([1.0, 2.0, 3.0])
     with pytest.raises(ValueError, match="constant"):
         fit_gev([2.0] * 12)
+    with pytest.raises(ValueError, match="constant"):  # constant up to an ulp
+        fit_gev([0.3 if i % 2 else 0.1 + 0.2 for i in range(12)])
     with pytest.raises(ValueError, match="sigma"):
         gev_cdf(1.0, 0.0, 0.0, 0.1)
     with pytest.raises(ValueError, match="p must"):

@@ -37,7 +37,7 @@ python examples/agents/mcp_session.py /tmp/vq28
 
 ```text
 protocol 2025-11-25, 47 tools
-dataset ds_3601101225: ['AAA', 'BBB', 'CCC', 'DDD'], research view ends 2020-12-31 (580 bars)
+dataset ds_73b87b1be8: ['AAA', 'BBB', 'CCC', 'DDD'], research view ends 2020-12-31 (580 bars)
 backtest trial 1: total return 36.35%, Sharpe 1.09, max drawdown -18.87%
 resource links: vietquant://runs/1/summary.json, vietquant://runs/1/equity.csv, vietquant://runs/1/trades.csv, vietquant://runs/1/charts/equity.png
 equity.csv: 580 rows, columns timestamp,equity,cash,drawdown,return
@@ -49,6 +49,8 @@ study: 1 trial(s), verdict insufficient
 ```
 
 What to notice:
+
+- **Use the handle the server returns.** The identifier here is from the v2 data fingerprint. Clients should not derive it from the symbol list, seed or digest prefix.
 
 - **The lockbox holds.** The dataset has 600 days from 2019-06-01, but the server was started with `--seal 2021-01-01`. The dataset, the backtest, the CSV and every chart therefore stop at 2020-12-31. No tool or resource returns a bar from the sealed segment.
 - **Results point at their data.** `backtest` returns `resource_link` blocks. The agent reads `equity.csv` with `resources/read` and can recompute the drawdown itself instead of trusting the summary.

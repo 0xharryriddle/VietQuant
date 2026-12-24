@@ -10,14 +10,24 @@ Safety rules the code enforces:
 
 * only users listed in the config are answered, each with a role (``viewer`` < ``trader`` <
   ``admin``), and only in a private chat with the bot or a group listed in ``group_chats``;
+* re-arming a kill switch (``/resume``, or ``/run`` of a session whose switch is armed) needs
+  the re-arm permission (``rearm_users``, default the admins; a ``trader`` also for a paper
+  session), and its line goes to the session's kill-switch audit file, synced, before anything
+  is cleared;
 * a command that adds risk (start, resume, tune, A/B, flatten) asks for a button press by the
   same user within ``confirm_s``; commands that cut risk (pause, kill-all, stop) act at once;
-* a command that waited in Telegram's queue longer than ``stale_command_s`` (the bot was down)
-  is not executed if it changes anything;
+* a command that starts a session or adds risk (run, resume, tune, A/B) and that Telegram dated
+  more than ``stale_command_s`` before this machine's clock (the bot was down, or the clock is
+  fast) is not executed, nor is such a button from a screen drawn before the bot started;
+  commands that only cut risk (pause, kill-all, flatten, stop) always run;
+* one bot per state directory: :func:`lock_state_dir` holds an exclusive ``flock`` on
+  ``state_dir/bot.lock`` while the bot runs, and a second bot is refused;
 * live sessions need the ``admin`` role for every risk-adding command, and can only start when
   the bot was launched with ``--allow-live``, the config says ``"allow_live": true`` and
   ``VIETQUANT_ALLOW_MAINNET=1`` (the node then applies its own live checks);
-* every command, its outcome and who sent it go to ``audit.jsonl`` in the state directory.
+* every command, its outcome and who sent it go to ``audit.jsonl`` in the state directory; a
+  line that cannot be written is counted and alerted, never silently lost;
+* research jobs run with an allowlisted environment: no broker key reaches them.
 
 Operating rules (see ``docs/bot.md``): a session paused or stopped from the chat stays down
 across restarts and ``autostart`` until ``/run``; urgent alerts are retried for a day and kept
@@ -34,6 +44,7 @@ import logging
 import os
 import secrets
 import shutil
+import socket
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
@@ -41,7 +52,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Protocol
+from typing import IO, Any, Protocol
 
 from vietquant.bot import views
 from vietquant.bot.config import ROLES, BotConfig, zone
@@ -50,7 +61,12 @@ from vietquant.bot.sessions import Resumed, Session, SessionError, SessionManage
 from vietquant.bot.text import Raw, esc, num, pre, qty, split, t, table
 from vietquant.stats.sequential import sample_size_paired
 
-__all__ = ["Bot", "Command", "Transport"]
+try:  # POSIX advisory lock: one bot per state directory
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+
+__all__ = ["Bot", "BotLockError", "Command", "Transport", "lock_state_dir"]
 
 log = logging.getLogger("vietquant.bot")
 
@@ -137,6 +153,7 @@ class Context:
     args: list[str]
     rest: str
     date: int
+    stale_button: bool = False  # a control button drawn before this bot process started
 
     async def reply(self, text: str, **kwargs: Any) -> Any:
         last = None
@@ -159,7 +176,7 @@ class Command:
     usage: str
     help_vi: str
     help_en: str
-    mutating: bool = False
+    raises_risk: bool = False  # starts a session or adds risk: refused when stale
 
 
 @dataclass
@@ -188,6 +205,7 @@ class _Stats:
     denied: int = 0
     strangers: int = 0
     errors: int = 0
+    audit_errors: int = 0
 
 
 class Bot:
@@ -217,6 +235,7 @@ class Bot:
             timeout_s=config.research_timeout_s,
             max_jobs=config.research_jobs,
             hide_env=(config.token_env, config.token_env + "_FILE"),
+            pass_env=config.research_env,
             max_memory_mb=config.research_max_memory_mb,
         )
         self.jobs.on_done = self._on_job_done
@@ -225,7 +244,10 @@ class Bot:
         self._rate: dict[int, deque[float]] = {}
         self._muted: set[int] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
-        self._audit = _AuditLog(config.state_dir / "audit.jsonl")
+        self._audit = _AuditLog(config.state_dir / "audit.jsonl", on_error=self._audit_failed)
+        self._audit_alerted = 0.0
+        self.boot = secrets.token_hex(3)  # in control buttons; an earlier process drew others
+        self._lock: IO[str] | None = None
         self._stop = asyncio.Event()
         self._stopping = False
         self._bot_alerted: dict[str, float] = {}
@@ -247,9 +269,9 @@ class Bot:
         help_vi: str,
         help_en: str,
         *,
-        mutating: bool = False,
+        raises_risk: bool = False,
     ) -> None:
-        self.commands[name] = Command(name, handler, role, usage, help_vi, help_en, mutating)
+        self.commands[name] = Command(name, handler, role, usage, help_vi, help_en, raises_risk)
 
     def _register(self) -> None:
         a = self._add
@@ -298,9 +320,9 @@ class Bot:
             "/run phiên [phút]",
             "chạy một phiên",
             "start a session",
-            mutating=True,
+            raises_risk=True,
         )
-        a("stop", self.cmd_stop, "trader", "/stop phiên", "dừng phiên", "stop", mutating=True)
+        a("stop", self.cmd_stop, "trader", "/stop phiên", "dừng phiên", "stop")
         a(
             "pause",
             self.cmd_pause,
@@ -308,16 +330,15 @@ class Bot:
             "/pause [phiên]",
             "tạm dừng (kill switch)",
             "pause (kill switch)",
-            mutating=True,
         )
         a(
             "resume",
             self.cmd_resume,
-            "trader",
+            "viewer",  # the re-arm permission is checked by the command itself
             "/resume [phiên]",
             "chạy lại sau khi tạm dừng",
             "resume",
-            mutating=True,
+            raises_risk=True,
         )
         a(
             "flatten",
@@ -326,7 +347,6 @@ class Bot:
             "/flatten [phiên]",
             "tạm dừng và đóng vị thế",
             "pause and close positions",
-            mutating=True,
         )
         a(
             "killall",
@@ -335,7 +355,6 @@ class Bot:
             "/killall",
             "tạm dừng mọi phiên",
             "pause every session",
-            mutating=True,
         )
         a(
             "set",
@@ -344,7 +363,7 @@ class Bot:
             "/set [phiên[:chiến_lược]] tham_số giá_trị",
             "chỉnh tham số",
             "tune a parameter",
-            mutating=True,
+            raises_risk=True,
         )
         a(
             "ab",
@@ -355,7 +374,7 @@ class Bot:
             "| /ab status | /ab stop",
             "thử nghiệm A/B trực tiếp",
             "live A/B test",
-            mutating=True,
+            raises_risk=True,
         )
         a("price", self.cmd_price, "viewer", "/price BTC", "giá, sổ lệnh, funding", "market")
         a(
@@ -394,7 +413,9 @@ class Bot:
     # -- lifecycle ------------------------------------------------------------------------------
 
     async def run(self) -> None:
-        """Start the transport and the background loops; return after :meth:`stop`."""
+        """Lock the state directory, start the transport and the background loops; return after
+        :meth:`stop`.  Raises :class:`BotLockError` when another bot holds the directory."""
+        self._lock = lock_state_dir(self.config.state_dir)
         start = getattr(self.transport, "start", None)
         if start is not None:
             await start(self.on_updates)
@@ -565,6 +586,9 @@ class Bot:
             await close()
         self._save_state()
         self._audit.close()
+        if self._lock is not None:
+            self._lock.close()  # closing the descriptor releases the flock
+            self._lock = None
         self._stop.set()
 
     def request_stop(self) -> None:
@@ -607,7 +631,7 @@ class Bot:
                 self._spawn(self._on_message(update["message"]))
 
     async def _on_message(self, message: dict[str, Any]) -> None:
-        text = message.get("text") or ""
+        text: str = message.get("text") or ""
         sender = (message.get("from") or {}).get("id")
         chat = message.get("chat") or {}
         chat_id, chat_type = chat.get("id"), chat.get("type")
@@ -663,9 +687,12 @@ class Bot:
             await ctx.reply(ctx.t("denied", command=ctx.command, need=spec.role, role=ctx.role))
             return
         age = self.clock() - ctx.date if ctx.date else 0
-        if spec.mutating and age > self.config.stale_command_s:
+        if spec.raises_risk and (ctx.stale_button or age > self.config.stale_command_s):
             self._log(ctx.user, ctx.chat, ctx.command, "stale", ctx.rest)
-            await ctx.reply(ctx.t("stale", command=ctx.command, age=int(age)))
+            if ctx.stale_button:
+                await ctx.reply(ctx.t("stale_button", command=ctx.command))
+            else:
+                await ctx.reply(ctx.t("stale", command=ctx.command, age=int(age)))
             return
         try:
             await spec.handler(ctx)
@@ -682,6 +709,40 @@ class Bot:
             await ctx.reply(
                 ctx.t("error", command=ctx.command, error=f"{type(exc).__name__}: {exc}")
             )
+
+    def _audit_failed(self, exc: Exception) -> None:
+        """A line of ``audit.jsonl`` was lost: count it, log it, alert at most once an hour."""
+        self.stats.audit_errors += 1
+        log.error("audit.jsonl line not written: %s: %s", type(exc).__name__, exc)
+        now = time.monotonic()
+        if self._audit_alerted and now - self._audit_alerted < 3600:
+            return
+        self._audit_alerted = now
+        with contextlib.suppress(RuntimeError):  # no running loop yet: the log line stays
+            asyncio.get_running_loop()
+            self._broadcast_nowait(
+                t(self.config.lang, "audit_failed", error=f"{type(exc).__name__}: {exc}"),
+                urgent=True,
+            )
+
+    def on_signal_kill(self) -> None:
+        """SIGUSR1: pause every running session (each one's kill switch), as ``/killall``."""
+        names = self.sessions.pause_all(by="SIGUSR1")
+        self._log(0, 0, "sigusr1", "ok", ",".join(names))
+        self._broadcast_nowait(
+            t(self.config.lang, "killall", n=len(names), names=", ".join(names) or "-"),
+            urgent=True,
+        )
+
+    def _may_rearm(self, ctx: Context, session: Session) -> None:
+        """Refuse unless ``ctx.user`` may re-arm ``session``: listed in ``rearm_users`` (default
+        the admins), or a ``trader`` re-arming a paper session."""
+        if self.config.may_rearm(ctx.user):
+            return
+        if session.spec.mode == "paper" and _RANK[ctx.role] >= _RANK["trader"]:
+            return
+        self.stats.denied += 1
+        raise SessionError("rearm_denied", command=ctx.command, role=ctx.role)
 
     def _log(self, user: int, chat: int, command: str, outcome: str, args: str) -> None:
         row = {
@@ -709,10 +770,8 @@ class Bot:
             buttons=[[(ctx.t("confirm_yes"), f"y:{nonce}"), (ctx.t("confirm_no"), f"n:{nonce}")]],
         )
 
-    def _chat_allowed(self, user: int, chat: Any, chat_type: Any) -> bool:
+    def _chat_allowed(self, user: int, chat: int, chat_type: Any) -> bool:
         """Private chats with the user themself, and the configured groups."""
-        if chat is None:
-            return False
         return (chat_type == "private" and chat == user) or chat in self.config.group_chats
 
     async def _on_callback(self, query: dict[str, Any]) -> None:
@@ -725,8 +784,13 @@ class Bot:
         callback_id = str(query.get("id") or "")
         lang = self.config.lang
         role = None if user is None else self.config.role(int(user))
-        allowed = role is not None and self._chat_allowed(int(user), chat, chat_info.get("type"))
-        if self.setup or not allowed:
+        if (
+            self.setup
+            or user is None
+            or role is None
+            or chat is None
+            or not self._chat_allowed(int(user), chat, chat_info.get("type"))
+        ):
             self.stats.strangers += 1
             if callback_id:
                 self.transport.answer(callback_id)
@@ -739,7 +803,7 @@ class Bot:
         if pending is None or pending.expires < time.monotonic():
             self._pending.pop(nonce, None)
             self.transport.answer(callback_id, t(lang, "confirm_expired"), alert=True)
-            if chat is not None and message_id is not None:
+            if message_id is not None:
                 self.transport.edit(chat, message_id, t(lang, "confirm_expired"), buttons=[])
             return
         if pending.user != int(user):
@@ -783,7 +847,8 @@ class Bot:
         """A screen button edits its message in place; an action button runs the command it
         names, with the same role check, rate limit, confirmation and audit as typing it."""
         kind, _, rest = data.partition(":")
-        code, _, name = rest.partition(":")
+        code, _, rest = rest.partition(":")
+        name, _, boot = rest.partition(":")
         if name not in self.sessions.sessions:
             self.transport.answer(callback_id)
             return
@@ -792,7 +857,11 @@ class Bot:
                 self.transport.answer(callback_id)
                 return
             self.transport.answer(callback_id)
-            ctx = Context(self, user, role, chat, code, [name], name, int(self.clock()))
+            # Telegram does not date a press: one queued while the bot was down carries the
+            # boot of the process that drew the screen, so it is stale like an old command.
+            ctx = Context(
+                self, user, role, chat, code, [name], name, int(self.clock()), boot != self.boot
+            )
             await self.dispatch(ctx)
             return
         if code == "ch":
@@ -988,7 +1057,10 @@ class Bot:
 
     def buttons(self, name: str, role: str) -> list[list[tuple[str, str]]]:
         return views.session_buttons(
-            self.sessions.get(name), self.ui, can_trade=_RANK[role] >= _RANK["trader"]
+            self.sessions.get(name),
+            self.ui,
+            can_trade=_RANK[role] >= _RANK["trader"],
+            boot=self.boot,
         )
 
     async def _screen(self, ctx: Context, code: str, name: str, **kwargs: Any) -> None:
@@ -998,17 +1070,18 @@ class Bot:
         await self._chart(ctx.chat, self._name(ctx))
 
     async def _chart(self, chat: int, name: str) -> None:
-        session = self.sessions.running(name)
-        curve = list(session.monitor.equity_curve)
+        monitor = self.sessions.running(name).monitor
+        assert monitor is not None  # running() refuses a session without one
+        curve = list(monitor.equity_curve)
         lang = self.config.lang
         if len(curve) < 2:
             await self.transport.send(chat, t(lang, "chart_wait", name=name))
             return
-        start = float(session.monitor.start_equity)
+        start = float(monitor.start_equity)
         title = t(lang, "chart_title", name=name).replace("&amp;", "&")
         x_label = "phút" if lang == "vi" else "minutes"
         png = await asyncio.to_thread(_pnl_png, title, curve, start, x_label)
-        pnl = session.monitor.pnl()
+        pnl = monitor.pnl()
         await self.transport.send_file(
             chat,
             f"{name}-pnl.png",
@@ -1065,9 +1138,16 @@ class Bot:
         minutes = _number(ctx.args[0], 0.1, 7 * 24 * 60) if ctx.args else None
         if session.state in ("starting", "running", "stopping"):
             raise SessionError("already_running", name=name)
+        armed = self.sessions.kill_armed(name)
+        rearm_by = None
+        if armed is not None:  # starting it re-arms the switch: the re-arm permission decides
+            self._may_rearm(ctx, session)
+            rearm_by = f"telegram:{ctx.user}"
 
         async def go() -> str:
-            started = await self.sessions.start(name, minutes=minutes, by=self._who(ctx))
+            started = await self.sessions.start(
+                name, minutes=minutes, by=self._who(ctx), rearm_by=rearm_by
+            )
             until = f", {num(minutes, 0)} min" if minutes else ""
             text = t(
                 self.config.lang,
@@ -1103,13 +1183,12 @@ class Bot:
     async def cmd_resume(self, ctx: Context) -> None:
         name = self._name(ctx)
         session = self.sessions.running(name)
-        if session.spec.mode != "paper" and ctx.role != "admin":
-            raise SessionError("denied", command="resume", need="admin", role=ctx.role)
+        self._may_rearm(ctx, session)
         if not session.paused:
             raise SessionError("not_paused", name=name)
 
         async def go() -> str:
-            self.sessions.resume(name)
+            self.sessions.resume(name, by=f"telegram:{ctx.user}")
             return t(self.config.lang, "resumed", name=name)
 
         await self.confirm(ctx, ctx.t("what_resume", name=name), go)
@@ -1119,8 +1198,11 @@ class Bot:
         self._require_admin_for_live(ctx, self.sessions.running(name))
 
         async def go() -> str:
-            ids = self.sessions.flatten(name, by=self._who(ctx))
-            return t(self.config.lang, "flattened", name=name, n=len(ids))
+            try:
+                held = self.sessions.flatten(name, by=self._who(ctx))
+            except SessionError as exc:  # paused, but the broker cannot be flattened safely
+                return t(self.config.lang, exc.key, **exc.fields)
+            return t(self.config.lang, "flattened", name=name, n=len(held))
 
         await self.confirm(ctx, ctx.t("what_flatten", name=name), go)
 
@@ -1437,6 +1519,9 @@ class Bot:
     def _on_session_event(self, kind: str, session: Session, fields: dict[str, Any]) -> None:
         lang = self.config.lang
         if kind == "ended":
+            if session.monitor is not None:  # held-back closes since the last alert loop
+                for alert in session.monitor.exit_alerts(self.config.alerts):
+                    self._send_alert(session.name, alert)
             summary = session.summary or {}
             text = t(
                 lang,
@@ -1641,6 +1726,37 @@ class Bot:
             await self._broadcast(t(self.config.lang, "report") + "\n\n" + text, silent=True)
 
 
+class BotLockError(RuntimeError):
+    """Another bot process holds the state directory."""
+
+
+def lock_state_dir(state_dir: Path) -> IO[str]:
+    """Take the exclusive ``flock`` of ``state_dir/bot.lock`` and return the open file that
+    holds it: one bot per state directory, since two would both resume its sessions and each
+    get only some of the chat's commands.  The kernel drops the lock when the process ends,
+    however it ends, so a crash or ``docker kill`` leaves no stale lock; the file names the
+    holder (pid and host) for the message a second bot shows.  POSIX only: without ``fcntl``
+    nothing is locked."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    handle = open(state_dir / "bot.lock", "a+", encoding="utf-8")  # kept open: it holds the lock
+    if fcntl is not None:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.seek(0)
+            holder = handle.read().strip() or "a process that did not say which"
+            handle.close()
+            raise BotLockError(
+                f"{state_dir} is in use by another bot ({holder}): run one bot per state_dir, "
+                "or give this one its own state_dir"
+            ) from None
+    handle.seek(0)
+    handle.truncate()
+    handle.write(f"pid {os.getpid()} on {socket.gethostname()}\n")
+    handle.flush()
+    return handle
+
+
 def health(
     config: BotConfig,
     *,
@@ -1676,11 +1792,19 @@ def health(
 
 class _AuditLog:
     """Append-only JSON lines; past ``max_bytes`` the file becomes ``path.1`` (one old file
-    kept), checked on every write so strangers' messages cannot grow it without bound."""
+    kept), checked on every write so strangers' messages cannot grow it without bound.  A line
+    that cannot be written goes to ``on_error`` (counted and alerted by the bot)."""
 
-    def __init__(self, path: Path, max_bytes: int = 20 << 20) -> None:
+    def __init__(
+        self,
+        path: Path,
+        max_bytes: int = 20 << 20,
+        *,
+        on_error: Callable[[Exception], None] | None = None,
+    ) -> None:
         self.path = path
         self.max_bytes = max_bytes
+        self.on_error = on_error or (lambda exc: None)
         self._file: Any = None
         self._size = 0
         self._open()
@@ -1693,12 +1817,14 @@ class _AuditLog:
         self._size = self._file.tell()
 
     def write(self, line: str) -> None:
-        with contextlib.suppress(OSError, ValueError):
+        try:
             self._file.write(line)
             self._size += len(line.encode("utf-8"))
             if self._size > self.max_bytes:
                 self._file.close()
                 self._open()
+        except (OSError, ValueError) as exc:
+            self.on_error(exc)
 
     def close(self) -> None:
         self._file.close()

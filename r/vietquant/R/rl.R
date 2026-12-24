@@ -14,7 +14,7 @@
 #' @export
 vq_rl_envs <- function() {
   require_feature("vietquant.rl", "make", "vq_rl_envs()")
-  columns_to_df(reticulate::py_to_r(vq_try(bridge$rl_envs())))
+  columns_to_df(py_r(vq_try(bridge$rl_envs())))
 }
 
 #' Train and test a reinforcement-learning agent from one config
@@ -33,7 +33,9 @@ vq_rl_envs <- function() {
 #'   (nested list, including `warnings`), `tables` (named list of data frames:
 #'   `learning_curve`, `evaluation`, `comparison`, `test_rollout`,
 #'   `action_distribution`), `payload` (dashboard payload as nested lists) and
-#'   `agent` (the trained agent as a JSON-ready nested list). Methods:
+#'   `agent` (the trained agent as a JSON-ready nested list). The `comparison`
+#'   table counts `distinct_episodes`; its intervals and p-values are `NA` as
+#'   described in [vq_rl_compare()], and `summary$warnings` says why. Methods:
 #'   `print`, `plot`, `ggplot2::autoplot`; pass it to [vq_dashboard()] for the
 #'   HTML report.
 #' @section Errors:
@@ -59,13 +61,13 @@ vq_rl_experiment <- function(config, base_dir = NULL) {
   exp <- vq_try(bridge$rl_experiment(
     vq_to_json(config), if (is.null(base_dir)) NULL else normalizePath(base_dir)
   ))
-  tabs <- reticulate::py_to_r(bridge$rl_tables(exp))
+  tabs <- py_r(bridge$rl_tables(exp))
   structure(
     list(
-      summary = reticulate::py_to_r(exp$summary),
+      summary = py_r(exp$summary),
       tables = lapply(tabs, table_to_df),
-      payload = reticulate::py_to_r(exp$payload),
-      agent = jsonlite::fromJSON(reticulate::py_to_r(bridge$rl_agent_json(exp)),
+      payload = py_r(exp$payload),
+      agent = jsonlite::fromJSON(py_r(bridge$rl_agent_json(exp)),
                                  simplifyVector = FALSE)
     ),
     class = "vq_rl_experiment", py = exp
@@ -80,14 +82,27 @@ print.vq_rl_experiment <- function(x, ...) {
               s$agent$episodes_done, s$seed))
   cmp <- x$tables$comparison
   if (!is.null(cmp) && nrow(cmp)) {
-    cat(sprintf("  test comparison (%s episodes, mean return [95%% CI]):\n", s$test$episodes))
+    cat(sprintf("  test comparison (%s episodes; mean return [95%% CI], distinct episodes):\n",
+                s$test$episodes))
     for (i in seq_len(nrow(cmp))) {
-      cat(sprintf("    %-20s %s [%s, %s]%s\n", cmp$policy[i], fmt_num(cmp$mean_return[i], 4),
-                  fmt_num(cmp$ci_low[i], 4), fmt_num(cmp$ci_high[i], 4),
+      cat(sprintf("    %-20s %s [%s, %s], %d distinct%s\n", cmp$policy[i],
+                  fmt_num(cmp$mean_return[i], 4), fmt_num(cmp$ci_low[i], 4),
+                  fmt_num(cmp$ci_high[i], 4), cmp$distinct_episodes[i],
                   if (isTRUE(cmp$agent_beats[i])) "  (agent beats it)" else ""))
     }
+    rl_identical_note(cmp)
   }
   invisible(x)
+}
+
+# Says why policies whose episodes all replayed one path have no interval or p-value.
+rl_identical_note <- function(cmp) {
+  same <- cmp[["policy"]][cmp[["distinct_episodes"]] == 1]
+  if (length(same)) {
+    cat("  no interval for ", paste(same, collapse = ", "), ": every episode replayed the same ",
+        "path (1 distinct episode), so there is no spread to resample, and no p-value between ",
+        "two such policies\n", sep = "")
+  }
 }
 
 rl_comparison_table <- function(x) {
@@ -112,6 +127,12 @@ rl_comparison_table <- function(x) {
 #' @return `plot()` returns `x` invisibly; `autoplot()` a `ggplot`.
 #' @examples
 #' \dontrun{
+#' ex <- vq_rl_experiment(list(
+#'   env = list(id = "vietquant/Execution-v0", config = list(quantity = 20, horizon_s = 5)),
+#'   agent = list(name = "reinforce"),
+#'   train = list(episodes = 40, eval_every = 20, eval_episodes = 3),
+#'   evaluate = list(episodes = 6, n_boot = 100)
+#' ))
 #' plot(ex)
 #' plot(ex, "comparison")
 #' }
@@ -139,7 +160,8 @@ plot.vq_rl_experiment <- function(x, which = c("learning_curve", "comparison"), 
   } else {
     cmp <- rl_comparison_table(x)
     mids <- graphics::barplot(cmp$mean_return, names.arg = cmp$policy, ylab = "Mean test return",
-                              ylim = range(c(0, cmp$ci_low, cmp$ci_high), na.rm = TRUE),
+                              ylim = range(c(0, cmp$mean_return, cmp$ci_low, cmp$ci_high),
+                                           na.rm = TRUE),
                               col = ifelse(cmp$policy == "agent", "#2e7d32", "#9e9e9e"),
                               main = paste(x$summary$env$id, "test comparison"), ...)
     graphics::arrows(mids, cmp$ci_low, mids, cmp$ci_high, angle = 90, code = 3, length = 0.05)
@@ -202,10 +224,15 @@ autoplot.vq_rl_experiment <- function(object, which = c("learning_curve", "compa
 #'   environment's default baselines.
 #' @param episodes Number of episodes per policy (at least 2).
 #' @param seed Integer seed of the first episode.
-#' @return A data frame with one row per policy: `policy`, `episodes`,
-#'   `mean_return`, `std_return`, `ci_low`, `ci_high`, `mean_steps` and the
-#'   paired difference to the first policy (`diff_mean`, `diff_ci_low`,
-#'   `diff_ci_high`, `diff_pvalue`; `NA` on the reference row).
+#' @return A data frame of class `vq_rl_comparison` with one row per policy:
+#'   `policy`, `episodes`, `distinct_episodes` (the number of different paths
+#'   among the episodes), `mean_return`, `std_return`, `ci_low`, `ci_high`,
+#'   `mean_steps` and the paired difference to the first policy (`diff_mean`,
+#'   `diff_ci_low`, `diff_ci_high`, `diff_pvalue`; `NA` on the reference row).
+#'   A policy whose episodes all replayed one path (`distinct_episodes` 1, for
+#'   example a fixed data window without `random_start`) has `NA` for `ci_low`
+#'   and `ci_high`, and the difference of two such policies has no interval or
+#'   p-value: one path seen many times is not a sample. `print` says so.
 #' @examples
 #' \dontrun{
 #' vq_rl_compare("vietquant/Trading-v0", list(episode_length = 60),
@@ -225,10 +252,19 @@ vq_rl_compare <- function(env_id, config = list(), policies = NULL, episodes = 2
   }
   check_number(episodes, "episodes", 2)
   check_number(seed, "seed")
-  table_to_df(vq_try(bridge$rl_compare(
+  out <- table_to_df(vq_try(bridge$rl_compare(
     env_id, vq_to_json(config), if (is.null(policies)) NULL else as.list(policies),
     as.integer(episodes), as.integer(seed)
   )))
+  class(out) <- c("vq_rl_comparison", class(out))
+  out
+}
+
+#' @export
+print.vq_rl_comparison <- function(x, ...) {
+  NextMethod()
+  rl_identical_note(x)
+  invisible(x)
 }
 
 #' List the reinforcement-learning agents
@@ -243,7 +279,7 @@ vq_rl_compare <- function(env_id, config = list(), policies = NULL, episodes = 2
 #' @export
 vq_rl_agents <- function() {
   require_feature("vietquant.rl.agents", "agent_names", "vq_rl_agents()")
-  columns_to_df(reticulate::py_to_r(vq_try(bridge$rl_agents())))
+  columns_to_df(py_r(vq_try(bridge$rl_agents())))
 }
 
 # Named list of Python columns as a list of data frames.
@@ -293,7 +329,7 @@ rl_check_config <- function(config) {
 vq_rl_walk_forward <- function(config, base_dir = NULL) {
   require_feature("vietquant.rl.validation", "run_walk_forward", "vq_rl_walk_forward()")
   rl_check_config(config)
-  res <- reticulate::py_to_r(vq_try(bridge$rl_walk_forward(
+  res <- py_r(vq_try(bridge$rl_walk_forward(
     vq_to_json(config), if (is.null(base_dir)) NULL else normalizePath(base_dir)
   )))
   ts <- sub("(Z|[+-]00:?00)$", "", unlist(res$stitched_ts))
@@ -422,7 +458,7 @@ autoplot.vq_rl_walk_forward <- function(object, which = c("equity", "folds"), ..
 vq_rl_tune <- function(config) {
   require_feature("vietquant.rl.tune", "run_tune", "vq_rl_tune()")
   rl_check_config(config)
-  res <- reticulate::py_to_r(vq_try(bridge$rl_tune(vq_to_json(config))))
+  res <- py_r(vq_try(bridge$rl_tune(vq_to_json(config))))
   res$trials <- columns_to_df(res$trials)
   structure(res, class = "vq_rl_tune")
 }
@@ -473,7 +509,7 @@ print.vq_rl_tune <- function(x, ...) {
 vq_rl_marl <- function(config) {
   require_feature("vietquant.rl.marl", "train_marl", "vq_rl_marl()")
   rl_check_config(config)
-  res <- reticulate::py_to_r(vq_try(bridge$rl_marl(vq_to_json(config))))
+  res <- py_r(vq_try(bridge$rl_marl(vq_to_json(config))))
   res$tables <- rl_columns_list(res$tables)
   structure(res, class = "vq_rl_marl")
 }

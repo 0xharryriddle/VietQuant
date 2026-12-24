@@ -365,6 +365,7 @@ def test_from_dict_rejects_bad_data():
         ("q_learning", {"epsilon_decay": 0.0}),
         ("q_learning", {"bins": 0}),
         ("q_learning", {"bins": [3, 3]}),
+        ("q_learning", {"bins": True}),  # a JSON true, not a bin count
         ("q_learning", {"initial_q": float("nan")}),
         ("sarsa", {"bounds": "nonsense"}),
         ("sarsa", {"bounds": [(1.0, 0.0)]}),

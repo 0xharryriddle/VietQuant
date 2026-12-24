@@ -15,6 +15,7 @@ from xml.sax.saxutils import escape
 
 from vietquant.studio.facts import format_value
 from vietquant.video import layout as lay
+from vietquant.video.brief import says_synthetic
 from vietquant.video.design import (
     FONT_MONO,
     LEADING,
@@ -581,12 +582,24 @@ def _strip_arrows(text: str) -> str:
 # --------------------------------------------------------------------------- frame furniture
 
 
-def _footer_text(p: _Page, names: list[str], short: bool = False) -> str:
+def _synthetic_label(p: _Page, names: list[str]) -> str:
+    """The label a frame of a synthetic storyboard (``meta.synthetic``) still needs, so that a
+    single exported picture says so: empty when a source name printed in its footer does."""
+    if not p.sb.meta.get("synthetic"):
+        return ""
+    if p.scene.kind != "outro" and any(says_synthetic(name) for name in names):
+        return ""
+    return p.t("Dữ liệu mô phỏng", "Synthetic data")
+
+
+def _footer_text(p: _Page, names: list[str], short: bool = False, label: str = "") -> str:
+    """The footer line, opening with ``label`` when given."""
+    label = label + " \u00b7 " if label else ""
     asof = p.fmt(p.sb.as_of, "date")
     since = asof if short else p.t(f"đến {asof}", f"as of {asof}")
     kind = p.scene.kind
     if kind == "title":
-        return f"{asof} \u00b7 {', '.join(names) if names else 'VietQuant'}"
+        return f"{label}{asof} \u00b7 {', '.join(names) if names else 'VietQuant'}"
     if kind == "outro":
         credit = p.scene.data.get("credit")
         credit = (
@@ -594,10 +607,10 @@ def _footer_text(p: _Page, names: list[str], short: bool = False) -> str:
             if credit is not None
             else p.t("Tạo bằng VietQuant", "Made with VietQuant")
         )
-        return f"{credit} \u00b7 {asof}"
+        return f"{label}{credit} \u00b7 {asof}"
     prefix = p.t("Nguồn", "Source")
     body = ", ".join(names) if names else p.t("tính toán của VietQuant", "VietQuant calculations")
-    return f"{prefix}: {body} \u00b7 {since}"
+    return f"{label}{prefix}: {body} \u00b7 {since}"
 
 
 def _footer_lines(p: _Page) -> list[str]:
@@ -608,22 +621,28 @@ def _footer_lines(p: _Page) -> list[str]:
     for short in (False, True):
         for k in range(len(names), 0, -1):
             shown = names[:k] + ([f"+{len(names) - k}"] if k < len(names) else [])
-            text = _footer_text(p, shown, short)
+            text = _footer_text(p, shown, short, _synthetic_label(p, shown))
             if lay.measure(text, size, mono=True) <= width:
                 return [text]
         if not names:
-            text = _footer_text(p, [], short)
+            text = _footer_text(p, [], short, _synthetic_label(p, []))
             if lay.measure(text, size, mono=True) <= width:
                 return [text]
-    full = _footer_text(p, names, True)
+    label = _synthetic_label(p, names)
+    full = _footer_text(p, names, True, label)
     fit = lay.fit_text(full, width, [size], max_lines=2, mono=True)
+    if label and fit.overflow:  # its own line: the sources keep their two
+        full = _footer_text(p, names, True)
+        fit = lay.fit_text(full, width, [size], max_lines=2, mono=True)
+    else:
+        label = ""
     if fit.overflow:
         p.issue(
             "overflow",
             f"footer does not fit {width:.0f}px in 2 lines: '{full[:60]}'",
             "give the sources shorter names or list fewer of them in the scene",
         )
-    return list(fit.lines)
+    return [*([label] if label else []), *fit.lines]
 
 
 def _frame(p: _Page, caption: str | None) -> Box:

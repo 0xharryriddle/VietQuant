@@ -10,13 +10,18 @@ import pytest
 from registry_support import make_card
 
 from vietquant.card import load_card
+from vietquant.card.badge import LEGACY_POLICY, POLICY
 from vietquant.registry import (
     NotReproducible,
     RegistryError,
     add_card,
+    apply_badge_policy,
+    badge_policy,
     card_badges,
+    card_report,
     list_cards,
     load_registry_card,
+    preview_badge_policy,
     read_reproductions,
     record_reproduction,
     reproduce_card,
@@ -127,6 +132,18 @@ def test_invalid_who_and_when_are_refused(reg):
         add_card(reg, make_card(), at="yesterday")
 
 
+def test_a_rendered_card_whose_visible_text_contradicts_its_json_is_refused(reg, tmp_path):
+    card = make_card()
+    page = card.write(tmp_path / "c.md")
+    page.write_text(
+        page.read_text(encoding="utf-8").replace(f"**{card.claim}**", "**Sharpe 2.00.**"),
+        encoding="utf-8",
+    )
+    with pytest.raises(RegistryError, match="visible claim differs"):
+        add_card(reg, page)
+    assert not (reg / "cards").exists()
+
+
 def test_missing_or_malformed_card_files_are_registry_errors(reg, tmp_path):
     with pytest.raises(RegistryError, match="cannot read"):
         add_card(reg, tmp_path / "missing.json")
@@ -199,6 +216,97 @@ def test_verify_reports_a_directory_that_is_not_a_registry(tmp_path):
     assert "no index.json" in verify_registry(tmp_path / "nope")[0]
     (tmp_path / "index.json").write_text("[]", encoding="utf-8")
     assert "not a vietquant.registry/1 index" in verify_registry(tmp_path)[0]
+
+
+# --------------------------------------------------------------------------- badge policy
+
+BENCH_COMMAND = "vietquant evalbench run openai --model m"
+
+
+def legacy_registry(reg: Path) -> list:
+    """A registry whose index was written under vietquant.badges/1, with one card whose
+    command card reproduce cannot replay (as the published benchmark cards)."""
+    cards = [
+        make_card(seed=3),
+        make_card(seed=5, provenance={**make_card().provenance, "command": BENCH_COMMAND}),
+    ]
+    for card in cards:
+        add_card(reg, card, by="alice", at="2026-12-01")
+    apply_badge_policy(reg, LEGACY_POLICY)
+    return cards
+
+
+def test_a_new_registry_is_written_under_the_current_policy(reg):
+    filled(reg)
+    index = json.loads((reg / "index.json").read_text(encoding="utf-8"))
+    assert index["badge_policy"] == POLICY == badge_policy(reg)
+
+
+def test_a_legacy_index_keeps_its_bytes_and_badges_and_verifies_under_its_policy(reg):
+    good, bench = legacy_registry(reg)
+    index = json.loads((reg / "index.json").read_text(encoding="utf-8"))
+    assert "badge_policy" not in index and badge_policy(reg) == LEGACY_POLICY
+    assert [e["badges"] for e in index["cards"] if e["id"] == bench.id] == [["verified"]]
+    assert verify_registry(reg) == []
+    before = snapshot(reg)
+    record_reproduction(reg, good.id, by="bob", at="2026-12-02", rerun=lambda c: c)
+    after = json.loads((reg / "index.json").read_text(encoding="utf-8"))
+    assert "badge_policy" not in after and verify_registry(reg) == []
+    assert snapshot(reg)[f"cards/{bench.id}.json"] == before[f"cards/{bench.id}.json"]
+    assert card_badges(reg, bench.id)["verified"].earned  # under the index's own policy
+    assert not card_badges(reg, bench.id, policy=POLICY)["verified"].earned
+
+
+def test_the_policy_preview_writes_nothing_and_names_the_rule(reg):
+    good, bench = legacy_registry(reg)
+    before = snapshot(reg)
+    (row,) = preview_badge_policy(reg)
+    assert row["id"] == bench.id and row["before"] == ["verified"] and row["after"] == []
+    assert [r.split(":")[0] for r in row["reasons"]] == ["replay_command"]
+    assert snapshot(reg) == before
+    shown = {e["id"]: e["badges"] for e in list_cards(reg, policy=POLICY)}
+    assert shown == {good.id: ["verified"], bench.id: []} and snapshot(reg) == before
+
+
+def test_applying_the_policy_rewrites_only_the_index(reg):
+    _, bench = legacy_registry(reg)
+    before = snapshot(reg)
+    assert [r["id"] for r in apply_badge_policy(reg)] == [bench.id]
+    after = snapshot(reg)
+    assert {k for k in after if after[k] != before.get(k)} == {"index.json"}
+    assert badge_policy(reg) == POLICY and verify_registry(reg) == []
+    assert next(e for e in list_cards(reg) if e["id"] == bench.id)["badges"] == []
+    assert preview_badge_policy(reg) == []
+
+
+def test_an_index_with_an_unknown_policy_is_refused(reg):
+    filled(reg)
+    index = json.loads((reg / "index.json").read_text(encoding="utf-8"))
+    index["badge_policy"] = "vietquant.badges/9"
+    (reg / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    assert "badge_policy must be one of" in verify_registry(reg)[0]
+    with pytest.raises(RegistryError, match="badge_policy"):
+        list_cards(reg)
+
+
+def test_an_index_cannot_claim_a_badge_its_policy_does_not_give(reg):
+    legacy_registry(reg)
+    index = json.loads((reg / "index.json").read_text(encoding="utf-8"))
+    index["badge_policy"] = POLICY  # relabel the legacy badges as current ones
+    (reg / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    assert any("index badges is ['verified'], expected []" in p for p in verify_registry(reg))
+
+
+def test_card_report_keeps_the_checks_apart_and_counts_reproductions(reg):
+    good, bench = legacy_registry(reg)
+    record_reproduction(reg, good.id, by="bob", at="2026-12-02", rerun=lambda c: c)
+    report = card_report(reg, good.id)
+    assert report.integrity == "sealed" and report.replay_supported and report.reproductions == 1
+    assert report.badges["reproduced"].earned
+    other = card_report(reg, bench.id)
+    assert not other.replay_supported and "cannot be reproduced" in other.replay_problem
+    with pytest.raises(RegistryError, match="not in this registry"):
+        card_report(reg, "backtest-000000000000")
 
 
 # ------------------------------------------------------------------------- reproductions

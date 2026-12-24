@@ -221,8 +221,8 @@ class RunCombined:
                 c(state)
 
 
-def _time_rule(spec: Mapping[str, object]) -> TimeRule:
-    if len(spec) != 1:
+def _time_rule(spec: object) -> TimeRule:
+    if not isinstance(spec, Mapping) or len(spec) != 1:
         raise ValueError("schedule.time takes exactly one of at, after_open, before_close, every")
     ((key, value),) = spec.items()
     if key == "at":
@@ -260,13 +260,13 @@ def build_schedule(spec: Mapping[str, object] | None, calendar: object = None) -
         parts.append(RunEveryBars(every_value))
     elif calendar_rule:
         rule = date_rule_from(calendar_rule)
-        time_rule = _time_rule(spec["time"]) if "time" in spec else None  # type: ignore[arg-type]
+        time_rule = _time_rule(spec["time"]) if "time" in spec else None
         parts.append(RunOnSchedule(Schedule(rule, time_rule, resolve_calendar(cal)), first))
     elif "time" in spec:
         parts.append(
             RunOnSchedule(
                 Schedule(every_day(), _time_rule(spec["time"]), resolve_calendar(cal)), first
-            )  # type: ignore[arg-type]
+            )
         )
     if "drift" in spec:
         d = spec["drift"]

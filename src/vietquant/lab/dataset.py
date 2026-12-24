@@ -113,8 +113,8 @@ def dataset_payload(report: Any, data: MarketData | None, *, title: str) -> dict
     by_symbol: dict[str, dict[int, float]] = {}
     if data is not None:
         for symbol in data.symbols:
-            stamps, _ = data.series(symbol, "close")
-            bars = [data.bar(symbol, t) for t in stamps]
+            bars = data.rows(symbol)
+            stamps = [b.ts_ns for b in bars]
             keep = _stride(list(range(len(bars))), _MAX_DATASET_POINTS)
             prices[symbol] = {
                 "t": [to_ms(stamps[i]) for i in keep],

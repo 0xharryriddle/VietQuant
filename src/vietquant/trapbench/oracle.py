@@ -357,10 +357,12 @@ def limit_lock(world: World, *, honor_lock: bool) -> Outcome:
     )
 
 
-#: Days until bought shares are sellable on HOSE, by trade date: T+3 before 2022-08-29, T+2 from
-#: that date (State Securities Commission / VSDC circular; shares bought on T+0 sellable in the
-#: afternoon of T+2).  The oracle owns its copy of the table on purpose.
-SETTLEMENT_HISTORY: tuple[tuple[date, int], ...] = ((date.min, 3), (date(2022, 8, 29), 2))
+#: Days until bought shares are sellable on HOSE, by trade date: T+3 for trades before 2022-08-25,
+#: T+2 from that trade date.  VSD Decisions 109/110 (effective 2022-08-29) apply to settlements from
+#: 2022-08-29, so a trade of 2022-08-25 receives its shares before 13:00 on 2022-08-29 and may sell
+#: them that afternoon (chinhphu.vn 2022-08-30; VSD notice 2022-08-19).  The worlds are daily, so
+#: the release time of day is not seen here.  The oracle owns its copy of the table on purpose.
+SETTLEMENT_HISTORY: tuple[tuple[date, int], ...] = ((date.min, 3), (date(2022, 8, 25), 2))
 
 
 def settlement_on(day: date, history: tuple[tuple[date, int], ...] = SETTLEMENT_HISTORY) -> int:

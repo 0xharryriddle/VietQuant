@@ -212,12 +212,19 @@ def allocation(
 
 
 def symbol_contribution(
-    fills: Sequence[Mapping[str, Any]], last_prices: Mapping[str, float]
+    fills: Sequence[Mapping[str, Any]],
+    last_prices: Mapping[str, float],
+    events: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, list]:
     """Profit and loss per symbol, largest first: cash flow net of fees, open size marked.
 
     ``fills`` carry ``symbol, side, quantity, price, fee`` and an optional ``multiplier``.
-    ``last_prices`` marks whatever quantity is still open at the end.
+    ``last_prices`` marks whatever quantity is still open at the end.  ``events`` are the
+    position changes without a fill (:func:`vietquant.analytics.round_trips`): a split or bonus
+    changes the shares held, added shares (``before`` 0: a seeded position, rights, a dividend
+    reinvested) cost ``after * price``, and a ticker change or share exchange counts as a sale
+    of ``symbol`` and a purchase of ``successor`` at the event's ``price``, so each symbol earns
+    what it made while it was held.
     """
     cash: dict[str, float] = {}
     held: dict[str, float] = {}
@@ -234,6 +241,18 @@ def symbol_contribution(
         )
         held[symbol] = held.get(symbol, 0.0) + sign * quantity
         multipliers[symbol] = multiplier
+    for event in events:
+        symbol, successor = str(event["symbol"]), str(event["successor"])
+        multiplier = float(event.get("multiplier", 1.0))
+        before, after = float(event["before"]), float(event["after"])
+        value = after * float(event["price"]) * multiplier
+        if before:  # the old shares go at the event's price, plus any cash in lieu
+            cash[symbol] = cash.get(symbol, 0.0) + value + float(event["cash"])
+            held[symbol] = held.get(symbol, 0.0) - before
+        cash[successor] = cash.get(successor, 0.0) - value
+        held[successor] = held.get(successor, 0.0) + after
+        multipliers.setdefault(symbol, multiplier)
+        multipliers.setdefault(successor, multiplier)
     pnl = {
         symbol: cash[symbol]
         + held[symbol] * float(last_prices.get(symbol, 0.0)) * multipliers[symbol]
@@ -243,9 +262,16 @@ def symbol_contribution(
     return {"symbols": order, "pnl": [pnl[s] for s in order]}
 
 
-def trade_table(fills: Sequence[Mapping[str, Any]], limit: int = MAX_TRADES) -> dict[str, list]:
-    """Closed round trips as parallel columns (the most recent ``limit``, by exit time)."""
-    trips = va.round_trips(fills)
+def trade_table(
+    fills: Sequence[Mapping[str, Any]],
+    limit: int = MAX_TRADES,
+    *,
+    events: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, list]:
+    """Closed round trips as parallel columns (the most recent ``limit``, by exit time);
+    ``events`` are the position changes without a fill that
+    :func:`vietquant.analytics.round_trips` pairs across."""
+    trips = va.round_trips(fills, events)
     trips.sort(key=lambda t: (t["exit_ts_ns"], t["entry_ts_ns"], t["symbol"]))
     trips = trips[-limit:] if limit else []
     return {

@@ -8,7 +8,8 @@
 #' @param periods Number of daily bars per symbol (at least 30 in configs;
 #'   here any positive integer).
 #' @param seed Integer seed. The same seed gives the same bars.
-#' @param start First bar close, `POSIXct` or ISO-8601 text.
+#' @param start First bar close, `POSIXct`, `Date` or text: ISO-8601 or any date that
+#'   `as.POSIXct()` reads, such as `"2020/01/01"` (UTC when the text has no offset).
 #' @param annual_drift,annual_vol,jump_intensity,n_sectors Generator options;
 #'   `NULL` keeps the default.
 #' @return A data frame with columns `symbol`, `ts` (`POSIXct`, UTC), `open`,
@@ -30,9 +31,8 @@ vq_synthetic_bars <- function(symbols, periods = 252, seed = 0,
   if ("n_sectors" %in% names(opts)) {
     opts$n_sectors <- as.integer(opts$n_sectors)
   }
-  start <- format(as.POSIXct(start, tz = "UTC"), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   tab <- vq_try(bridge$synthetic_bars(
-    as.list(as.character(symbols)), as.integer(periods), as.integer(seed), start,
+    as.list(as.character(symbols)), as.integer(periods), as.integer(seed), iso_instant(start),
     if (length(opts)) opts else reticulate::dict()
   ))
   table_to_df(tab)

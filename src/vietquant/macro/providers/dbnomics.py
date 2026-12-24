@@ -83,6 +83,7 @@ _WEO_RELEASED: dict[str, date] = {
 
 _FREQUENCY = {
     "annual": "A",
+    "bi-annual": "S",  # half-yearly, e.g. Eurostat/nrg_pc_205 (live, 2026-12-23)
     "semi-annual": "S",
     "semester": "S",
     "quarterly": "Q",
@@ -407,9 +408,9 @@ class DBnomics:
         fetch_dataset = dataset
         if weo is not None:
             base = weo[1]
-            if weo[2] is not None:
-                edition = weo[2]
-                available, listed = _weo_release(edition)
+            if (given := weo[2]) is not None:
+                edition = given
+                available, listed = _weo_release(given)
                 if vintage is not None and available > vintage:
                     raise AdapterError(
                         f"IMF {base}:{edition} was published after {vintage.isoformat()}"

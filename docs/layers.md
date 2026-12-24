@@ -43,7 +43,7 @@ Two kinds of upward import exist, and both are recorded in `vietquant.layers`:
 - **Bridge modules.** A module can live in a lower package and belong to a higher layer. `vietquant.ml.strategy` is a backtest strategy, so it belongs to `engines` although `ml` is a `models` package. The package does not import its bridge modules when you import it: `import vietquant.ml` does not load the backtest engine, and `vietquant.ml.MLSignalStrategy` loads it on first use.
 - **Deferred imports.** A function can import a higher layer when it runs. `vietquant.runtime.nodebuild` imports `vietquant.lake` only when a node records to the lake. Every such import is listed in `layers.DEFERRED`; it is a feature that stops when the higher layer is off.
 
-The check fails when an import is in neither list, and when a listed import no longer exists. It reads `import` statements and literal `import_module("vietquant....")` calls. A module name built at run time is not visible to it.
+The check fails when an import is in neither list, and when a listed import no longer exists. It reads absolute and relative `import` statements and literal `import_module("vietquant....")` and `__import__("vietquant....")` calls, and leaves out only the typing-only branch of `if TYPE_CHECKING:` (or the `else` of `if not TYPE_CHECKING:`). A module name built at run time is not visible to it.
 
 ## Layers and distributions
 
@@ -109,7 +109,7 @@ A slot is a named extension point backed by one `vietquant.plugins.Registry`. A 
 
 **Layer 7, agents**
 
-- `benchmarks` (46 built in). A name resolves to a vietquant.evals.registry.Benchmark(spec, adapter) named by spec.id: a BenchmarkSpec and adapter(raw\_dir: Path, split: str) -&gt; Iterable\[EvalItem\] (None for an adapter-tier spec). Used as: vietquant evals list|info|export|run N; registry.get(N); fetch.load\_items(N).
+- `benchmarks` (48 built in). A name resolves to a vietquant.evals.registry.Benchmark(spec, adapter) named by spec.id: a BenchmarkSpec and adapter(raw\_dir: Path, split: str) -&gt; Iterable\[EvalItem\] (None for an adapter-tier spec). Used as: vietquant evals list|info|export|run N; registry.get(N); fetch.load\_items(N).
 - `scorers` (12 built in). A name resolves to a callable scorer(target: Target, response: str) -&gt; Score with Score.value in \[0, 1\]. Used as: Target(scorer=N, value=...) graded by score(); BenchmarkSpec(scorer=N).
 - `task_generators` (75 built in). A name resolves to a vietquant.training.tasks.Generator(name, domain, difficulty, description, fn) with fn(rng: random.Random) -&gt; Draft. Used as: tasks.generate(N, seed=..., lang=...); vietquant training sample N; recipe "generators": \[N\].
 <!-- slots:end -->

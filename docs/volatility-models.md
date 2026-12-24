@@ -121,6 +121,7 @@ True
 | Merton CF through COS | `merton_price` | 5e-14 |
 | NIG, 3 cases | scipy density integration | at most 4e-12 |
 | Kou, 3 cases | numpy/scipy FFT convolution (an independent reference written for the check, grid error about 3e-7; no published European Kou table was found) | at most 4e-7 |
+| 10 random cases each of Kou, NIG, CGMY (`Y` in 0.3–1.9) and Bates, 4 strikes, T 0.1–3 years, `r` -2% to 8%, `q` -1% to 5% | mpmath (25 digits) Gil-Pelaez integral of each characteristic function written from the paper (Kou 2002, Barndorff-Nielsen 1997, Carr–Geman–Madan–Yor 2002, Bates 1996) | COS at most 6.6e-10; Carr–Madan 1.4e-8 (3 cases raise a clear error at the default `alpha = 1.5`, because their moment of order 2.5 is infinite); Lewis 3.3e-10 for Kou, NIG and Bates and 1.3e-7 for CGMY (at T = 0.1 on a 0.018 price: `abs_tol` bounds the integral, which the price multiplies by about `sqrt(F K) / pi`) |
 | Bates case, Monte Carlo 28.206 ± 0.062 | COS 28.327; QuantLib with the wrong `nu` mapping 27.48, with `nu = mu_j` matches COS to 2e-12 | consistent |
 | Heston delta, gamma, `vega_v0` | central differences | 1e-6, 1e-6 and 1e-7 relative |
 | Heston (v0 0.04, kappa 0.5, theta 0.04, sigma 1.0, rho -0.9), T = 2, 3, 5 | `lewis_price`; T = 5, K = 100, r = 0.03: QuantLib 19.5702231 | COS agrees with Lewis to 1e-8 and with QuantLib in the test suite |
@@ -189,7 +190,7 @@ The QE call estimate is a Monte Carlo number: compare it with the COS value with
 
 - Calibration to a few quotes is ill-posed in `(kappa, sigma)`. Check `rmse` and `feller`, and try several starts on market data. The example above recovers the parameters only because the quotes are noise-free and come from the same model.
 - With `target="vol"`, a trial point whose price breaks the Black–Scholes bounds gets a residual of 10 for that quote. A trial point at which `cos_grid` raises `ValueError` gets the same penalty for that maturity's quotes (`s` for price targets), so the fit continues instead of aborting.
-- A violated Feller condition (`2 kappa theta < sigma^2`, ratio 0.64 above) is common for equity-index fits. COS and QE handle it (QE through its exponential branch); the Euler schemes in [Synthetic markets](synth.md) use full truncation instead.
+- A violated Feller condition (`2 kappa theta < sigma^2`, ratio 0.64 above) is common for equity-index fits. COS and QE handle it (QE through its exponential branch); the Euler schemes in [Synthetic markets](synth.md) use full truncation instead. Its bias is first order in the step and large when the condition is badly violated: with `v0 = theta = 0.04`, `kappa = 1.5`, `sigma = 1`, `rho = -0.7` (ratio 0.12) the 1-year ATM put from `synth.heston_paths` is 10.7% above the QuantLib price at 16 steps a year, 2.2% at 64 and 0.44% at 256 (0.12% at 16 steps when the condition holds, with `kappa = 2`, `sigma = 0.3`).
 - QE needs `A < 1/(2a)` on the quadratic branch or `A < beta` on the exponential one for the martingale correction; a very large time step raises `ValueError` rather than silently biasing the paths.
 - There is no market data in this repository: calibration here has only been run against synthetic quotes.
 
@@ -258,12 +259,12 @@ print(round(sf.surface.rho, 6), f"{sf.rmse:.1e}", sf.conditions.arbitrage_free)
 
 ```text
 [0.02, 0.1, -0.4, 0.05, 0.2]
-2.0e-12 True
+7.5e-18 True
 JumpWingsParams(v=0.04261552812808831, psi=-0.15562640265823413, p=0.6781786261554217, c=0.29064798263803787, v_tilde=0.03833030277982336, t=1.0)
 False -0.03286 0.88 True
 False -0.005 (0.25, 1.0)
 SSVIConditions(butterfly_ok=True, calendar_ok=True, max_butterfly_1=0.27999999999999997, max_butterfly_2=1.4000000000000001, min_calendar_margin=2.5)
--0.4 2.3e-13 True
+-0.4 3.7e-18 True
 ```
 
 **Pitfalls.**
@@ -274,7 +275,7 @@ SSVIConditions(butterfly_ok=True, calendar_ok=True, max_butterfly_1=0.2799999999
 - `jump_wings_to_raw` raises `ValueError` for a symmetric slice (`rho = 0`, `m = 0`), where `a` and `sigma` are not separately identified by the jump-wings parameters; use raw SVI there.
 - `SVISurface` and `SSVISurface` interpolate linearly in `T`, so the Dupire time derivative is piecewise constant with kinks at the slice maturities.
 
-**Validation.** The Gatheral–Jacquier slice has `min g = -0.03286` near `k = 0.88`, confirmed independently as a negative second difference of the Black call price in `K` at the flagged `k`. `svi_fit` against scipy `least_squares` on a noisy fit gives the same residual sum of squares to 4e-16. The noise-free recovery above has an RMSE of 2.0e-12.
+**Validation.** The Gatheral–Jacquier slice has `min g = -0.03286` near `k = 0.88`, confirmed independently as a negative second difference of the Black call price in `K` at the flagged `k`. `svi_fit` against scipy `least_squares` on a noisy fit gives the same residual sum of squares to 4e-16. The noise-free recovery above has an RMSE of 7.5e-18.
 
 ## SABR
 
@@ -303,12 +304,12 @@ print([round(x, 8) for x in (fit.alpha, fit.rho, fit.nu)], f"{fit.rmse:.1e}", fi
 ```text
 0.20864045515500607
 20.944409655003806
-[0.2, -0.3, 0.4] 1.3e-15 True
+[0.2, -0.3, 0.4] 9.8e-18 True
 ```
 
-**Pitfalls.** The Hagan expansion gives negative densities at low strikes and long maturities; use shifted SABR (`shift > 0`) when the forward or strikes can be non-positive. `beta` is not identified well from a single smile; fix it (or fit it from historical backbone behaviour) and calibrate the other three parameters.
+**Pitfalls.** The Hagan expansion gives negative densities at low strikes and long maturities; use shifted SABR (`shift > 0`) when the forward or strikes can be non-positive. Its `1 + T (...)` factor can even make the volatility non-positive (for example `F = K = 100`, `T = 10`, `alpha = 0.2`, `beta = 1`, `rho = -0.9`, `nu = 2` gives -0.123); the three formulas raise `ValueError` there instead of returning it. `sabr_calibrate` treats such a trial point, and with `atm_vol` a trial point where no `alpha` reproduces the ATM volatility, as a rejected Levenberg–Marquardt step (its residuals are non-finite), skips a starting guess that lies there and raises only if all three do. `beta` is not identified well from a single smile; fix it (or fit it from historical backbone behaviour) and calibrate the other three parameters. With `beta = 1` the expansion depends on `alpha` and `nu` through `nu / alpha` and a cubic in `alpha`, so two parameter pairs can fit a smile exactly; `sabr_alpha_from_atm_vol` returns the smallest root.
 
-**Validation.** `sabr_lognormal_vol` matches QuantLib 1.44 `sabrVolatility` to 1.8e-14 over 5 parameter sets by 10 strikes, and `shiftedSabrVolatility` to 2e-16. The at-the-money value for `F = 100`, `alpha = 0.2`, `beta = 1`, `rho = -0.3`, `nu = 0.4`, `T = 1` is 0.2011066667 (hand-derived; the code returns 0.20110666666666668), and the normal ATM vol for `beta = 0`, `alpha = 20` is 20.230667. The Bachelier cross-check of `sabr_normal_vol` (relative 2e-5 at `T = 0.25`) is not independent, since the two Hagan formulas agree only to leading order.
+**Validation.** `sabr_lognormal_vol` matches QuantLib 1.44 `sabrVolatility` to 1.8e-14 over 5 parameter sets by 10 strikes, and `shiftedSabrVolatility` to 2e-16. The at-the-money value for `F = 100`, `alpha = 0.2`, `beta = 1`, `rho = -0.3`, `nu = 0.4`, `T = 1` is 0.2011066667 (hand-derived; the code returns 0.20110666666666668), and the normal ATM vol for `beta = 0`, `alpha = 20` is 20.230667. The Bachelier cross-check of `sabr_normal_vol` (relative 2e-5 at `T = 0.25`) is not independent, since the two Hagan formulas agree only to leading order. `z / x(z)` keeps its digits for large negative `z` (a 50-digit mpmath evaluation at `z = -6.9e7` agrees to 1e-9), and long-dated noise-free smiles at `T = 5` (with `atm_vol`) and `T = 20`, whose fits pass through such rejected trial points, return their generating parameters to 1e-6.
 
 ## Local volatility
 

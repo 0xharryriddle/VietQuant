@@ -23,13 +23,15 @@ import re
 import time
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from vietquant import analytics as va
 from vietquant import lab
+from vietquant.backtest.config import research_view_config
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData
+from vietquant.data.spec import LoadedData
 from vietquant.experiments.registry import canonical_json, code_version
 from vietquant.mcp.tools import (
     _BOOL,
@@ -143,26 +145,34 @@ _FACTOR_COMMON: dict[str, Any] = {
     },
     "min_names": {"type": "integer", "minimum": 3, "maximum": 64},
     "top": {"type": "integer", "minimum": 1, "maximum": 50},
-    "periods_per_year": {"type": "integer", "minimum": 1, "maximum": 1_000_000},
+    "periods_per_year": _STRATEGY_FIELDS["periods_per_year"],
 }
 
 
 def _view_evaluator(
-    config: dict[str, Any], view: MarketData, instruments: dict, print_: str, guard: Any = None
+    config: dict[str, Any],
+    view: MarketData,
+    instruments: dict,
+    print_: str,
+    guard: Any = None,
+    *,
+    synthetic: bool,
+    symbols: Sequence[str],
+    seal: int | None,
 ):
     """A LabEvaluator that runs on ``view`` (the research view) instead of loading ``data``.
 
-    ``guard`` re-checks the spec of every trial after the search parameters were applied."""
-    from vietquant.research.optimize import LabEvaluator
+    ``guard`` re-checks the spec of every trial after the search parameters were applied.  The
+    spec is checked against ``symbols`` (the whole dataset's); what belongs to the symbols the
+    view hides is dropped, and so are the listing ends after a ``seal``-ed view or after a
+    window that ends before the view does
+    (:func:`~vietquant.backtest.config.research_view_config`).  The view of a synthetic dataset
+    stays synthetic, so any clock inferred from it is 252 for daily calendar-day bars, as on the
+    dataset itself."""
+    from vietquant.research.optimize import _ResearchViewEvaluator
 
-    class Evaluator(LabEvaluator):
-        def _loaded(self) -> Any:
-            return SimpleNamespace(data=view, instruments=instruments)
-
-        def fingerprint(self) -> str:
-            return print_
-
-    return Evaluator(config, guard=guard)
+    loaded = LoadedData(instruments, view, "synthetic" if synthetic else "research view")
+    return _ResearchViewEvaluator(config, loaded, print_, guard, symbols, seal)
 
 
 def _guard_spec(spec: dict[str, Any], contain: Any) -> dict[str, Any]:
@@ -358,22 +368,46 @@ class ResearchTools:
             raise ToolError(str(exc)) from None
         return dataset, view, self.s._view_fingerprint(dataset, view)
 
-    def _search_setup(self, args: dict[str, Any]) -> tuple[Any, Any, dict, dict, str, dict]:
-        """Dataset, evaluator over the research view, space, lab config, view print, record cfg."""
+    def _clock(
+        self, dataset: Any, timeline: Sequence[int], args: Mapping[str, Any]
+    ) -> va.Annualization:
+        """The annualization of a tool call: ``periods_per_year`` if given, else inferred."""
+        return va.resolve_periods_per_year(
+            timeline, args.get("periods_per_year"), synthetic=dataset.synthetic_seed is not None
+        )
+
+    @staticmethod
+    def _show_clock(payload: dict[str, Any], clock: va.Annualization) -> None:
+        """Report the annualization of a tool call in its payload."""
+        payload["periods_per_year"] = clock.periods_per_year
+        payload["periods_per_year_inferred"] = clock.inferred
+
+    def _search_setup(
+        self, args: dict[str, Any]
+    ) -> tuple[Any, Any, dict, va.Annualization, str, dict]:
+        """Dataset, evaluator over the research view, space, annualization, view print, record
+        cfg.  Every trial of the search shares the annualization of the whole research view."""
         dataset, view, view_print = self._view(args["dataset"])
         dataset, _, instruments, strategy, record = self.s._prepare(args)
         space = _clean_space(args.get("space") or {})
-        ppy = args.get("periods_per_year", 252)
+        clock = self._clock(dataset, view.timeline, args)
         lab_config = {
             "data": {"dataset": dataset.fingerprint},
             "strategy": strategy,
             **{k: v for k, v in record.items() if k not in ("dataset", "strategy")},
-            "analysis": {"periods_per_year": ppy},
+            "analysis": {"periods_per_year": clock.periods_per_year},
         }
         evaluator = _view_evaluator(
-            lab_config, view, dict(dataset.instruments), view_print, session_guard(self.s)
+            lab_config,
+            view,
+            dict(dataset.instruments),
+            view_print,
+            session_guard(self.s),
+            synthetic=dataset.synthetic_seed is not None,
+            symbols=dataset.data.symbols,
+            seal=self.s.study.sealed_start_ns,
         )
-        return dataset, evaluator, space, lab_config, view_print, record
+        return dataset, evaluator, space, clock, view_print, record
 
     # ------------------------------------------------------------------ optimize
     def optimize(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -381,7 +415,7 @@ class ResearchTools:
 
         n_trials = args.get("n_trials", 30)
         self._reserve(n_trials, "optimize")
-        _, evaluator, space, _, view_print, record = self._search_setup(args)
+        _, evaluator, space, clock, view_print, record = self._search_setup(args)
         before = self._last_seq()
         config = {
             "tool": "optimize",
@@ -439,6 +473,7 @@ class ResearchTools:
             "note": "best_score is in-sample on the research view; judge it with study_report "
             "(deflated Sharpe over every trial), not on its own.",
         }
+        self._show_clock(payload, clock)
         return self._finish(
             payload, config=config, data_fingerprint=view_print, before=before, reserved=n_trials
         )
@@ -479,7 +514,7 @@ class ResearchTools:
         from vietquant.research.splitter import SplitterError
 
         n_trials = args.get("n_trials", 20)
-        _, evaluator, space, _, view_print, record = self._search_setup(args)
+        _, evaluator, space, clock, view_print, record = self._search_setup(args)
         splitter = self._splitter(args["splitter"])
         try:
             folds = splitter.split(list(evaluator.timeline()))
@@ -522,6 +557,7 @@ class ResearchTools:
             "oos_metrics stitch the test windows only; every search trial of every fold is a "
             "study trial. The confirmation runs on test windows are not new trials."
         )
+        self._show_clock(payload, clock)
         return self._finish(
             payload, config=config, data_fingerprint=view_print, before=before, reserved=reserved
         )
@@ -555,7 +591,8 @@ class ResearchTools:
                 min_names=args.get("min_names", 5),
                 top=args.get("top", 10),
                 source=source,
-                periods_per_year=args.get("periods_per_year", 252),
+                periods_per_year=self._clock(dataset, dataset.data.timeline, args).periods_per_year,
+                data_fingerprint=view_print,
             )
         report = result.report.to_dict()
         payload = {
@@ -618,6 +655,9 @@ class ResearchTools:
 
         dataset, view, view_print = self._view(args["dataset"])
         _, config, instruments, strategy, record = self.s._prepare(args)
+        sealed = self.s.study.sealed_start_ns is not None
+        config = research_view_config(config, dataset.data.symbols, view, cut=sealed)
+        instruments = {s: instruments[s] for s in view.symbols}
         deadline = time.monotonic() + _timeout(args)
 
         def factory(data: MarketData) -> Any:
@@ -640,7 +680,8 @@ class ResearchTools:
             "audit": report.to_dict(),
             "trials": {"reserved": 0, "recorded": 0},
             "note": "an audit reports bias, not performance, so it is not a study trial; it "
-            "ran on the research view only.",
+            "ran on the research view only. audit.coverage lists the checked and unchecked "
+            "decision times; a pass on a sample is not proof that no decision looks ahead.",
         }
         config_id = {"tool": "audit_lookahead", **record, "seed": args.get("seed", 0)}
         return self._finish(
@@ -777,7 +818,8 @@ class ResearchTools:
                 )
             weights = list(alloc.weights)
             series_r = [math.fsum(w * r for w, r in zip(weights, row, strict=True)) for row in rows]
-            ppy = args.get("periods_per_year", 252)
+            clock = self._clock(dataset, common, args)
+            ppy = clock.periods_per_year
             config = {
                 "tool": "portfolio_optimize",
                 "dataset": dataset.fingerprint,
@@ -792,6 +834,7 @@ class ResearchTools:
                 label=f"{method} on {dataset.handle}",
                 periods_per_year=ppy,
                 timestamps=common[1:],
+                data_fingerprint=view_print,
             )
             in_sample = metrics_from_returns(series_r, ppy)
         payload = {
@@ -809,14 +852,13 @@ class ResearchTools:
             "note": "weights and in_sample metrics use the same research-view window: they are "
             "optimistic. The allocation is recorded as one study trial.",
         }
+        self._show_clock(payload, clock)
         return self._finish(
             payload, config=config, data_fingerprint=view_print, before=before, reserved=1
         )
 
     # ------------------------------------------------------------------ analytics
     def analytics(self, args: dict[str, Any]) -> dict[str, Any]:
-        from vietquant import analytics as va
-
         wanted = args["trial_id"]
         trial = next((t for t in self.s.study.trials() if t.id == wanted), None)
         if trial is None:
@@ -1059,8 +1101,11 @@ def build_research_tools(session: ResearchSession) -> list[Tool]:
             "audit_lookahead",
             "Lookahead audit",
             "Freqtrade-style lookahead audit of one strategy on the research view: decisions are "
-            "re-derived on truncated data and compared. Reports bias, not performance, so it is "
-            "not a trial; bounded by n_signals and the timeout.",
+            "re-derived on truncated data at sampled decision times and compared (n_signals or "
+            "n_quiet at or above the number of candidates of that kind checks all of them). "
+            "audit.scope and audit.coverage give the checked share and how likely the sample "
+            "misses a fault at a few times; a pass covers only the checked times. Reports bias, "
+            "not performance, so it is not a trial; bounded by n_signals and the timeout.",
             _obj(
                 {
                     **{k: v for k, v in _STRATEGY_FIELDS.items() if k != "periods_per_year"},
@@ -1193,7 +1238,7 @@ def _portfolio_tool(tools: ResearchTools, out_common: dict[str, Any]) -> Tool | 
                 "outer": {"type": "string", "enum": inner},
                 "long_only": _BOOL,
                 "max_weight": {"type": "number", "minimum": 0.01, "maximum": 1},
-                "periods_per_year": {"type": "integer", "minimum": 1, "maximum": 1_000_000},
+                "periods_per_year": _STRATEGY_FIELDS["periods_per_year"],
             },
             ["dataset", "method"],
         ),

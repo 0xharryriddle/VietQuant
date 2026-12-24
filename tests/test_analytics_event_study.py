@@ -107,6 +107,25 @@ def test_zero_effect_rejects_near_the_nominal_rate() -> None:
     assert 0.01 <= rejections / runs <= 0.11
 
 
+def test_equal_abnormal_returns_have_no_t_statistic() -> None:
+    """Every event moves by the same 2 %: the spread is rounding noise, not a standard error."""
+    stamps = [to_ns(stamp(i)) for i in range(40)]
+    bench = [100.0 * 1.001**i for i in range(40)]
+    prices = {
+        f"S{k}": (
+            stamps,
+            [(30.0 + 7 * k) * 1.001**i * (1.02 if i >= 20 else 1.0) for i in range(40)],
+        )
+        for k in range(8)
+    }
+    events = Table({"symbol": list(prices), "ts": [stamp(20)] * 8})
+    result = event_study(events, prices, benchmark=(stamps, bench), model="market_adjusted",
+                         window=(-3, 6), n_boot=20)  # fmt: skip
+    for r in result.table.rows():
+        assert r["t_stat"] is None and r["p_value"] is None and r["ar_t_stat"] is None
+    assert row(result, offset=6)["car"] == pytest.approx(0.02 * 1.001, rel=1e-9)
+
+
 def test_unmeasurable_events_are_skipped_with_a_reason() -> None:
     prices, bench, events = world(2, lambda v: 0.0, seed=5, events_per=2)
     extra = Table(
@@ -129,6 +148,18 @@ def test_unmeasurable_events_are_skipped_with_a_reason() -> None:
     assert len(result.events) == 4
     payload = result.to_dict()
     assert payload["skipped"][0][0] == "S00"
+
+
+def test_no_measurable_event_names_the_reasons_in_the_error() -> None:
+    prices, bench, _ = world(1, lambda v: 0.0, seed=8, events_per=1)
+    late = [stamp(N_BARS + k) for k in range(6)]
+    events = Table({"symbol": ["NOPE", *["S00"] * 6], "ts": [stamp(200), *late]})
+    with pytest.raises(ValueError) as info:
+        event_study(events, prices, benchmark=bench, n_boot=10)
+    text = str(info.value)
+    assert "NOPE at 2020-07-19T00:00:00+00:00: no prices for symbol" in text
+    assert f"S00 at {late[0].isoformat()}: event after the last bar" in text
+    assert text.endswith("; and 2 more")
 
 
 def test_event_between_bars_uses_the_next_bar_and_integer_ns_work() -> None:

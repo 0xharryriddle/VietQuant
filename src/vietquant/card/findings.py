@@ -71,6 +71,13 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
         rf"^{_N} margin calls?{_PL} hit the account$",
         "{0} lần gọi ký quỹ đối với tài khoản",
     ),
+    (r"^No transaction fees were charged$", "Không ghi nhận phí giao dịch"),
+    (
+        r"^Stress commission, taxes and slippage\. The fee sensitivity holds fills fixed; "
+        r"it is not a forecast and does not rule out price impact already in the fills\.$",
+        "Hãy thử tăng phí, thuế và trượt giá. Phép tính giữ nguyên các lần khớp, không dự báo "
+        "kết quả và không loại trừ tác động giá đã có trong giá khớp.",
+    ),
     (
         rf"^Fees and tax eat {_ANY} of the gross profit$",
         "Phí và thuế ăn mất {0} lợi nhuận gộp",

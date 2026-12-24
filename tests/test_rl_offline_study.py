@@ -14,7 +14,7 @@ from test_rl_offline import GAMMA, chain
 
 from vietquant.lab import LabConfigError
 from vietquant.rl.agents import agent_names
-from vietquant.rl.offline import TransitionDataset
+from vietquant.rl.offline import FiniteMDP, TransitionDataset
 from vietquant.rl.offline_study import OfflineStudy, run_offline_study
 
 HORIZON = 12
@@ -163,14 +163,39 @@ def test_low_ess_and_ranking_warnings():
     assert any("effective sample size" in w for w in study.summary["warnings"])
 
 
-def test_gamma_one_truncation_warning():
+def test_summary_reports_the_fqe_horizon():
     cfg = config(
         evaluate={"methods": ["dr"], "gamma": 1.0, "n_boot": 10, "online_episodes": 10},
         agents=[{"name": "behaviour_cloning"}],
     )
-    # an always-stuck chain truncates: every action loops, so episodes hit the horizon
-    study = run_offline_study(cfg, env_factory=lambda: chain(3))
-    assert any("gamma = 1" in w for w in study.summary["warnings"])
+    # episodes that have not reached the terminal state after 3 steps are cut
+    assert run_offline_study(cfg, env_factory=lambda: chain(3)).summary["fqe_horizon"] == 3
+    # within 500 steps every episode ends in the terminal state: stationary fit
+    assert run_offline_study(cfg, env_factory=lambda: chain(500)).summary["fqe_horizon"] is None
+
+
+def test_behaviour_row_respects_action_masks():
+    # action 0 is masked in state 1; the behaviour row's placeholder target must stay legal
+    class Masked(FiniteMDP):
+        def action_mask(self):
+            return (False, True) if self._state == 1 else None
+
+    moves = [[[(1.0, 1, 0.0)], [(1.0, 2, 1.0)]], [[(1.0, 2, 0.0)], [(1.0, 2, 0.5)]]]
+    cfg = config(
+        behaviour={"policy": "random"},
+        dataset={"episodes": 40},
+        agents=[{"name": "fitted_q", "params": {"iterations": 5}}],
+        evaluate={"methods": ["wis", "dr"], "gamma": GAMMA, "n_boot": 10, "online_episodes": 10},
+    )
+    study = run_offline_study(
+        cfg,
+        env_factory=lambda: Masked(
+            [*moves, [[(1.0, 2, 0.0)], [(1.0, 2, 0.0)]]], terminal={2}, start=[1.0, 0, 0]
+        ),
+    )
+    behaviour = estimates(study)[("behaviour", "behaviour")]
+    returns = study.dataset.returns(GAMMA)
+    assert behaviour["estimate"] == pytest.approx(sum(returns) / len(returns))
 
 
 # ------------------------------------------------------------------------- dataset files

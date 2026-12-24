@@ -5,8 +5,10 @@ from __future__ import annotations
 import importlib.util
 import math
 import random
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from itertools import combinations
+from typing import Any
 
 import pytest
 
@@ -370,6 +372,96 @@ def test_mdi_and_clustered_mdi_for_a_forest() -> None:
         linear = model_factory("linear")()
         linear.fit(np.array([[1.0, 2.0], [2.0, 1.0], [3.0, 5.0]]), np.array([1.0, 2.0, 3.0]))
         mdi(linear, ["a", "b"])
+
+
+def _fitted(
+    name: str | Callable[[], Any], n: int = 2000, **params: object
+) -> tuple[Any, list[str]]:
+    """``name`` (a model name, or a zero-argument constructor) fitted on the signal panel."""
+    from vietquant.ml.cv import _numpy
+    from vietquant.ml.models import model_factory
+
+    np = _numpy()
+    panel = _signal_panel(n)  # y = 2 x1 + x2 + noise: x1 carries 4/5 of the signal variance
+    feats = ["x1", "x2", "x3"]
+    model = model_factory(name, **params)() if isinstance(name, str) else name()
+    model.fit(np.array([[panel[f][i] for f in feats] for i in range(n)]), np.array(panel["y"]))
+    return model, feats
+
+
+@needs_sklearn
+def test_mdi_of_gradient_boosting_weights_each_stage_by_its_impurity_decrease() -> None:
+    model, feats = _fitted("gbr")
+    res = mdi(model, feats)
+    assert res["importance"] == pytest.approx([0.8, 0.2, 0.0], abs=0.03)
+    assert res["importance"][2] < 0.01  # x3 is pure noise
+    assert res["importance"] == pytest.approx(list(model.feature_importances_), abs=1e-12)
+    assert res["std_err"] == (None, None, None)  # stages are not independent replicates
+    cl = clustered_mdi(model, feats, {"signal": ["x1", "x2"], "noise": ["x3"]})
+    assert cl["importance"][0] == pytest.approx(res["importance"][0] + res["importance"][1])
+    assert cl["std_err"] == (None, None)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("lightgbm") is None, reason="lightgbm missing")
+def test_mdi_of_lightgbm_is_the_split_gain_not_the_split_count() -> None:
+    model, feats = _fitted("lightgbm")
+    res = mdi(model, feats)
+    assert res["importance"] == pytest.approx([0.8, 0.2, 0.0], abs=0.03)
+    assert res["importance"][2] < 0.01
+    assert res["std_err"] == (None, None, None)
+    by_gain, _ = _fitted("lightgbm", importance_type="gain")
+    total = sum(by_gain.feature_importances_)
+    assert res["importance"] == pytest.approx([v / total for v in by_gain.feature_importances_])
+
+
+@pytest.mark.skipif(importlib.util.find_spec("lightgbm") is None, reason="lightgbm missing")
+def test_mdi_resolves_lightgbm_inside_ensembles_subclasses_and_rejects_a_raw_booster() -> None:
+    import lightgbm
+    from sklearn.ensemble import BaggingRegressor
+
+    class Sub(lightgbm.LGBMRegressor):
+        pass
+
+    double, feats = _fitted("double_ensemble")
+    res = mdi(double, feats)
+    assert res["importance"] == pytest.approx([0.8, 0.2, 0.0], abs=0.03)
+    assert list(double.feature_importances_) == pytest.approx(list(res["importance"]))
+    bag, _ = _fitted(
+        lambda: BaggingRegressor(
+            lightgbm.LGBMRegressor(n_estimators=20, n_jobs=1, verbose=-1),
+            n_estimators=5,
+            random_state=0,
+        )
+    )
+    res = mdi(bag, feats)
+    assert res["importance"] == pytest.approx([0.8, 0.2, 0.0], abs=0.03)
+    assert all(s is not None for s in res["std_err"])  # bagged members are independent
+    # one thread, as in the model factory: on macOS a second OpenMP runtime (torch's) in the
+    # process crashes LightGBM's parallel loops
+    sub, _ = _fitted(lambda: Sub(n_jobs=1, verbose=-1))
+    assert mdi(sub, feats)["importance"] == pytest.approx([0.8, 0.2, 0.0], abs=0.03)
+    with pytest.raises(ValueError, match="not a tree ensemble"):
+        mdi(sub.booster_, feats)  # a raw lightgbm.Booster
+
+
+@pytest.mark.skipif(importlib.util.find_spec("xgboost") is None, reason="xgboost missing")
+def test_mdi_of_xgboost_is_the_total_gain() -> None:
+    model, feats = _fitted("xgboost")
+    res = mdi(model, feats)
+    assert res["importance"] == pytest.approx([0.8, 0.2, 0.0], abs=0.03)
+    assert res["std_err"] == (None, None, None)
+    by_total, _ = _fitted("xgboost", importance_type="total_gain")
+    total = sum(by_total.feature_importances_)
+    assert res["importance"] == pytest.approx([v / total for v in by_total.feature_importances_])
+    with pytest.raises(ValueError, match="not a tree ensemble"):
+        mdi(model.get_booster(), feats)  # a raw xgboost.Booster
+
+
+@pytest.mark.skipif(importlib.util.find_spec("catboost") is None, reason="catboost missing")
+def test_mdi_refuses_catboost_which_has_no_impurity_decrease() -> None:
+    model, feats = _fitted("catboost", n=300)
+    with pytest.raises(ValueError, match="no impurity decrease"):
+        mdi(model, feats)
 
 
 # ------------------------------------------------------------------ ONC

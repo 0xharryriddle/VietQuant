@@ -29,7 +29,6 @@ from vietquant.rl.sb3_extra import (  # noqa: E402
     SB3TQC,
     SB3TRPO,
     SB3RecurrentPPO,
-    notify_reset,
 )
 
 
@@ -303,11 +302,13 @@ def test_recurrent_ppo_uses_memory_and_needs_episode_resets() -> None:
         },
     )
     agent.train_timesteps(env, 6000, seed=0)
-    aware = evaluate_policy(notify_reset(CueEnv(), agent), agent.policy(), episodes=40, seed=100)
+    # evaluate_policy resets the policy's memory after every env.reset
+    aware = evaluate_policy(CueEnv(), agent.policy(), episodes=40, seed=100)
     assert aware["mean_return"] >= 5.5  # memory of the first-step cue: optimum 6
-    # a stateless policy cannot recall the cue; and without resets, memory leaks across episodes
-    leaky = evaluate_policy(CueEnv(), agent.policy(), episodes=40, seed=100)
-    assert leaky["mean_return"] < aware["mean_return"] - 1.0
+    # a wrapper that drops reset_state would leak memory across episodes: it fails instead
+    policy = agent.policy()
+    with pytest.raises(ValueError, match="reset_state"):
+        evaluate_policy(CueEnv(), lambda obs, info=None: policy(obs, info), episodes=2, seed=100)
 
 
 @needs_drl
@@ -324,10 +325,8 @@ def test_recurrent_state_resets_and_survives_nothing_else() -> None:
     assert agent._lstm is not state  # advanced
     agent.reset_state()
     assert agent.act((1.0, 1.0)) == first and agent._lstm[0].equal(state[0])
-    fired: list[int] = []
-    wrapped = notify_reset(CueEnv(), lambda: fired.append(1))
-    wrapped.reset(seed=0)
-    wrapped.reset()
-    assert fired == [1, 1]
+    policy = agent.policy()
     with pytest.raises(ValueError, match="reset_state"):
-        notify_reset(CueEnv(), "nope")  # type: ignore[arg-type]
+        policy((1.0, 1.0))  # never told that an episode started
+    policy.reset_state()
+    assert policy((1.0, 1.0)) == first and agent._lstm[0].equal(state[0])

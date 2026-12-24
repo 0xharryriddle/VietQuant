@@ -2,11 +2,14 @@
 
 ``audit lookahead CONFIG`` backtests the lab config, then re-runs it on data truncated at sampled
 decision times and compares the decisions (:func:`vietquant.research.lookahead.audit_lookahead`).
+The report shows the checked and unchecked order and quiet times and whether the check was sampled
+or exhaustive; a pass covers only the checked times.
 ``audit recursive CONFIG`` compares features computed from short windows with the full-history
 value (:func:`vietquant.research.lookahead.audit_recursive`).  ``CONFIG`` is the JSON accepted by
 ``vietquant lab backtest`` (``data``, ``strategy``, ``account``, ``costs``, ...).
 
-Exit codes: 0 pass, 1 biased, 3 inconclusive (too few orders), 2 invalid input.
+Exit codes: 0 pass, 1 biased, 3 inconclusive (too few orders or nothing checked; for
+``recursive``, a feature that returned no value), 2 invalid input.
 """
 
 from __future__ import annotations
@@ -33,8 +36,18 @@ def add_audit_parser(commands: argparse._SubParsersAction) -> None:
         "lookahead", help="re-run a lab config on truncated data and compare decisions"
     )
     look.add_argument("config", type=Path, help="lab backtest JSON config")
-    look.add_argument("--n-signals", type=int, default=20, help="timestamps with orders to sample")
-    look.add_argument("--n-quiet", type=int, help="timestamps without orders to sample")
+    look.add_argument(
+        "--n-signals",
+        type=int,
+        default=20,
+        help="timestamps with orders to check; at least the number of them checks all",
+    )
+    look.add_argument(
+        "--n-quiet",
+        type=int,
+        help="timestamps without orders to check (default N_SIGNALS // 4, at least 1); "
+        "at least the number of them checks all",
+    )
     look.add_argument("--min-signals", type=int, default=5, help="fewer order times: inconclusive")
     look.add_argument("--seed", type=int, default=0)
     look.add_argument("--tolerance", type=float, default=1e-9)
@@ -78,8 +91,10 @@ def run_audit(args: argparse.Namespace) -> int:
 
     try:
         return _HANDLERS[args.audit_command](args)
-    except OSError:
-        return _fail("unable to read the config file")
+    except OSError as exc:
+        from vietquant.cli.common import _file_error
+
+        return _fail(_file_error(exc))
     except (LabConfigError, ValueError, TypeError, UnicodeError) as exc:
         return _fail(str(exc) or "invalid audit input")
 
@@ -184,8 +199,10 @@ def _recursive(args: argparse.Namespace) -> int:
                 "the strategy records no values with ctx.record; pass --indicator or --feature"
             )
         outputs.append((label, report))
-        if report.status == "biased":
-            status = "biased"
+    for worst in ("biased", "inconclusive"):
+        if any(report.status == worst for _, report in outputs):
+            status = worst
+            break
     if args.json:
         print(json.dumps({label: r.to_dict() for label, r in outputs}, allow_nan=False))
     else:

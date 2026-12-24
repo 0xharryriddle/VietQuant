@@ -97,6 +97,21 @@ def test_parameters_are_parsed_from_the_question():
     assert expr.steps[0][1]["expressions"] == ["Mean($close,5)/Mean($close,20)-1"]
 
 
+@pytest.mark.parametrize(
+    "question", ["Does a 30/90 SMA crossover work?", "Is there a January effect?"]
+)
+def test_an_unknown_market_is_refused_before_planning(question, capsys):
+    from vietquant.cli.main import main
+    from vietquant.markets import list_markets
+
+    with pytest.raises(AskError, match=r"unknown market 'us\.nyse'; choose from \[") as info:
+        plan_question(question, market="us.nyse")
+    assert all(repr(m) in str(info.value) for m in list_markets())
+    assert main(["ask", question, "--market", "us.nyse"]) == 2
+    assert "unknown market 'us.nyse'" in capsys.readouterr().err
+    assert plan_question(question, market="us.equity").data.market == "us.equity"
+
+
 def test_vn_price_band_questions_use_a_band_market_and_vn_defaults():
     plan = plan_question("Does a HNX limit-up close continue the next day?")
     assert plan.steps[0][1]["market"] == "vn.hnx"

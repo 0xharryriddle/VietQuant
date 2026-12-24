@@ -55,6 +55,7 @@ from vietquant.rl import ope
 from vietquant.rl.agents import Agent, agent_class, make_agent
 from vietquant.rl.agents import agents as agent_registry
 from vietquant.rl.core import Env
+from vietquant.rl.evaluate import reset_policy_state
 from vietquant.rl.offline import (
     EpsilonGreedyPolicy,
     TransitionDataset,
@@ -97,9 +98,12 @@ WEIGHTED = ("is", "wis", "pdis", "wpdis", "dr")
 class OfflineStudy:
     """Result of :func:`run_offline_study`.
 
-    ``summary`` is JSON-safe; ``tables`` holds ``estimates`` (policy, method, estimate, ci_low,
-    ci_high, ess_fraction, n_episodes), ``dataset`` (episode, return, steps) and ``fit``
-    (agent, iteration and the numeric training diagnostics); ``agents`` are the fitted agents
+    ``summary`` is JSON-safe (``fqe_horizon`` is the number of fitted backups of the FQE/DR
+    model when some logged episode was cut, ``None`` when every episode ended in a terminal
+    state, so the model is the stationary fit, or no model-based method ran); ``tables`` holds
+    ``estimates`` (policy, method, estimate, ci_low, ci_high, ess_fraction, n_episodes),
+    ``dataset`` (episode, return, steps) and ``fit`` (agent, iteration and the numeric
+    training diagnostics); ``agents`` are the fitted agents
     by label; ``dataset`` is the logged data.
     """
 
@@ -277,6 +281,7 @@ def _online_returns(env: Env, policy: Any, episodes: int, seed: int, gamma: floa
     out = []
     for i in range(episodes):
         obs, _ = env.reset(seed=seed + i)
+        reset_policy_state(policy)
         total, disc = 0.0, 1.0
         while True:
             mask = env.action_mask()
@@ -290,6 +295,12 @@ def _online_returns(env: Env, policy: Any, episodes: int, seed: int, gamma: floa
                 break
         out.append(total)
     return out
+
+
+def _first_allowed(observation: Sequence[float], info: Mapping[str, Any]) -> int:
+    """A legal placeholder target for the behaviour row, which only reads the logged returns."""
+    mask = info["action_mask"]
+    return 0 if mask is None else mask.index(True)
 
 
 def _mean_ci(
@@ -369,20 +380,21 @@ def run_offline_study(
     n_actions, seed, gamma, n_boot = env.action_space.n, cfg["seed"], cfg["gamma"], cfg["n_boot"]
 
     fixed = bool(getattr(env, "uses_fixed_data", False))
-    if fixed and cfg["split"] is None:
+    split = cfg["split"]
+    if fixed and split is None:
         raise LabConfigError(
             f"split.train_end is required for {env_id}: it replays fixed data, so the log is "
             "collected up to train_end and the online truth is evaluated from test_start"
         )
-    if not fixed and cfg["split"] is not None:
+    if not fixed and split is not None:
         raise LabConfigError(
             f"split applies to environments replaying fixed data only; {env_id} separates "
             "logged and online episodes by disjoint episode seeds"
         )
     collect_env = online_env = env
-    if fixed:
-        end = cfg["split"]["train_end"].isoformat()
-        start = cfg["split"]["test_start"].isoformat()
+    if split is not None:  # the environment replays fixed data
+        end = split["train_end"].isoformat()
+        start = split["test_start"].isoformat()
         try:
             collect_env, online_env = env.split(end=end), env.split(start=start)  # type: ignore[attr-defined]
         except ValueError as exc:
@@ -438,7 +450,9 @@ def run_offline_study(
         for k in ("policy", "method", "estimate", "ci_low", "ci_high", "ess_fraction", "n_episodes")
     }
 
-    def add(policy: str, method: str, est: float, lo: Any, hi: Any, ess: Any, n: int) -> None:
+    def add(
+        policy: str, method: object, est: object, lo: object, hi: object, ess: object, n: object
+    ) -> None:
         for k, v in zip(columns, (policy, method, est, lo, hi, ess, n), strict=True):
             columns[k].append(v)
 
@@ -490,12 +504,12 @@ def run_offline_study(
         return mean
 
     online: dict[str, float] = {}
-    add_ope(BEHAVIOUR, lambda obs, info=None: 0, ["behaviour"])
+    add_ope(BEHAVIOUR, _first_allowed, ["behaviour"])
     if behaviour is not None:
+        spec = cfg["behaviour"]
+        assert spec is not None  # behaviour was built from it
         online_behaviour = (
-            behaviour
-            if online_env is collect_env
-            else _behaviour_policy(online_env, cfg["behaviour"], seed)
+            behaviour if online_env is collect_env else _behaviour_policy(online_env, spec, seed)
         )
         online_behaviour.reseed(online_seed)
         online[BEHAVIOUR] = add_online(BEHAVIOUR, online_behaviour)
@@ -510,23 +524,20 @@ def run_offline_study(
         for p, m, f in zip(
             columns["policy"], columns["method"], columns["ess_fraction"], strict=True
         )
-        if f is not None and f < LOW_ESS
+        if isinstance(f, float) and f < LOW_ESS
     ]
     for p, m, f in ess_rows:
         warnings.append(
             f"{p}/{m}: effective sample size is {f:.1%} of the episodes (< {LOW_ESS:.0%}); "
             "the estimate rests on a few trajectories"
         )
-    if gamma == 1.0 and any(data.truncated) and {"dr", "fqe"} & set(methods):
-        warnings.append(
-            "gamma = 1 with truncated episodes: FQE/DR bootstrap values past the horizon cut "
-            "and can be biased; use gamma < 1 or longer episodes"
-        )
     rank_method = "dr" if "dr" in methods else methods[0]
     value = {
         p: e
         for p, m, e in zip(columns["policy"], columns["method"], columns["estimate"], strict=True)
-        if m == rank_method or (p == BEHAVIOUR and m == "behaviour")
+        if isinstance(p, str)
+        and isinstance(e, float)
+        and (m == rank_method or (p == BEHAVIOUR and m == "behaviour"))
     }
     comparable = [p for p in value if p in online]
     by_ope = sorted(comparable, key=lambda p: -value[p])
@@ -562,6 +573,7 @@ def run_offline_study(
         "policies": [BEHAVIOUR, *agents],
         "methods": list(methods),
         "gamma": gamma,
+        "fqe_horizon": ope._fqe_horizon(data) if {"dr", "fqe"} & set(methods) else None,
         "best_online": max(online, key=online.__getitem__),
         "ope_ranking_agrees": agrees,
         "split": None

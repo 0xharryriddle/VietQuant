@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from vietquant.cli.common import _refuse_input_overwrite
+
 _STAGES = (
     "schema, example, analyze, plan, check, frame, export, retime, guide: "
     "brief -> analysis -> storyboard -> data package, captions, animated scenes, preview"
@@ -18,7 +20,7 @@ def add_video_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``video`` and its subcommands on the top-level parser."""
     video = commands.add_parser(
         "video",
-        help="make a finance/quant explainer video from a JSON brief (frames, captions, mp4)",
+        help="make a finance/quant video editing kit from a JSON brief (frames, captions)",
         description=(
             "Agents gather market data and news, write a JSON brief, and VietQuant analyzes it "
             f"and produces the video assets. Stages: {_STAGES}. Run `vietquant video guide` for "
@@ -192,6 +194,7 @@ def _analyze(args: argparse.Namespace) -> int:
     from vietquant.video.analyze import analyze
     from vietquant.video.brief import parse_brief
 
+    _refuse_input_overwrite(args, ["brief"], ["out"])
     _emit(_dump(analyze(parse_brief(_read(args.brief))).to_dict()), args.out)
     return 0
 
@@ -201,6 +204,7 @@ def _plan(args: argparse.Namespace) -> int:
     from vietquant.video.brief import parse_brief
     from vietquant.video.plan import plan
 
+    _refuse_input_overwrite(args, ["brief"], ["out"])
     brief = parse_brief(_read(args.brief))
     _emit(plan(brief, analyze(brief), template=args.template).to_json(), args.out)
     return 0
@@ -229,6 +233,7 @@ def _frame(args: argparse.Namespace) -> int:
     from vietquant.video.scenes import render_scene_svg
     from vietquant.video.storyboard import VideoError
 
+    _refuse_input_overwrite(args, ["storyboard"], ["out"])
     storyboard = _storyboard(args.storyboard)
     scene = next((s for s in storyboard.scenes if s.id == args.scene), None)
     if scene is None:
@@ -265,6 +270,7 @@ def _frame(args: argparse.Namespace) -> int:
 def _export(args: argparse.Namespace) -> int:
     from vietquant.video.render import export_bundle
 
+    _refuse_input_overwrite(args, ["input"], ["card"])
     storyboard, analysis = _planned(_read(args.input), args.template)
     bundle = export_bundle(
         storyboard,
@@ -300,6 +306,8 @@ def _export(args: argparse.Namespace) -> int:
 def _retime(args: argparse.Namespace) -> int:
     from vietquant.video.narration import retime
 
+    # writing the retimed storyboard over its input is the documented workflow
+    _refuse_input_overwrite(args, ["durations"], ["out"])
     durations = _read(args.durations)
     if not isinstance(durations, dict):
         from vietquant.video.storyboard import VideoError

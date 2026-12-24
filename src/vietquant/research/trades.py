@@ -19,13 +19,13 @@ from __future__ import annotations
 
 import math
 import random
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from vietquant.analytics import equity_from_returns, max_drawdown
-from vietquant.core.domain import to_ns
+from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData
 from vietquant.features import indicators as ind
 from vietquant.features.panel import FeatureSpec, average_ranks, compute_features
@@ -57,10 +57,18 @@ def trade_analysis(
 ) -> Table:
     """One row per closed round trip with R-multiple, MAE/MFE and indicators at entry.
 
-    ``run`` is a :class:`vietquant.lab.BacktestRun` (needs ``.tables()``, ``.instruments`` and
-    ``.data``).  Columns: ``trade_id, symbol, entry_ts, exit_ts, side, return, pnl,
-    holding_bars, r_multiple, mae, mfe, mae_r, mfe_r, quantity, entry_price, exit_price, risk``
-    followed by one ``<name>_entry`` column per indicator.
+    ``run`` is a :class:`vietquant.lab.BacktestRun` (needs ``.result``, ``.instruments`` and
+    ``.data``); the trades are those of ``run.tables()["trades"]``.  Columns: ``trade_id,
+    symbol, entry_ts, exit_ts, side, return, pnl, holding_bars, r_multiple, mae, mfe, mae_r,
+    mfe_r, quantity, entry_price, exit_price, risk`` followed by one ``<name>_entry`` column per
+    indicator.
+
+    A trade held across a split, bonus or ticker change (``result.position_events``) is
+    measured on the bars of each symbol it was held in, their prices divided by the share ratio
+    of every later event, so the whole path is in the shares the trade closed with, plus the
+    cash paid for fractions of a share up to that bar; the entry risk is converted the same way
+    and the indicators are those of the entry symbol.  A trade entered before its symbol's first
+    bar (a seeded position) is measured from that first bar, without risk or indicators.
 
     * ``risk`` is the per-unit price risk measured at the closed bar before entry:
       ``"atr:N"`` (Wilder ATR), ``"vol:N"`` (entry price x per-bar std of the last ``N`` log
@@ -79,8 +87,8 @@ def trade_analysis(
         raise ValueError("run must expose its market data as `run.data`")
     risk_kind, risk_param = _parse_risk(risk)
     columns = _indicator_series(data, indicators or {})
-    trades = run.tables()["trades"]
     instruments = run.instruments
+    trips = run.result.round_trips(instruments)
 
     series: dict[str, dict[str, Any]] = {}
 
@@ -103,26 +111,33 @@ def trade_analysis(
     }
     for name, _ in columns:
         out[f"{name}_entry"] = []
-    for k, row in enumerate(trades.rows()):
-        symbol = str(row["symbol"])
-        b = bars(symbol)
-        ts = b["ts"]
-        i = bisect_right(ts, to_ns(row["entry_ts"])) - 1  # type: ignore[arg-type]
-        j = bisect_right(ts, to_ns(row["exit_ts"])) - 1  # type: ignore[arg-type]
-        if i < 0 or j < i:
-            raise ValueError(f"trade {k}: fills do not align with the bars of {symbol!r}")
-        entry = float(row["entry_price"])  # type: ignore[arg-type]
-        exit_ = float(row["exit_price"])  # type: ignore[arg-type]
-        qty = float(row["quantity"])  # type: ignore[arg-type]
-        pnl = float(row["pnl"])  # type: ignore[arg-type]
-        sign = 1.0 if row["direction"] == "long" else -1.0
+    for k, trip in enumerate(trips):
+        symbol, opened = str(trip["symbol"]), str(trip["entry_symbol"])
+        entry_ns, exit_ns = int(trip["entry_ts_ns"]), int(trip["exit_ts_ns"])  # type: ignore[call-overload]
+        entry = float(trip["entry_price"])  # type: ignore[arg-type]
+        exit_ = float(trip["exit_price"])  # type: ignore[arg-type]
+        qty = float(trip["quantity"])  # type: ignore[arg-type]
+        pnl = float(trip["pnl"])  # type: ignore[arg-type]
+        sign = 1.0 if trip["direction"] == "long" else -1.0
         multiplier = float(instruments[symbol].multiplier) if symbol in instruments else 1.0
-        highs = [entry, exit_, *b["high"][i:j]]
-        lows = [entry, exit_, *b["low"][i:j]]
+        pieces = _held_in(trip["moves"], symbol, entry_ns, exit_ns)  # type: ignore[arg-type]
+        paid = sign * pieces[-1][4] / multiplier  # cash in lieu per share, in price units
+        highs, lows = [entry, exit_ + paid], [entry, exit_ + paid]
+        held = 0
+        i = bisect_left(bars(opened)["ts"], entry_ns)  # the entry bar, or the first one after it
+        for where, since, until, factor, cash in pieces:
+            ts = bars(where)["ts"]
+            start = bisect_left(ts, since)
+            stop = bisect_left(ts, until)  # the exit bar (stamped at the exit) is not held
+            offset = sign * cash / multiplier
+            highs.extend(v * factor + offset for v in series[where]["high"][start:stop])
+            lows.extend(v * factor + offset for v in series[where]["low"][start:stop])
+            held += stop - start
         up = max(highs) / entry - 1.0
         down = 1.0 - min(lows) / entry
         mfe, mae = (up, down) if sign > 0 else (down, up)
-        unit = b["risk"][i - 1] if i >= 1 else None
+        risk_at = series[opened]["risk"][i - 1] if i >= 1 else None
+        unit = None if risk_at is None else risk_at * pieces[0][3]
         if unit is not None and unit > 0.0:
             r_mult = pnl / (unit * qty * multiplier)
             mae_r, mfe_r = mae * entry / unit, mfe * entry / unit
@@ -131,12 +146,12 @@ def trade_analysis(
         values = {
             "trade_id": k,
             "symbol": symbol,
-            "entry_ts": row["entry_ts"],
-            "exit_ts": row["exit_ts"],
-            "side": row["direction"],
-            "return": row["return"],
+            "entry_ts": from_ns(entry_ns),
+            "exit_ts": from_ns(exit_ns),
+            "side": trip["direction"],
+            "return": trip["return"],
             "pnl": pnl,
-            "holding_bars": j - i,
+            "holding_bars": held,
             "r_multiple": r_mult,
             "mae": mae,
             "mfe": mfe,
@@ -150,8 +165,30 @@ def trade_analysis(
         for key, value in values.items():
             out[key].append(value)
         for name, getter in columns:
-            out[f"{name}_entry"].append(getter(symbol, i - 1) if i >= 1 else None)
+            out[f"{name}_entry"].append(getter(opened, i - 1) if i >= 1 else None)
     return Table(out, name="trade_analysis")
+
+
+def _held_in(
+    moves: Sequence[tuple[str, int, float, float]], closed: str, entry_ns: int, exit_ns: int
+) -> list[tuple[str, int, int, float, float]]:
+    """Where a trade's shares were held, from the trip's ``moves``
+    (:func:`~vietquant.analytics.round_trips`): ``(symbol, from_ns, until_ns, factor, cash)`` in
+    time order, from the entry to the exit.  A price of the piece times ``factor`` is per share
+    of the exit; ``cash`` is the cash paid per share of the exit by the moves before the piece."""
+    n = len(moves)
+    factors = [1.0] * (n + 1)
+    for j in range(n - 1, -1, -1):
+        factors[j] = factors[j + 1] * moves[j][2]
+    pieces: list[tuple[str, int, int, float, float]] = []
+    since, cash = entry_ns, 0.0
+    for j in range(n + 1):
+        symbol, until = (moves[j][0], moves[j][1]) if j < n else (closed, exit_ns)
+        pieces.append((symbol, since, until, factors[j], cash))
+        if j < n:
+            cash += moves[j][3] * factors[j + 1]
+            since = until
+    return pieces
 
 
 def _parse_risk(spec: str) -> tuple[str, float]:

@@ -78,7 +78,9 @@ def run_agent_command(args: argparse.Namespace) -> int:
     except AgentSkillError as exc:
         return _fail(str(exc))
     except OSError as exc:
-        return _fail(f"unable to read or write a local file ({exc.strerror or 'error'})")
+        from vietquant.cli.common import _file_error
+
+        return _fail(_file_error(exc))
 
 
 def _skills(args: argparse.Namespace) -> int:

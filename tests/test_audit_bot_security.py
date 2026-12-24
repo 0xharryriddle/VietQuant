@@ -204,14 +204,15 @@ def test_action_buttons_go_through_roles_and_confirmation(tmp_path: Path) -> Non
     async def scenario() -> None:
         memory = Memory()
         bot = Bot(config, memory, sessions=manager(config))
-        await say(bot, press("a:run:t", user=7), settle=0.3)  # a viewer may not start it
+        boot = bot.boot  # the buttons this bot process draws carry it
+        await say(bot, press(f"a:run:t:{boot}", user=7), settle=0.3)  # a viewer may not start it
         assert bot.sessions.get("t").state != "running"
         assert "viewer" in memory.last()
-        await say(bot, press("a:run:t", user=42), settle=0.3)  # paper: starts without asking
+        await say(bot, press(f"a:run:t:{boot}", user=42), settle=0.3)  # paper: starts at once
         await wait_until(lambda: bot.sessions.get("t").running)
-        await say(bot, press("a:pause:t", user=8), settle=0.2)
+        await say(bot, press(f"a:pause:t:{boot}", user=8), settle=0.2)
         assert bot.sessions.get("t").node.runtime.risk.killed
-        await say(bot, press("a:resume:t", user=8), settle=0.2)  # asks first
+        await say(bot, press(f"a:resume:t:{boot}", user=8), settle=0.2)  # asks first
         assert bot.sessions.get("t").node.runtime.risk.killed
         await say(bot, press(memory.nonce(), user=8), settle=0.2)
         assert not bot.sessions.get("t").node.runtime.risk.killed

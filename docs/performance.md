@@ -38,7 +38,8 @@ data = vq.MarketData.from_bars(bars)
 panel = Panel.from_market_data(data)            # float64 (time x symbol) matrices
 
 weights = signal("sma_crossover", panel, fast=5, slow=20)       # (T, N); NaN = no order
-result = backtest(panel, weights, costs_bps=5, slippage_bps=3)
+# synthetic bars fall on every calendar day but model a 252-day year: say so, or get a warning
+result = backtest(panel, weights, costs_bps=5, slippage_bps=3, periods_per_year=252)
 print(weights.shape, "weights;", int((~np.isnan(weights)).sum()), "non-NaN entries")
 print({k: round(result.stats[k], 4) for k in ("total_return", "sharpe", "max_drawdown", "annual_turnover")})
 
@@ -74,7 +75,7 @@ The fast engine does **not** model: lot and tick rounding, participation caps, t
 
 `Panel.from_market_data(data)` converts exact bars to float64 `(time, symbol)` matrices. Every symbol must have a bar at every timestamp; ragged input is rejected, not filled. `Panel.from_arrays(open, close, symbols=, ts_ns=, high=, low=)` builds one from arrays, and `backtest` and `sweep` also take a `MarketData` or a mapping with `open` and `close` arrays directly.
 
-`backtest(prices, weights, initial_cash=1_000_000, costs_bps=0, slippage_bps=0, sell_tax_bps=0, periods_per_year=252)` returns a `FastResult`:
+`backtest(prices, weights, initial_cash=1_000_000, costs_bps=0, slippage_bps=0, sell_tax_bps=0, periods_per_year=None)` returns a `FastResult`. `periods_per_year=None` infers the periods per year from the panel's timestamps (`Panel.periods_per_year()`: 52 for weekly bars, 12 for monthly, 252 for daily bars and for a panel without timestamps), as `FastEvaluator` and the lab do; a number you pass wins. A panel does not say whether its bars are real, so daily bars on every day of the week also get 252 here, with a `UserWarning` (the lab, which knows the source, gives real ones 365): pass `periods_per_year=365` for a market that trades every day, or `periods_per_year=252` for the calendar-day bars of `synthetic_universe`, as the examples on this page do. `sweep` takes the same argument.
 
 | Field | Content |
 |---|---|
@@ -98,7 +99,7 @@ _, bars = vq.synthetic_universe(symbols, start=datetime(2018, 1, 1, tzinfo=UTC),
 panel = Panel.from_market_data(vq.MarketData.from_bars(bars))
 
 grid = {"fast": [5, 10, 15, 20, 30], "slow": [40, 60, 80, 100, 150, 200]}
-res = sweep(panel, "sma_crossover", grid, costs_bps=5, slippage_bps=3)
+res = sweep(panel, "sma_crossover", grid, costs_bps=5, slippage_bps=3, periods_per_year=252)
 print(res.n_trials, round(res.sr_variance, 6), round(res.expected_max_sharpe, 4))
 table = res.table.to_pandas()
 print(table.sort_values("sharpe", ascending=False).head(5)[["fast", "slow", "sharpe", "max_drawdown", "annual_turnover", "dsr"]].round(3).to_string(index=False))
@@ -114,9 +115,9 @@ print(table.sort_values("sharpe", ascending=False).head(5)[["fast", "slow", "sha
     5    60   0.037        -0.150            7.496 0.391
 ```
 
-The result's `table` has one row per parameter set: the parameters, then `final_equity`, `total_return`, `cagr`, `volatility`, `sharpe`, `max_drawdown`, `annual_turnover`, `ruined` and `dsr`. `res.best("sharpe")` returns the best row as a dict.
+The result's `table` has one row per parameter set: the parameters, then `final_equity`, `total_return`, `cagr`, `volatility`, `sharpe`, `max_drawdown`, `annual_turnover`, `ruined` and `dsr`. `res.best("sharpe")` returns the best row as a dict. The statistics follow the [analytics](analytics.md) conventions: `sharpe` and `dsr` are `None` for a flat curve and for a practically constant one (standard deviation at most 1/1000 of the mean return, such as idle cash earning interest).
 
-**The best of 30 trials is not an estimate of performance.** `dsr` is the Bailey–López de Prado deflated Sharpe ratio: the probabilistic Sharpe ratio of a set, tested against `expected_max_sharpe`, the Sharpe ratio that the best of `n_trials` zero-skill sets would be expected to reach given the variance of the Sharpe ratios across the sweep (`sr_variance`). It also uses the skew and kurtosis of each set. Here the best set scores 0.42, below 0.5, so it does not beat what selection alone would produce. The DSR treats the evaluated sets as independent trials. Neighbouring sets are highly correlated, so it is conservative for a dense grid.
+**The best of 30 trials is not an estimate of performance.** `dsr` is the Bailey–López de Prado deflated Sharpe ratio: the probabilistic Sharpe ratio of a set, tested against `expected_max_sharpe`, the Sharpe ratio that the best of `n_trials` zero-skill sets would be expected to reach given the variance of the Sharpe ratios across the sweep (`sr_variance`). It also uses the skew and kurtosis of each set. Here the best set scores 0.42, below 0.5, so it does not beat what selection alone would produce. The DSR counts every evaluated set as a trial. Neighbouring sets of a dense grid are highly correlated, but their Sharpe ratios then also differ little, which lowers the luck benchmark, so the DSR is not conservative there: in a simulation of 50 zero-skill sets with pairwise return correlation 0.9 over 252 periods, the best set reached a DSR of 0.95 in about 4.5% of 2,000 runs, close to the nominal 5%. With 50 independent sets the rate was 0.05%.
 
 Other options:
 
@@ -126,10 +127,11 @@ Other options:
 
 ```python
 z = sweep(panel, "zscore_reversion", {"window": [10, 20, 40], "entry": [1.5, 2.0, 2.5], "exit": [0.0, 0.5]},
-          batched=True, fixed={"long_only": True})
+          batched=True, fixed={"long_only": True}, periods_per_year=252)
 print(z.n_trials, len(z.table))
 
-bad = sweep(panel, "sma_crossover", {"fast": [5, 50], "slow": [20, 40]}, skip_invalid=True)
+bad = sweep(panel, "sma_crossover", {"fast": [5, 50], "slow": [20, 40]}, skip_invalid=True,
+            periods_per_year=252)
 print(len(bad.sets), bad.skipped)
 ```
 
@@ -203,7 +205,7 @@ FastResult
 | `tradable` | See below. |
 | `cash_flows` | See below. |
 | `init_cash` | A number, a length-`P` array, or `"auto"`. |
-| `freq` | `"D"`, `"W"`, `"M"`, `"Q"`, `"Y"` or periods per year; default 252. |
+| `freq` | `"D"`, `"W"`, `"M"`, `"Q"`, `"Y"` or periods per year; `None` (the default) infers it from the panel's timestamps, as `backtest` does. |
 
 An entry and an exit on the same bar, or a long and a short entry, cancel (vectorbt's default). The result keeps the realised weights only for a single set unless `keep_weights=True`.
 
@@ -242,7 +244,7 @@ Tests compare stop-loss, take-profit, both together and trailing stops, long and
 
 `tradable` is a boolean `(T, N)` mask (`False` blocks both sides) or a `(can_buy, can_sell)` pair. Where a side is blocked the order is not filled: it stays pending and is retried at every later bar until it fills or a new order replaces it. A stop that triggers while its exit side is blocked leaves the position open and exits at the next executable open (the trigger is not forgotten).
 
-`limit_lock_mask(panel, rules=None, *, band=None, tol=0.005, wide=None)` builds the pair from the venue's sourced price limits, with the bar engine's own computation. `rules` is a `MarketRules`, a `Rulebook` (dated versions, resolved per bar date) or a `{symbol: rules}` mapping (symbols without an entry are never locked). Bars are daily and dated at their close in the rules' calendar time zone. The reference of a trading day is the previous trading day's close; the ceiling is `reference * (1 + band)` rounded down and the floor `reference * (1 - band)` rounded up to the venue's tick ladder, using the wide band after the rules' `wide_band_after_days` missed trading days (`wide` is an optional `(T, N)` boolean mask for first listing days). A bar is locked when `open == high == low == close` sits at or beyond the ceiling (no buys) or at or beyond the floor (no sells). Closed days never lock and do not move the reference. A numeric `band` overrides the rules' band but keeps their ticks and calendar. Without `rules`, `band` alone gives a float approximation (a bar whose range lies within `tol` of the previous close times `1 ± band`, no tick grid). Corporate-action rescales of the reference price are not modelled.
+`limit_lock_mask(panel, rules=None, *, band=None, tol=0.005, wide=None)` builds the pair from the venue's sourced price limits, with the bar engine's own computation. `rules` is a `MarketRules`, a `Rulebook` (dated versions, resolved per bar date; on a date whose version is `suspended`, such as `vn.hnx` from 2026-12-24, neither side trades and the bar does not move the reference) or a `{symbol: rules}` mapping (symbols without an entry are never locked). Bars are daily and dated at their close in the rules' calendar time zone. The reference of a trading day is the previous trading day's close; the ceiling is `reference * (1 + band)` rounded down and the floor `reference * (1 - band)` rounded up to the venue's tick ladder, using the wide band after the rules' `wide_band_after_days` missed trading days (`wide` is an optional `(T, N)` boolean mask for first listing days). A bar is locked when `open == high == low == close` sits at or beyond the ceiling (no buys) or at or beyond the floor (no sells). Closed days never lock and do not move the reference. A numeric `band` overrides the rules' band but keeps their ticks and calendar. Without `rules`, `band` alone gives a float approximation (a bar whose range lies within `tol` of the previous close times `1 ± band`, no tick grid). Corporate-action rescales of the reference price are not modelled.
 
 The tests run a two-symbol HOSE panel with a ceiling-lock bar and a floor-lock bar through both the bar engine and `from_orders(..., tradable=limit_lock_mask(panel, rules))`: the buy into the ceiling lock and the sell into the floor lock are refused by both, filled at the next open, and the fills and equity agree.
 
@@ -301,11 +303,11 @@ Results are cached per parameter set, keyed by a content fingerprint of the inpu
 
 ### Limits / not modelled
 
-Lot and tick rounding, participation caps, settlement (T+n) and short-sale restrictions, corporate actions and venue order-type restrictions (HOSE/HNX have no native stop order: a stop here is the idealised bar trigger, not the broker's client-side emulation or its latency) are not modelled; neither is the intrabar order of an unconstrained stop and target beyond the pessimistic rule, and account ruin is only flagged (`result.ruined`), not halted. `sweep` does not take stops yet. Fills are fractional, so parity with the event engine holds with fractional lots and a fine tick only.
+Lot and tick rounding, participation caps, settlement (T+n) and short-sale restrictions, corporate actions and venue order-type restrictions (HOSE/HNX have no native stop order: a stop here is the idealised bar trigger, not the broker's client-side emulation or its latency) are not modelled; neither is the intrabar order of an unconstrained stop and target beyond the pessimistic rule, and account ruin is only flagged (`result.ruined`), not halted. `sweep` takes stops as grid keys (`sl`, `tp`, `tsl`, `tsl_activation`, `time_bars`) or through `stops=`, and runs those sets through the order-driven core. Fills are fractional, so parity with the event engine holds with fractional lots and a fine tick only.
 
 ## 4. Benchmarks
 
-`vietquant bench` and `tools/bench/run.py` run one suite. It is deterministic (fixed seeds), times only the measured call (data generation is outside the clock) and reports the best of several runs.
+`vietquant bench` and `tools/bench/run.py` run one suite. It is deterministic (fixed seeds), times only the measured call (data generation is outside the clock), runs every benchmark once untimed to warm up and reports the best of the timed runs; the event and fast engines get the same number of runs at every size, including 500 symbols. The report records what changes the numbers next to them: `machine.code_version` (the package version plus `+g<sha12>[.dirty]` in a git checkout), `machine.native` (the loaded native core or why none was loaded), the load average at the start and the end, and the garbage collector settings (`gc`, including whether `VIETQUANT_GC_FREEZE=0` was set).
 
 ```bash
 vietquant bench --quick                         # small sizes, one repeat: a few seconds
@@ -314,11 +316,11 @@ vietquant bench --json --out reports/           # JSON on stdout, and bench-<mod
 uv run --locked --no-sync python tools/bench/run.py     # full run, writes tools/bench/results/
 ```
 
-The suites are `event`, `fast`, `sweep`, `book`, `rl` and `runtime`. The full run takes about 10 to 20 seconds. `--repeats N` changes the number of runs; the full mode uses 3 and the quick mode 1. A benchmark whose dependency is missing is reported as skipped with the reason: without numpy, `fast` and `sweep` skip.
+The suites are `event`, `fast`, `sweep`, `book`, `rl` and `runtime`; the engine suites run 1, 10, 50, 100 and 500 symbols (1, 10 and 50 in the quick mode). `--repeats N` changes the number of timed runs; the full mode uses 3 and the quick mode 1. A benchmark whose dependency is missing is reported as skipped with the reason: without numpy, `fast` and `sweep` skip.
 
 ### Results
 
-Measured on an Apple M4 (10 logical CPUs), macOS 26.5.1, Python 3.11.15, numpy 2.4.6, with `tools/bench/run.py` (best of 3):
+Measured on an Apple M4 (10 logical CPUs), macOS 26.5.1, Python 3.11.15, numpy 2.4.6, with `tools/bench/run.py` (best of 3). These two tables come from an earlier version of the suite that had no warm-up and timed the 500-symbol event row once against the best of three fast runs, so the 500-symbol ratio compares unequal measurements; they have no 1-symbol row:
 
 | benchmark | work | seconds | rate | notes |
 |---|---:|---:|---:|---|
@@ -360,7 +362,7 @@ These numbers describe one machine on one day, which was shared with other runni
 
 | Benchmark | Measures | Caveats |
 |---|---|---|
-| `event engine, N symbols` | Bars per second through `run_backtest` with `SmaCrossover(10, 30)`, 5 bps commission and 3 bps slippage. One bar is one symbol at one timestamp. | Synthetic daily bars. The time per bar depends on the strategy and the number of fills. The 500-symbol row uses 120 bars per symbol and one repeat, so it is shorter and noisier than the others. |
+| `event engine, N symbols` | Bars per second through `run_backtest` with `SmaCrossover(10, 30)`, 5 bps commission and 3 bps slippage. One bar is one symbol at one timestamp. | Synthetic daily bars. The time per bar depends on the strategy and the number of fills. The 500-symbol row uses 120 bars per symbol, so it is shorter and noisier than the others. |
 | `fast engine, N symbols` | The same strategy and costs through `sma_crossover` plus `backtest`, on the same universes. The rolling-mean cache is cleared before every timing, so the signal computation is included. | The conversion from exact `Decimal` bars to the float panel is **not** timed; it is recorded as `panel_conversion_seconds` in the JSON report. The `Nx event engine` note divides event time by fast time without it. See below. |
 | `sweep sma_crossover` | Parameter sets per second on 10 symbols × 1,260 bars through the window-grid path: every rolling mean is computed once, and the sets are compared as 2-D array operations. | The count of sets is 1,000 in the full run and 200 in the quick run. Rolling means are shared across sets, which flatters the rate for grids with many repeated windows. |
 | `sweep zscore_reversion (batched)` | The same with `batched=True`: weights for a whole chunk in one call. | A different strategy from the row above, so the two rates are not comparable. |
@@ -375,13 +377,17 @@ The speedup grows with the number of symbols (2× to 113× in the full run) for 
 
 The timed region leaves out the conversion from `Decimal` bars to the float panel. In the same run, that conversion took 0.002 s for 10 symbols and 0.022 s for 500 symbols, which puts the end-to-end speedup, conversion included, at about 1.5× for 10 symbols and 10× for 500. The conversion time is the less stable figure: an earlier run under heavy load measured 0.25 s for 500 symbols. Convert once and reuse the panel across sweeps, as the sweeps above do. A one-off backtest from `MarketData` gains much less than the headline number.
 
+**One symbol.** With few orders the fast engine steps over the order bars instead of every bar, and it does so also when it keeps the end-of-bar weights, as `backtest` does; the result is the same to the bit. On `SmaCrossover(10, 30)` with 5 bps costs and 3 bps slippage, measured in the review sandbox on the Apple M4 at a load average of about 4 (best CPU time of 7 after a warm-up), `backtest` took 8.4 ms on 1 symbol × 5,000 bars and 35 ms on 1 × 20,000, against 49 ms and 197 ms when it stepped over every bar; the full results of the two paths were byte-identical on those runs and on 400 random panels.
+
+**Memory.** Measured with `tracemalloc` in the same sandbox (CPython 3.11, synthetic daily bars): a `Bar` object takes about 617 to 621 bytes, `MarketData.from_bars` adds about 57 to 60 bytes per bar for its index, and the result of a `SmaCrossover(10, 30)` run keeps 74 bytes per bar on 100 × 500 and 133 bytes per bar on 10 × 500 (fills and per-bar records). The bars dominate: 126,000 bars take about 78 MB before a run starts.
+
 Finally, the fast engine does less per bar: no lot rounding, no limit checks, no risk checks. Part of the speedup is simply that work is not done. That is why the [parity statement](#parity-statement) matters: for strategies inside its scope the two engines agree, and outside it only the event engine is right.
 
 ## 5. Versus other frameworks
 
 The numbers above compare VietQuant with itself. This section compares it with four other frameworks on one workload, measured on one machine on 2026-11-26. The scripts, data generator and raw results are in `benchmarks/speed/` (not part of the wheel); `benchmarks/speed/results/2026-11-26.json` and `.md` are the source of every figure below. The same day's first run, before the performance work described below, is kept as `pre-tuning-2026-11-26.json` and `.md`.
 
-Machine: Apple M4, 10 cores, macOS 26.5.1. VietQuant ran from the repo environment (Python 3.11.15, numpy 2.5.5); the others ran from a separate environment (Python 3.12): backtrader 1.9.78.123, backtesting.py 0.6.6, NautilusTrader 1.231.0, vectorbt 1.2.1, pandas 3.1.1. The load average (1, 5, 15 minutes) was 2.5, 2.3, 3.1 at the start of the VietQuant run and 3.0, 2.4, 3.1 at the end of the external run, because other jobs shared the machine (see Limits).
+Machine: Apple M4, 10 cores, macOS 26.5.1. VietQuant ran from the repo environment (Python 3.11.15, numpy 2.4.6); the others ran from a separate environment (Python 3.12, numpy 2.5.5): backtrader 1.9.78.123, backtesting.py 0.6.6, NautilusTrader 1.231.0, vectorbt 1.2.1, pandas 3.1.1. The load average (1, 5, 15 minutes) was 2.5, 2.3, 3.1 at the start of the VietQuant run and 3.0, 2.4, 3.1 at the end of the external run, because other jobs shared the machine (see Limits).
 
 ### Method
 
@@ -532,7 +538,7 @@ The two engines agree exactly on stop-loss and take-profit when the signal exits
 
 The same signals on a grid of (sl, tp) pairs, fixed 100 shares: 100 pairs (10 × 10) and 1,000 pairs (25 × 40) on 1 × 5,000 bars, and 48 pairs (6 × 8) on 50 symbols × 2,520 bars. VietQuant: one `from_signals` call with `StopSpec(sl=[P], tp=[P])` on each engine, and `fast.sweep("sma_crossover", {"sl": ..., "tp": ...})` with `workers=1`, 4 and 10 processes, 4 threads and `workers=4` with the default `engine="auto"`. vectorbt: one `from_signals` call with one column per pair and symbol (`sl_stop`, `tp_stop` arrays); tiling the signals into those columns is inside its timed region, tiling the price frames (3 ms, 31 ms and 87 ms for the three grids) is not. A "bar" is one bar of one set. Same session and loads as above.
 
-**`fast.sweep` cannot use the numba engine.** It has no `engine="numba"` option: its `engine` argument selects how sets are spread over workers (`auto`, `serial`, `thread`, `process`), and `src/vietquant/fast/grid.py` runs every chunk through the NumPy simulator (it never imports the compiled kernel). The numba rows below are therefore `from_signals` calls with a stop axis, not `sweep`; `sweep` also sizes entries by equity (`gross=1.0`) and computes its own signals, so its rows are timing only.
+**`fast.sweep` rows use the NumPy simulator.** `sweep` picks its simulator with `sim_engine` (`"numpy"`, the default, `"numba"` or `"auto"`); its `engine` argument only selects how sets are spread over workers (`auto`, `serial`, `thread`, `process`). The `sweep` rows below ran with the default, so the numba rows are `from_signals` calls with a stop axis, not `sweep`; `sweep` also sizes entries by equity (`gross=1.0`) and computes its own signals, so its rows are timing only.
 
 | grid | row | best (s) | median (s) | bars/s | × VietQuant NumPy `from_signals` |
 |---|---|---:|---:|---:|---:|
@@ -589,7 +595,7 @@ VietQuant is faster than backtrader (6.9× and 11×) and, on 50 symbols, faster 
 
 What changed in the engine: the per-bar loop binds its invariants once and builds the bar and close maps in one pass over per-symbol cursors; the equity, exposure and weight records skip the work when nothing is held; the buy-and-hold benchmark keeps each symbol's term instead of recomputing all of them; the time-feature hook and warm-up check do nothing while no schedule, frame, consolidator or warm-up is declared; a single order or none is not ranked; enum members hash at C speed; the run releases its reference cycles, so that its objects are freed at once rather than by a later full garbage collection; and the heap that exists when a run starts (the bars) is frozen out of the collector for the run (`gc.freeze` / `gc.unfreeze`, reference counted across threads; nothing is disabled). The last two account for about 0.06 s of the 0.3 s on 50 × 2,520. `vietquant bench --quick --only event` moved by less than its noise: 10 symbols 285,000 to 344,000 bars/s over three alternating runs (0.004 s), 50 symbols 409,000 to 435,000 (0.014 s); those runs are too short to show the larger shapes' gain.
 
-**Heap freeze (process-global, so guarded).** `run_backtest` calls `gc.freeze()` when the first of any concurrent runs starts and `gc.unfreeze()` when the last one ends, but only if `gc.get_freeze_count() == 0` at that moment: a heap that something else froze is never touched, frozen again or thawed. Set the environment variable `VIETQUANT_GC_FREEZE=0` (read at the start of each run, independent of `BacktestConfig`) to leave the collector alone; the run is then about 0.04 to 0.05 s slower on 50 × 2,520. Tests: `tests/test_enginespeed_gcfreeze.py`.
+**Heap freeze (process-global, so guarded).** `run_backtest` calls `gc.freeze()` when the first of any concurrent runs starts and `gc.unfreeze()` when the last one ends, but only if `gc.get_freeze_count() == 0` at that moment: a heap that something else froze is never touched, frozen again or thawed. Set the environment variable `VIETQUANT_GC_FREEZE=0` (read at the start of each run, independent of `BacktestConfig`) to leave the collector alone. The difference is small: in the review sandbox on the Apple M4 (load average 7 to 8, CPU time, best of 7 alternating runs, 50 × 2,520) `SmaCrossover(10, 50)` took 0.330 s frozen and 0.337 s not, the bracket strategy above 0.392 s and 0.403 s, and with numpy and pandas imported first 0.380 s frozen and 0.365 s not; the collector itself ran for about 4 ms per run either way, so the freeze saves at most about 0.01 s here. Tests: `tests/test_enginespeed_gcfreeze.py`.
 
 Parity (fills compared one by one as `(symbol, bar, signed quantity, price)`):
 
@@ -631,6 +637,13 @@ To reproduce, see `benchmarks/speed/README.md`.
 by `import vietquant`. Install it with `maturin develop --release -m rust/vietquant-core/Cargo.toml`
 (needs a Rust toolchain); `VIETQUANT_NATIVE=0` disables it. Every native path has a pure-Python
 equivalent that stays the reference, and tests compare the two on identical inputs.
+
+The module exports an interface number, `PROTOCOL`, that must equal `vietquant._native.PROTOCOL`;
+a build of another number is refused with the build command (an `ImportError`, and a
+`RuntimeWarning` where the backend is chosen automatically), so a stale build never runs. A Rust
+panic raises `PanicException` in Python instead of ending the process. Both books refuse a price
+above 2^40 ticks or a quantity above 2^40 lots with `ValueError`, so no level total can overflow
+the native 64-bit integers.
 
 * L3 order book and call auction (`vietquant._native.make_book`, `run_ops`, `uncross`): integer
   ticks and lots, output identical to `vietquant.market.book` and `vietquant.market.auction`

@@ -201,12 +201,14 @@ def test_margin_formulas_match_the_vpbanks_worked_example():
 
 def test_margin_rulebook_is_dated_and_carries_the_tax_formula():
     book = vn30f_margin_rulebook()
+    # VSDC table published 2026-12-16, effective 2026-12-18: 17% for every listed contract
     with pytest.raises(RulebookDateError):
-        book.at(date(2025, 10, 9))
-    rules = book.at(date(2025, 10, 10)).rules
+        book.at(date(2026, 12, 17))
+    rules = book.at(date(2026, 12, 18)).rules
     assert rules.margin == D("0.17") and rules.fees.commission_bps == D("0.85")
-    sources = book.at(date(2025, 10, 10)).sources
-    assert sources and all(s.startswith("http") for s in sources)
+    sources = book.at(date(2026, 12, 18)).sources
+    assert "https://vsdc.vn/vi/ad/204054" in sources
+    assert all(s.startswith("http") for s in sources)
 
     custom = vn30f_margin_rulebook(
         [

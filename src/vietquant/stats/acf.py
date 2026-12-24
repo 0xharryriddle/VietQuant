@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from vietquant.stats._validate import (
     finite_series,
     int_at_least,
+    is_flat,
     open_unit,
     table_from_tuples,
 )
@@ -34,7 +35,7 @@ def acf(x: Sequence[float], nlags: int) -> list[float]:
     mean = sum(values) / n
     d = [v - mean for v in values]
     c0 = sum(v * v for v in d)
-    if c0 <= 0.0:
+    if c0 <= 0.0 or is_flat(values):
         raise ValueError("x is constant; autocorrelation is undefined")
     return [1.0] + [sum(d[t] * d[t - k] for t in range(k, n)) / c0 for k in range(1, nlags + 1)]
 
@@ -68,9 +69,9 @@ def ljung_box(x: Sequence[float], lags: int | Sequence[int], *, model_df: int = 
     clustering).
     """
     int_at_least(model_df, "model_df", 0)
-    from_int = isinstance(lags, int) and not isinstance(lags, bool)
+    from_int = isinstance(lags, int)
     if from_int:
-        int_at_least(lags, "lags")
+        int_at_least(lags, "lags")  # also rejects a bool
         if lags <= model_df:
             raise ValueError("lags must exceed model_df")
         wanted = list(range(1, lags + 1))

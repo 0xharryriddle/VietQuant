@@ -396,10 +396,10 @@ def _replay_across_settlement_change(buy_idx: int):
     return expected, rt
 
 
-@pytest.mark.parametrize(("buy_idx", "buy_day", "sell_day"), [(0, 25, 30), (3, 30, 5)])
+@pytest.mark.parametrize(("buy_idx", "buy_day", "sell_day"), [(0, 25, 29), (1, 26, 30), (3, 30, 5)])
 def test_replay_across_the_2022_settlement_change_matches_the_backtest(buy_idx, buy_day, sell_day):
-    """Bought under T+3 (Aug 25) the shares sell on Aug 30; bought under T+2 (Aug 30) on Sep 5
-    (T+3 would be Sep 6), identically in the engine and the runtime."""
+    """The transition trades of Aug 25/26 release on Aug 29/30, not Aug 30/31.
+    The Aug 30 trade releases Sep 5 after two market holidays in both engines."""
     expected, rt = _replay_across_settlement_change(buy_idx)
     got = [(f.side, f.quantity, f.price, f.ts_init, f.fee) for f in rt.cache.fills()]
     assert got == [(f.side, f.quantity, f.price, f.ts_ns, f.fee) for f in expected.fills]

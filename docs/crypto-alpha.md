@@ -137,8 +137,9 @@ print(len(every), "tests; share with p < 0.05:", round(sum(p < 0.05 for p in eve
 ```
 
 (5 s horizons need folds of at least 10 horizons, so a 300 s tape leaves them out: 14 of the 21 cells are tested.) A
-single null tape can still pass by chance: at a Bonferroni threshold of 0.0083, the `hawkes` signal at 1 s passed on
-the 300 s null tape of seed 7 (p = 0.0015). Read one verdict as one draw, not as proof.
+single null tape can still pass by chance: with the settings above, whose Bonferroni threshold is 0.05 / 21, the
+`hawkes` signal at 1 s passed on the 300 s null tape of seed 7 (p = 0.0015). Read one verdict as one draw, not as
+proof.
 
 ## No look-ahead
 
@@ -244,8 +245,8 @@ mean markout in bps of the execution price, by horizon
   size:small           1183     -0.96     -0.72     -0.63
   size:medium          2430     -0.97     -0.84     -0.72
   size:large           2423     -0.97     -0.74     -0.76
-  capture (all)        6038     -1.00     -1.00     -1.00
-  drift (all)          6038     +0.03     +0.22     +0.28
+  capture (all)        6036     -1.00     -1.00     -1.00
+  drift (all)          6036     +0.03     +0.22     +0.28
 
 verdict: supported
 ```

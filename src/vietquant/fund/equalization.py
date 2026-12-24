@@ -20,6 +20,12 @@ can run any of them on the same dealing calendar:
     ``phi * shares * (subscription GAV - GAV)`` when the GAV falls below the subscription GAV and
     recaptured on recovery (up to the maximum EC); ``performance fee payable`` for a premium
     tranche is the part its own gain pays, ``phi * max(0, GAV - max(peak, sub GAV)) * shares``.
+    The paper states the rule for one fee period. Across fee dates the tranche's subscription
+    GAV is restated to its current share count (EC shares included) and the reset GAV: at a fee
+    date that leaves an EC, ``sub GAV = NAV + EC / (phi * shares)``, so the EC is 0 at the new
+    peak and whole again where the tranche is back at its entry money. An investor who only
+    recovers a loss below its own entry price therefore pays no fee, the paper's stated aim
+    that investors pay only on their own uplift (the share rounding of each conversion aside).
 
 * ``EqualisationFactor``: same single-NAV bookkeeping, but a deficit subscriber pays a
   *depreciation deposit* in cash on top of the share price instead of suffering a share
@@ -40,7 +46,11 @@ Conventions shared by the single-NAV methods (``_PeakBook``):
   tranche. Redemptions are pro rata over the investor's tranches.
 * Accrued fee (a liability, signed: negative = EC owed by the manager's future fees) is
   ``sum_t (f_ps * shares_t - EC_t + CR_t)``; the invariant
-  ``sum(capital) == portfolio value + deposits - accrued fee`` is enforced by tests.
+  ``sum(capital) == portfolio value + deposits - accrued fee`` is enforced by tests. The accrued
+  fee is *hypothetical* until a fee date or a redemption books it; ``Valuation`` reports it per
+  investor (``fee_accrued_by_investor``) and every ``SettlementLine`` carries the money its
+  tranche pays the manager (``manager_fee``), so an administrator can post fees per investor
+  instead of deriving them as a balancing figure.
 
 Series accounting uses ``accounting.FeeTerms`` (hurdle, HWM, day count); the two equalisation
 methods take the performance rate only and, like the published examples, have no hurdle.
@@ -113,6 +123,9 @@ class SettlementLine:
     deposit charge (negative). ``crystallised``: the part applied now (EC positive, CR negative).
     ``remaining``: EC still at risk after crystallisation. ``recapturable``: EC lost to declines
     that a recovery would restore. ``shares_delta``: shares issued (+) or redeemed (-).
+    ``manager_fee``: money this line pays the manager now (the booked fee: tranche fee less the
+    EC converted into shares, plus contingent redemption or deposit charge, plus the value of
+    any share rounding); the lines of a settlement sum to ``Settlement.fee_paid``.
     """
 
     investor: str
@@ -124,11 +137,13 @@ class SettlementLine:
     remaining: Decimal
     recapturable: Decimal
     shares_delta: Decimal
+    manager_fee: Decimal = ZERO
 
 
 @dataclass(frozen=True)
 class Settlement:
-    """Result of a fee-date settlement. ``fee_paid`` is the money the manager receives."""
+    """Result of a fee-date settlement. ``fee_paid`` is the money the manager receives;
+    ``fee_by_investor()`` splits it by the ``manager_fee`` of the lines."""
 
     on: date
     gav_per_share: Decimal
@@ -139,6 +154,14 @@ class Settlement:
     fee_paid: Decimal
     shares_before: Decimal
     shares_after: Decimal
+
+    def fee_by_investor(self) -> dict[str, Decimal]:
+        """Booked fee per investor: the sum of each investor's ``manager_fee`` lines."""
+        out: dict[str, Decimal] = {}
+        for line in self.lines:
+            if line.manager_fee:
+                out[line.investor] = out.get(line.investor, ZERO) + line.manager_fee
+        return out
 
 
 @dataclass(frozen=True)
@@ -182,6 +205,9 @@ class Valuation:
     ``nav = portfolio_value + deposits - fee_accrued``; ``capital[i]`` is investor ``i``'s value
     computed tranche by tranche, so ``sum(capital) == nav`` is a real consistency check.
     ``nav_per_share`` is the published (lead / single-class) NAV per share.
+    ``fee_accrued_by_investor[i]`` is the part of ``fee_accrued`` borne by investor ``i``'s
+    tranches: the hypothetical fee if crystallised now (negative while an equalisation credit
+    exceeds it). It is not booked until a fee date or a redemption.
     """
 
     portfolio_value: Decimal
@@ -192,6 +218,7 @@ class Valuation:
     shares: dict[str, Decimal]
     capital: dict[str, Decimal]
     gav_by_investor: dict[str, Decimal]
+    fee_accrued_by_investor: dict[str, Decimal] = field(default_factory=dict)
 
 
 @runtime_checkable
@@ -243,11 +270,12 @@ class _Tranche:
     investor: str
     on: date | None
     shares: Decimal
-    sub_gav: Decimal  # GAV per share paid (shifted down by fees already charged)
+    # GAV per share paid; a premium tranche restates it at each fee date to the level at which
+    # its remaining credit is whole again on its current share count (see ``_PeakBook.settle``)
+    sub_gav: Decimal
     ref: Decimal  # level up to which contingent redemption has been charged
     credit_cap: Decimal = ZERO  # maximum remaining equalisation credit (money)
     deposit: Decimal = ZERO  # depreciation deposit held (money, factor method)
-    ec_shares: Decimal = ZERO  # shares the EC was paid on (not enlarged by EC shares issued)
 
 
 class _PeakBook:
@@ -287,7 +315,7 @@ class _PeakBook:
             return ZERO
         if self._convention == "crowe":
             return t.credit_cap
-        red = self.phi * t.ec_shares * max(ZERO, t.sub_gav - gav)
+        red = self.phi * t.shares * max(ZERO, t.sub_gav - gav)
         return max(ZERO, t.credit_cap - red)
 
     def _is_deficit(self, t: _Tranche) -> bool:
@@ -322,9 +350,7 @@ class _PeakBook:
         self._n += 1
         tid = f"{investor}#{self._n}"
         cap = self.phi * (gav - peak) * shares if gav > peak else ZERO
-        t = _Tranche(
-            tid, investor, on, shares, gav, gav, cap, dd * shares, shares if cap > ZERO else ZERO
-        )
+        t = _Tranche(tid, investor, on, shares, gav, gav, cap, dd * shares)
         self.tranches.append(t)
         _, nav_ps = self._levels(gav)
         return SubscriptionResult(
@@ -405,6 +431,7 @@ class _PeakBook:
         shares: dict[str, Decimal] = {}
         capital: dict[str, Decimal] = {}
         gav_i: dict[str, Decimal] = {}
+        fee_i: dict[str, Decimal] = {}
         fee = ZERO
         deposits = ZERO
         for t in self.tranches:
@@ -412,11 +439,20 @@ class _PeakBook:
             shares[t.investor] = shares.get(t.investor, ZERO) + t.shares
             capital[t.investor] = capital.get(t.investor, ZERO) + v
             gav_i[t.investor] = gav_i.get(t.investor, ZERO) + t.shares * gav
+            fee_i[t.investor] = fee_i.get(t.investor, ZERO) + f
             fee += f
             deposits += t.deposit
         pv = self.total_shares * gav
         return Valuation(
-            pv, deposits, fee, pv + deposits - fee, self.nav_per_share(), shares, capital, gav_i
+            pv,
+            deposits,
+            fee,
+            pv + deposits - fee,
+            self.nav_per_share(),
+            shares,
+            capital,
+            gav_i,
+            fee_i,
         )
 
     # -- settlement
@@ -479,6 +515,7 @@ class _PeakBook:
                     remaining,
                     recapt,
                     delta,
+                    mgr,
                 )
             )
             fee_paid += mgr
@@ -489,7 +526,11 @@ class _PeakBook:
                 t.deposit -= -crystallised
             if raising:
                 if t.credit_cap > ZERO:
-                    t.sub_gav -= f_ps
+                    # the credit kept is phi * shares * (sub GAV - G) on the share count before
+                    # this date; the tranche now holds more shares at the reset level nav, so
+                    # restate sub GAV where that credit is whole again: the credit is 0 at the
+                    # new peak and the investor pays no fee while recovering its own entry price
+                    t.sub_gav = nav + t.credit_cap / (self.phi * t.shares)
                 else:
                     t.sub_gav = t.ref = nav
             elif kind == "deficit":
@@ -555,7 +596,6 @@ class _PeakBook:
             tot_sh += s
             if not dry_run:
                 t.credit_cap -= t.credit_cap * f
-                t.ec_shares -= t.ec_shares * f
                 t.deposit -= t.deposit * f
                 t.shares -= s
         if not dry_run:
@@ -741,6 +781,7 @@ class SeriesAccounting:
         shares: dict[str, Decimal] = {}
         capital: dict[str, Decimal] = {}
         gav_i: dict[str, Decimal] = {}
+        fee_i: dict[str, Decimal] = {}
         fee = pv = ZERO
         nav_ps = ZERO
         for k, s in enumerate(self.series):
@@ -751,10 +792,11 @@ class SeriesAccounting:
                 shares[inv] = shares.get(inv, ZERO) + sh
                 capital[inv] = capital.get(inv, ZERO) + sh * (s.gav - f_ps)
                 gav_i[inv] = gav_i.get(inv, ZERO) + sh * s.gav
+                fee_i[inv] = fee_i.get(inv, ZERO) + sh * f_ps
             n = self._shares(s)
             fee += n * f_ps
             pv += n * s.gav
-        return Valuation(pv, ZERO, fee, pv - fee, nav_ps, shares, capital, gav_i)
+        return Valuation(pv, ZERO, fee, pv - fee, nav_ps, shares, capital, gav_i, fee_i)
 
     def settle(self, on: date) -> Settlement:
         """Crystallise every series; roll paid-up series into the lead series."""
@@ -772,7 +814,9 @@ class SeriesAccounting:
             fee_paid += n * res.fee
             for inv, sh in s.holders.items():
                 lines.append(
-                    SettlementLine(inv, s.id, sh, sh * res.fee, ZERO, ZERO, ZERO, ZERO, ZERO)
+                    SettlementLine(
+                        inv, s.id, sh, sh * res.fee, ZERO, ZERO, ZERO, ZERO, ZERO, sh * res.fee
+                    )
                 )
             s.gav = res.nav
             s.hwm, s.hwm_date = res.after.hwm, res.after.hwm_date
@@ -784,10 +828,11 @@ class SeriesAccounting:
                     continue
                 for inv, sh in s.holders.items():
                     new = round_shares(sh * s.gav / lead.gav, self.share_places, self.rounding)
-                    fee_paid += sh * s.gav - new * lead.gav
+                    dust = sh * s.gav - new * lead.gav  # share rounding, kept by the manager
+                    fee_paid += dust
                     lead.holders[inv] = lead.holders.get(inv, ZERO) + new
                     lines.append(
-                        SettlementLine(inv, s.id, sh, ZERO, ZERO, ZERO, ZERO, ZERO, new - sh)
+                        SettlementLine(inv, s.id, sh, ZERO, ZERO, ZERO, ZERO, ZERO, new - sh, dust)
                     )
                 s.holders = {}
         self.series = [s for s in self.series if s.holders]

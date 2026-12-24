@@ -33,31 +33,32 @@ from vietquant.stats.distributions import normal_cdf
 
 Regression = Literal["n", "c", "ct"]
 
-# MacKinnon (1994) Table 5/6, N = 1.  Cut-offs and polynomial coefficients (ascending powers of
-# the statistic, already scaled: small-p last coefficient x1e-2; large-p x(1, 1e-1, 1e-1, 1e-2));
-# "small" applies at or below `star`, "large" above it.
-_TAU = {
-    "n": {
-        "star": -1.04,
-        "min": -19.04,
-        "max": math.inf,
-        "small": (0.6344, 1.2378, 3.2496e-2),
-        "large": (0.4797, 9.3557e-1, -6.999e-2, 3.3066e-2),
-    },
-    "c": {
-        "star": -1.61,
-        "min": -18.83,
-        "max": 2.74,
-        "small": (2.1659, 1.4412, 3.8269e-2),
-        "large": (1.7339, 9.3202e-1, -1.2745e-1, -1.0368e-2),
-    },
-    "ct": {
-        "star": -2.89,
-        "min": -16.18,
-        "max": 0.7,
-        "small": (3.2512, 1.6047, 4.9588e-2),
-        "large": (2.5261, 6.1654e-1, -3.7956e-1, -6.0285e-2),
-    },
+# MacKinnon (1994) Table 5/6, N = 1, per regression: (star, min, max, small, large).  Below `min`
+# the p-value is 0, above `max` it is 1; the polynomial coefficients (ascending powers of the
+# statistic, already scaled: small-p last coefficient x1e-2; large-p x(1, 1e-1, 1e-1, 1e-2)) are
+# "small" at or below `star`, "large" above it.
+_TAU: dict[str, tuple[float, float, float, tuple[float, ...], tuple[float, ...]]] = {
+    "n": (
+        -1.04,
+        -19.04,
+        math.inf,
+        (0.6344, 1.2378, 3.2496e-2),
+        (0.4797, 9.3557e-1, -6.999e-2, 3.3066e-2),
+    ),
+    "c": (
+        -1.61,
+        -18.83,
+        2.74,
+        (2.1659, 1.4412, 3.8269e-2),
+        (1.7339, 9.3202e-1, -1.2745e-1, -1.0368e-2),
+    ),
+    "ct": (
+        -2.89,
+        -16.18,
+        0.7,
+        (3.2512, 1.6047, 4.9588e-2),
+        (2.5261, 6.1654e-1, -3.7956e-1, -6.0285e-2),
+    ),
 }
 # MacKinnon (2010) response surface for N = 1: rows are the 1%, 5%, 10% levels.
 _CRIT = {
@@ -103,12 +104,14 @@ class ADFResult:
 
 def mackinnon_pvalue(statistic: float, regression: Regression = "c") -> float:
     """MacKinnon (1994) approximate p-value of an ADF t-statistic (single series)."""
-    spec = _tau_spec(regression)
-    if statistic > spec["max"]:
+    if regression not in _TAU:
+        raise ValueError("regression must be 'n', 'c' or 'ct'")
+    star, low, high, small, large = _TAU[regression]
+    if statistic > high:
         return 1.0
-    if statistic < spec["min"]:
+    if statistic < low:
         return 0.0
-    coefficients = spec["small"] if statistic <= spec["star"] else spec["large"]
+    coefficients = small if statistic <= star else large
     poly = 0.0
     for c in reversed(coefficients):
         poly = poly * statistic + c
@@ -126,10 +129,21 @@ def mackinnon_critical_values(nobs: int, regression: Regression = "c") -> dict[s
     return out
 
 
-def _tau_spec(regression: str) -> dict[str, object]:
-    if regression not in _TAU:
-        raise ValueError("regression must be 'n', 'c' or 'ct'")
-    return _TAU[regression]  # type: ignore[return-value]
+def _unit_scale(values: list[float], centre: bool) -> tuple[list[float], float]:
+    """``values`` (minus their mean when ``centre``) divided by their largest absolute value.
+
+    Returns the rescaled series and the divisor; the divisor is 0.0 for a series without
+    variation (``centre``) or an all-zero series, and the series is then returned unscaled.
+    The test statistics do not depend on the units, and the rescaling keeps the regressions
+    and their singularity checks independent of the units as well.
+    """
+    if centre:
+        mean = math.fsum(values) / len(values)
+        values = [v - mean for v in values]
+    scale = max(abs(v) for v in values)
+    if scale == 0.0:
+        return values, 0.0
+    return [v / scale for v in values], scale
 
 
 def _ols(rows: list[list[float]], y: list[float]) -> tuple[list[float], list[list[float]], float]:
@@ -137,7 +151,7 @@ def _ols(rows: list[list[float]], y: list[float]) -> tuple[list[float], list[lis
 
     Returns ``(coefficients, (X'X)^-1, SSR)``.  The design is small (a handful of columns), so
     the normal equations with partial pivoting are accurate enough; columns should be of
-    comparable scale (the caller scales the trend).
+    comparable scale (the callers centre and rescale the series and scale the trend).
     """
     k = len(rows[0])
     xtx = [[0.0] * k for _ in range(k)]
@@ -207,6 +221,11 @@ def adf_test(
     (``"aic"``, ``"bic"`` or ``"t-stat"``: the largest lag whose t-ratio is significant at 5%,
     searching down from ``maxlag``) chooses it; ``autolag=None`` uses ``maxlag``.  Needs
     enough observations that every candidate regression has more rows than parameters.
+
+    The default ``maxlag`` is Schwert's ``ceil(12*(n/100)**0.25)``, capped at
+    ``(n-1)//2 - k - 1`` for ``k`` deterministic terms.  ``statsmodels.tsa.stattools.adfuller``
+    caps at ``n//2 - k - 1``, one lag more for an even ``n``; the two defaults differ only for
+    an even ``n`` of 24 or fewer observations (``n = 20``: 7 here, 8 in statsmodels).
     """
     values = finite_series(x, "x", minimum=8)
     if regression not in _CRIT:
@@ -216,6 +235,9 @@ def adf_test(
     if autolag not in {"aic", "bic", "t-stat", None}:
         raise ValueError("autolag must be 'aic', 'bic', 't-stat' or None")
     n = len(values)
+    # the statistic depends neither on the units nor, with a constant, on the level; centring
+    # and rescaling keep the normal equations accurate for a large level with little variation
+    values, _ = _unit_scale(values, regression != "n")
     dy = [values[i + 1] - values[i] for i in range(n - 1)]
     n_det = {"n": 0, "c": 1, "ct": 2}[regression]
     if maxlag is None:
@@ -225,7 +247,7 @@ def adf_test(
     if lags is not None:
         int_at_least(lags, "lags", 0)
         maxlag = lags
-    if n - 1 - maxlag <= maxlag + 1 + n_det + 1:
+    if n - 1 - maxlag <= maxlag + 1 + n_det:  # rows of the largest regression <= parameters
         raise ValueError(f"{n} observations are too few for {maxlag} lagged differences")
 
     def fit(lag: int, first: int) -> tuple[float, float, int, float]:

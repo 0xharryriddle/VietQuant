@@ -14,18 +14,31 @@ loss-free round trip used by the recorder and the API server.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, fields
 from decimal import Decimal
 from enum import Enum
 from typing import Any, ClassVar
 
-from vietquant.core.domain import Side
+from vietquant.core.domain import NS_PER_SECOND, Side
 
 
 def instrument_id(venue: str, symbol: str) -> str:
     if not venue or not symbol or ":" in venue:
         raise ValueError("venue and symbol must be nonempty and venue must not contain ':'")
     return f"{venue}:{symbol}"
+
+
+_INTERVAL = re.compile(r"([1-9][0-9]*)([smhdw])")
+_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86_400, "w": 604_800}
+
+
+def interval_ns(interval: str) -> int | None:
+    """The length of a bar interval such as ``"1m"`` or ``"4h"`` (``None``: not of that form)."""
+    match = _INTERVAL.fullmatch(interval)
+    if match is None:
+        return None
+    return int(match.group(1)) * _UNIT_SECONDS[match.group(2)] * NS_PER_SECOND
 
 
 def split_instrument(value: str) -> tuple[str, str]:
@@ -62,6 +75,8 @@ class TradeTick(Event):
     size: Decimal
     aggressor: Side | None = None
     trade_id: str = ""
+    #: a trade off the main order book (put-through, odd lot): it says nothing of the session
+    off_book: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -189,7 +204,12 @@ class OrderState(Enum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OrderEvent(Event):
-    """A change of an order's state.  ``client_order_id`` is assigned by VietQuant."""
+    """A change of an order's state.  ``client_order_id`` is assigned by VietQuant.
+
+    ``reason_code`` is set by an adapter when the venue refused or ended the order because the
+    order's own conditions asked for it, not because something failed: one of
+    :data:`ORDER_ANSWERS`.  The kill switch's reject rate leaves such a refusal out; the order
+    is still ``REJECTED`` (or ``EXPIRED`` / ``CANCELED``) with the venue's text in ``reason``."""
 
     kind: ClassVar[str] = "order"
     client_order_id: str
@@ -203,10 +223,31 @@ class OrderEvent(Event):
     venue_order_id: str = ""
     reason: str = ""
     trigger_price: Decimal | None = None
+    reason_code: str = ""
+
+
+#: ``OrderEvent.reason_code``: a post-only order refused (or expired) because it would have
+#: taken liquidity.
+WOULD_TAKE = "would_take"
+#: ``OrderEvent.reason_code``: the venue's self-trade prevention ended the order.
+SELF_TRADE = "self_trade"
+#: ``OrderEvent.reason_code``: an IOC or FOK limit order that found nothing, or not all it asked
+#: for, to match at its price.
+NO_MATCH = "no_match"
+#: The venue's normal answers to an order's own conditions (``OrderEvent.reason_code``).
+ORDER_ANSWERS = frozenset({WOULD_TAKE, SELF_TRADE, NO_MATCH})
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FillEvent(Event):
+    """One execution of an order: ``quantity`` of the order traded at ``price``.
+
+    ``fee`` is the commission's value in the account currency.  A venue that takes its fee out of
+    a holding instead of cash (a spot exchange charging the coin bought, or a fee coin such as
+    BNB) sets ``fee_instrument`` to that holding and ``fee_quantity`` to the amount taken; the
+    ledger then holds ``fee_quantity`` less of ``fee_instrument`` and pays no fee in cash.  The
+    order still counts the whole ``quantity`` as filled."""
+
     kind: ClassVar[str] = "fill"
     client_order_id: str
     instrument: str
@@ -216,6 +257,8 @@ class FillEvent(Event):
     fee: Decimal = Decimal(0)
     liquidity: str = ""  # "maker", "taker", "auction" or ""
     trade_id: str = ""
+    fee_instrument: str = ""
+    fee_quantity: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -316,6 +359,7 @@ _DECIMAL_FIELDS = frozenset(
         "quantity",
         "filled",
         "fee",
+        "fee_quantity",
         "average_price",
         "settled",
         "realized_pnl",

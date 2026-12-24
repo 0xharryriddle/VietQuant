@@ -12,7 +12,8 @@ Candidate grammar
     stores into the concept's unit, computed point-in-time (only rows visible at ``as_of``, the
     comparison period included, as :func:`vietquant.macro.panel.align` does):
 
-    ``yoy``      percent change against the same period one year earlier (index or level -> %)
+    ``yoy``      percent change against the same period one year earlier (index or level -> %;
+                 a daily series falls back to the last value up to seven days earlier)
     ``pop``      percent change against the previous period
     ``diff``     difference against the previous period
     ``inv``      reciprocal (USD per unit -> units per USD)
@@ -21,11 +22,13 @@ Candidate grammar
     ``Table`` values are ``float``.  Before any transform the stored value is multiplied by
     ``10**meta.scale`` so USD levels are in dollars whatever the source quoted.
 
-Chain order is not freshness-aware: the first candidate present in the store wins, and the
-panel's ``period`` column shows how recent that value is.  Step series (central-bank decision
-dates) show the date of the last change.  Candidates that need a key (FRED, BEA, Banxico, BOK)
-sit after the keyless national sources; :func:`sync` skips them with the env var named when the
-key is absent.  PMI is not offered: it is S&P Global licensed and no official free source exists.
+:func:`world_panel` picks, by default (``prefer="fresh"``), the candidate whose newest visible
+period is most recent, ties going to chain order; ``prefer="chain"`` takes the first candidate
+present in the store.  The panel's ``period`` column shows how recent the value is.  Step
+series (central-bank decision dates) show the date of the last change.  Candidates that need a
+key (FRED, BEA, Banxico, BOK) sit after the keyless national sources; :func:`sync` skips them
+with the env var named when the key is absent.  PMI is not offered: it is S&P Global licensed
+and no official free source exists.
 
 Live verification of every template and override is recorded in ``tests/test_macro_concepts.py``.
 """
@@ -35,14 +38,14 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
 from vietquant.adapters.base import AdapterError
 from vietquant.macro import regions
-from vietquant.macro.model import MacroError, split_series_id
-from vietquant.macro.panel import _change, _target
+from vietquant.macro.model import MacroError, period_frequency, split_series_id
+from vietquant.macro.panel import _change, _previous, _year_earlier
 from vietquant.macro.provider import get_macro_provider, macro_provider_info
 from vietquant.macro.store import MacroRow, MacroStore
 from vietquant.tables import Table
@@ -386,9 +389,11 @@ def concept(id: str) -> Concept:
 
 
 # ------------------------------------------------------------------------------ candidates
-_ISO2 = dict(
-    pair.split("=")
-    for pair in """
+_ISO2 = {
+    iso3: iso2
+    for iso3, iso2 in (
+        pair.split("=")
+        for pair in """
 ABW=AW AFG=AF AGO=AO ALB=AL AND=AD ARE=AE ARG=AR ARM=AM ASM=AS ATG=AG AUS=AU AUT=AT AZE=AZ
 BDI=BI BEL=BE BEN=BJ BFA=BF BGD=BD BGR=BG BHR=BH BHS=BS BIH=BA BLR=BY BLZ=BZ BMU=BM BOL=BO
 BRA=BR BRB=BB BRN=BN BTN=BT BWA=BW CAF=CF CAN=CA CHE=CH CHL=CL CHN=CN CIV=CI CMR=CM
@@ -407,7 +412,8 @@ SWE=SE SWZ=SZ SXM=SX SYC=SC SYR=SY TCA=TC TCD=TD TGO=TG THA=TH TJK=TJ TKM=TM TLS
 TTO=TT TUN=TN TUR=TR TUV=TV TWN=TW TZA=TZ UGA=UG UKR=UA URY=UY USA=US UZB=UZ VCT=VC VEN=VE
 VGB=VG VIR=VI VNM=VN VUT=VU WSM=WS YEM=YE ZAF=ZA ZMB=ZM ZWE=ZW
 """.split()
-)
+    )
+}
 #: Eurostat geo codes differ from ISO 3166 for Greece.
 _EUROSTAT_GEO = {"GRC": "EL"}
 _EUROSTAT_EXTRA = ("ISL", "NOR", "CHE")  # EFTA members that report to Eurostat
@@ -528,11 +534,12 @@ _EURO_AREA: dict[str, tuple[str, ...]] = {
 #: after the keyless ones.
 _NATIONAL: dict[str, dict[str, tuple[str, ...]]] = {
     "USA": {
-        "cpi_yoy": ("bls:CUSR0000SA0|yoy", "fred:CPIAUCSL|yoy"),
+        # 12-month changes from the not seasonally adjusted indexes, as BLS publishes them
+        "cpi_yoy": ("bls:CUUR0000SA0|yoy", "fred:CPIAUCNS|yoy"),
         "cpi_index": ("bls:CUSR0000SA0", "fred:CPIAUCSL"),
-        "core_cpi_yoy": ("bls:CUSR0000SA0L1E|yoy", "fred:CPILFESL|yoy"),
+        "core_cpi_yoy": ("bls:CUUR0000SA0L1E|yoy", "fred:CPILFENS|yoy"),
         "core_cpi_index": ("bls:CUSR0000SA0L1E", "fred:CPILFESL"),
-        "ppi_yoy": ("bls:WPSFD4|yoy", "fred:PPIFIS|yoy"),
+        "ppi_yoy": ("bls:WPUFD4|yoy", "fred:PPIFID|yoy"),
         "ppi_index": ("bls:WPSFD4", "fred:PPIFIS"),
         "unemployment_rate": ("bls:LNS14000000", "fred:UNRATE"),
         "gdp_real_growth": ("bea:T10106/A191RX/Q|yoy", "fred:GDPC1|yoy"),
@@ -697,12 +704,13 @@ def _expand(templates: Iterable[_T], area: str) -> list[str]:
     return out
 
 
-def candidates(concept_id: str, area: str) -> tuple[str, ...]:
+def candidates(concept_id: str, area: str, on: date | None = None) -> tuple[str, ...]:
     """Series ids (``"provider:code"``, optionally ``"|transform"``) that can supply
     ``concept_id`` for ISO3 ``area``, best first and without duplicates.
 
-    Order: national overrides (keyless first), euro-area and Eurostat series for members,
-    then the global templates.  Areas without a country record raise ``MacroError``.
+    Order: national overrides (keyless first), euro-area series for members of the euro area
+    on ``on`` (default: today, UTC), Eurostat series for EU members, then the global templates.
+    Areas without a country record raise ``MacroError``.
     """
     concept(concept_id)
     if area == WORLD:
@@ -711,7 +719,7 @@ def candidates(concept_id: str, area: str) -> tuple[str, ...]:
     national = list(_NATIONAL.get(code, {}).get(concept_id, ()))
     keyed = [n for n in national if _needs_key(n)]
     chain = [n for n in national if n not in keyed]
-    if code in regions.members("EA"):
+    if code in regions.members("EA", on):
         chain += _EURO_AREA.get(concept_id, ())
     chain += _expand(_EUROSTAT.get(concept_id, ()), code)
     chain += _expand(_GLOBAL.get(concept_id, ()), code)
@@ -774,13 +782,7 @@ def _transformed(
     value = current.value * power
     available, pit = current.available_at, current.pit
     if transform in ("yoy", "pop", "diff"):
-        target = _target(current.period, frequency, "yoy" if transform == "yoy" else "pop")
-        state = {r.period: r for r in rows}
-        if target is None:
-            earlier = [r for r in rows if r.period_end < current.period_end]
-            previous = earlier[-1] if earlier else None
-        else:
-            previous = state.get(target)
+        previous = _previous({r.period: r for r in rows}, current, frequency, transform)
         if previous is None:
             return None
         change = _change(value, previous.value * power, "diff" if transform == "diff" else "pct")
@@ -820,7 +822,8 @@ def world_panel(
     ``series_id`` keeps the candidate's transform suffix and ``frequency`` is the chosen series'
     (so monthly and annual values are told apart).  ``value`` is in the concept's unit
     (``float``).  Areas without data are left out and listed in ``table.missing``.
-    ``strict=True`` ignores ``estimated`` rows.
+    ``strict=True`` ignores ``estimated`` rows.  Euro-area series serve an area only if it was
+    in the euro area on the day of ``as_of`` (UTC; today for the latest view).
     """
     if prefer not in ("fresh", "chain"):
         raise MacroError(f"prefer must be 'fresh' or 'chain', not {prefer!r}")
@@ -866,7 +869,8 @@ def _first_hit(
 ) -> tuple[str, str, tuple[MacroRow, Decimal, datetime, str]] | None:
     """``(candidate, frequency, (row, value, available_at, pit))`` of the chosen candidate."""
     best: tuple[str, str, tuple[MacroRow, Decimal, datetime, str]] | None = None
-    for text in candidates(concept_id, area):
+    day = None if as_of is None else as_of.astimezone(UTC).date()
+    for text in candidates(concept_id, area, day):
         sid, transform = parse_candidate(text)
         try:
             meta = store.meta(sid)
@@ -932,7 +936,11 @@ class SyncReport:
 
 def _widen(start: str | None) -> str | None:
     """One year earlier than ``start`` so a yoy transform has its comparison period."""
-    return None if start is None else f"{int(start[:4]) - 1:04d}{start[4:]}"
+    if start is None:
+        return None
+    if period_frequency(start) == "D":
+        return _year_earlier(date.fromisoformat(start)).isoformat()
+    return f"{int(start[:4]) - 1:04d}{start[4:]}"
 
 
 def _missing_key(provider: str) -> str:
@@ -959,8 +967,9 @@ def sync(
     ``MacroError``, ``ValueError``, ``OSError``) and empty answers move on to the next one, and a
     series fetched earlier in the same run is not fetched twice.  A missing API key skips that
     candidate and names the env var.  ``start`` is a canonical period; candidates with a
-    ``yoy`` or ``pop`` transform are fetched from a year earlier.  ``progress(done, total)``
-    is called after each pair.  ``provider_factory(name)`` replaces ``get_macro_provider``.
+    ``yoy`` or ``pop`` transform are fetched from a year earlier.  Euro-area series are tried
+    for areas in the euro area on ``on`` (default: today).  ``progress(done, total)`` is called
+    after each pair.  ``provider_factory(name)`` replaces ``get_macro_provider``.
     """
     ids = [concept(c).id for c in ([concept_ids] if isinstance(concept_ids, str) else concept_ids)]
     codes = _resolve(areas, on)
@@ -971,7 +980,7 @@ def sync(
     rows: list[tuple[str, str, str | None, str, str]] = []
     for cid in ids:
         for code in codes:
-            rows.append(_sync_pair(store, cid, code, start, make, cache))
+            rows.append(_sync_pair(store, cid, code, start, on, make, cache))
             done += 1
             if progress is not None:
                 progress(done, total)
@@ -983,10 +992,11 @@ def _sync_pair(
     cid: str,
     area: str,
     start: str | None,
+    on: date | None,
     make: Callable[[str], Any],
     cache: dict[tuple[str, str | None], tuple[bool, str]],
 ) -> tuple[str, str, str | None, str, str]:
-    chain = candidates(cid, area)
+    chain = candidates(cid, area, on)
     if not chain:
         return cid, area, None, "skipped", "no candidate source for this concept and area"
     notes: list[str] = []

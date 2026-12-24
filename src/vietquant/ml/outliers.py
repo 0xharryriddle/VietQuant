@@ -1,9 +1,10 @@
 """Out-of-distribution gating: abstain where a prediction extrapolates beyond the training data.
 
-* :func:`dissimilarity_index` is FreqAI's DI.  For training features ``T`` (n rows) and a probe
-  ``x``: ``d_bar`` is the mean pairwise Euclidean distance over all ``n * n`` ordered pairs
-  (the zero diagonal included) and ``DI(x) = min_i |x - T_i| / d_bar``.  ``DI = 0`` on a
-  training point; ``DI = 1`` is one average-pairwise-distance away from the nearest one.
+* :func:`dissimilarity_index` is FreqAI's DI.  For training features ``T`` (n >= 2 rows) and a
+  probe ``x``: ``d_bar`` is the mean Euclidean distance over the ``n (n - 1)`` ordered pairs of
+  distinct rows (FreqAI's ``compute_distances`` drops the zero diagonal) and
+  ``DI(x) = min_i |x - T_i| / d_bar``.  ``DI = 0`` on a training point; ``DI = 1`` is one
+  average-pairwise-distance away from the nearest one.
   Features should be on comparable scales (use a ``scaler`` in the walk-forward).
 * :class:`DIGate`, :class:`IsolationForestGate` and :class:`OneClassSVMGate` share one API:
   ``fit(X)`` (sets ``train_inliers_``), ``inlier_mask(X)`` and ``score(X)`` (higher = more
@@ -64,22 +65,25 @@ def _distances(ref: Any, X: Any) -> Any:
 
 
 def _mean_pairwise(ref: Any) -> float:
+    """Mean distance between distinct rows (the zero diagonal left out, as FreqAI)."""
     np = _np()
     total = 0.0
     step = max(1, _CHUNK // max(1, len(ref) * ref.shape[1]))
     for a in range(0, len(ref), step):
         diff = ref[a : a + step, None, :] - ref[None, :, :]
         total += float(np.sqrt((diff * diff).sum(axis=2)).sum())
-    return total / (len(ref) * len(ref))
+    return total / (len(ref) * (len(ref) - 1))
 
 
 def dissimilarity_index(train: Any, x: Any, *, max_train: int = 2000, seed: int = 0) -> Any:
     """FreqAI dissimilarity index of each row of ``x`` against ``train`` (see module docs).
 
-    ``train`` and ``x`` are 2-D (rows by features); returns a 1-D array.  Raises when all
-    training rows coincide (``d_bar = 0``).
+    ``train`` (at least 2 rows) and ``x`` are 2-D (rows by features); returns a 1-D array.
+    Raises when all training rows coincide (``d_bar = 0``).
     """
     ref = _reference(_matrix(train), max_train, seed)
+    if len(ref) < 2:
+        raise ValueError("need at least 2 training rows")
     probe = _matrix(x)
     if probe.shape[1] != ref.shape[1]:
         raise ValueError("train and x need the same number of columns")

@@ -19,7 +19,7 @@ def add_serve_parser(commands: argparse._SubParsersAction) -> None:
         description=(
             "Serve the VietQuant API.  Binds 127.0.0.1 unless --host says otherwise; any other "
             f"host needs tokens in ${TOKENS_ENV} (or --tokens): comma-separated "
-            "name:sha256(token) or name:role:sha256(token) entries (role read|trader, default "
+            "name:sha256(token) or name:role:sha256(token) entries (role read|trader|risk, default "
             "read), or the path of a file with one entry per line."
         ),
     )

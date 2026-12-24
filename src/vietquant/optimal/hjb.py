@@ -13,7 +13,7 @@ for the value ``h`` of a deterministic inventory ``q`` that moves at the control
 control-free running reward.  For optimal liquidation with selling speed ``nu = -u`` the
 Cartea-Jaimungal equation is ``reward = -k u^2 + b q u`` (impact temporary ``k``, permanent
 ``b``), ``source = b mu q - phi q^2`` and ``terminal = -alpha q^2``; see
-:func:`vietquant.optimal.execution.cj_value` for its closed form.
+:meth:`vietquant.optimal.execution.CarteaJaimungalLiquidation.value` for its closed form.
 
 **Scheme.**  The inventory lives on a uniform grid ``q_i = q_min + i * step`` (use ``step = 1``
 for integer lots).  ``h_q`` is approximated by a one-sided difference taken in the direction of

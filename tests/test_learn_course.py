@@ -240,3 +240,23 @@ def test_a_damaged_progress_file_is_an_error_not_silently_reset(tmp_path):
     with pytest.raises(LearnError, match="not a vietquant.learn/1"):
         grade(LESSON, 1, "ann", "x", directory=Path(tmp_path))
     assert (tmp_path / "progress.json").read_text(encoding="utf-8").startswith('{"schema": "other"')
+
+
+def test_lessons_load_from_a_zipped_install(tmp_path, monkeypatch):
+    # zipimport serves package resources as zipfile.Path, which cannot be compared with "<"
+    import types
+    import zipfile
+
+    from vietquant.learn import course
+
+    archive = tmp_path / "vietquant.zip"
+    source = Path(course.__file__).parent / "lessons"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for path in sorted(source.rglob("*.md")):
+            zf.write(path, f"vietquant/learn/lessons/{path.relative_to(source).as_posix()}")
+    expected = {lang: list_lessons(lang) for lang in ("vi", "en")}
+    zipped = zipfile.ZipFile(archive)
+    fake = types.SimpleNamespace(files=lambda package: zipfile.Path(zipped, "vietquant/learn/"))
+    monkeypatch.setattr(course, "resources", fake)
+    for lang, lessons in expected.items():
+        assert course.list_lessons(lang) == lessons

@@ -16,6 +16,7 @@ from vietquant.studio.market.compute import (
 )
 from vietquant.studio.market.text import market_titles
 from vietquant.studio.panel import MarketDataset
+from vietquant.studio.textcheck import SYNTHETIC_PREFIX
 from vietquant.studio.writer import render
 
 
@@ -47,7 +48,7 @@ def _extremes(points: Sequence[tuple[date, float]], kind: str, lang: str, decima
 def _synthetic(sheet: FactSheet, lang: str) -> str:
     if sheet.provenance.get("source") != "synthetic":
         return ""
-    return "[Dữ liệu mô phỏng] " if lang == "vi" else "[Synthetic data] "
+    return SYNTHETIC_PREFIX[lang]
 
 
 def _render_set(dataset, sheet: FactSheet, lang: str, brand: str, *, story: bool):

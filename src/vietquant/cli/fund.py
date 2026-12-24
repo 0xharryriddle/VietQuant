@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
+
 
 def _outputs(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", type=Path, metavar="OUT", help="write the report as JSON")
@@ -63,8 +65,8 @@ def run_fund_command(args: argparse.Namespace) -> int:
         return _HANDLERS[args.fund_command](args)
     except FundConfigError as exc:
         return _fail(str(exc))
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
     except (ValueError, TypeError, ArithmeticError, UnicodeError) as exc:
         return _fail(str(exc) or "invalid fund input")
 
@@ -115,6 +117,7 @@ def _run(args: argparse.Namespace, *, with_card: bool = True) -> tuple[Any, Any]
 
 
 def _execute(args: argparse.Namespace) -> int:
+    _refuse_input_overwrite(args, ["spec"], ["json", "html", "markdown", "card"])
     report, card = _run(args, with_card=args.card is not None)
     written: list[Path] = []
     for target, render in (

@@ -6,7 +6,7 @@ Modules: `vietquant.ml.cv`, `vietquant.ml.importance`, `vietquant.stats.breaks`,
 
 ## Combinatorial purged CV (`ml.cv`)
 
-Cut the timeline into `N` groups; test every choice of `k` groups. A training row is *purged* when its label window overlaps the label window of a test row (it reaches into a test group from before, or it starts after a test group no later than that group's last label end) and *embargoed* when it starts within `embargo` timestamps after that last label end. You get `C(N, k)` splits, each group is tested in `C(N-1, k-1)` of them, and the out-of-sample predictions stitch into `phi = C(N-1, k-1)` complete backtest paths, a distribution of out-of-sample results instead of one number.
+Cut the timeline into `N` groups; test every choice of `k` groups. A training row is *purged* when its label window overlaps the label window of a test row (it reaches into a test group from before, or it starts after a test group no later than that group's last label end) and *embargoed* when it starts within `embargo` timestamps after that last label end. You get `C(N, k)` splits, each group is tested in `C(N-1, k-1)` of them, and the out-of-sample predictions stitch into `phi = C(N-1, k-1)` complete backtest paths, a distribution of out-of-sample results instead of one number. With `horizon=h` on a panel from `compute_features`, a label window ends at the row's `label_end_h` (at least `h` timestamps later), so the longer labels of a halted symbol are purged too; without that column, a panel where a symbol has no row at a timestamp between its first and last rows reads a generic `label_end` column, or is refused (see [experiments](experiments.md#purged-and-walk-forward-splits)).
 
 | Function | Purpose |
 |---|---|
@@ -44,7 +44,7 @@ Scores are higher-is-better: `neg_mse`, `ic` (Spearman), `accuracy`, `log_loss` 
 
 | Function | Result |
 |---|---|
-| `mdi(model, features)` | `feature, importance, std_err` of a fitted tree ensemble (in-sample; stumps ignored; normalised to sum 1). |
+| `mdi(model, features)` | `feature, importance, std_err` of a fitted tree ensemble (in-sample; normalised to sum 1). A bagged ensemble (random forest, bagging, voting) averages its members, stumps ignored, each member resolved by the same rules, and `std_err` is the error across members; a boosted model (gradient boosting, AdaBoost, LightGBM, XGBoost, `DoubleEnsemble`) weights each stage by its impurity decrease (total split gain for LightGBM and XGBoost models and their subclasses) and has no `std_err`; CatBoost and a raw `Booster` raise. |
 | `clustered_mdi(model, features, clusters)` | `cluster, features, importance, std_err`, summed per tree within clusters. |
 | `mda(panel, features, label, factory, *, splits, n_repeat=5, scoring="neg_mse", seed=0)` | Out-of-sample permutation importance per feature. |
 | `clustered_mda(..., clusters, ...)` | Permutes each cluster's columns jointly. The permutation depends on `(seed, fold, repeat, cluster name)`, so duplicating a feature inside a cluster leaves its importance unchanged. |

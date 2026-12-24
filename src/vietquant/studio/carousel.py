@@ -19,6 +19,7 @@ from vietquant.studio.textcheck import (
     ContentError,
     check_numbers,
     compliance_issues,
+    synthetic_label_issue,
 )
 
 TITLE_LIMIT = 90
@@ -122,6 +123,8 @@ def check_caption(
     if DISCLAIMER[lang] not in description:
         issues.append("description lacks the disclaimer")
     text = f"{title}\n{description}"
+    if (label := synthetic_label_issue(text, lang, sheet)) is not None:
+        issues.append(label)
     issues.extend(check_numbers(text, sheet.allowed_numbers(lang)))
     issues.extend(compliance_issues(text, lang, allow=allow))
     return issues

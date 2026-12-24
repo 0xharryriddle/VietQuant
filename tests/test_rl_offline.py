@@ -63,6 +63,31 @@ COVER = Mixture([[0.4, 0.45, 0.15]] * 4)
 POOR = Mixture([[0.45, 0.45, 0.10]] + [[0.5, 0.5, 0.0]] * 3)
 
 
+def steps_chain() -> FiniteMDP:
+    """State = step index 0..4 (4 is terminal); action 0 pays 1, action 1 pays 0."""
+    return FiniteMDP(
+        [[[(1.0, min(s + 1, 4), 1.0)], [(1.0, min(s + 1, 4), 0.0)]] for s in range(5)],
+        start=[1.0, 0.0, 0.0, 0.0, 0.0],
+        terminal=[4],
+    )
+
+
+class FirstStepZero:
+    """Stateful policy: action 0 on the first step after ``reset_state()``, then action 1.
+
+    Reset at every episode start it earns exactly 1 per episode on :func:`steps_chain`."""
+
+    def __init__(self) -> None:
+        self.first = False
+
+    def reset_state(self) -> None:
+        self.first = True
+
+    def __call__(self, observation, info=None):
+        first, self.first = self.first, False
+        return 0 if first else 1
+
+
 def greedy_matrix(agent, env):
     out = []
     for s in range(env.n_states):
@@ -144,6 +169,16 @@ def test_collect_is_deterministic_and_stores_probabilities():
         assert a.terminated[hi - 1] or a.truncated[hi - 1]
         assert not any(a.terminated[lo : hi - 1])
     assert all(a.next_observations[i] == (3.0,) for i in range(len(a)) if a.terminated[i])
+
+
+def test_collect_and_monte_carlo_reset_stateful_policies():
+    from vietquant.rl.ope import monte_carlo_value
+
+    data = collect(steps_chain(), FirstStepZero(), 5, seed=0, behaviour_probs=False)
+    assert data.returns(1.0) == [1.0] * 5
+    explored = EpsilonGreedyPolicy(FirstStepZero(), 2, 0.0)  # the wrapper keeps the reset
+    assert collect(steps_chain(), explored, 5, seed=0).returns(1.0) == [1.0] * 5
+    assert monte_carlo_value(steps_chain(), FirstStepZero(), 5, seed=0)[0] == 1.0
 
 
 def test_collect_rejects_deterministic_callable_for_probabilities():
@@ -396,6 +431,8 @@ def test_offline_agents_are_deterministic_and_validate():
         FittedQAgent(env.observation_space, env.action_space, gamma=1.5)
     with pytest.raises(ValueError, match="features"):
         CQLAgent(env.observation_space, env.action_space, features="kernel")
+    with pytest.raises(ValueError, match="bins must be an int"):
+        FittedQAgent(env.observation_space, env.action_space, bins=True)
     with pytest.raises(ValueError, match="n_actions"):
         FittedQAgent(env.observation_space, Discrete(5)).fit(data)
     with pytest.raises(ValueError, match="needs a Discrete"):

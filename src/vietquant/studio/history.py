@@ -14,8 +14,11 @@ Definitions (closes only):
   while the final episode is still open).
 * **Monthly return**: last close of the month over the last close of the previous month, so it
   equals the compounding of the daily returns.  The first calendar month of the data has no
-  previous close and is dropped.  A year's total compounds its months; the current year and the
-  current month are year-to-date / month-to-date.
+  previous close and is dropped; the current month is month-to-date.
+* **Yearly return**: last close of the year over the last close of the previous year.  The first
+  year has no earlier close, so it runs from the first close; the last year is year-to-date
+  unless the data reach the year's last HOSE session.  Such partial years are labelled
+  (``yr{n}_partial``) and left out of ``years_n``, ``years_pos`` and the best and worst year.
 * **Moves**: close-to-close daily returns; ``up_share`` is the share of sessions that closed higher.
 
 Fact keys (stable): ``index`` (text), ``index_close``, ``first_date``, ``last_date``, ``sessions``,
@@ -25,7 +28,8 @@ Fact keys (stable): ``index`` (text), ``index_close``, ``first_date``, ``last_da
 episodes), ``dd_current``, ``peak_date``, ``peak_close``, ``sessions_since_peak``,
 ``{up,down}{n}_{date,move}`` (n = 1..5), ``up_share``, ``avg_move``, ``median_move``,
 ``months_n``, ``pos_month_share``, ``best_month_{vi,en,return}``, ``worst_month_{vi,en,return}``,
-``years_n``, ``years_pos``, ``yr{n}_{label,return}``, ``best_year_{label,return}``,
+``years_n``, ``years_pos`` (full calendar years only), ``yr{n}_{label,return,partial}``
+(``partial`` is ``start``, ``end``, ``both`` or ``no``), ``best_year_{label,return}``,
 ``worst_year_{label,return}`` and ``mo_<year>_<mm>`` for the years shown in the quilt.
 Tables: ``episodes``, ``moves``.
 
@@ -39,7 +43,7 @@ import math
 import statistics
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -47,7 +51,7 @@ from vietquant.studio.bundle import write_bundle
 from vietquant.studio.facts import FactSheet, format_value
 from vietquant.studio.llm import LLMConfig, polish
 from vietquant.studio.panel import MarketDataset
-from vietquant.studio.textcheck import DISCLAIMER, finalize_thread
+from vietquant.studio.textcheck import DISCLAIMER, SYNTHETIC_PREFIX, finalize_thread, image_marker
 from vietquant.studio.writer import Draft, article_markdown, render
 from vietquant.tables import Table
 
@@ -58,7 +62,6 @@ CHART_NAMES = ("drawdowns", "index", "big_moves", "quilt", "yearly")
 MAX_EPISODES = 20
 QUILT_YEARS = 12
 MOVES = 5
-_SYNTHETIC_PREFIX = {"vi": "[Dữ liệu mô phỏng] ", "en": "[Synthetic data] "}
 _MONTHS_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _MONTHS_VI = tuple(f"T{m}" for m in range(1, 13))
 
@@ -122,7 +125,7 @@ def drawdown_episodes(
 def monthly_returns(dates: Sequence[date], closes: Sequence[float]) -> list[tuple[int, int, float]]:
     """``(year, month, return)``: last close over the previous month's last close.
 
-    The first month of the data (no previous close) is dropped.
+    A month whose previous month has no data (the first, or one after a gap) is dropped.
     """
     ends: list[tuple[int, int, float]] = []
     for day, close in zip(dates, closes, strict=True):
@@ -133,7 +136,7 @@ def monthly_returns(dates: Sequence[date], closes: Sequence[float]) -> list[tupl
     return [
         (year, month, close / ends[k - 1][2] - 1.0)
         for k, (year, month, close) in enumerate(ends)
-        if k > 0
+        if k > 0 and year * 12 + month == ends[k - 1][0] * 12 + ends[k - 1][1] + 1
     ]
 
 
@@ -144,7 +147,7 @@ def _series(dataset: MarketDataset, index: str, as_of: date | None) -> list[tupl
         raise ValueError("dataset.indices needs date, index and close columns")
     seen: dict[date, float] = {}
     for day, name, close in zip(table["date"], table["index"], table["close"], strict=True):
-        if name != index or close is None or not math.isfinite(float(close)):
+        if name != index or not isinstance(close, int | float) or not math.isfinite(close):
             continue
         if as_of is not None and day > as_of:  # type: ignore[operator]
             continue
@@ -157,11 +160,37 @@ def _series(dataset: MarketDataset, index: str, as_of: date | None) -> list[tupl
     return out
 
 
-def _year_returns(months: Sequence[tuple[int, int, float]]) -> list[tuple[int, float]]:
-    total: dict[int, float] = {}
-    for year, _, value in months:
-        total[year] = total.get(year, 1.0) * (1.0 + value)
-    return [(year, growth - 1.0) for year, growth in sorted(total.items())]
+def _year_returns(
+    dates: Sequence[date], closes: Sequence[float]
+) -> list[tuple[int, float, str, date, date]]:
+    """``(year, return, partial, first_date, last_date)``: last close over the previous year's.
+
+    A year with no December close in the year before (the first year, or one after a gap) runs
+    from its own first close and is partial at the ``"start"``.  One that stops before December,
+    or a last year that stops before the year's last HOSE session (year to date), is partial at
+    the ``"end"``.  ``partial`` is ``"start"``, ``"end"``, ``"both"`` or ``"no"``.
+    """
+    from vietquant.markets.vn import hose
+
+    firsts: dict[int, tuple[date, float]] = {}
+    ends: dict[int, tuple[date, float]] = {}
+    for day, close in zip(dates, closes, strict=True):
+        firsts.setdefault(day.year, (day, close))
+        ends[day.year] = (day, close)
+    years = sorted(ends)
+    calendar = hose().calendar
+    year_end = date(years[-1], 12, 31)
+    while not calendar.is_trading_day(year_end):
+        year_end -= timedelta(days=1)
+    out = []
+    for year in years:
+        before = ends.get(year - 1)
+        start = before is None or before[0].month != 12
+        end = dates[-1] < year_end if year == years[-1] else ends[year][0].month != 12
+        partial = "both" if start and end else "start" if start else "end" if end else "no"
+        base = firsts[year][1] if start else before[1]  # type: ignore[index]
+        out.append((year, ends[year][1] / base - 1.0, partial, firsts[year][0], ends[year][0]))
+    return out
 
 
 # --------------------------------------------------------------------------- facts
@@ -183,8 +212,8 @@ def history_facts(
     day = dates[-1]
     view = dataset.until(day)
     synthetic = dataset.meta.get("source") == "synthetic"
-    prefix_vi = _SYNTHETIC_PREFIX["vi"] * synthetic
-    prefix_en = _SYNTHETIC_PREFIX["en"] * synthetic
+    prefix_vi = SYNTHETIC_PREFIX["vi"] * synthetic
+    prefix_en = SYNTHETIC_PREFIX["en"] * synthetic
     sheet = FactSheet(
         "history",
         day,
@@ -287,19 +316,26 @@ def history_facts(
             add(f"{tag}_month_vi", f"{_MONTHS_VI[month - 1]}/{year}", "text")
             add(f"{tag}_month_en", f"{_MONTHS_EN[month - 1]} {year}", "text")
             add(f"{tag}_month_return", value, "pct", decimals=1)
-        years = _year_returns(months)
-        add("years_n", len(years), "int")
-        add("years_pos", sum(1 for _, v in years if v > 0), "int")
-        for n, (year, value) in enumerate(years, 1):
+        years = _year_returns(dates, closes)
+        full = [(year, value) for year, value, partial, *_ in years if partial == "no"]
+        add("years_n", len(full), "int")
+        add("years_pos", sum(1 for _, v in full if v > 0), "int")
+        for n, (year, value, partial, first, last) in enumerate(years, 1):
             add(f"yr{n}_label", str(year), "text")
             add(f"yr{n}_return", value, "pct", decimals=1)
-        for tag, (year, value) in (
-            ("best", max(years, key=lambda y: y[1])),
-            ("worst", min(years, key=lambda y: y[1])),
-        ):
-            add(f"{tag}_year_label", str(year), "text")
-            add(f"{tag}_year_return", value, "pct", decimals=1)
-        keep = {year for year, _ in years[-QUILT_YEARS:]}
+            add(f"yr{n}_partial", partial, "text")
+            if partial in ("start", "both"):
+                add(f"yr{n}_from", first, "date")
+            if partial in ("end", "both") and n < len(years):  # only the last year is to date
+                add(f"yr{n}_to", last, "date")
+        if full:
+            for tag, (year, value) in (
+                ("best", max(full, key=lambda y: y[1])),
+                ("worst", min(full, key=lambda y: y[1])),
+            ):
+                add(f"{tag}_year_label", str(year), "text")
+                add(f"{tag}_year_return", value, "pct", decimals=1)
+        keep = {year for year, *_ in years[-QUILT_YEARS:]}
         for year, month, value in months:
             if year in keep:
                 add(f"mo_{year}_{month:02d}", value, "pct", decimals=1)
@@ -311,8 +347,12 @@ def history_facts(
         f"only episodes of at least {threshold:.0%} are listed. Sessions to recover count from the "
         "trough.",
         "Monthly return = last close of the month over the previous month's last close; the "
-        "first calendar month of the data has no previous close and is omitted. Year totals "
-        "compound the listed months; the current year and month are to date.",
+        "first calendar month of the data has no previous close and is omitted, and the "
+        "current month is to date.",
+        "Yearly return = last close of the year over the previous year's last close. A year "
+        "without that close (the first, or one after a gap) runs from its own first close, and "
+        "the last is to date unless the data reach the year's last HOSE session; such partial "
+        "years are labelled and not counted in the number of years or the best and worst year.",
         "Descriptive history only: it does not forecast and is not advice.",
     ]
     if synthetic:
@@ -343,9 +383,33 @@ def _n_episodes(sheet: FactSheet) -> int:
     return n
 
 
-def _yearly(sheet: FactSheet) -> list[tuple[str, float]]:
-    n = int(sheet.value("years_n")) if _has(sheet, "years_n") else 0
-    return [(sheet.value(f"yr{i}_label"), sheet.value(f"yr{i}_return")) for i in range(1, n + 1)]
+def _yearly(sheet: FactSheet, lang: str) -> list[tuple[str, str, float]]:
+    """``(year, label, return)`` of every year; a partial year's label says which part."""
+    out = []
+    n = 1
+    while _has(sheet, f"yr{n}_label"):
+        year, partial = str(sheet.value(f"yr{n}_label")), sheet.value(f"yr{n}_partial")
+        spans = []
+        if partial in ("start", "both"):
+            first = date.fromisoformat(str(sheet.value(f"yr{n}_from")))
+            spans.append(
+                f"từ {first.day:02d}/{first.month:02d}"
+                if lang == "vi"
+                else f"from {first.day} {_MONTHS_EN[first.month - 1]}"
+            )
+        if _has(sheet, f"yr{n}_to"):
+            last = date.fromisoformat(str(sheet.value(f"yr{n}_to")))
+            spans.append(
+                f"đến {last.day:02d}/{last.month:02d}"
+                if lang == "vi"
+                else f"to {last.day} {_MONTHS_EN[last.month - 1]}"
+            )
+        elif partial in ("end", "both"):
+            spans.append("đến nay" if lang == "vi" else "YTD")
+        label = f"{year} ({', '.join(spans)})" if spans else year
+        out.append((year, label, sheet.value(f"yr{n}_return")))
+        n += 1
+    return out
 
 
 def _in_correction(sheet: FactSheet) -> bool:
@@ -390,8 +454,12 @@ _P = {
             "({worst_month_return}).{mark}"
         ),
         "years": (
-            "Theo năm: {years_pos} trên {years_n} năm tăng. Cao nhất {best_year_label} "
+            "Theo năm: {years_pos} trên {years_n} năm trọn vẹn tăng. Cao nhất {best_year_label} "
             "({best_year_return:+}), thấp nhất {worst_year_label} ({worst_year_return}).{mark}"
+        ),
+        "years_one": (
+            "Theo năm: năm trọn vẹn duy nhất, {best_year_label}, có lợi suất "
+            "{best_year_return:+}.{mark}"
         ),
         "close": (
             "Các con số mô tả dữ liệu quá khứ của {index} theo giá đóng cửa. Cùng một mức giảm "
@@ -435,8 +503,12 @@ _P = {
             "({worst_month_return}).{mark}"
         ),
         "years": (
-            "By year: {years_pos} of {years_n} years rose. Best {best_year_label} "
+            "By year: {years_pos} of {years_n} full calendar years rose. Best {best_year_label} "
             "({best_year_return:+}), worst {worst_year_label} ({worst_year_return}).{mark}"
+        ),
+        "years_one": (
+            "By year: the only full calendar year, {best_year_label}, returned "
+            "{best_year_return:+}.{mark}"
         ),
         "close": (
             "These figures describe past {index} closes. The same size of drawdown has ended in "
@@ -444,12 +516,16 @@ _P = {
         ),
     },
 }
-_MARK = {"vi": "[ảnh: {name}.vi]", "en": "[image: {name}.en]"}
 
 
 def _check_lang(lang: str) -> None:
     if lang not in _P:
         raise ValueError(f"unsupported language {lang!r}; use 'vi' or 'en'")
+
+
+def _years_key(sheet: FactSheet) -> str:
+    """The years template: comparing full calendar years needs two of them."""
+    return "years" if sheet.value("years_n") > 1 else "years_one"
 
 
 def history_posts(
@@ -465,7 +541,7 @@ def history_posts(
     have = set(CHART_NAMES if images is None else images)
 
     def mark(name: str) -> str:
-        return " " + _MARK[lang].format(name=name) if name in have else ""
+        return " " + image_marker(name, lang) if name in have else ""
 
     def fill(key: str, **extra: str) -> str:
         text = tpl[key]
@@ -486,10 +562,11 @@ def history_posts(
     posts.append(fill("days", mark=mark("big_moves")))
     if _has(sheet, "months_n"):
         posts.append(fill("months", mark=mark("quilt")))
-        posts.append(fill("years", mark=mark("yearly")))
+    if _has(sheet, "best_year_label"):
+        posts.append(fill(_years_key(sheet), mark=mark("yearly")))
     posts.append(fill("close"))
     if sheet.provenance.get("source") == "synthetic":
-        posts[0] = _SYNTHETIC_PREFIX[lang] + posts[0]
+        posts[0] = SYNTHETIC_PREFIX[lang] + posts[0]
     return posts
 
 
@@ -546,9 +623,7 @@ def history_article(sheet: FactSheet, lang: str, *, charts: Collection[str] | No
                 "illustrate the method.",
             )
         )
-    sections.append(
-        ("Tóm tắt" if vi else "Summary", posts[0].removeprefix(_SYNTHETIC_PREFIX[lang]))
-    )
+    sections.append(("Tóm tắt" if vi else "Summary", posts[0].removeprefix(SYNTHETIC_PREFIX[lang])))
     if sheet.value("ep_count") > 0:
         shown = _n_episodes(sheet)
         note = (
@@ -583,17 +658,21 @@ def history_article(sheet: FactSheet, lang: str, *, charts: Collection[str] | No
     )
     if _has(sheet, "months_n"):
         year_rows = [
-            [sheet.fmt(f"yr{n}_label", lang), sheet.fmt(f"yr{n}_return", lang, signed=True)]
-            for n in range(1, int(sheet.value("years_n")) + 1)
+            [label, sheet.fmt(f"yr{n}_return", lang, signed=True)]
+            for n, (_, label, _) in enumerate(_yearly(sheet, lang), 1)
         ]
+        years_text = (
+            "\n\n" + render(_P[lang][_years_key(sheet)].replace("{mark}", ""), sheet, lang)
+            if _has(sheet, "best_year_label")
+            else ""
+        )
         sections.append(
             (
                 "Theo tháng và theo năm" if vi else "Months and years",
                 render(_P[lang]["months"].replace("{mark}", ""), sheet, lang)
                 + "\n\n"
                 + _md_table(("Năm", "Lợi suất") if vi else ("Year", "Return"), year_rows)
-                + "\n\n"
-                + render(_P[lang]["years"].replace("{mark}", ""), sheet, lang),
+                + years_text,
             )
         )
     sections.append(
@@ -625,7 +704,7 @@ def _frame(sheet: FactSheet, lang: str, brand: str, **kw: str):  # type: ignore[
     synthetic = sheet.provenance.get("source") == "synthetic"
     kicker = kw.pop("kicker", "")
     if synthetic:
-        kicker = (_SYNTHETIC_PREFIX[lang] + kicker).strip()
+        kicker = (SYNTHETIC_PREFIX[lang] + kicker).strip()
     return Frame(
         lang=lang,
         as_of=sheet.as_of,
@@ -643,7 +722,7 @@ _TITLES = {
         "index": "{index} hiện {dd_current} so với đỉnh ngày {peak_date}",
         "big_moves": "Phiên giảm mạnh nhất {down1_move}, tăng mạnh nhất {up1_move:+}",
         "quilt": "{pos_month_share} số tháng {index} đóng cửa tăng",
-        "yearly": "{years_pos} trên {years_n} năm {index} tăng",
+        "yearly": "{years_pos} trên {years_n} năm trọn vẹn {index} tăng",
         "cover": "{index} có {ep_count} đợt giảm từ {threshold} trở lên kể từ {first_date}",
     },
     "en": {
@@ -651,7 +730,7 @@ _TITLES = {
         "index": "{index} is {dd_current} from its peak of {peak_date}",
         "big_moves": "Worst day {down1_move}, best day {up1_move:+}",
         "quilt": "{pos_month_share} of months closed higher for {index}",
-        "yearly": "{years_pos} of {years_n} years rose for {index}",
+        "yearly": "{years_pos} of {years_n} full years rose for {index}",
         "cover": "{index}: drawdowns of {threshold} or more since {first_date}: {ep_count}",
     },
 }
@@ -660,15 +739,15 @@ _SUBTITLES = {
         "drawdowns": "Đỉnh đến đáy theo giá đóng cửa; phiên hồi phục tính từ đáy",
         "index": "Điểm đóng cửa; vùng tô là các đợt giảm, nhãn là mức giảm ở đáy",
         "big_moves": "Biến động đóng cửa so với phiên trước",
-        "quilt": "Lợi suất theo tháng và cả năm (năm hiện tại đến nay)",
-        "yearly": "Lợi suất theo năm dương lịch (năm hiện tại đến nay)",
+        "quilt": "Lợi suất theo tháng và cả năm (năm đầu tính từ phiên đầu tiên)",
+        "yearly": "Lợi suất theo năm dương lịch; năm chưa trọn có ghi chú, không được tính",
     },
     "en": {
         "drawdowns": "Peak to trough on closes; recovery sessions count from the trough",
         "index": "Closing level; shaded spans are drawdowns, labels show the depth at the trough",
         "big_moves": "Close-to-close change versus the previous session",
-        "quilt": "Monthly and full-year returns (current year to date)",
-        "yearly": "Calendar-year returns (current year to date)",
+        "quilt": "Monthly and full-year returns (first year from its first close)",
+        "yearly": "Calendar-year returns; partial years are labelled and not counted",
     },
 }
 _KICKER = {"vi": "{index} TRONG LỊCH SỬ", "en": "{index} IN HISTORY"}
@@ -773,12 +852,12 @@ def _quilt_data(sheet: FactSheet, lang: str, *, years: int = QUILT_YEARS, transp
     months = list(_MONTHS_VI if lang == "vi" else _MONTHS_EN)
     total_label = "Cả năm" if lang == "vi" else "Year"
     labels, grid, text = [], [], []
-    for label, total in _yearly(sheet)[-years:]:
+    for year, label, total in _yearly(sheet, lang)[-years:]:
         cells = [
-            sheet.value(f"mo_{label}_{m:02d}") if _has(sheet, f"mo_{label}_{m:02d}") else None
+            sheet.value(f"mo_{year}_{m:02d}") if _has(sheet, f"mo_{year}_{m:02d}") else None
             for m in range(1, 13)
         ]
-        labels.append(label)
+        labels.append(label)  # a partial year's total says which part it covers
         grid.append([*cells, total])
         text += [format_value(c, "pct", lang, decimals=1) for c in (*cells, total) if c is not None]
     names = [*months, total_label]
@@ -789,12 +868,7 @@ def _quilt_data(sheet: FactSheet, lang: str, *, years: int = QUILT_YEARS, transp
 
 
 def _yearly_items(sheet: FactSheet, lang: str) -> tuple[list[tuple[str, float]], list[str]]:
-    suffix = " (đến nay)" if lang == "vi" else " (YTD)"
-    years = _yearly(sheet)
-    last_month = sheet.value("last_date").month
-    items = []
-    for k, (label, value) in enumerate(years):
-        items.append((label + (suffix if k == len(years) - 1 and last_month != 12 else ""), value))
+    items = [(label, value) for _, label, value in _yearly(sheet, lang)]
     text = [f"{lab} {format_value(v, 'pct', lang, decimals=1, signed=True)}" for lab, v in items]
     return items, text
 
@@ -862,6 +936,7 @@ def history_charts(
                 values,
                 decimals=1,
             )
+        if _has(sheet, "best_year_label"):
             items, _ = _yearly_items(sheet, lang)
             out[f"yearly.{lang}"] = formats.ranked_bars(
                 _frame(sheet, lang, brand, **_titles(sheet, lang, "yearly")),
@@ -977,6 +1052,7 @@ def history_carousel(
                 joined(*qtext),
             )
         )
+    if _has(sheet, "best_year_label"):
         items, ytext = _yearly_items(sheet, lang)
         plan.append(
             (
@@ -1011,7 +1087,7 @@ def history_carousel(
         out.append(Slide(slide_name, image, text))
 
     synthetic = sheet.provenance.get("source") == "synthetic"
-    prefix = _SYNTHETIC_PREFIX[lang] if synthetic else ""
+    prefix = SYNTHETIC_PREFIX[lang] if synthetic else ""
     if sheet.value("ep_count") > 0:
         title = prefix + render(
             "{index}: {ep_count} đợt giảm từ {threshold} trở lên từ {first_date}"
@@ -1059,7 +1135,7 @@ def history_carousel(
     )
     body.append(_NOTE[lang] + ".")
     if synthetic:
-        body.insert(0, _SYNTHETIC_PREFIX[lang].strip())
+        body.insert(0, SYNTHETIC_PREFIX[lang].strip())
     tags = list(_TAGS[lang])
     index = str(sheet.value("index"))
     if index.isalpha():

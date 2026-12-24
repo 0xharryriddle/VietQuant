@@ -11,18 +11,20 @@ from __future__ import annotations
 import math
 import re
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from vietquant.viz.dashboard import validate_payload
+from vietquant.viz.provenance import data_label, legacy_label
 
 __all__ = [
     "SvgChart",
     "area_chart",
     "bar_chart",
+    "decimate",
     "heatmap",
     "histogram",
     "line_chart",
@@ -109,7 +111,7 @@ def _n(value: float) -> str:
     return "0" if text in ("-0", "") else text
 
 
-def _finite(value: object) -> bool:
+def _finite(value: object) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -125,14 +127,72 @@ def _size(width: int, height: int) -> None:
             raise ValueError(f"{name} must be an integer in [120, 4000]")
 
 
-def _nice_ticks(lo: float, hi: float, count: int = 5) -> list[float]:
+def _nice_ticks(lo: float, hi: float, count: int = 5) -> tuple[list[float], float]:
+    """Tick values on a 1-2-2.5-5 step between ``lo`` and ``hi``, and the step."""
     if not hi > lo:
-        return [lo]
+        return [lo], 1.0
     raw = (hi - lo) / max(1, count)
     mag = 10 ** math.floor(math.log10(raw))
     step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
     first = math.ceil(lo / step - 1e-9)
-    return [round(k * step, 12) for k in range(first, math.floor(hi / step + 1e-9) + 1)]
+    last = math.floor(hi / step + 1e-9)
+    return [round(k * step, 12) for k in range(first, last + 1)], step
+
+
+def _step_decimals(step: float) -> int:
+    """Decimals that print every multiple of ``step`` exactly (at most 8)."""
+    for decimals in range(9):
+        scaled = step * 10**decimals
+        if abs(scaled - round(scaled)) < 1e-9 * max(1.0, scaled):
+            return decimals
+    return 8
+
+
+_PRECISION = re.compile(r"\{:([^{}]*)\.(\d+)([f%])\}")
+
+
+def _tick_text(pattern: str | None, value: float, step: float) -> str:
+    """An axis label with at least the decimals the tick step needs, so neighbouring ticks
+    never share a label: ``pattern``'s precision is raised when it is too low, and without a
+    pattern a large value keeps its K/M/B suffix with enough decimals."""
+    if pattern is None:
+        for limit, scale, suffix in ((1e9, 1e9, "B"), (1e6, 1e6, "M"), (1e4, 1e3, "K")):
+            if abs(value) >= limit:
+                return f"{value / scale:.{_step_decimals(step / scale)}f}{suffix}"
+        return f"{value:,.{_step_decimals(step)}f}"
+    found = _PRECISION.search(pattern)
+    if found is not None:
+        flags, decimals, kind = found.groups()
+        need = _step_decimals(step * 100 if kind == "%" else step)
+        if need > int(decimals):
+            spec = "{:" + f"{flags}.{need}{kind}" + "}"
+            pattern = pattern[: found.start()] + spec + pattern[found.end() :]
+    return pattern.format(value)
+
+
+def decimate(
+    columns: Sequence[Sequence[float | None]], limit: int, keep: Iterable[int] = ()
+) -> list[int]:
+    """Indices of the points to draw for parallel ``columns``: all of them when there are at most
+    ``limit``, else the first, the last, ``keep`` and, in equal buckets, the minimum and maximum
+    of every column, so a spike or the deepest drawdown is always drawn.
+
+    Returns at most ``limit + len(keep)`` sorted indices; ``None`` values are skipped.
+    """
+    n = len(columns[0]) if columns else 0
+    if n <= limit:
+        return list(range(n))
+    buckets = max(1, (limit - 2) // (2 * len(columns)))
+    size = math.ceil(n / buckets)
+    chosen = {0, n - 1} | {i for i in keep if 0 <= i < n}
+    for start in range(0, n, size):
+        for column in columns:
+            window = [(column[i], i) for i in range(start, min(n, start + size))]
+            present = [(v, i) for v, i in window if v is not None]
+            if present:
+                chosen.add(min(present)[1])
+                chosen.add(max(present)[1])
+    return sorted(chosen)
 
 
 def _num(value: float) -> str:
@@ -214,6 +274,16 @@ def _series(
     return {str(k): [v if _finite(v) else None for v in values] for k, values in named.items()}
 
 
+def _listed(names: Sequence[str], most: int = 6) -> str:
+    shown = ", ".join(names[:most])
+    return f"{shown} and {len(names) - most} more" if len(names) > most else shown
+
+
+def _shown(named: Mapping[str, object], series: object, y_label: str) -> str:
+    """What a chart's series are called in its accessible name (a bare list has no name)."""
+    return _listed(list(named)) if isinstance(series, Mapping) else (y_label or "values")
+
+
 class _Plot:
     """Frame, axes and legend; the caller draws data between ``open`` and ``close``."""
 
@@ -227,6 +297,8 @@ class _Plot:
         left: int = 64,
         bottom: int = 34,
         legend: bool = False,
+        name: str = "",
+        decorative: bool = False,
     ) -> None:
         _size(width, height)
         self.t = _theme(theme)
@@ -235,6 +307,8 @@ class _Plot:
         self.top = 30 if title or legend else 12
         self.bottom = bottom
         self.title = title
+        self.name = name
+        self.decorative = decorative
         self.pw = width - self.left - self.right
         self.ph = height - self.top - self.bottom
         if self.pw < 40 or self.ph < 40:
@@ -273,13 +347,15 @@ class _Plot:
         )
 
     def y_axis(self, fmt: str | None, label: str) -> None:
-        for tick in _nice_ticks(self.y0, self.y1, max(2, self.ph // 40)):
+        ticks, step = _nice_ticks(self.y0, self.y1, max(2, self.ph // 40))
+        for tick in ticks:
             y = self.py(tick)
             self.parts.append(
                 f'<line x1="{_n(self.left)}" x2="{_n(self.left + self.pw)}" y1="{_n(y)}" '
                 f'y2="{_n(y)}" stroke="{self.t["grid"]}"/>'
             )
-            self.parts.append(self.text(self.left - 6, y + 3, _fmt(fmt, tick), anchor="end"))
+            label_text = _tick_text(fmt, tick, step)
+            self.parts.append(self.text(self.left - 6, y + 3, label_text, anchor="end"))
         if label:
             cy = self.top + self.ph / 2
             self.parts.append(
@@ -305,11 +381,11 @@ class _Plot:
                     self.parts.append(self.text(self.px(i + 0.5), base + 14, name, anchor="middle"))
         else:
             count = max(2, self.pw // 90)
-            ticks = (
-                _time_ticks(self.x0, self.x1, count)
-                if is_time
-                else [(t, _fmt(fmt, t)) for t in _nice_ticks(self.x0, self.x1, count)]
-            )
+            if is_time:
+                ticks = _time_ticks(self.x0, self.x1, count)
+            else:
+                values, step = _nice_ticks(self.x0, self.x1, count)
+                ticks = [(t, _tick_text(fmt, t, step)) for t in values]
             for tick, name in ticks:
                 x = self.px(tick)
                 self.parts.append(
@@ -332,11 +408,13 @@ class _Plot:
 
     def finish(self) -> SvgChart:
         t = self.t
+        # an image named for screen readers, or hidden from them when the caller says decorative
+        role = 'aria-hidden="true"' if self.decorative else 'role="img"'
         head = (
             f'<svg xmlns="{_NS}" width="{self.w}" height="{self.h}" '
-            f'viewBox="0 0 {self.w} {self.h}" font-family="{_FONT}" role="img">'
+            f'viewBox="0 0 {self.w} {self.h}" font-family="{_FONT}" {role}>'
         )
-        label = f"<title>{_esc(self.title)}</title>" if self.title else ""
+        label = "" if self.decorative else f"<title>{_esc(self.name or self.title)}</title>"
         body = [
             head,
             label,
@@ -393,11 +471,24 @@ def _time_chart(
     y_format: str | None,
     colors: Sequence[str] | None,
     theme: str,
+    label: str | None,
+    decorative: bool,
 ) -> SvgChart:
     named = _series(series)
     n = len(next(iter(named.values())))
     xs, is_time = _xs(x, n)
-    plot = _Plot(width, height, title, theme, left=70 if y_label else 64, legend=len(named) > 1)
+    kind = "Area chart" if fill else "Line chart"
+    over = f"over {x_label or 'time'}" if is_time else f"against {x_label or 'x'}"
+    plot = _Plot(
+        width,
+        height,
+        title,
+        theme,
+        left=70 if y_label else 64,
+        legend=len(named) > 1,
+        name=label or title or f"{kind} of {_shown(named, series, y_label)} {over}",
+        decorative=decorative,
+    )
     flat = [v for values in named.values() for v in values]
     y0, y1 = _span(flat, include_zero=fill)
     plot.domain(min(xs, default=0.0), max(xs, default=1.0), y0, y1)
@@ -457,8 +548,13 @@ def line_chart(
     y_format: str | None = None,
     colors: Sequence[str] | None = None,
     theme: str = "light",
+    label: str | None = None,
+    decorative: bool = False,
 ) -> SvgChart:
-    """Lines over ``x`` (numbers or datetimes); ``None`` and non-finite values leave gaps."""
+    """Lines over ``x`` (numbers or datetimes); ``None`` and non-finite values leave gaps.
+
+    Screen readers read ``label``, else ``title``, else a name made of the chart kind, the series
+    names and the x axis; ``decorative=True`` hides the chart from them instead."""
     return _time_chart(
         series,
         x,
@@ -471,6 +567,8 @@ def line_chart(
         y_format=y_format,
         colors=colors,
         theme=theme,
+        label=label,
+        decorative=decorative,
     )
 
 
@@ -486,6 +584,8 @@ def area_chart(
     y_format: str | None = None,
     colors: Sequence[str] | None = None,
     theme: str = "light",
+    label: str | None = None,
+    decorative: bool = False,
 ) -> SvgChart:
     """Like :func:`line_chart`, filled down (or up) to zero."""
     return _time_chart(
@@ -500,6 +600,8 @@ def area_chart(
         y_format=y_format,
         colors=colors,
         theme=theme,
+        label=label,
+        decorative=decorative,
     )
 
 
@@ -514,8 +616,11 @@ def bar_chart(
     y_format: str | None = None,
     colors: Sequence[str] | None = None,
     theme: str = "light",
+    label: str | None = None,
+    decorative: bool = False,
 ) -> SvgChart:
-    """Grouped bars per category; a single series is coloured by sign unless ``colors`` is set."""
+    """Grouped bars per category; a single series is coloured by sign unless ``colors`` is set.
+    ``label`` and ``decorative`` work as in :func:`line_chart`."""
     named = _series(series)
     n = len(next(iter(named.values())))
     labels = (
@@ -523,7 +628,18 @@ def bar_chart(
     )
     if len(labels) != n:
         raise ValueError("categories and the series must have equal length")
-    plot = _Plot(width, height, title, theme, left=70 if y_label else 64, legend=len(named) > 1)
+    plot = _Plot(
+        width,
+        height,
+        title,
+        theme,
+        left=70 if y_label else 64,
+        legend=len(named) > 1,
+        name=label
+        or title
+        or f"Bar chart of {_shown(named, series, y_label)} for {_listed(labels)}",
+        decorative=decorative,
+    )
     y0, y1 = _span([v for values in named.values() for v in values], include_zero=True)
     plot.domain(0.0, float(max(n, 1)), y0, y1)
     plot.y_axis(y_format, y_label)
@@ -567,8 +683,11 @@ def histogram(
     x_format: str | None = None,
     color: str | None = None,
     theme: str = "light",
+    label: str | None = None,
+    decorative: bool = False,
 ) -> SvgChart:
-    """Equal-width histogram of the finite ``values``."""
+    """Equal-width histogram of the finite ``values``; ``label`` and ``decorative`` work as in
+    :func:`line_chart`."""
     if isinstance(bins, bool) or not isinstance(bins, int) or not 1 <= bins <= 500:
         raise ValueError("bins must be an integer in [1, 500]")
     data = [float(v) for v in values if _finite(v)]
@@ -581,7 +700,14 @@ def histogram(
     counts = [0] * bins
     for v in data:
         counts[min(int((v - lo) / step), bins - 1)] += 1
-    plot = _Plot(width, height, title, theme)
+    plot = _Plot(
+        width,
+        height,
+        title,
+        theme,
+        name=label or title or f"Histogram of {x_label or 'values'}, {len(data)} in {bins} bins",
+        decorative=decorative,
+    )
     plot.domain(lo, hi, 0.0, float(max(counts)) * 1.08)
     plot.y_axis("{:,.0f}", "count")
     plot.x_axis(x_label, fmt=x_format)
@@ -606,6 +732,26 @@ def _rgb(color: str) -> tuple[int, int, int]:
     return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
 
 
+def _contrast(a: str, b: str) -> float:
+    """WCAG 2 contrast ratio of two ``#rrggbb`` colours."""
+
+    def lum(color: str) -> float:
+        s = [v / 255 for v in _rgb(color)]
+        s = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in s]
+        return 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2]
+
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _ink(fill: str, text: str) -> str:
+    """``text`` where it reads at 4.5:1 on ``fill``, else black or white, whichever reads better
+    (one of the two always reaches 4.5:1)."""
+    if _contrast(text, fill) >= 4.5:
+        return text
+    return "#000000" if _contrast("#000000", fill) >= _contrast("#ffffff", fill) else "#ffffff"
+
+
 def heatmap(
     matrix: Sequence[Sequence[float | None]],
     rows: Sequence[object] | None = None,
@@ -617,8 +763,11 @@ def heatmap(
     value_format: str | None = "{:.1%}",
     diverging: bool = True,
     theme: str = "light",
+    label: str | None = None,
+    decorative: bool = False,
 ) -> SvgChart:
-    """Cell grid; ``diverging`` centres the colour scale on zero (green up, red down)."""
+    """Cell grid; ``diverging`` centres the colour scale on zero (green up, red down).
+    ``label`` and ``decorative`` work as in :func:`line_chart`."""
     n_rows = len(matrix)
     n_cols = len(matrix[0]) if n_rows else 0
     if not n_rows or not n_cols or any(len(r) != n_cols for r in matrix):
@@ -629,7 +778,16 @@ def heatmap(
         raise ValueError("rows and cols must match the matrix shape")
     t = _theme(theme)
     left = min(140, 14 + 7 * max(len(s) for s in row_names))
-    plot = _Plot(width, height, title, theme, left=left, bottom=8)
+    plot = _Plot(
+        width,
+        height,
+        title,
+        theme,
+        left=left,
+        bottom=8,
+        name=label or title or f"Heatmap of {_listed(row_names)} by {_listed(col_names)}",
+        decorative=decorative,
+    )
     plot.top += 14
     plot.ph = height - plot.top - plot.bottom
     cw, ch = plot.pw / n_cols, plot.ph / n_rows
@@ -667,7 +825,13 @@ def heatmap(
             )
             if _finite(v) and cw > 7 * len(label) + 4 and ch > 12:
                 plot.parts.append(
-                    plot.text(x + cw / 2, y + ch / 2 + 3, label, anchor="middle", fill=t["text"])
+                    plot.text(
+                        x + cw / 2,
+                        y + ch / 2 + 3,
+                        label,
+                        anchor="middle",
+                        fill=_ink(fill, t["text"]),
+                    )
                 )
     return plot.finish()
 
@@ -685,8 +849,11 @@ def scatter(
     x_format: str | None = None,
     y_format: str | None = None,
     theme: str = "light",
+    label: str | None = None,
+    decorative: bool = False,
 ) -> SvgChart:
-    """Points; ``colors`` is one hex colour for every point (default: the first palette colour)."""
+    """Points; ``colors`` is one hex colour for every point (default: the first palette colour).
+    ``label`` and ``decorative`` work as in :func:`line_chart`."""
     if len(x) != len(y):
         raise ValueError("x and y must have equal length")
     if colors is not None and len(colors) != len(x):
@@ -697,7 +864,17 @@ def scatter(
         if _finite(a) and _finite(b)
     ]
     paint = [_PALETTE[0]] * len(x) if colors is None else _colors(list(colors), colors)
-    plot = _Plot(width, height, title, theme, left=70 if y_label else 64)
+    plot = _Plot(
+        width,
+        height,
+        title,
+        theme,
+        left=70 if y_label else 64,
+        name=label
+        or title
+        or f"Scatter plot of {y_label or 'y'} against {x_label or 'x'}, {len(points)} points",
+        decorative=decorative,
+    )
     x0, x1 = _span([p[0] for p in points])
     y0, y1 = _span([p[1] for p in points])
     plot.domain(x0, x1, y0, y1)
@@ -730,9 +907,9 @@ _TEAR_CSS = (
     ".kpi .v{font:600 16px "
     + _FONT
     + "}.neg{color:#d6384a}.pos{color:#1a9e5c}svg{max-width:100%;height:auto;display:block}"
-    "table{border-collapse:collapse;width:100%;font:12px "
-    + _FONT
-    + "}th,td{text-align:right;padding:3px 8px;border-bottom:1px solid #e4e8ec}th:first-child,"
+    "table{border-collapse:collapse;width:100%;font:12px " + _FONT + "}.tbl{overflow-x:auto}"
+    "th,td{text-align:right;padding:3px 8px;border-bottom:1px solid #e4e8ec}"
+    "th:first-child,"
     "td:first-child{text-align:left}th{color:#6b7785;font-size:10px;text-transform:uppercase}"
     ".foot{margin-top:24px;color:#6b7785;font-size:11px}@media print{body{margin:0;max-width:none}"
     "h2{break-after:avoid}svg,table{break-inside:avoid}}"
@@ -748,8 +925,8 @@ def _metric_text(value: float | None, fmt: str) -> str:
         return f"{value:.2f}"
     if fmt == "int":
         return f"{round(value):,}"
-    if fmt == "money":
-        return f"{'-' if value < 0 else ''}${_num(abs(value))}"
+    if fmt == "money":  # the payload carries no currency, so no symbol is printed
+        return f"{'-' if value < 0 else ''}{_num(abs(value))}"
     if fmt == "bps":
         return f"{value:.1f} bps"
     if fmt == "periods":
@@ -757,18 +934,20 @@ def _metric_text(value: float | None, fmt: str) -> str:
     return _num(value)
 
 
-def _decimate(items: Sequence[Any], limit: int = _TEAR_POINTS) -> list[Any]:
-    if len(items) <= limit:
-        return list(items)
-    step = math.ceil(len(items) / limit)
-    kept = list(items[::step])
-    if (len(items) - 1) % step:
-        kept.append(items[-1])
-    return kept
-
-
 def _day(ms: float) -> str:
     return datetime.fromtimestamp(ms / 1000, UTC).strftime("%Y-%m-%d")
+
+
+def _provenance_line(payload: Mapping[str, Any]) -> str:
+    """The subtitle items with the data source and seed in place of the older bare label."""
+    items = [s for s in re.split(r"\s+\u00b7\s+", str(payload.get("subtitle") or "")) if s]
+    prov = payload.get("data_provenance")
+    if prov:
+        label, old = data_label(prov), legacy_label(prov)
+        items = [label if s == old else s for s in items]
+        if label not in items:
+            items.append(label)
+    return " \u00b7 ".join(items)
 
 
 def tearsheet(run: Any) -> str:
@@ -782,14 +961,19 @@ def tearsheet(run: Any) -> str:
     if payload["kind"] != "backtest":
         raise ValueError("tearsheet needs a backtest payload")
     series = payload["series"]
-    idx = _decimate(range(len(series["t"])))
+    drawn = [series["equity"], series["drawdown"]]
+    if series.get("benchmark") is not None:
+        drawn.append(series["benchmark"])
+    idx = decimate(drawn, _TEAR_POINTS)
     dates = [datetime.fromtimestamp(series["t"][i] / 1000, UTC) for i in idx]
     equity = {"Strategy": [series["equity"][i] for i in idx]}
     if series.get("benchmark") is not None:
         equity["Benchmark"] = [series["benchmark"][i] for i in idx]
     charts: list[tuple[str, str]] = []
     if dates:
-        charts.append(("Equity", line_chart(equity, dates, width=940, height=340).svg))
+        charts.append(
+            ("Equity", line_chart(equity, dates, width=940, height=340, label="Equity").svg)
+        )
         charts.append(
             (
                 "Drawdown",
@@ -800,6 +984,7 @@ def tearsheet(run: Any) -> str:
                     height=220,
                     y_format="{:.0%}",
                     colors=["#d6384a"],
+                    label="Drawdown",
                 ).svg,
             )
         )
@@ -827,6 +1012,7 @@ def tearsheet(run: Any) -> str:
                     width=940,
                     height=max(120, 40 + 26 * len(years)),
                     value_format="{:.1%}",
+                    label="Monthly returns",
                 ).svg,
             )
         )
@@ -838,7 +1024,14 @@ def tearsheet(run: Any) -> str:
         charts.append(
             (
                 "Annual returns",
-                bar_chart(named, annual["years"], width=940, height=280, y_format="{:.0%}").svg,
+                bar_chart(
+                    named,
+                    annual["years"],
+                    width=940,
+                    height=280,
+                    y_format="{:.0%}",
+                    label="Annual returns",
+                ).svg,
             )
         )
     contribution = payload.get("contribution")
@@ -852,6 +1045,7 @@ def tearsheet(run: Any) -> str:
                     width=940,
                     height=280,
                     y_format=None,
+                    label="P&L contribution by symbol",
                 ).svg,
             )
         )
@@ -875,19 +1069,23 @@ def tearsheet(run: Any) -> str:
             for i, d in enumerate(drawdowns, 1)
         )
         sections.append(
-            "<h2>Worst drawdowns</h2>\n<table><tr><th>#</th><th>Depth</th><th>Peak</th>"
-            f"<th>Trough</th><th>Recovered</th><th>Length</th></tr>{rows}</table>"
+            # a narrow screen scrolls the table inside its box, which the keyboard can reach
+            '<h2 id="worst-drawdowns">Worst drawdowns</h2>\n<div class="tbl" tabindex="0" '
+            'role="group" aria-labelledby="worst-drawdowns"><table><tr><th>#</th><th>Depth</th>'
+            "<th>Peak</th><th>Trough</th><th>Recovered</th><th>Length</th></tr>"
+            f"{rows}</table></div>"
         )
     warnings = "".join(f'<div class="warn">{_esc(w)}</div>' for w in payload.get("warnings", []))
-    sub = _esc(payload.get("subtitle", ""))
+    sub = _esc(_provenance_line(payload))
     stamp = _esc(payload.get("generated_at", ""))
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{_esc(payload['title'])} \u00b7 Tearsheet</title>\n<style>{_TEAR_CSS}</style>\n"
-        f'</head>\n<body>\n<h1>{_esc(payload["title"])}</h1>\n<div class="sub">{sub}</div>\n'
+        f"</head>\n<body>\n<main>\n<h1>{_esc(payload['title'])}</h1>\n"
+        f'<div class="sub">{sub}</div>\n'
         f'{warnings}\n<div class="kpis">{"".join(kpis)}</div>\n'
         + "\n".join(sections)
-        + '\n<div class="foot">VietQuant tearsheet \u00b7 generated '
-        + f"{stamp}</div>\n</body>\n</html>\n"
+        + '\n</main>\n<footer class="foot">VietQuant tearsheet \u00b7 generated '
+        + f"{stamp}</footer>\n</body>\n</html>\n"
     )

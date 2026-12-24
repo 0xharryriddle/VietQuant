@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-np = pytest.importorskip("numpy", reason="install the optional fast extra")
+np = pytest.importorskip("numpy")
 
 from vietquant import analytics  # noqa: E402
 from vietquant.data.bars import MarketData, synthetic_universe, write_bars_csv  # noqa: E402
@@ -246,6 +246,22 @@ def test_order_driven_simulation_matches_the_bar_by_bar_loop(panel: Panel) -> No
     assert np.allclose(dense[1], both[1], rtol=1e-12, atol=1e-15)
 
 
+def test_order_driven_path_keeps_the_same_weights_bit_for_bit(panel: Panel) -> None:
+    from vietquant.fast import engine
+
+    rng = np.random.default_rng(7)
+    weights = np.where(rng.random((1, PERIODS, len(SYMBOLS))) < 0.02, 0.15, np.nan)
+    args = (1e6, 5.0, 3.0, 10.0)
+    dense = engine._simulate_dense(panel, weights, *args, keep_weights=True)
+    costs = dict(
+        zip(("initial_cash", "costs_bps", "slippage_bps", "sell_tax_bps"), args, strict=True)
+    )
+    stepped = engine.simulate(panel, weights, keep_weights=True, **costs)
+    assert (~np.isnan(weights)).any(axis=2).sum() * engine._SPARSE_RATIO <= PERIODS  # order path
+    for a, b in zip(dense, stepped, strict=True):
+        assert a.tobytes() == b.tobytes()
+
+
 def test_batched_zscore_sweep_equals_scalar_signals(panel: Panel) -> None:
     grid = {"window": [10, 20], "entry": [1.2, 2.0], "exit": [0.0, 0.5]}
     batched = sweep(panel, "zscore_reversion", grid, batched=True, costs_bps=5)
@@ -306,6 +322,10 @@ def test_bench_quick_cli_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     report = json.loads(capsys.readouterr().out)
     row = report["results"][0]
     assert row["suite"] == "book" and row["rate"] > 0 and report["machine"]["python"]
+    machine = report["machine"]
+    assert report["warmup"] == 1
+    assert machine["code_version"] and machine["native"] and machine["gc"]["threshold"]
+    assert len(machine["load_average"]) == len(machine["load_average_end"]) == 3
     assert (tmp_path / "bench-quick.json").exists() and (tmp_path / "bench-quick.md").exists()
     bad = parser.parse_args(["bench", "--quick", "--repeats", "0"])
     assert run_bench(bad) == 2

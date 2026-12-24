@@ -16,9 +16,14 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
+from vietquant.ask.numbers import MIN_SAMPLE, Numbers
+from vietquant.ask.venue import market_named, topics
+
 __all__ = [
     "ALIASES",
+    "DEFAULT_DAYS",
     "INTENTS",
+    "MAX_DAYS",
     "Draft",
     "Parsed",
     "build_draft",
@@ -67,7 +72,9 @@ def _t(lang: str, vi: str, en: str) -> str:
 
 # --------------------------------------------------------------------------- strategy aliases
 
-DEFAULT_COSTS = {"commission_bps": 10}
+DEFAULT_DAYS = 756
+MAX_DAYS = 3000
+DEFAULT_COSTS: dict[str, Any] = {"commission_bps": 10}
 _LONG_SHORT = {"account": {"allow_short": True, "max_leverage": 3}}
 _LEVERED = {"account": {"max_leverage": 2}}
 
@@ -87,11 +94,25 @@ class Alias:
     variants: tuple[dict[str, Any], ...] = ()  # explicit neighbours when nothing scales
 
     def label(self, lang: str, params: dict[str, Any]) -> str:
+        """The name with its windows; a portfolio shows the settings that are not the defaults."""
         name = self.vi if lang == "vi" else self.en
-        shown = {k: v for k, v in params.items() if k in self.defaults and k in self.scale}
-        if not shown:
-            return name
-        return f"{name} {'/'.join(str(v) for v in shown.values())}"
+        if "{" in name:
+            return name.format_map({**self.defaults, **params})
+        if self.scale:
+            shown = [str(v) for k, v in params.items() if k in self.scale]
+            if params.get("fast") == 1:  # an average of one bar is the price
+                shown[0] = _t(lang, "giá", "price")
+            return f"{name} {'/'.join(shown)}" if shown else name
+        stated = []
+        for key, value in params.items():
+            if value == self.defaults.get(key):
+                continue
+            if key == "target_vol":
+                pct = f"{value * 100:.4g}%"
+                stated.append(_t(lang, f"mức {pct.replace('.', ',')}", f"{pct} target"))
+            elif key in ("window", "lookback"):
+                stated.append(_t(lang, f"cửa sổ {value} phiên", f"{value}-day window"))
+        return f"{name} ({', '.join(stated)})" if stated else name
 
     def strategy(self, params: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         p = {**self.defaults, **params}
@@ -185,8 +206,8 @@ ALIASES: dict[str, Alias] = {
             "sma",
             "SMA crossover",
             "giao cắt SMA",
-            r"\bsma\b|simple moving|moving average|trung binh dong|duong trung binh|golden cross|"
-            r"death cross|crossover|cat nhau|giao cat",
+            r"\bs?ma\d{1,3}\b|\bma ?\d{1,3} ?/ ?\d{1,3}\b|\bsma\b|simple moving|moving average|"
+            r"trung binh dong|duong trung binh|golden cross|death cross|crossover|cat nhau|giao cat",
             {"fast": 20, "slow": 50},
             ("fast", "slow"),
             "trend",
@@ -195,7 +216,7 @@ ALIASES: dict[str, Alias] = {
             "ema",
             "EMA crossover",
             "giao cắt EMA",
-            r"\bema\b|exponential",
+            r"\bema(?:\d{1,3})?\b|exponential",
             {"fast": 12, "slow": 26},
             ("fast", "slow"),
             "trend",
@@ -203,8 +224,8 @@ ALIASES: dict[str, Alias] = {
         ),
         _alias(
             "breakout",
-            "N-day momentum breakout",
-            "phá vỡ động lượng N ngày",
+            "{lookback}-day momentum breakout",
+            "phá vỡ động lượng {lookback} ngày",
             r"breakout|donchian|price channel|channel|pha vo",
             {"lookback": 55},
             ("lookback",),
@@ -266,7 +287,8 @@ ALIASES: dict[str, Alias] = {
             "ew",
             "equal weight",
             "tỷ trọng bằng nhau",
-            r"equal[- ]weight|1/n|ty trong bang|chia deu|buy and hold|buy-and-hold|giu nguyen",
+            r"equal[- ]weight|1/n|ty trong bang|chia deu|buy and hold|buy-and-hold|giu nguyen|"
+            r"mua va (?:nam )?giu",
             {},
             (),
             "portfolio",
@@ -311,7 +333,8 @@ ALIASES: dict[str, Alias] = {
             "vol_target",
             "volatility targeting",
             "mục tiêu biến động",
-            r"vol(atility)?[- ]?target|muc tieu bien dong|dat muc bien dong",
+            r"vol(atility)?[- ]?target|target\w* \d+(?:\.\d+)? ?% (?:annual )?vol|"
+            r"muc tieu bien dong|bien dong muc tieu|dat muc bien dong",
             {"window": 126, "target_vol": 0.10},
             (),
             "portfolio",
@@ -399,37 +422,37 @@ _RULES: tuple[tuple[str, str, int], ...] = (
     ),
     (
         "regime",
-        r"\b(volatility|bien dong|vol)[- ](regime|state|che do)|che do bien dong|regime[- ](filter|switch)|momentum (crash|sup do)|crash risk|rui ro sup do|(high|low|cao|thap)[- ](vol\w*|bien dong)\b.{0,30}(regime|days|ngay|periods|giai doan|better|tot)",
+        r"\b(volatility|bien dong|vol)[- ](regime|state|che do)|che do bien dong|regime[- ](filter|switch)|(momentum|dong luong)( co)? (crash|sup do)|crash risk|rui ro sup do|(high|low|cao|thap)[- ](vol\w*|bien dong)\b.{0,30}(regime|days|ngay|periods|giai doan|better|tot)",
         8,
     ),
     (
         "regime",
-        r"\b(trend|momentum|xu huong|dong luong)\b.{0,40}\b(high[- ]vol\w*|low[- ]vol\w*|calm|bien dong (cao|thap)|stress|crisis|regime)",
+        r"\b(trend|momentum|xu huong|dong luong)\b.{0,40}\b(high[- ]vol\w*|low[- ]vol\w*|vol(atility)? is (high|low|rising)|calm|bien dong (\d+ (ngay|phien) )?(cao|thap)|stress|crisis|regime)",
         8,
     ),
     (
         "seasonality",
-        r"seasonal|mua vu|day[- ]of[- ]the[- ]week|day of week|weekday|ngay trong tuan|theo thu\b|thang trong nam|monday|tuesday|wednesday|thursday|friday|\bthu (hai|ba|tu|nam|sau)\b|\bjanuary\b|\bjan\b|thang (1|mot|gieng)\b|turn[- ]of[- ]the[- ]month|chuyen thang|dau thang|cuoi thang|sell in may|month of (the )?year|calendar (effect|anomal)|hieu ung (thang|ngay|lich)|quarter[- ]end|cuoi quy|december|thang 12|santa",
+        r"seasonal|mua vu|day[- ]of[- ]the[- ]week|day of week|weekday|ngay trong tuan|theo thu\b|thang trong nam|monday|tuesday|wednesday|thursday|friday|\bthu (hai|ba|tu|nam|sau)\b|\bjan\b|thang (1|mot|gieng)\b|(?<!from )(?<!to )(?<!since )(?<!until )\b(january|february|april|june|july|august|september|october|november|december)\b|\b(march|may) (effect|returns?|seasonality)\b|\breturns? (in|of|during) (march|may)\b|\bthang (1[0-2]|[2-9])\b(?! ?/| nam (19|20)).{0,30}\b(cao|thap|tang|giam|tot|xau|kem|am|loi suat)\b|loi suat (trong |cua )?thang \d|\bthu may\b|turn[- ]of[- ]the[- ]month|chuyen thang|dau thang|cuoi thang|\b(first|last)( \w+){0,2} (day|session)s? of (the |each |every |a )?month\b|\b(phien|ngay) (giao dich )?(dau|cuoi)( tien| cung)? (cua )?(moi )?thang\b|\breturns?\b.{0,25}\bby (calendar )?month\b|\bloi suat\b.{0,25}\btheo thang\b|sell in may|month of (the )?year|calendar (effect|anomal)|hieu ung (thang|ngay|lich)|\bthang nao\b|\bwhich month|\b(best|worst|strongest|weakest) month|quarter[- ]end|cuoi quy|thang 12|santa",
         8,
     ),
     (
         "price_band",
-        r"limit[- ]?(up|down|hits?)|hit (the )?(limit|ceiling|floor)|\b(kich|cham|ve|dong cua) (tran|san)\b|gia (tran|san)\b|\btang tran\b|\bgiam san\b|price[- ]band.{0,40}(contin|after|behav|next|follow)|(contin|after|next|behav).{0,40}(price[- ]band|limit)|bien do (gia )?.{0,30}(sau|tiep tuc|hanh vi)",
+        r"limit[- ]?(up|down|hits?)|hit(s|ting)? (the )?(limit|ceiling|floor)|\b(kich|cham|ve|dong cua) (tran|san)\b|gia (tran|san)\b|\btang tran\b|\bgiam san\b|price[- ]band.{0,40}(contin|after|behav|next|follow)|(contin|after|next|behav).{0,40}(price[- ]band|limit)|bien do (gia )?.{0,30}(sau|tiep tuc|hanh vi)",
         9,
     ),
     (
         "market_rules",
-        r"\b(tick size|lot size|settlement|trading hours?|price (limit|band)s?|price band|fees?|tax|margin|odd lots?|circuit breaker|ceiling|floor price|multiplier|contract size|buoc gia|lo giao dich|thanh toan|gio giao dich|bien do|phi giao dich|thue|ky quy|t\+? ?[0-9])\b",
+        r"\b(tick size|lot size|settlement|trading hours?|price (limit|band)s?|price band|fees?|tax|margin|odd lots?|circuit breaker|ceiling|floor price|multiplier|contract size|order types?|(max(imum)?|largest) order( size)?|buoc gia|lo giao dich|thanh toan|gio giao dich|bien do|phi giao dich|thue|ky quy|loai lenh|he so nhan|khoi luong toi da|mo cua|dong cua|phien (ato|atc)|t\+? ?[0-9])\b",
         2,
     ),
     (
         "market_rules",
-        r"\bwhat (is|are)\b|\bhow (big|many|much|wide|long)\b|\bbao nhieu\b|\bla gi\b|\bquy dinh\b|\brules?\b|\bluat\b|\bap dung\b|\bkhi nao\b|\bwhen\b",
+        r"\bwhat (is|are|was|were)\b|\bwhat\b.{0,30}\b(does|do|did)\b|\bhow (big|many|much|wide|long)\b|\bbao nhieu\b|\bmay gio\b|\bnhung loai\b|\bloai lenh nao\b|\bla gi\b|\bquy dinh\b|\brules?\b|\bluat\b|\bap dung\b|\bkhi nao\b|\bwhen\b",
         3,
     ),
     (
         "factor",
-        r"\bfactors?\b|yeu to|\balpha\b|rank ?ic|information coefficient|\$(close|open|high|low|volume)|\b(mean|ref|std|sum|corr|csrank)\(",
+        r"\bfactors?\b|yeu to|\balpha\b|rank ?ic|information coefficient|\b(volume|khoi luong|foreign flow|dong tien|khoi ngoai)\b.{0,30}\b(predicts?|du bao|du doan)\b|\$(close|open|high|low|volume)|\b(mean|ref|std|sum|corr|csrank)\(",
         9,
     ),
     (
@@ -444,7 +467,7 @@ _RULES: tuple[tuple[str, str, int], ...] = (
     ),
     (
         "volatility",
-        r"vol(atility)?[- ]?target|muc tieu bien dong|low[- ]vol(atility)? (anomaly|premium|stocks?|portfolio)|bien dong thap|drawdown (control|limit)|kiem soat sut giam|giam sut giam|dieu chinh theo bien dong",
+        r"vol(atility)?[- ]?target|target\w* \d+(\.\d+)? ?% (annual )?vol|muc tieu bien dong|bien dong muc tieu|low[- ]vol(atility)? (anomaly|premium|stocks?|portfolio)|bien dong thap|drawdown (control|limit)|kiem soat sut giam|giam sut giam|dieu chinh theo bien dong",
         8,
     ),
     (
@@ -458,9 +481,14 @@ _RULES: tuple[tuple[str, str, int], ...] = (
         r"revers|mean[- ]revers|contrarian|\bpairs?\b|dao chieu|hoi quy|overreact|phan ung thai qua|oversold",
         5,
     ),
+    (  # losers that beat winners are a reversal, whatever the question calls momentum
+        "reversal",
+        r"\blosers?\b.{0,40}\b(outperform|beat|better|win|rebound|bounce|recover)|\b(fell|fallen|dropped|declined)\b.{0,30}\b(rebound|bounce|recover)|\b(da giam|giam manh|thua)\b.{0,40}\b(thang|hoi|phuc hoi|tot hon|cao hon|bat lai)\b",
+        7,
+    ),
     (
         "trend",
-        r"\b(sma|ema)\b|moving average|crossover|golden cross|death cross|trend|breakout|donchian|channel|trung binh dong|duong trung binh|xu huong|cat nhau|giao cat|pha vo|tsmom",
+        r"\b[es]ma(\d{1,3})?\b|\bma\d{1,3}\b|\bma ?\d{1,3} ?/ ?\d{1,3}\b|moving average|crossover|golden cross|death cross|trend|breakout|donchian|channel|trung binh dong|duong trung binh|xu huong|cat nhau|giao cat|pha vo|tsmom",
         5,
     ),
     (
@@ -481,6 +509,8 @@ class Parsed:
     data: dict[str, Any]
     lang: str
     score: int = 0
+    unused: tuple[str, ...] = ()  # numbers of the question that no part of the plan took
+    sample: str = ""  # its wording for the length of the data
 
 
 def _scores(folded: str) -> dict[str, int]:
@@ -491,45 +521,122 @@ def _scores(folded: str) -> dict[str, int]:
     return out
 
 
-def _ints(text: str) -> list[int]:
-    return [int(x) for x in re.findall(r"(?<![\w.])\d{1,4}(?![\w.]*\d)", text)]
+Hit = tuple[int, int, str]  # start, end and alias id of a mention
 
 
-def _aliases_in(folded: str, raw: str, family: str | None = None) -> list[str]:
-    """Aliases mentioned in order of appearance (``ema`` also hides ``sma``-like generics)."""
-    hits: list[tuple[int, str]] = []
-    for alias in ALIASES.values():
-        if family and alias.family != family:
-            continue
-        m = re.search(alias.pattern, folded)
-        if m:
-            hits.append((m.start(), alias.id))
-    hits.sort()
-    ids = [i for _, i in hits]
+def _alias_hits(folded: str) -> list[Hit]:
+    """Every mention of a strategy, in order (``ema`` also hides ``sma``-like generics)."""
+    hits = sorted(
+        (m.start(), m.end(), alias.id)
+        for alias in ALIASES.values()
+        for m in re.finditer(alias.pattern, folded)
+    )
+    ids = {i for _, _, i in hits}
+    hidden = set()
     # specific beats generic: an EMA/breakout/tsmom mention is not also an SMA crossover
-    if "sma" in ids and any(i in ids for i in ("ema", "breakout", "tsmom")):
-        if not re.search(r"\bsma\b|simple moving", folded):
-            ids.remove("sma")
-    if "xs_mom_long" in ids and "xs_mom" in ids:
-        ids.remove("xs_mom")
-    if "tsmom" in ids and "xs_mom" in ids:
-        ids.remove("xs_mom")
-    if "hrp" in ids and "risk_parity" in ids:
-        ids.remove("risk_parity")
-    if "breakout" in ids and "xs_mom" in ids:
-        ids.remove("xs_mom")
-    if "trend_multi" in ids and "sma" in ids and not re.search(r"\bsma\b|crossover", folded):
-        ids.remove("sma")
-    return ids
+    named = re.search(r"\bs?ma\d|\bsma\b|simple moving", folded)
+    if ids & {"ema", "breakout", "tsmom"} and not named:
+        hidden.add("sma")
+    if "trend_multi" in ids and not named and "crossover" not in folded:
+        hidden.add("sma")
+    if ids & {"xs_mom_long", "tsmom", "breakout"}:
+        hidden.add("xs_mom")
+    if "hrp" in ids:
+        hidden.add("risk_parity")
+    return [h for h in hits if h[2] not in hidden]
 
 
-def _windows(folded: str) -> tuple[int, int] | None:
-    m = re.search(r"(\d{1,3})\s*(?:/|-|,|and|va|vs|&|x|\s)\s*(\d{1,3})(?!\d)", folded)
-    if m:
-        a, b = int(m.group(1)), int(m.group(2))
-        if a != b and max(a, b) <= 400:
-            return (a, b) if a < b else (b, a)
-    return None
+_REBALANCE = re.compile(r"rebalanc|tai co cau|tai can bang|can bang lai")
+_VERSUS = re.compile(
+    r"\b(?:vs|versus|beats?|beating|outperforms?|than|against|so voi|hon|thang duoc|danh bai)\b"
+)
+_JOIN = re.compile(r"\b(?:and|or|with|to|va|hay|hoac|voi)\b")
+_WHICH = re.compile(r"\b(?:compare|which|better|so sanh|cai nao|tot hon)\b")
+_MA = ("sma", "ema")
+
+
+def _alias_params(alias_id: str, numbers: Numbers, lo: int = 0, hi: int | None = None) -> dict[str, Any]:  # fmt: skip
+    """The parameters the question states for a strategy between two positions of its text."""
+    alias = ALIASES[alias_id]
+    here = numbers.text[lo:hi]
+    if alias_id in _MA:
+        pair = numbers.pair(lo, hi)
+        if pair:
+            return {"fast": pair[0], "slow": pair[1]}
+        if re.search(r"(?:golden|death) cross", here):
+            return {"fast": 50, "slow": 200}
+        slow = numbers.window(lo, hi) or numbers.after(
+            r"\b[es]?ma|average|trung binh(?: dong)?", lo, hi
+        )
+        return {"fast": 1, "slow": slow} if slow and slow > 1 else {}  # the price and its average
+    if alias.family == "momentum":
+        months = re.search(
+            r"(?<![\w.,/-])(\d{1,2})[- ]1\b(?! ?(?:day|week|month|ngay|tuan|thang))", here
+        )
+        if months and 2 <= int(months[1]) <= 24:
+            return {"lookback": 21 * int(months[1]), "skip": 21}
+    out: dict[str, Any] = {}
+    name = next((k for k in ("lookback", "window") if k in alias.defaults), None)
+    if name:
+        bars = numbers.window(lo, hi) or numbers.after(alias.pattern, lo, hi)
+        if bars is None and alias_id == "reversal":
+            bars = (
+                21
+                if re.search(r"\bmonth|thang", here) and not re.search(r"\bweek|tuan", here)
+                else 5
+            )
+        if bars is not None:
+            out[name] = bars
+            if "skip" in alias.defaults:  # skipping a month leaves nothing of a short window
+                out["skip"] = alias.defaults["skip"] if bars > 42 else 0
+    if alias_id == "vol_target":
+        target = numbers.percent()
+        if target:
+            out["target_vol"] = target
+    return out
+
+
+Side = tuple[str, dict[str, Any]]
+
+
+def _sides(folded: str, hits: list[Hit]) -> tuple[Side, Side, Numbers] | None:
+    """The two strategies a comparison names, each with the parameters stated on its side."""
+
+    def split(lo: int, hi: int, join: str = "") -> tuple[Side, Side, Numbers] | None:
+        numbers = Numbers(folded)
+        numbers.costs()
+        left = [h[2] for h in hits if h[1] <= lo]
+        right = [h[2] for h in hits if h[0] >= hi]
+        # "a 20-day breakout or a 55-day one": one name, a window on each side
+        if not left and any(x.end <= lo and not x.use for x in numbers.lengths):
+            left = right[:1]
+        if not right and any(x.start >= hi and not x.use for x in numbers.lengths):
+            right = left[:1]
+        if not left or not right:
+            return None
+        # "trend following with SMA 20/50" is about the crossover
+        first = next((i for i in left if i != "trend_multi"), left[0])
+        second = next((i for i in right if i != "trend_multi"), right[0])
+        a = _alias_params(first, numbers, 0, lo)
+        b = _alias_params(second, numbers, hi)
+        if first == second:
+            if _REBALANCE.search(folded) or not a or not b or a == b:
+                return None
+            if join and not _WHICH.search(folded):
+                return None
+            # "MA50 and MA200" is one crossover, "MA50 or MA200" a choice
+            if join not in ("", "or", "hay", "hoac") and 1 in (a.get("fast"), b.get("fast")):
+                return None
+        return (first, a), (second, b), numbers
+
+    for m in _VERSUS.finditer(folded):
+        if found := split(m.start(), m.end()):
+            return found
+    for m in _JOIN.finditer(folded):
+        if found := split(m.start(), m.end(), m[0]):
+            return found
+    other = next((h for h in hits if h[2] != hits[0][2]), None)
+    return split(other[0], other[0], ",") if other else None
 
 
 def _market(folded: str) -> str | None:
@@ -553,12 +660,6 @@ def _data_hints(question: str, folded: str) -> dict[str, Any]:
     m = re.search(r"\bseed[ =:]*(\d{1,9})\b", folded)
     if m:
         out["seed"] = int(m.group(1))
-    m = re.search(r"(\d{2,5})\s*(?:days?|ngay|bars?|phien)\b", folded)
-    if m:
-        out["days"] = int(m.group(1))
-    m = re.search(r"(\d{1,2})\s*(?:years?|nam)\b", folded)
-    if m and "days" not in out:
-        out["days"] = int(m.group(1)) * 252
     market = _market(folded)
     if market:
         out["market"] = market
@@ -578,52 +679,60 @@ def _bps(value: float) -> int | str:
     return int(value) if float(value).is_integer() else str(value)
 
 
-_FACTOR_VARIANTS: dict[str, tuple[str, ...]] = {
-    "momentum": ("$close/Ref($close,63)-1", "$close/Ref($close,252)-1"),
-    "reversal": ("-1*($close/Ref($close,3)-1)", "-1*($close/Ref($close,10)-1)"),
-    "low_vol": ("-1*Std($close/Ref($close,1)-1,20)", "-1*Std($close/Ref($close,1)-1,120)"),
-    "flow": (
-        "Sum(Sign($close-Ref($close,1))*$volume,5)/Sum($volume,5)",
-        "Sum(Sign($close-Ref($close,1))*$volume,20)/Sum($volume,20)",
-    ),
-    "volume": ("$volume/Mean($volume,10)-1", "$volume/Mean($volume,60)-1"),
-    "ma_gap": ("$close/Mean($close,10)-1", "$close/Mean($close,50)-1"),
-}
+@dataclass(frozen=True)
+class FactorPreset:
+    """A factor whose expression has one window ``{n}``: the default one, and the two others that
+    are tried beside it."""
+
+    expression: str
+    window: int
+    others: tuple[int, int]
+    en: str
+    vi: str
+    pattern: str
+
+    def candidates(self, window: int | None = None) -> list[str]:
+        if window is None or window == self.window:
+            windows = (self.window, *self.others)
+        else:
+            windows = (window, max(2, (window + 1) // 2), 2 * window)
+        return [self.expression.replace("{n}", str(n)) for n in dict.fromkeys(windows)]
+
+    def label(self, lang: str, window: int | None = None) -> str:
+        name = self.vi if lang == "vi" else self.en
+        if "{n}" in name:
+            return name.replace("{n}", str(window or self.window))
+        if window is None or window == self.window:
+            return name
+        return f"{name} {window} phiên" if lang == "vi" else f"{window}-day {name}"
 
 
-_FACTOR_PRESETS: dict[str, tuple[str, str, str, str]] = {
-    "momentum": ("$close/Ref($close,126)-1", "momentum", "động lượng", r"momentum|dong luong"),
-    "reversal": (
-        "-1*($close/Ref($close,5)-1)",
-        "short-term reversal",
-        "đảo chiều ngắn hạn",
-        r"revers|dao chieu",
+_FACTOR_PRESETS = {
+    "momentum": FactorPreset(
+        "$close/Ref($close,{n})-1", 126, (63, 252), "momentum", "động lượng", r"momentum|dong luong"
     ),
-    "low_vol": (
-        "-1*Std($close/Ref($close,1)-1,60)",
-        "low volatility",
-        "biến động thấp",
-        r"low[- ]vol|bien dong thap",
+    "reversal": FactorPreset(
+        "-1*($close/Ref($close,{n})-1)", 5, (3, 10),
+        "short-term reversal", "đảo chiều ngắn hạn", r"revers|dao chieu",
     ),
-    "flow": (
-        "Sum(Sign($close-Ref($close,1))*$volume,10)/Sum($volume,10)",
-        "signed-volume flow (foreign-flow style)",
-        "dòng tiền theo khối lượng (kiểu khối ngoại)",
+    "low_vol": FactorPreset(
+        "-1*Std($close/Ref($close,1)-1,{n})", 60, (20, 120),
+        "low volatility", "biến động thấp", r"low[- ]vol|bien dong thap",
+    ),
+    "flow": FactorPreset(
+        "Sum(Sign($close-Ref($close,1))*$volume,{n})/Sum($volume,{n})", 10, (5, 20),
+        "signed-volume flow (foreign-flow style)", "dòng tiền theo khối lượng (kiểu khối ngoại)",
         r"flow|foreign|khoi ngoai|dong tien|ngoai",
     ),
-    "volume": (
-        "$volume/Mean($volume,20)-1",
-        "volume surge",
-        "khối lượng đột biến",
-        r"volume|khoi luong",
+    "volume": FactorPreset(
+        "$volume/Mean($volume,{n})-1", 20, (10, 60),
+        "volume surge", "khối lượng đột biến", r"volume|khoi luong",
     ),
-    "ma_gap": (
-        "$close/Mean($close,20)-1",
-        "distance from the 20-day average",
-        "khoảng cách tới MA20",
-        r"gap|distance|khoang cach",
+    "ma_gap": FactorPreset(
+        "$close/Mean($close,{n})-1", 20, (10, 50),
+        "distance from the {n}-day average", "khoảng cách tới MA{n}", r"gap|distance|khoang cach",
     ),
-}
+}  # fmt: skip
 
 
 def _expression(question: str) -> str | None:
@@ -640,27 +749,122 @@ def _expression(question: str) -> str | None:
     return None
 
 
-def _parse_seasonality(folded: str) -> dict[str, Any]:
-    weekday_names = {
-        "monday": 0, "thu hai": 0, "tuesday": 1, "thu ba": 1, "wednesday": 2, "thu tu": 2,
-        "thursday": 3, "thu nam": 3, "friday": 4, "thu sau": 4,
-    }  # fmt: skip
-    for name, idx in weekday_names.items():
-        if re.search(rf"\b{name}\b", folded):
-            return {"effect": "day_of_week", "value": idx}
+_WEEKDAYS = {
+    "monday": 0, "thu hai": 0, "tuesday": 1, "thu ba": 1, "wednesday": 2, "thu tu": 2,
+    "thursday": 3, "thu nam": 3, "friday": 4, "thu sau": 4,
+}  # fmt: skip
+_MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "april": 4, "june": 6, "july": 7,
+    "august": 8, "aug": 8, "september": 9, "sept": 9, "october": 10, "oct": 10, "november": 11,
+    "nov": 11, "december": 12, "dec": 12, "santa": 12, "thang gieng": 1, "thang mot": 1,
+}  # fmt: skip
+# "may" is a verb and "tháng năm" loses its accent: only the forms that can be the fifth month
+_MAY = r"\b(?:in|of|during|than|is|does|do) may\b|\bmay (?:effect|returns?|seasonality)\b"
+_TURN_OF_MONTH = re.compile(
+    r"turn[- ]of[- ]the[- ]month|dau thang|cuoi thang|chuyen thang|"
+    r"\b(?:first|last)(?: \w+){0,2} (?:day|session)s? of (?:the |each |every |a )?month\b|"
+    r"\b(?:phien|ngay) (?:giao dich )?(?:dau|cuoi)(?: tien| cung)? (?:cua )?(?:moi )?thang\b"
+)
+_BUCKET = re.compile(
+    rf"\b(?P<name>{'|'.join([*_WEEKDAYS, *_MONTHS])})s?\b|(?P<may>{_MAY})|"
+    r"\bthang (?P<month>1[0-2]|0?[1-9])\b(?! ?/| nam (?:19|20))"
+)
+_LOWER = re.compile(
+    r"\b(?:lower|lowest|falls?|falling|fell|drops?|declin\w*|weak(?:er|est)?|worse|worst|"
+    r"negative|down|underperform\w*|loss(?:es)?|lose|giam|thap (?:hon|nhat)|kem|xau|am|"
+    r"te (?:hon|nhat))\b"
+)
+_HIGHER = re.compile(
+    r"\b(?:higher|highest|rises?|rising|rose|gains?|strong(?:er|est)?|better|best|positive|up|"
+    r"outperform\w*|tang|cao (?:hon|nhat)|tot|(?<!giam )manh)\b"
+)
+
+
+# a factor question that expects the losers: "predict lower returns", "a negative IC"
+_INVERSE = re.compile(
+    r"\b(?:lower|negative|worse|weaker)(?: \w+){0,3} (?:returns?|ic)\b|\binvers\w*|"
+    r"\bloi suat(?: \w+){0,3} (?:thap|am|kem|xau)\b|\bic(?: \w+){0,2} am\b|\bnguoc chieu\b"
+)
+_APART = re.compile(rf"{_VERSUS.pattern}|\b(?:differs?|different|from|khac|voi)\b")
+_BAND_EVENT = re.compile(
+    r"limit[- ]?(?:up|down|hits?)|\b(?:tang tran|giam san)\b|"
+    r"hit(?:s|ting)? (?:the )?(?:limit|ceiling|floor)"
+)
+
+
+def _reverses(folded: str, side: str) -> bool:
+    """Whether a price-band question expects the move to turn back rather than go on."""
+    rest = _BAND_EVENT.sub(" ", folded)
+    if re.search(r"\brevers\w*|\bdao chieu\b|\bpull(?:s|ed)? ?back\b|\bchinh lai\b", rest):
+        return True
+    if re.search(r"\bcontinu\w*|\bkeeps?\b|\btiep (?:tuc|dien)\b|\bfollow[- ]through\b", rest):
+        return False
+    if side == "down" and re.search(r"\b(?:re)?bound\w*|\bbounc\w*|\brecover\w*|\bhoi (?:phuc|lai)\b|\bphuc hoi\b|\bbat (?:lai|tang)\b", rest):  # fmt: skip
+        return True
+    return _side(rest) == ("lower" if side == "up" else "higher")
+
+
+def _side(folded: str) -> str | None:
+    """``lower`` or ``higher`` when the wording asks for one direction only."""
+    lower, higher = _LOWER.search(folded), _HIGHER.search(folded)
+    if bool(lower) == bool(higher):
+        return None
+    return "lower" if lower else "higher"
+
+
+def _parse_seasonality(folded: str) -> tuple[dict[str, Any], list[tuple[int, int]]]:
+    """The calendar test a question asks for, and where it names a weekday or month left out."""
+    side = _side(folded)
+    lower = {"side": "lower"} if side == "lower" else {}  # higher is what a named test asks
+    spans = [m.span() for m in _BUCKET.finditer(folded)]
     if re.search(r"sell in may|half[- ]year|nua nam", folded):
-        return {"effect": "half_year", "value": None}
-    if re.search(r"turn[- ]of[- ]the[- ]month|dau thang|cuoi thang|chuyen thang", folded):
-        return {"effect": "turn_of_month", "value": None}
+        return {"effect": "half_year", "value": None, "named": True}, []
+    if _TURN_OF_MONTH.search(folded):
+        return {"effect": "turn_of_month", "value": None, "named": True, **lower}, spans
     if re.search(r"quarter[- ]end|cuoi quy", folded):
-        return {"effect": "quarter_end", "value": None}
-    if re.search(r"\bjan(uary)?\b|thang (1|mot|gieng)\b", folded):
-        return {"effect": "month", "value": 1}
-    if re.search(r"december|santa|thang 12", folded):
-        return {"effect": "month", "value": 12}
-    if re.search(r"day[- ]of[- ]the[- ]week|day of week|weekday|theo thu|ngay trong tuan", folded):
-        return {"effect": "day_of_week", "value": None}
-    return {"effect": "month", "value": None}
+        return {"effect": "quarter_end", "value": None, "named": True, **lower}, spans
+    named = []
+    for m in _BUCKET.finditer(folded):
+        if m["name"] in _WEEKDAYS:
+            named.append(("day_of_week", _WEEKDAYS[m["name"]], m.start(), m.end()))
+        else:
+            month = 5 if m["may"] else int(m["month"]) if m["month"] else _MONTHS[m["name"]]
+            named.append(("month", month, m.start(), m.end()))
+    if named:
+        effect, value, _, end = named[0]
+        # with no direction in the question the test is two-sided; "the January effect" is by
+        # definition a higher return
+        one_sided = side is not None or (effect, value) == ("month", 1)
+        out = {"effect": effect, "value": value, "named": one_sided, **lower}
+        left = [span for (kind, v, *_), span in zip(named, spans, strict=True) if (kind, v) != (effect, value)]  # fmt: skip
+        for (kind, other, start, _), span in zip(named, spans, strict=True):
+            if kind != effect or other == value:
+                continue
+            between = folded[end:start]
+            which = re.search(r"\b(?:or|hay|hoac)\b", between) and _WHICH.search(folded)
+            if which or _APART.search(between):
+                out["against"] = other
+                left.remove(span)
+                if which:  # "better on Monday or on Friday": either answer is one
+                    out["named"] = False
+                    out.pop("side", None)
+                break
+        return out, left
+    either = {"named": False} | ({"side": side} if side else {})
+    if re.search(r"day[- ]of[- ]the[- ]week|day of week|weekday|theo thu|ngay trong tuan|thu may", folded):  # fmt: skip
+        return {"effect": "day_of_week", "value": None, **either}, []
+    return {"effect": "month", "value": None, **either}, []
+
+
+def _joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sorted spans of a text, with those that overlap or are one character apart made one."""
+    out: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if out and start <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        else:
+            out.append((start, end))
+    return out
 
 
 def parse_question(question: str, lang: str | None = None) -> Parsed | None:
@@ -675,115 +879,32 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
     if best < MIN_SCORE:
         return None
     data = _data_hints(question, folded)
+    numbers = Numbers(folded)
     params: dict[str, Any] = {}
-    mentioned = _aliases_in(folded, question)
-    nums = _windows(folded)
+    idle: list[tuple[int, int]] = []  # words that name something this test has no part for
 
-    if intent in ("trend", "momentum", "reversal", "compare", "portfolio", "cost", "lookahead"):
-        families = {ALIASES[i].family for i in mentioned}
-        distinct = list(dict.fromkeys(mentioned))
-        # an "equal weight" mention is a baseline, never the thing being tested
-        tested = [i for i in distinct if i != "ew"]
-        if intent in ("trend", "momentum", "reversal", "compare", "portfolio") and (
-            len(distinct) >= 2
-        ):
-            intent = "portfolio" if families == {"portfolio"} else "compare"
-            first, second = distinct[0], distinct[1]
-            if intent == "portfolio" and "ew" in (first, second):
-                first, second = (tested[0], "ew") if tested else (first, second)
-            params.update({"treat": first, "base": second})
-            params["metric"] = "sharpe"
-            if re.search(r"drawdown|sut giam", folded):
-                params["metric"] = "max_drawdown"
-            elif re.search(r"\bvol(atility)?\b|bien dong", _plain_text(folded)):
-                params["metric"] = "volatility"
-        elif intent == "portfolio":
-            alias = tested[0] if tested else "risk_parity"
-            if re.search(r"rebalanc|tai co cau|tai can bang|can bang lai", folded):
-                alias = tested[0] if tested else "inv_vol"
-                every = {"weekly": 5, "hang tuan": 5, "monthly": 21, "hang thang": 21,
-                         "quarterly": 63, "hang quy": 63, "annual": 252, "hang nam": 252}  # fmt: skip
-                found = sorted(
-                    (m.start(), days)
-                    for word, days in every.items()
-                    for m in re.finditer(word, folded)
-                )
-                params.update(
-                    {"treat": alias, "base": alias, "rebalance": True, "metric": "sharpe"}
-                )
-                if len(found) >= 2:
-                    params["treat_every"], params["base_every"] = found[0][1], found[1][1]
-            else:
-                params.update({"treat": alias, "base": "ew", "metric": "sharpe"})
-                if re.search(r"\bvol(atility)?\b|bien dong", _plain_text(folded)):
-                    params["metric"] = "volatility"
-            if re.search(r"drawdown|sut giam", folded):
-                params["metric"] = "max_drawdown"
-        else:
-            if intent == "trend":
-                alias = next((i for i in distinct if ALIASES[i].family == "trend"), "sma")
-            elif intent == "momentum":
-                alias = next((i for i in distinct if ALIASES[i].family == "momentum"), "xs_mom")
-            elif intent == "reversal":
-                alias = "reversal"
-            else:
-                alias = next((i for i in tested), "sma")
-            params["alias"] = alias
-            if nums and alias in ("sma", "ema"):
-                params["fast"], params["slow"] = nums
-            elif alias == "breakout":
-                got = _ints(folded)
-                if got:
-                    params["lookback"] = got[0]
-            elif alias in ("xs_mom", "xs_mom_long") and re.search(r"\b12[- ]?1\b", folded):
-                params["lookback"], params["skip"] = 252, 21
-                data.setdefault("days", 1008)
-            elif alias in ("xs_mom", "xs_mom_long") and re.search(r"\b6[- ]?1\b", folded):
-                params["lookback"], params["skip"] = 126, 21
-            elif alias == "reversal":
-                m = re.search(r"(\d{1,3})[- ]?(?:day|ngay|d\b)", folded)
-                if m:
-                    params["window"] = int(m.group(1))
-                elif re.search(r"\bweek|tuan|1w", folded):
-                    params["window"] = 5
-                elif re.search(r"\bmonth|thang", folded):
-                    params["window"] = 21
-                else:
-                    params["window"] = 5
-            if intent == "cost":
-                m = re.search(r"(\d+(?:\.\d+)?)\s*bps", folded)
-                params["cost_bps"] = float(m.group(1)) if m else 25.0
-                if re.search(r"sell tax|thue ban", folded):
-                    params["sell_tax_bps"] = 10.0
-                    data.setdefault("market", "vn.hose")
-        if (
-            intent in ("trend", "momentum", "reversal", "lookahead", "cost")
-            and "alias" not in params
-        ):
-            params["alias"] = "sma"
+    if intent in _STRATEGY_INTENTS:
+        intent, params, numbers = _parse_strategy(intent, folded, numbers)
+        if params.get("sell_tax_bps"):
+            data.setdefault("market", "vn.hose")
     elif intent == "seasonality":
-        params.update(_parse_seasonality(folded))
-        params["named"] = params["value"] is not None or params["effect"] in (
-            "turn_of_month", "half_year", "quarter_end",
-        )  # fmt: skip
+        params, idle = _parse_seasonality(folded)
+        strategies = [(a, b) for a, b, name in _alias_hits(folded) if name != "ew"]
+        idle += strategies
         data.setdefault("days", 1260)
+        # "the 12 months", "the first 3 days": the calendar, not a sample
+        numbers.lengths = [
+            x for x in numbers.lengths
+            if strategies
+            or (x.bars >= MIN_SAMPLE and not re.match(r"12[ -]?(?:months?|thang)\b", folded[x.start:]))
+        ]  # fmt: skip
     elif intent == "regime":
-        if re.search(r"trend|xu huong|sma|ema", folded):
-            params.update({"subject": "trend", "alias": "sma"})
-            if nums:
-                params["fast"], params["slow"] = nums
-        elif re.search(r"momentum|dong luong", folded):
-            params.update({"subject": "momentum", "alias": "xs_mom"})
-        else:
-            params["subject"] = "market"
-        params["better"] = "low"
-        if params["subject"] != "momentum" and re.search(
-            r"high[- ]vol|bien dong (cao|manh)|stress|crisis|khung hoang", folded
-        ):
-            params["better"] = "high"
+        params.update(_parse_regime(folded, numbers))
     elif intent == "autocorr":
         clustering = re.search(r"cluster|tap trung|cum|volatility|bien dong|abs|square", folded)
-        params.update({"transform": "abs" if clustering else "level", "lag": 1})
+        lag = re.search(r"\b(?:lag|do tre)(?: of| la| =)? ?(\d{1,2})\b", folded)
+        params.update({"transform": "abs" if clustering else "level"})
+        params["lag"] = max(1, int(lag[1])) if lag else 1
     elif intent == "volatility":
         if re.search(r"low[- ]vol|bien dong thap", folded):
             params["mode"] = "low_vol"
@@ -791,6 +912,7 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
             params["mode"] = "drawdown"
         else:
             params["mode"] = "target"
+        params.update(_alias_params(VOLATILITY_ALIAS[params["mode"]], numbers))
     elif intent == "portfolio_risk":
         data.setdefault("days", 756)
     elif intent == "factor":
@@ -798,28 +920,159 @@ def parse_question(question: str, lang: str | None = None) -> Parsed | None:
         if expr:
             params["expressions"] = [expr]
         else:
-            keys = [k for k, v in _FACTOR_PRESETS.items() if re.search(v[3], folded)]
+            keys = [k for k, v in _FACTOR_PRESETS.items() if re.search(v.pattern, folded)]
             if "flow" in keys:
                 keys = ["flow"]
             params["presets"] = keys[:1] or ["momentum"]
+        ahead = next((x for x in numbers.lengths if x.use == "next"), None)
+        if ahead and ahead.bars <= MAX_FACTOR_HORIZON:
+            params["horizon"], ahead.use = ahead.bars, "window"
+        window = None if expr else numbers.window()
+        if window and window > 1:
+            params["window"] = window
+        if _INVERSE.search(folded):
+            params["negative"] = True
         data.setdefault("symbols_n", 10)
     elif intent == "market_rules":
-        params["market"] = data.pop("market", None) or "vn.hose"
-        params["topic"] = "rules"
+        data.pop("market", None)
+        named = market_named(folded)
+        params["market"], params["assumed"] = named or "vn.hose", named is None
+        params["topics"] = topics(folded)
+        on = numbers.date(day_first=lang == "vi")
+        if on:
+            params["on"] = on.isoformat()
+        numbers.lengths, numbers.rates = [], []  # "T+2", "a 7% band": what is asked about
     elif intent == "price_band":
         params["side"] = (
             "down"
             if re.search(r"limit[- ]?down|floor|giam san|\bsan\b|cham san|kich san", folded)
             else "up"
         )
-        m = re.search(r"(\d{1,2})[- ]?(?:day|ngay)", folded)
-        params["horizon"] = (
-            int(m.group(1)) if m else (5 if re.search(r"week|tuan|trend|xu huong", folded) else 1)
+        if _reverses(folded, params["side"]):
+            params["reversal"] = True
+        params["horizon"] = numbers.horizon(MAX_BAND_HORIZON) or (
+            5 if re.search(r"week|tuan|trend|xu huong", numbers.text) else 1
         )
         data.setdefault("market", "vn.hose")
-    elif intent == "sizing":
-        pass
-    return Parsed(intent, params, data, lang, best)
+    unused: tuple[str, ...] = ()
+    sample = ""
+    if intent != "advice":
+        raw = unicodedata.normalize("NFC", " ".join(question.split()))
+        words = raw if len(raw) == len(folded) else folded
+        length = numbers.sample()
+        if length:
+            data["days"], sample = length.bars, words[length.start : length.end]
+        if intent not in ("seasonality", "market_rules"):  # "... in May": the test takes every day
+            idle = [m.span() for m in _BUCKET.finditer(folded)]
+        unused = tuple(words[start:end] for start, end in _joined(numbers.unused() + idle))
+    return Parsed(intent, params, data, lang, best, unused, sample)
+
+
+VOLATILITY_ALIAS = {"target": "vol_target", "drawdown": "vol_target", "low_vol": "inv_vol"}
+REGIME_WINDOW = 20  # bars of trailing volatility that split calm from volatile days
+MAX_FACTOR_HORIZON = 60
+MAX_BAND_HORIZON = 20
+_STRATEGY_INTENTS = (
+    "trend", "momentum", "reversal", "compare", "portfolio", "cost", "lookahead",
+)  # fmt: skip
+_EVERY = {
+    "weekly": 5, "hang tuan": 5, "monthly": 21, "hang thang": 21,
+    "quarterly": 63, "hang quy": 63, "annual": 252, "hang nam": 252,
+}  # fmt: skip
+
+
+def _compare_metric(folded: str) -> str:
+    if re.search(r"drawdown|sut giam", folded):
+        return "max_drawdown"
+    if re.search(r"\bvol(atility)?\b|bien dong", _plain_text(folded)):
+        return "volatility"
+    return "sharpe"
+
+
+def _parse_strategy(
+    intent: str, folded: str, numbers: Numbers
+) -> tuple[str, dict[str, Any], Numbers]:
+    """Which strategy, or pair of them, the question is about, with what it states of each."""
+    hits = _alias_hits(folded)
+    distinct = list(dict.fromkeys(i for _, _, i in hits))
+    # an "equal weight" mention is a baseline, never the thing being tested
+    tested = [i for i in distinct if i != "ew"]
+    params: dict[str, Any] = {}
+    sides = None if intent == "lookahead" else _sides(folded, hits)
+    if sides:
+        (first, a), (second, b), numbers = sides
+    fee, tax = numbers.costs()
+    costs: dict[str, Any] = {} if fee is None else {"cost_bps": fee}
+    if tax is not None or re.search(r"sell tax|thue ban", folded):
+        costs["sell_tax_bps"] = 10.0 if tax is None else tax
+    if sides:
+        portfolios = {ALIASES[i].family for i in (first, second)} == {"portfolio"}
+        if portfolios and first == "ew":
+            (first, a), (second, b) = (second, b), (first, a)
+        params = {"treat": first, "base": second, "metric": _compare_metric(folded)}
+        params.update({k: v for k, v in (("treat_params", a), ("base_params", b)) if v})
+        return "portfolio" if portfolios else "compare", {**params, **costs}, numbers
+    if intent == "portfolio":
+        alias = tested[0] if tested else "risk_parity"
+        params["metric"] = _compare_metric(folded)
+        if _REBALANCE.search(folded):
+            alias = tested[0] if tested else "inv_vol"
+            found = sorted(
+                [(m.start(), days) for word, days in _EVERY.items()
+                 for m in re.finditer(word, folded)]
+                + [(x.start, x.bars) for x in numbers.lengths if x.use == "" and x.bars <= 252]
+            )  # fmt: skip
+            params.update({"treat": alias, "base": alias, "rebalance": True})
+            if len(found) >= 2:
+                params["treat_every"], params["base_every"] = found[0][1], found[1][1]
+                for item in numbers.lengths:
+                    if item.start in (found[0][0], found[1][0]):
+                        item.use = "window"
+        else:
+            params.update({"treat": alias, "base": "ew"})
+            stated = _alias_params(alias, numbers)
+            if stated:
+                params["treat_params"] = stated
+        return intent, {**params, **costs}, numbers
+    family = [i for i in tested if ALIASES[i].family == intent]
+    default = {"momentum": "xs_mom", "reversal": "reversal"}.get(intent, "sma")
+    alias = next(iter(family or tested), default)
+    if intent == "reversal":
+        alias = "reversal"
+    params = _alias_params(alias, numbers)
+    if alias == "trend_multi" and not re.search(r"multi|nhieu", folded):
+        # one stated lookback is time-series momentum over it, not the usual mix of three
+        single = _alias_params("tsmom", numbers)
+        if single:
+            alias, params = "tsmom", single
+    params["alias"] = alias
+    if fee is not None and intent in ("trend", "momentum", "reversal"):
+        intent = "cost"  # a stated fee is tested at that fee, and at one 50% higher
+    if intent == "cost":
+        params.update({"cost_bps": 25.0, **costs})
+    return intent, params, numbers
+
+
+def _parse_regime(folded: str, numbers: Numbers) -> dict[str, Any]:
+    """What is compared between calm and volatile days, and which side should be better."""
+    for item in numbers.lengths:  # "60-day volatility" measures the regime, not the strategy
+        if re.match(r"[ -](?:\w+ )?vol|^ bien dong", folded[item.end :]) or re.search(
+            r"(?:volatility|bien dong)(?: \w+)? $", folded[: item.start]
+        ):
+            item.use = "window" if item.bars == REGIME_WINDOW else "volatility"
+    out: dict[str, Any] = {"subject": "market"}
+    if re.search(r"trend|xu huong|sma|ema", folded):
+        named = [i for _, _, i in _alias_hits(folded) if ALIASES[i].family == "trend"]
+        alias = next((i for i in named if i != "trend_multi"), "sma")
+        out = {"subject": "trend", "alias": alias, **_alias_params(alias, numbers)}
+    elif re.search(r"momentum|dong luong", folded):
+        out = {"subject": "momentum", "alias": "xs_mom", **_alias_params("xs_mom", numbers)}
+    out["better"] = "low"
+    if out["subject"] != "momentum" and re.search(
+        r"high[- ]vol|bien dong (cao|manh)|stress|crisis|khung hoang", folded
+    ):
+        out["better"] = "high"
+    return out
 
 
 # --------------------------------------------------------------------------- drafts
@@ -841,14 +1094,16 @@ BASE_SYMBOLS = ["AAA", "BBB", "CCC", "DDD"]
 
 _STRAT_RULE = {
     "vi": (
-        "Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong {n} cấu hình đã thử "
-        "dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. "
-        "Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu."
+        "Bác bỏ nếu kiểm tra nhìn trước thất bại hoặc Sharpe không dương hay không tính được. "
+        "Nếu kiểm tra chưa kết luận hoặc thiếu xác suất Sharpe giảm phát của chính cấu hình được hỏi sau khi đếm mọi lần thử thì chưa đủ bằng chứng. "
+        "Nếu có, bác bỏ khi PBO vượt 0,5. Nếu xác suất dưới 0,95, mẫu ngắn hơn mức tối thiểu thì chưa đủ bằng chứng, còn lại bác bỏ. "
+        "Xác suất từ 0,95 trở lên nhưng không tính được PBO thì chưa đủ bằng chứng."
     ),
     "en": (
-        "Reject if the deflated Sharpe probability of the best of the {n} configurations tried is "
-        "below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. "
-        "Inconclusive if the sample is shorter than the minimum track record length."
+        "Reject if the look-ahead audit fails or Sharpe is nonpositive or undefined. "
+        "An incomplete audit or missing deflated Sharpe probability for the requested configuration after counting all trials is inconclusive. "
+        "Otherwise reject if PBO exceeds 0.5. Below 0.95 probability, a short track record is inconclusive; otherwise reject that low probability. "
+        "A probability of at least 0.95 without a computable PBO is inconclusive."
     ),
 }
 
@@ -869,16 +1124,7 @@ def _strategy_draft(lang: str, alias_id: str, params: dict[str, Any], market: st
         f"The {label} strategy {tag}earns a positive Sharpe ratio that remains statistically "
         "significant after costs and after counting every configuration tried.",
     )
-    rule = _STRAT_RULE[lang].format(n=len(variants))
-    if solo:
-        rule = rule.replace(
-            _t(lang, "trong 1 cấu hình đã thử", "of the 1 configurations tried"),
-            _t(
-                lang,
-                "trong mọi cấu hình đã thử trong nghiên cứu chung cho đến nay",
-                "of all configurations tried in the shared study so far",
-            ),
-        )
+    rule = _STRAT_RULE[lang]
     meta = {
         "test": "strategy",
         "alias": alias_id,
@@ -887,11 +1133,12 @@ def _strategy_draft(lang: str, alias_id: str, params: dict[str, Any], market: st
         "n_variants": len(variants),
         "audit_step": len(variants),
     }
-    data = _alias_data(alias_id)
+    data = _alias_data(alias_id, params)
     return Draft(hypothesis, rule, steps, meta, data)
 
 
-def _alias_data(alias_id: str) -> dict[str, Any]:
+def _alias_data(alias_id: str, params: dict[str, Any]) -> dict[str, Any]:
+    """The simulated symbols a strategy needs, and at least four of its longest windows of bars."""
     alias = ALIASES[alias_id]
     if alias.family in ("momentum", "reversal") or alias_id in ("tsmom", "trend_multi"):
         syms = XS_SYMBOLS[:5] if alias_id in ("tsmom", "trend_multi") else XS_SYMBOLS
@@ -900,8 +1147,11 @@ def _alias_data(alias_id: str) -> dict[str, Any]:
         data = {"symbols": XS_SYMBOLS[:6]}
     else:
         data = {}
-    if alias_id in ("tsmom", "trend_multi"):
-        data["days"] = 1008
+    p = {**alias.defaults, **params}
+    longest = max((p.get(k, 0) for k in ("slow", "lookback", "window")), default=0)
+    days = 4 * max([longest, *p.get("lookbacks", ())])
+    if days > DEFAULT_DAYS:
+        data["days"] = min(days, MAX_DAYS)
     return data
 
 
@@ -930,9 +1180,11 @@ def _compare_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
         _t(lang, "cao hơn", "higher") if metric in ("sharpe", "total_return")
         else _t(lang, "thấp hơn", "lower")
     )  # fmt: skip
-    t_costs = p.get("treat_costs")
+    t_costs, b_costs = p.get("treat_costs"), p.get("base_costs")
+    if fees := _fees(p):
+        t_costs = b_costs = fees
     steps = [
-        ("backtest", base.backtest_args(b_params, costs=p.get("base_costs"), market=p.get("base_market", market))),
+        ("backtest", base.backtest_args(b_params, costs=b_costs, market=p.get("base_market", market))),
         ("backtest", treat.backtest_args(t_params, costs=t_costs, market=market)),
     ]  # fmt: skip
     steps.append(("audit_lookahead", {**steps[1][1], "n_signals": 6, "seed": 0}))
@@ -959,25 +1211,37 @@ def _compare_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
         "treat_label": t_label, "base_label": b_label,
         "base_step": 0, "treat_step": 1, "audit_step": 2,
     }  # fmt: skip
-    data = {**_alias_data(p["treat"])}
+    data = _alias_data(p["treat"], t_params)
+    other = _alias_data(p["base"], b_params)
     if "ew" not in (p["treat"], p["base"]) or p["treat"] in ("tsmom", "trend_multi"):
-        data.update({k: v for k, v in _alias_data(p["base"]).items() if k not in data})
+        data = {**other, **data}
+    if "days" in data or "days" in other:
+        data["days"] = max(data.get("days", 0), other.get("days", 0))
     return Draft(hypothesis, rule, steps, meta, data)
+
+
+_MONTH_EN = ("January", "February", "March", "April", "May", "June", "July", "August",
+             "September", "October", "November", "December")  # fmt: skip
+_DOW_VI = ("thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu")
+_DOW_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
+
+
+def bucket_name(lang: str, effect: str, value: int) -> str:
+    """The weekday or month a seasonality bucket stands for, in the reader's language."""
+    if effect == "month":
+        return _t(lang, f"tháng {value}", _MONTH_EN[value - 1])
+    return _t(lang, _DOW_VI[value], _DOW_EN[value])
 
 
 def _seasonality_draft(lang: str, p: dict[str, Any]) -> Draft:
     effect, value = p["effect"], p.get("value")
     named = p.get("named", value is not None)
-    month_names_en = ["January", "February", "March", "April", "May", "June", "July", "August",
-                      "September", "October", "November", "December"]  # fmt: skip
-    dow_vi = ["thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu"]
-    dow_en = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
-    if effect == "month" and value:
-        what = _t(lang, f"tháng {value}", month_names_en[value - 1])
+    side, against = p.get("side"), p.get("against")
+    lower = side == "lower"
+    if effect in ("month", "day_of_week") and value is not None:
+        what = bucket_name(lang, effect, value)
     elif effect == "month":
         what = _t(lang, "một tháng nào đó trong năm", "some calendar month")
-    elif effect == "day_of_week" and value is not None:
-        what = _t(lang, dow_vi[value], dow_en[value])
     elif effect == "day_of_week":
         what = _t(lang, "một ngày nào đó trong tuần", "some weekday")
     elif effect == "turn_of_month":
@@ -989,18 +1253,55 @@ def _seasonality_draft(lang: str, p: dict[str, Any]) -> Draft:
         what = _t(
             lang, "các tháng cuối quý (3, 6, 9, 12)", "quarter-end months (Mar, Jun, Sep, Dec)"
         )
+    versus = "" if against is None else bucket_name(lang, effect, against)
+    on = {"day_of_week": "on", "turn_of_month": "at"}.get(effect, "in")
+    way = _t(lang, "thấp hơn" if lower else "cao hơn", "lower" if lower else "higher")
     if named:
         hypothesis = _t(
             lang,
-            f"Lợi suất trung bình mỗi phiên trong {what} cao hơn các phiên còn lại.",
-            f"Mean daily return in {what} is higher than on all other days.",
+            f"Lợi suất trung bình mỗi phiên trong {what} {way} {versus or 'các phiên còn lại'}.",
+            f"Mean daily return {on} {what} is {way} than "
+            f"{f'{on} {versus}' if versus else 'on all other days'}.",
         )
         rule = _t(
             lang,
             "Bác bỏ trừ khi p-value một phía của kiểm định Welch (lợi suất trong nhóm so với "
-            "phần còn lại) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ bằng chứng.",
-            "Reject unless the one-sided Welch p-value (returns inside the bucket versus all "
-            "other days) is below 0.05. Fewer than 10 observations in the bucket is inconclusive.",
+            f"{versus or 'phần còn lại'}) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ "
+            "bằng chứng.",
+            "Reject unless the one-sided Welch p-value (returns inside the bucket versus "
+            f"{versus or 'all other days'}) is below 0.05. Fewer than 10 observations in the "
+            "bucket is inconclusive.",
+        )
+    elif value is not None:
+        hypothesis = _t(
+            lang,
+            f"Lợi suất trung bình mỗi phiên trong {what} khác {versus or 'các phiên còn lại'}.",
+            f"Mean daily return {on} {what} differs from "
+            f"{f'that {on} {versus}' if versus else 'all other days'}.",
+        )
+        rule = _t(
+            lang,
+            "Bác bỏ trừ khi p-value hai phía của kiểm định Welch (lợi suất trong nhóm so với "
+            f"{versus or 'phần còn lại'}) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ "
+            "bằng chứng.",
+            "Reject unless the two-sided Welch p-value (returns inside the bucket versus "
+            f"{versus or 'all other days'}) is below 0.05. Fewer than 10 observations in the "
+            "bucket is inconclusive.",
+        )
+    elif side:
+        hypothesis = _t(
+            lang,
+            f"Có ít nhất một nhóm ({what}) có lợi suất trung bình {way} phần còn lại.",
+            f"At least one bucket ({what}) has a {way} mean return than all other days.",
+        )
+        rule = _t(
+            lang,
+            f"Bác bỏ trừ khi p-value một phía của nhóm {'thấp' if lower else 'cao'} nhất, nhân với "
+            "số nhóm (hiệu chỉnh Bonferroni), nhỏ hơn 0,05. Dưới 10 quan sát trong một nhóm là "
+            "chưa đủ bằng chứng.",
+            f"Reject unless the one-sided p-value of the {'lowest' if lower else 'highest'} bucket, "
+            "multiplied by the number of buckets (Bonferroni), is below 0.05. Fewer than 10 "
+            "observations in a bucket is inconclusive.",
         )
     else:
         hypothesis = _t(
@@ -1017,17 +1318,17 @@ def _seasonality_draft(lang: str, p: dict[str, Any]) -> Draft:
             "of buckets (Bonferroni), is below 0.05. Fewer than 10 observations in a bucket is "
             "inconclusive.",
         )
-    steps = [
-        (
-            "stat_seasonality",
-            {"dataset": "$data", "effect": effect, "value": value, "named": bool(named)},
-        )
-    ]
+    args = {"dataset": "$data", "effect": effect, "value": value, "named": bool(named)}
+    if side:
+        args["side"] = side
+    if against is not None:
+        args["against"] = against
     return Draft(
         hypothesis,
         rule,
-        steps,
-        {"test": "seasonality", "what": what, "effect": effect},
+        [("stat_seasonality", args)],
+        {"test": "seasonality", "what": what, "effect": effect}
+        | ({"versus": versus} if versus else {}),
         {"days": 1260},
     )
 
@@ -1055,7 +1356,7 @@ def _regime_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
         )
         what = alias.label(lang, {**alias.defaults, **params})
         meta.update({"alias": alias_id, "label": what, "primary": 0, "audit_step": 1})
-        data = _alias_data(alias_id)
+        data = _alias_data(alias_id, params)
     calm = _t(lang, "ít biến động", "low-volatility")
     wild = _t(lang, "nhiều biến động", "high-volatility")
     good, bad = (calm, wild) if better == "low" else (wild, calm)
@@ -1101,6 +1402,8 @@ def _autocorr_draft(lang: str, p: dict[str, Any]) -> Draft:
 
 def _price_band_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     side, horizon = p.get("side", "up"), int(p.get("horizon", 1))
+    reversal = bool(p.get("reversal"))
+    higher = (side == "up") != reversal
     mk = market or "vn.hose"
     dir_word = _t(
         lang, "trần" if side == "up" else "sàn", "limit-up" if side == "up" else "limit-down"
@@ -1108,22 +1411,25 @@ def _price_band_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft
     hypothesis = _t(
         lang,
         f"Sau khi một mã kịch {dir_word} ({mk}), lợi suất {horizon} phiên kế tiếp "
-        f"{'cao hơn' if side == 'up' else 'thấp hơn'} các phiên còn lại (xu hướng tiếp diễn).",
+        f"{'cao hơn' if higher else 'thấp hơn'} của các mã khác cùng ngày "
+        f"({'đảo chiều' if reversal else 'xu hướng tiếp diễn'}).",
         f"After a stock closes {dir_word} ({mk}), its next {horizon}-day return is "
-        f"{'higher' if side == 'up' else 'lower'} than on other days (continuation).",
+        f"{'higher' if higher else 'lower'} than that of the other names on the same day "
+        f"({'reversal' if reversal else 'continuation'}).",
     )
     rule = _t(
         lang,
-        "Kịch biên độ là mức thay đổi giá đóng cửa ít nhất 98% biên độ của sàn. Bác bỏ trừ khi "
-        "p-value một phía của kiểm định Welch (sau sự kiện so với các phiên còn lại) nhỏ hơn 0,05; "
-        "dưới 10 sự kiện là chưa đủ bằng chứng.",
-        "A hit is a close-to-close move of at least 98% of the venue's price band. Reject unless "
-        "the one-sided Welch p-value (after-event versus other days) is below 0.05; fewer than 10 "
-        "events is inconclusive.",
+        "Kịch biên độ là mức thay đổi giá đóng cửa ít nhất 98% biên độ của sàn. Mỗi ngày sự kiện "
+        "là một quan sát: lợi suất sau đó của các mã kịch biên độ trừ của các mã khác cùng ngày. "
+        "Bác bỏ trừ khi p-value một phía của trung bình đó (sai số Bartlett theo số phiên nắm giữ) "
+        "nhỏ hơn 0,05; dưới 10 ngày sự kiện là chưa đủ bằng chứng.",
+        "A hit is a close-to-close move of at least 98% of the venue's price band. Each event day "
+        "is one observation: the forward return of the names that hit minus that of the other "
+        "names on the same day. Reject unless the one-sided p-value of its mean (Bartlett error "
+        "over the horizon) is below 0.05; fewer than 10 event days is inconclusive.",
     )
-    steps = [
-        ("stat_limit_hits", {"dataset": "$data", "market": mk, "side": side, "horizon": horizon})
-    ]
+    args = {"dataset": "$data", "market": mk, "side": side, "horizon": horizon}
+    steps = [("stat_limit_hits", args | ({"reversal": True} if reversal else {}))]
     data = {
         "market": mk,
         "days": 1260,
@@ -1141,29 +1447,41 @@ def _price_band_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft
 
 
 def _factor_draft(lang: str, p: dict[str, Any]) -> Draft:
+    negative = bool(p.get("negative"))
     exprs = list(p.get("expressions") or [])
-    labels: list[str] = []
+    asked = {expr: expr for expr in exprs}  # the factors the question names, with their labels
     for key in p.get("presets", []):
-        e, en, vi, _ = _FACTOR_PRESETS[key]
-        exprs.extend([e, *_FACTOR_VARIANTS[key]])
-        labels.append(vi if lang == "vi" else en)
-    if not labels:
-        labels = exprs[:1]
-    label = ", ".join(labels)
+        preset = _FACTOR_PRESETS[key]
+        first, *others = preset.candidates(p.get("window"))
+        asked[first] = preset.label(lang, p.get("window"))
+        exprs.extend([first, *others])
+    if negative:
+        exprs = [f"-1*({expr})" for expr in exprs]
+        asked = {f"-1*({expr})": label for expr, label in asked.items()}
+    label = ", ".join(asked.values())
     horizon = int(p.get("horizon", 5))
+    n = len(set(exprs))
     hypothesis = _t(
         lang,
-        f"Yếu tố “{label}” có hệ số tương quan hạng (rank IC) dương với lợi suất {horizon} phiên "
-        "kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
-        f"The factor “{label}” has a positive rank IC with the next {horizon}-day return that "
-        "stays significant after counting every candidate tried.",
+        f"Yếu tố “{label}” có hệ số tương quan hạng (rank IC) {'âm' if negative else 'dương'} với "
+        f"lợi suất {horizon} phiên kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
+        f"The factor “{label}” has a {'negative' if negative else 'positive'} rank IC with the "
+        f"next {horizon}-day return that stays significant after counting every candidate tried.",
+    )
+    tested = _t(lang, "yếu tố", "the factor")
+    if len(asked) > 1:
+        tested = _t(lang, "yếu tố tốt nhất trong số đó", "the best of these factors")
+    counted = _t(
+        lang,
+        f", sau khi đếm cả {n} ứng viên đã thử,",
+        f", after counting all {n} candidates tried,",
     )
     rule = _t(
         lang,
-        f"Bác bỏ nếu xác suất Sharpe giảm phát của yếu tố tốt nhất trong {len(exprs)} ứng viên "
-        "dưới 0,95 hoặc IC trung bình không dương.",
-        f"Reject if the deflated Sharpe probability of the best of the {len(exprs)} candidate(s) "
-        "is below 0.95 or its mean IC is not positive.",
+        f"Bác bỏ nếu xác suất Sharpe giảm phát của {tested}{counted if n > 1 else ''} dưới 0,95 "
+        f"hoặc IC trung bình không {'âm' if negative else 'dương'}.",
+        f"Reject if the deflated Sharpe probability of {tested}{counted if n > 1 else ''} is below "
+        f"0.95 or its mean IC is not {'negative' if negative else 'positive'}.",
     )
     steps = [
         (
@@ -1181,7 +1499,8 @@ def _factor_draft(lang: str, p: dict[str, Any]) -> Draft:
         hypothesis,
         rule,
         steps,
-        {"test": "factor", "label": label, "expressions": exprs},
+        {"test": "factor", "label": label, "asked": asked}
+        | ({"negative": True} if negative else {}),
         {"symbols": XS_SYMBOLS + ["III", "JJJ"]},
     )
 
@@ -1193,23 +1512,21 @@ def _lookahead_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     label = alias.label(lang, {**alias.defaults, **params})
     hypothesis = _t(
         lang,
-        f"Quyết định của {label} chỉ dùng dữ liệu đã biết tại thời điểm đó (không nhìn trước).",
-        f"Every decision of {label} uses only data known at that time (no look-ahead).",
+        f"Các quyết định được kiểm của {label} không đổi khi bỏ dữ liệu tương lai.",
+        f"The checked decisions of {label} are unchanged when later data is removed.",
     )
     rule = _t(
         lang,
-        "Bác bỏ nếu kiểm tra cắt cụt dữ liệu tại các thời điểm mẫu cho thấy bất kỳ quyết định "
-        "nào thay đổi khi dữ liệu tương lai bị bỏ đi.",
-        "Reject if truncating the data at sampled decision times changes any decision, which "
-        "means the strategy used later data.",
+        "Bác bỏ nếu có quyết định được kiểm thay đổi. Không suy rộng sang thời điểm chưa kiểm.",
+        "Reject if any checked decision changes. Draw no conclusion about unchecked times.",
     )
     steps = [("audit_lookahead", {**bt, "n_signals": 10, "seed": 0})]
     return Draft(
         hypothesis,
         rule,
         steps,
-        {"test": "lookahead", "label": label, "alias": p.get("alias", "sma")},
-        _alias_data(p.get("alias", "sma")),
+        {"test": "lookahead", "label": label, "alias": alias.id},
+        _alias_data(alias.id, params),
     )
 
 
@@ -1219,9 +1536,11 @@ def _rules_draft(lang: str, p: dict[str, Any]) -> Draft:
                     f"A question about the rules of {market}; there is no hypothesis to test.")  # fmt: skip
     rule = _t(lang, "Không kiểm định: câu trả lời lấy nguyên từ hồ sơ quy định của thị trường.",
               "No test: the answer is read from the venue's rulebook as it is.")  # fmt: skip
-    return Draft(
-        hypothesis, rule, [("markets", {"market": market})], {"test": "rules", "market": market}, {}
-    )
+    args = {"market": market, **({"on": p["on"]} if p.get("on") else {})}
+    meta = {"test": "rules", **args, "topics": list(p.get("topics", ()))}
+    if p.get("assumed"):
+        meta["assumed"] = True  # the question named no venue
+    return Draft(hypothesis, rule, [("markets", args)], meta, {})
 
 
 def _risk_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
@@ -1260,6 +1579,7 @@ def _advice_draft(lang: str) -> Draft:
 
 def _volatility_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     mode = p.get("mode", "target")
+    q: dict[str, Any]
     if mode == "low_vol":
         q = {"treat": "inv_vol", "base": "ew", "metric": "sharpe"}
         q["hypothesis_text"] = _t(
@@ -1272,7 +1592,27 @@ def _volatility_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft
              "treat_params": {"target_vol": 0.08}}  # fmt: skip
     else:
         q = {"treat": "vol_target", "base": "ew", "metric": "volatility"}
+    stated = {k: v for k, v in p.items() if k in ALIASES[q["treat"]].defaults}
+    q["treat_params"] = {**q.get("treat_params", {}), **stated}
     return _compare_draft(lang, q, market)
+
+
+def _fees(p: dict[str, Any]) -> dict[str, Any] | None:
+    """The costs of a plan whose question states a fee or a tax; ``None`` for the default ones."""
+    return _stated_costs(p) if "cost_bps" in p or "sell_tax_bps" in p else None
+
+
+def _stated_costs(p: dict[str, Any]) -> dict[str, Any]:
+    costs = {**DEFAULT_COSTS}
+    if "cost_bps" in p:
+        costs["commission_bps"] = _bps(float(p["cost_bps"]))
+    if p.get("sell_tax_bps"):
+        costs["sell_tax_bps"] = _bps(float(p["sell_tax_bps"]))
+    return costs
+
+
+def _stressed_costs(costs: dict[str, Any]) -> dict[str, Any]:
+    return {**costs, "commission_bps": _bps(float(costs.get("commission_bps", 0)) * 1.5)}
 
 
 def _cost_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
@@ -1281,18 +1621,15 @@ def _cost_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     bps = float(p.get("cost_bps", 25.0))
     sell_tax = float(p.get("sell_tax_bps", 0.0))
     params = {k: v for k, v in p.items() if k in alias.defaults}
-    costs = {"commission_bps": _bps(bps)}
-    if sell_tax:
-        costs["sell_tax_bps"] = _bps(sell_tax)
+    costs = _stated_costs({**p, "cost_bps": bps})
     variants = alias.neighbours({**alias.defaults, **params})[:1]
-    harsher = {"commission_bps": _bps(bps * 1.5)}
-    if sell_tax:
-        harsher["sell_tax_bps"] = _bps(sell_tax)
+    harsher = _stressed_costs(costs)
     steps = [
         ("backtest", alias.backtest_args(variants[0], costs=costs, market=market)),
         ("backtest", alias.backtest_args(variants[0], costs=harsher, market=market)),
     ]
-    steps.append(("audit_lookahead", {**steps[0][1], "n_signals": 6, "seed": 0}))
+    for i in (0, 1):
+        steps.append(("audit_lookahead", {**steps[i][1], "n_signals": 6, "seed": 0}))
     label = alias.label(lang, variants[0])
     cost_text = f"{bps:g} bps" + (
         f" + {sell_tax:g} bps " + _t(lang, "thuế bán", "sell tax") if sell_tax else ""
@@ -1300,14 +1637,18 @@ def _cost_draft(lang: str, p: dict[str, Any], market: str | None) -> Draft:
     hypothesis = _t(
         lang,
         f"{label} vẫn có tỷ lệ Sharpe dương có ý nghĩa sau khi tính phí {cost_text} mỗi lệnh "
-        "(và khi phí tăng thêm 50%).",
+        "(và khi phí giao dịch tăng thêm 50%, giữ nguyên thuế bán).",
         f"{label} keeps a positive, significant Sharpe ratio after {cost_text} per trade (and "
-        "when costs are 50% higher).",
+        "when commission is 50% higher, with sell tax unchanged).",
     )
-    rule = _STRAT_RULE[lang].format(n=2)
+    rule = _STRAT_RULE[lang] + _t(
+        lang,
+        " Cả hai mức phí đều phải đạt; thuế bán không đổi.",
+        " Both commission levels must pass; sell tax is unchanged.",
+    )
     meta = {"test": "strategy", "alias": alias_id, "label": label, "primary": 0,
             "n_variants": 2, "audit_step": 2, "costs": costs}  # fmt: skip
-    return Draft(hypothesis, rule, steps, meta, _alias_data(alias_id))
+    return Draft(hypothesis, rule, steps, meta, _alias_data(alias_id, params))
 
 
 def build_draft(intent: str, params: dict[str, Any], lang: str, market: str | None) -> Draft:
@@ -1338,6 +1679,7 @@ def _build_draft(intent: str, params: dict[str, Any], lang: str, market: str | N
             alias.id,
             {k: v for k, v in params.items() if k in alias.defaults},
             market,
+            costs=_fees(params),
             solo=True,
         )
     if intent in ("compare", "portfolio"):

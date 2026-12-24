@@ -31,6 +31,8 @@ DISCLAIMER = {
     "vi": "Thống kê từ dữ liệu quá khứ, không phải khuyến nghị đầu tư.",
     "en": "Historical statistics, not investment advice.",
 }
+#: opens every thread and caption built from a synthetic dataset
+SYNTHETIC_PREFIX = {"vi": "[Dữ liệu mô phỏng] ", "en": "[Synthetic data] "}
 X_LIMIT = 280
 URL_WEIGHT = 23
 EMOJI_WEIGHT = 2
@@ -155,6 +157,15 @@ FORBIDDEN: dict[str, tuple[str, ...]] = {
         "lãi chắc",
         "x2 tài khoản",
         "phím hàng",
+        "khuyến nghị tích lũy",
+        "nên gom cổ phiếu",
+        "nên gom hàng",
+        "nên gom mua",
+        "hãy gom cổ phiếu",
+        "hãy gom hàng",
+        "hãy gom mua",
+        "bắt đáy ngay",
+        "không thể lỗ",
     ),
     "en": (
         "should buy",
@@ -176,12 +187,36 @@ FORBIDDEN: dict[str, tuple[str, ...]] = {
         "cannot lose",
         "sure profit",
         "to the moon",
+        "recommend accumulating",
+        "you should accumulate",
+        "go long now",
+        "go short now",
+        "load up on shares",
+        "load up on stock",
+        "load up on the stock",
+        "can't go wrong",
+        "cannot go wrong",
     ),
 }
 
-# Phrases whose accent-stripped form collides with common words ("múc" vs "mục"/"mức") are
-# matched accent-sensitively.
-_ACCENT_STRICT = frozenset({"múc"})
+# Phrases whose accent-stripped form collides with common words are matched accent-sensitively:
+# "múc" with "mục"/"mức", the "gom" phrases with "nến gồm"/"nền gồm" ("a candle consists of")
+# and "hay gom" ("or group"), "bắt đáy ngay" with "bật dậy ngay" ("jump up at once"), "không
+# thể lỗ" with "không thể lo"/"không thể lộ".  "gom" alone also means "gather" ("nên gom lại
+# thành một bảng"), so the phrases name what is bought.
+_ACCENT_STRICT = frozenset(
+    {
+        "múc",
+        "nên gom cổ phiếu",
+        "nên gom hàng",
+        "nên gom mua",
+        "hãy gom cổ phiếu",
+        "hãy gom hàng",
+        "hãy gom mua",
+        "bắt đáy ngay",
+        "không thể lỗ",
+    }
+)
 
 
 def _fold(text: str) -> str:
@@ -230,6 +265,23 @@ class ContentError(ValueError):
         self.issues = list(issues)
 
 
+def image_marker(name: str, lang: str) -> str:
+    """The marker naming the chart to attach to a post: ``[ảnh: breadth (vi)]`` for
+    ``charts/breadth.vi.png``.  Not ``breadth.vi``: X would link that as a web address
+    (``.vi`` is a country domain)."""
+    return f"[{'ảnh' if lang == 'vi' else 'image'}: {name} ({lang})]"
+
+
+def synthetic_label_issue(text: str, lang: str, sheet: FactSheet) -> str | None:
+    """The problem when ``text`` (a thread's first post, or a caption) comes from a synthetic
+    dataset (``sheet.provenance["source"] == "synthetic"``) but does not carry the label of
+    :data:`SYNTHETIC_PREFIX`; ``None`` otherwise."""
+    label = SYNTHETIC_PREFIX[lang].strip()
+    if sheet.provenance.get("source") != "synthetic" or label in text:
+        return None
+    return f"built from synthetic data but does not say {label!r}"
+
+
 def finalize_thread(
     posts: list[str],
     lang: str,
@@ -265,6 +317,8 @@ def finalize_thread(
     allowed = sheet.allowed_numbers(lang)
     allow = tuple(allow)
     issues: list[str] = []
+    if (label := synthetic_label_issue(out[0], lang, sheet)) is not None:
+        issues.append(f"post 1: {label}")
     for i, post in enumerate(out, 1):
         length = x_length(post)
         if length > X_LIMIT:

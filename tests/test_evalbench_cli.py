@@ -12,9 +12,10 @@ from evalbench_support import FakeEndpoint, oracle_reply
 from vietquant.card import load_card, verify_card
 from vietquant.cli.evalbench import add_evalbench_parser, run_evalbench_command
 from vietquant.evalbench import runners
-from vietquant.evalbench.tasks import build, format_answer
+from vietquant.evalbench.tasks import VERSIONS, build, format_answer
 
 SECRET = "sk-cli-secret-777"
+LATEST = VERSIONS[-1]  # the task set every command uses without --set
 
 
 def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
@@ -31,14 +32,29 @@ def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
 
 
 def test_info_reports_counts_hash_and_seed_range(capsys: pytest.CaptureFixture[str]) -> None:
-    code, out, _ = run(capsys, "info", "--json")
+    code, out, _ = run(capsys, "info", "--json", "--set", "v1")
     info = json.loads(out)
     full = build("v1")
     assert code == 0 and info["sha256"] == full.sha256 and info["items"] == len(full)
     assert info["by_category"] == full.counts()["by_category"]
     assert info["quant_seed_range"][1] - info["quant_seed_range"][0] == 1
-    code, text, _ = run(capsys, "info")
+    assert info["scorer_policy"] == "answer/1"
+    code, text, _ = run(capsys, "info", "--set", "v1")
     assert code == 0 and full.sha256 in text and "held-out seeds" in text
+
+
+def test_info_of_v2_states_policy_partition_and_family_overlap(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, out, _ = run(capsys, "info", "--json")
+    info = json.loads(out)
+    full = build("v2")
+    assert code == 0 and info["version"] == "v2" and info["sha256"] == full.sha256
+    assert info["scorer_policy"] == "answer/2" and "quant_seed_range" not in info
+    assert info["family_overlap"]["quant"] == {"items": 136, "bank_family": 136}
+    assert all(0 <= row["bank_family"] <= row["items"] for row in info["family_overlap"].values())
+    code, text, _ = run(capsys, "info")
+    assert code == 0 and "scorer answer/2" in text and "in a training-bank family" in text
 
 
 def test_export_with_and_without_keys(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -78,9 +94,10 @@ def test_oracle_run_writes_result_details_and_a_verified_card(
     assert result["scores"]["overall"]["mean"] == 1.0 and result["missing"] == 0
     loaded = load_card(card)
     assert verify_card(loaded) == [] and loaded.kind == "bench" and loaded.lang == "vi"
-    assert loaded.provenance["command"] == "vietquant evalbench run oracle"
+    assert loaded.provenance["command"] == f"vietquant evalbench run oracle --set {LATEST}"
+    assert result["scorer_policy"] == build(LATEST).policy
     rows = [json.loads(line) for line in details.read_text(encoding="utf-8").splitlines()]
-    assert len(rows) == len(build("v1")) and all(r["score"] == 1.0 for r in rows)
+    assert len(rows) == len(build(LATEST)) and all(r["score"] == 1.0 for r in rows)
 
 
 def test_blank_and_first_option_baselines_score_near_zero(
@@ -98,7 +115,7 @@ def test_blank_and_first_option_baselines_score_near_zero(
 def test_score_grades_a_responses_file_and_records_the_command(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    items = build("v1").select(lang="en", category="vn_rules")
+    items = build(LATEST).select(lang="en", category="vn_rules")
     rows = [
         {"id": i.id, "response": format_answer(i.answer, "en") if k % 2 == 0 else "I do not know"}
         for k, i in enumerate(items.items)
@@ -137,13 +154,18 @@ def test_score_grades_a_responses_file_and_records_the_command(
     assert (
         code == 2 and "not among the selected items" in err and err.startswith("vietquant: error:")
     )
-    code, _, _ = run(capsys, "score", str(path), "--model", "x", "--lang", "vi", "--ignore-unknown")
-    assert code == 0
+    argv = ("score", str(path), "--model", "~/me/ckpt-9", "--lang", "vi", "--ignore-unknown")
+    assert run(capsys, *argv, "--card", str(card))[0] == 0
+    assert "/me/" not in card.read_text(encoding="utf-8")
+    assert load_card(card).provenance["command"] == (
+        "vietquant evalbench score resp.jsonl --model ckpt-9 --ignore-unknown --lang vi "
+        f"--set {LATEST}"
+    )
 
 
 @pytest.fixture
 def fake_endpoint(monkeypatch: pytest.MonkeyPatch) -> FakeEndpoint:
-    fake = FakeEndpoint(build("v1"))
+    fake = FakeEndpoint(build(LATEST))
     monkeypatch.setattr(runners, "urllib_transport", lambda timeout: fake)
     monkeypatch.setenv("VIETQUANT_LLM_BASE_URL", "http://localhost:9/v1")
     monkeypatch.setenv("VIETQUANT_LLM_API_KEY", SECRET)
@@ -208,7 +230,7 @@ def test_openai_run_with_failures_writes_the_result_and_exits_one(
 ) -> None:
     from vietquant.evalbench.runners import TransportError
 
-    bad = build("v1").select(limit=2).items[1].id
+    bad = build(LATEST).select(limit=2).items[1].id
     fake_endpoint.fail = lambda item, n: (
         TransportError("HTTP 500", status=500) if item.id == bad else None
     )
@@ -282,15 +304,21 @@ def test_leaderboard_command_writes_all_formats(
     ]
     assert "<table" in outs["html"].read_text(encoding="utf-8")
     code, text, _ = run(capsys, "leaderboard", *paths)
-    assert code == 0 and text.startswith("# Evalbench v1 leaderboard")
+    assert code == 0 and text.startswith(f"# Evalbench {LATEST} leaderboard")
     mixed = tmp_path / "other.json"
     assert run(capsys, "run", "oracle", "--out", str(mixed), "--limit", "10")[0] == 0
     code, _, err = run(capsys, "leaderboard", *paths, str(mixed))
     assert code == 2 and "not comparable" in err
+    # a v1 run (policy answer/1) never joins a v2 board (policy answer/2)
+    old = tmp_path / "v1.json"
+    argv = ("run", "oracle", "--set", "v1", "--category", "methods", "--date", "2026-02-03")
+    assert run(capsys, *argv, "--out", str(old))[0] == 0
+    code, _, err = run(capsys, "leaderboard", *paths, str(old))
+    assert code == 2 and "not comparable" in err
     code, _, err = run(capsys, "leaderboard", str(tmp_path / "nope.json"))
-    assert code == 2 and "unable to read" in err
+    assert code == 2 and f"cannot read {tmp_path / 'nope.json'}: No such file" in err
 
 
 def test_oracle_reply_matches_the_runner_baseline() -> None:
-    item = build("v1").items[0]
+    item = build(LATEST).items[0]
     assert oracle_reply(item) == runners.run_baseline("oracle", [item]).responses[item.id]

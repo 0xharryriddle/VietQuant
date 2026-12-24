@@ -17,7 +17,9 @@ An object of class \code{vq_rl_experiment}: a list with \code{summary}
 (nested list, including \code{warnings}), \code{tables} (named list of data frames:
 \code{learning_curve}, \code{evaluation}, \code{comparison}, \code{test_rollout},
 \code{action_distribution}), \code{payload} (dashboard payload as nested lists) and
-\code{agent} (the trained agent as a JSON-ready nested list). Methods:
+\code{agent} (the trained agent as a JSON-ready nested list). The \code{comparison}
+table counts \code{distinct_episodes}; its intervals and p-values are \code{NA} as
+described in \code{\link[=vq_rl_compare]{vq_rl_compare()}}, and \code{summary$warnings} says why. Methods:
 \code{print}, \code{plot}, \code{ggplot2::autoplot}; pass it to \code{\link[=vq_dashboard]{vq_dashboard()}} for the
 HTML report.
 }

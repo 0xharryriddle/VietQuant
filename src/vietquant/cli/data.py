@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
+
+from vietquant.cli.common import _file_error
+from vietquant.distribution import extra_install_command
 
 
 def add_data_parser(commands: argparse._SubParsersAction) -> None:
@@ -17,16 +21,26 @@ def add_data_parser(commands: argparse._SubParsersAction) -> None:
     actions = data.add_subparsers(dest="data_command", required=True)
 
     inspect = actions.add_parser(
-        "inspect", help="audit a bars file; exit 1 when error-severity issues are found"
+        "inspect",
+        help="audit a bars file; exit 1 when error-severity issues (or --fail-on kinds) are found",
     )
     inspect.add_argument("file", type=Path, help="CSV or Parquet file of bars")
     inspect.add_argument("--frequency", help="expected bar interval, e.g. 1d, 5min, 1h")
+    _session_flags(inspect, "dates daily bars and sets the sessions intraday bars should fill")
+    inspect.add_argument(
+        "--fail-on",
+        action="append",
+        default=[],
+        metavar="KIND",
+        help="also exit 1 when an issue of this kind is found, e.g. gap (repeatable)",
+    )
     inspect.add_argument("--json", action="store_true", help="print the full report as JSON")
     inspect.add_argument("--html", type=Path, help="write a self-contained data-quality dashboard")
 
     convert = actions.add_parser("convert", help="convert bars between CSV and Parquet")
     convert.add_argument("input", type=Path)
     convert.add_argument("output", type=Path)
+    _session_flags(convert, "restamps daily bars at its daily close (with --session)")
 
     resample = actions.add_parser("resample", help="aggregate bars to a coarser interval")
     resample.add_argument("input", type=Path)
@@ -93,7 +107,23 @@ def _add_pack_parser(actions: argparse._SubParsersAction) -> None:
         action="append",
         default=[],
         metavar="PATH=VALUE",
-        help="override one file (pack path), e.g. prices/vnm.csv='not allowed'",
+        help="override one file (pack path), e.g. prices/vnm.csv='not allowed'; a value looser "
+        "than the evidence needs --file-licence PATH=TEXT or --licence",
+    )
+    build.add_argument(
+        "--file-licence",
+        action="append",
+        default=[],
+        metavar="PATH=TEXT",
+        help="licence text of one file (pack path): the basis of its redistribution value",
+    )
+    build.add_argument(
+        "--derived-from",
+        action="append",
+        default=[],
+        metavar="PATH=INPUT",
+        help="PATH was computed from the packed file INPUT (repeatable): it inherits the "
+        "strictest redistribution of its inputs",
     )
     build.add_argument(
         "--note", action="append", default=[], help="point-in-time note (repeatable)"
@@ -118,7 +148,12 @@ def _add_pack_parser(actions: argparse._SubParsersAction) -> None:
     export.add_argument(
         "--skip-restricted",
         action="store_true",
-        help="leave out files that are not 'allowed' instead of refusing",
+        help="leave out files that may not be redistributed instead of refusing",
+    )
+    export.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print what would be copied or left out, and why; write nothing",
     )
 
 
@@ -139,10 +174,10 @@ def run_data(args: argparse.Namespace) -> int:
         return handler(args)
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] in {"pandas", "polars", "pyarrow", "duckdb"}:
-            return _fail("this command needs optional packages: install vietquant[data]")
+            return _fail(f"this command needs optional packages: {extra_install_command('data')}")
         raise
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
     except (DataError, PackError, CatalogError, lab.LabConfigError) as exc:
         return _fail(str(exc))
     except (ValueError, TypeError, RecursionError, UnicodeError):
@@ -155,17 +190,24 @@ def run_data(args: argparse.Namespace) -> int:
 
 def _inspect(args: argparse.Namespace) -> int:
     from vietquant.data.frames import DataError, market_data_from_frame
-    from vietquant.data.inspect import inspect_bars
+    from vietquant.data.inspect import KINDS, inspect_bars
     from vietquant.data.io import read_table
 
+    unknown = [k for k in args.fail_on if k not in KINDS]
+    if unknown:
+        return _fail(
+            f"--fail-on: unknown issue kind {unknown[0]!r}; choose from {', '.join(KINDS)}"
+        )
     table = read_table(args.file)
-    report = inspect_bars(table, frequency=args.frequency)
+    report = inspect_bars(
+        table, frequency=args.frequency, market=args.market, session=args.session, tz=args.tz
+    )
     if args.html is not None:
         from vietquant.lab import dataset_payload
         from vietquant.viz import write_dashboard
 
         try:
-            bars = market_data_from_frame(table)
+            bars = market_data_from_frame(table, tz=args.tz)
         except DataError:
             bars = None  # raw rows are too broken to chart; the issue tables still render
         write_dashboard(dataset_payload(report, bars, title=args.file.name), args.html)
@@ -173,7 +215,10 @@ def _inspect(args: argparse.Namespace) -> int:
         print(json.dumps(report.to_dict(), ensure_ascii=True, allow_nan=False))
     else:
         _print_report(report)
-    return 0 if report.ok else 1
+    failing = {k: report.summary["issues"][k] for k in args.fail_on if report.summary["issues"][k]}
+    for kind, n in failing.items():
+        print(f"vietquant: failing on {kind}: {n} found (--fail-on)", file=sys.stderr)
+    return 0 if report.ok and not failing else 1
 
 
 def _print_report(report: Any) -> None:
@@ -192,10 +237,35 @@ def _print_report(report: Any) -> None:
         )
 
 
+def _session_flags(parser: argparse.ArgumentParser, market_does: str) -> None:
+    """``--market``, ``--session`` and ``--tz``: the names and meaning of the ``data`` config
+    keys and of ``market_data_from_frame`` (docs/data.md, "Daily bars and their trading date")."""
+    parser.add_argument("--market", help=f"venue id that {market_does}, e.g. vn.hose")
+    parser.add_argument(
+        "--session",
+        choices=("close", "end", "start", "utc_date"),
+        help="how the source stamps a daily bar (needs --market)",
+    )
+    parser.add_argument("--tz", help="time zone of naive timestamps, e.g. Asia/Ho_Chi_Minh")
+
+
 def _convert(args: argparse.Namespace) -> int:
+    from vietquant.data.frames import DataError
     from vietquant.data.io import read_bars, write_bars
 
-    write_bars(read_bars(args.input), args.output)
+    data = read_bars(args.input, tz=args.tz)
+    if args.session is not None or args.market is not None:
+        from vietquant.data.bars import MarketData
+        from vietquant.data.sessions import SessionError, normalize_daily
+
+        if args.session is None or args.market is None:
+            raise DataError("--session and --market go together: declare the label and the venue")
+        bars = [bar for symbol in data.symbols for bar in data.rows(symbol)]
+        try:
+            data = MarketData.from_bars(normalize_daily(bars, args.session, args.market))
+        except SessionError as exc:
+            raise DataError(str(exc)) from None
+    write_bars(data, args.output)
     return 0
 
 
@@ -264,11 +334,28 @@ def _pack_command_line(args: argparse.Namespace) -> str:
     ):
         if value is not None:
             parts += [flag, str(value)]
-    for item in args.file_redistribution:
-        parts += ["--file-redistribution", item]
-    for note in args.note:
-        parts += ["--note", note]
+    for flag, items in (
+        ("--file-redistribution", args.file_redistribution),
+        ("--file-licence", args.file_licence),
+        ("--derived-from", args.derived_from),
+        ("--note", args.note),
+    ):
+        for item in items:
+            parts += [flag, item]
     return shlex.join(parts)
+
+
+_PACK_PATH = re.compile(r"^(?P<path>.+?\.(?:csv|parquet|pq))=(?P<value>.+)$", re.IGNORECASE)
+
+
+def _path_value(flag: str, item: str) -> tuple[str, str]:
+    """Split ``PATH=VALUE`` at the ``=`` that follows the file suffix (lake paths hold ``=``)."""
+    match = _PACK_PATH.match(item)
+    if match is None:
+        from vietquant.data.pack import PackError
+
+        raise PackError(f"{flag} {item!r}: expected PATH=VALUE, PATH a packed .csv/.parquet file")
+    return match["path"], match["value"]
 
 
 def _pack(args: argparse.Namespace) -> int:
@@ -277,11 +364,17 @@ def _pack(args: argparse.Namespace) -> int:
     op = args.pack_command
     if op == "build":
         overrides: dict[str, dict[str, str]] = {}
-        for item in args.file_redistribution:
-            path, sep, value = item.rpartition("=")
-            if not sep or not path:
-                raise pack.PackError(f"--file-redistribution {item!r}: expected PATH=VALUE")
-            overrides[path] = {"redistribution": value}
+        for flag, key, items in (
+            ("--file-redistribution", "redistribution", args.file_redistribution),
+            ("--file-licence", "licence", args.file_licence),
+        ):
+            for item in items:
+                path, value = _path_value(flag, item)
+                overrides.setdefault(path, {})[key] = value
+        derived: dict[str, list[str]] = {}
+        for item in args.derived_from:
+            path, value = _path_value("--derived-from", item)
+            derived.setdefault(path, []).append(value)
         built = pack.build_pack(
             args.name,
             args.inputs,
@@ -293,6 +386,7 @@ def _pack(args: argparse.Namespace) -> int:
             overrides=overrides,
             point_in_time=args.note,
             command=_pack_command_line(args),
+            derived_from=derived,
         )
         target = pack.write_pack(built, args.out)
         print(f"wrote {target}")
@@ -316,9 +410,25 @@ def _pack(args: argparse.Namespace) -> int:
                 print(line, file=sys.stderr)
             print(f"verify failed for pack {report.name!r}", file=sys.stderr)
         return 0 if report.ok else 1
+    if args.dry_run:
+        refused = pack.export_refusals(pack.read_pack(args.pack))
+        for path, reason in refused.items():
+            print(f"leave out {path}: {reason}")
     copied = pack.export_pack(
-        args.pack, args.out, root=args.root, skip_restricted=args.skip_restricted
+        args.pack,
+        args.out,
+        root=args.root,
+        skip_restricted=args.skip_restricted,
+        dry_run=args.dry_run,
     )
+    if args.dry_run:
+        for path in copied:
+            print(f"copy {path}")
+        print(
+            f"dry run: would export {len(copied)} file(s) and pack.json to {args.out}; "
+            "nothing was written"
+        )
+        return 0
     print(f"exported {len(copied)} file(s) and pack.json to {args.out}")
     return 0
 

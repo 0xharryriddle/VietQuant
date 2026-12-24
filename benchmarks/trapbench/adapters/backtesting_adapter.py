@@ -144,8 +144,14 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
         ).run()  # margin=0.5 is the documented 2x leveraged account
         eq = stats["_equity_curve"]["Equity"].to_numpy()
         size = int(stats._strategy.position.size)
+        trades = len(stats["_trades"]) + len(stats._strategy.trades)  # closed and still open
         return done(
-            {**c.performance(eq), "position_size_at_end": size},
+            {
+                **c.performance(eq),
+                "trades": trades,
+                "position_size_at_end": size,
+                **c.unmodelled_refusals(trap),
+            },
             [
                 "Backtest(margin=0.5) (the documented 2x leveraged account): the 1.9x buy is "
                 f"accepted and {size} shares are still held at the end; the run reports no margin "
@@ -194,9 +200,11 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             {"significant": None, "best_sharpe": best, "n_trials": n},
             [
                 f"optimize() returns the best Sharpe ({best:.2f}) of {n} runs; no trial "
-                "accounting, no deflation. (Sharpe is annualised with a risk-free rate of 0.)"
+                "accounting, no deflation, no significance verdict: n/a (no answer to the graded "
+                "question), not a measured miss. (Sharpe is annualised with a risk-free rate of "
+                "0.)"
             ],
-            verdict="missed",
+            verdict="n/a",
         )
     if trap_id in ("survivorship", "limit_lock", "settlement", "rule_change"):
         return na(SINGLE)
@@ -205,8 +213,5 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     if trap_id == "parity":
         return na("No simulated venue or live path.")
     if trap_id == "lockbox":
-        return na(
-            "No holdout or lockbox concept: evaluating the same holdout twice just works.",
-            verdict="missed",
-        )
+        return na("No holdout or lockbox concept: evaluating the same holdout twice just works.")
     return na("No MCP server or agent interface.")

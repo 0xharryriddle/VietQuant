@@ -18,7 +18,7 @@ value_json <- function(x) {
     return("null")
   }
   as.character(jsonlite::toJSON(x, auto_unbox = is.list(x) || length(x) == 1L, na = "null",
-                                digits = NA))
+                                digits = I(17)))
 }
 
 # A numeric vector as a data frame column that uses NA, not NaN, for missing values.
@@ -88,7 +88,7 @@ run_search <- function(config, space, options, walk_forward, base_dir, data, stu
   if (!is.null(study_path) && is.null(study)) {
     stop("`study_path` needs a `study` name", call. = FALSE)
   }
-  reticulate::py_to_r(vq_try(bridge$search_optimize(
+  py_r(vq_try(bridge$search_optimize(
     vq_to_json(config), space_json(space), vq_to_json(options),
     if (is.null(base_dir)) NULL else normalizePath(base_dir), study,
     if (is.null(study_path)) NULL else path.expand(study_path),
@@ -134,7 +134,7 @@ run_search <- function(config, space, options, walk_forward, base_dir, data, stu
 #' @param base_dir Directory for relative paths in `config`.
 #' @param data Optional bars data frame, as for [vq_backtest()].
 #' @return An object of class `vq_search`: a list with `best_params`,
-#'   `best_score`, `best_metrics`, `trials` (data frame: `trial`, `budget`,
+#'   `best_score`, `best_metrics`, `trials` (data frame: `trial` (numbered from 0), `budget`,
 #'   `score`, `cached`, one column per parameter, `m_sharpe`, ...), `summary`
 #'   (counts such as `n_trials`, `n_invalid`, `n_recorded`, `timed_out`) and,
 #'   with a study, `study`.

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from vietquant.data.provenance import Citation
+from vietquant.data.provenance import PIT_KINDS, Citation
 
 __all__ = [
     "FREQUENCIES",
@@ -46,7 +46,6 @@ __all__ = [
 
 #: Annual, half-yearly, quarterly, monthly, weekly, daily.
 FREQUENCIES = ("A", "S", "Q", "M", "W", "D")
-PIT_KINDS = ("vintage", "release", "captured", "estimated")
 
 _PERIOD = re.compile(r"^(\d{4})(?:-(S[12]|Q[1-4]|\d\d)(?:-(\d\d))?)?$")
 

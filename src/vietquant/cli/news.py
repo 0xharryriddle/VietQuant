@@ -22,6 +22,9 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
+from vietquant.distribution import extra_install_command
+
 
 def _ingest_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--db", type=Path, required=True, help="the news store (SQLite file)")
@@ -157,14 +160,14 @@ def run_news_command(args: argparse.Namespace) -> int:
 
     try:
         return _HANDLERS[args.news_command](args)
-    except (NewsError, StudyError, PackError, DataError, CardError) as exc:
+    except (NewsError, StudyError, PackError, DataError, CardError, ValueError) as exc:
         return _fail(str(exc))
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] in {"pyarrow", "pandas", "polars", "duckdb"}:
-            return _fail("this input needs optional packages: install vietquant[data]")
+            return _fail(f"this input needs optional packages: {extra_install_command('data')}")
         raise
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
 
 
 def _tz(name: str | None) -> Any:
@@ -327,6 +330,7 @@ def _event_study(args: argparse.Namespace) -> int:
     )
     from vietquant.news.store import NewsStore, parse_as_of
 
+    _refuse_input_overwrite(args, ["db", "events", "data", "pack"], ["out", "detail_json"])
     tz = _tz(args.tz)
     if (args.db is None) == (args.events is None):
         raise StudyError("give exactly one of --db (events from the store) or --events FILE")
@@ -413,6 +417,7 @@ def _brief(args: argparse.Namespace) -> int:
     from vietquant.news.brief import build_brief
     from vietquant.news.store import NewsError, NewsStore
 
+    _refuse_input_overwrite(args, ["db", "series"], ["out"])
     try:
         day = date.fromisoformat(args.as_of)
     except ValueError:

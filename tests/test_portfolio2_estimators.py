@@ -275,6 +275,18 @@ def test_graphical_lasso_kkt_and_limits() -> None:
         graphical_lasso(s, -1.0)
 
 
+def test_graphical_lasso_default_stop_does_not_depend_on_the_units() -> None:
+    # 1-minute returns have variances near 1e-8.  The estimator is scale equivariant:
+    # W(cS, c·alpha) = c·W(S, alpha) and Θ(cS, c·alpha) = Θ(S, alpha)/c.
+    s = sample_covariance(_factor(400, 5, load=0.7, seed=11))
+    c = 1e-8
+    w1, t1 = graphical_lasso(s, 0.15)
+    wc, tc = graphical_lasso([[v * c for v in r] for r in s], 0.15 * c)
+    assert _flat(wc) == pytest.approx([v * c for v in _flat(w1)], rel=1e-7, abs=1e-7 * c)
+    top = max(abs(v) for v in _flat(t1))
+    assert _flat(tc) == pytest.approx([v / c for v in _flat(t1)], rel=1e-6, abs=1e-6 * top / c)
+
+
 def test_regime_adjusted_covariance_reacts_to_volatility_regimes() -> None:
     calm = _iid(300, 4, seed=7)
     _, m_calm = regime_adjusted_covariance(calm, halflife=20)

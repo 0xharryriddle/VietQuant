@@ -26,7 +26,9 @@ Model and sources (checked 2026-11-20):
   for sub-dollar quotes is exempted until the first business day of November 2027
   (SEC Release 34-105656, 2026-06-11), so it is *not* modelled.
 * **Settlement**: T+1 since 2024-05-28 (SEC Rule 15c6-1 as amended).  The profile is the
-  current rule; earlier dates settled T+2 (T+3 before 2017-09-05).
+  current rule; :func:`equity_rulebook` (``get_rulebook("us.equity")``) dates the cycle by trade
+  date: T+3 from 1995-06-07, T+2 from 2017-09-05, T+1 from 2024-05-28 (sources in
+  :data:`HISTORY_SOURCES`, read 2026-12-18), and refuses earlier dates.
 * **Fees** (defaults; brokers differ): SEC Section 31 fee is $20.60 per $1 million of sales
   from 2026-04-04 (FINRA Information Notice 3/17/26; SEC FY2026 advisory 2026-02-27), i.e.
   0.206 bps as ``sell_tax_bps``.  The FINRA Trading Activity Fee is $0.000195 per share sold
@@ -43,6 +45,7 @@ Limits: no ADRs/OTC specifics, no halts, no half-day auctions for non-listed ven
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, time, timedelta
 from decimal import Decimal
 from functools import cache
@@ -65,8 +68,36 @@ from vietquant.markets.holidays import (
     nth_weekday,
     observed,
 )
+from vietquant.markets.rulebook import Rulebook, RuleVersion
 
 NEW_YORK = ZoneInfo("America/New_York")
+
+#: Where the dated ``us.equity`` versions were read (2026-12-18), with what each establishes.
+HISTORY_SOURCES: dict[str, str] = {
+    "finra_ntm_95_26": "https://www.finra.org/rules-guidance/notices/95-26",
+    # NASD Notice to Members 95-26, published 1995-04-01: SEC Rule 15c6-1 (T+3) is effective
+    # 1995-06-07, "the first trade date for the three business day settlement period"; trades of
+    # 1995-06-05 and 06-06 settled in four business days, earlier ones T+5
+    "sec_t2_2017": "https://www.sec.gov/newsroom/press-releases/2017-68-0",
+    # SEC press release 2017-68, 2017-03-22: Rule 15c6-1(a) amended from T+3 to T+2, compliance
+    # date 2017-09-05
+    "finra_rn_24_04": "https://www.finra.org/rules-guidance/notices/24-04",
+    # FINRA Regulatory Notice 24-04, published 2024-02-26, operative 2024-05-28: the SEC adopted
+    # T+2 -> T+1 on 2023-02-15 with that compliance date
+    "finra_rn_23_15": "https://www.finra.org/rules-guidance/notices/23-15",
+    "sec_t1_bulletin": (
+        "https://www.investor.gov/introduction-investing/general-resources/news-alerts/"
+        "alerts-bulletins/investor-bulletins/new-t1-settlement-cycle-what-investors-need-know-"
+        "investor-bulletin"
+    ),  # SEC investor bulletin, 2024-03-27: T+2 -> T+1 from 2024-05-28
+    "finra_section31_2026": (
+        "https://www.finra.org/rules-guidance/notices/information-notice-20260317"
+    ),  # Section 31 fee $20.60 per $1M of sales from 2026-04-04
+    "sec_612_exemption": "https://www.sec.gov/files/rules/exorders/2026/34-105656.pdf",
+    # SEC Release 34-105656, 2026-06-11: the 2024 Rule 612 amendment (stayed 2024-12-12,
+    # exempted 2025-10-31) is exempted until the first business day of November 2027
+    "nyse_calendar": "https://www.nyse.com/trade/hours-calendars",
+}
 
 #: Closures no rule predicts (sources: NYSE announcements).  September 11 attacks (2001-09-11
 #: to 09-14), Hurricane Sandy (2012-10-29/30), national day of mourning for President George
@@ -104,14 +135,15 @@ REGULAR_SESSIONS = (
     Session(Phase.PRE_OPEN, time(4, 0), time(9, 29)),
     Session(Phase.OPENING_AUCTION, time(9, 29), time(9, 30)),
     Session(Phase.CONTINUOUS, time(9, 30), time(15, 50)),
-    Session(Phase.CLOSING_AUCTION, time(15, 50), time(16, 0)),
+    # closing-cross orders are collected while the book trades on until 16:00
+    Session(Phase.CLOSING_AUCTION, time(15, 50), time(16, 0), book_matches=True),
     Session(Phase.POST_CLOSE, time(16, 0), time(20, 0)),
 )
 EARLY_CLOSE_SESSIONS = (
     Session(Phase.PRE_OPEN, time(4, 0), time(9, 29)),
     Session(Phase.OPENING_AUCTION, time(9, 29), time(9, 30)),
     Session(Phase.CONTINUOUS, time(9, 30), time(12, 50)),
-    Session(Phase.CLOSING_AUCTION, time(12, 50), time(13, 0)),
+    Session(Phase.CLOSING_AUCTION, time(12, 50), time(13, 0), book_matches=True),
     Session(Phase.POST_CLOSE, time(13, 0), time(17, 0)),
 )
 
@@ -198,8 +230,87 @@ def equity() -> MarketRules:
             "Phases: pre-open 04:00-09:29, opening auction 09:29-09:30, continuous 09:30-15:50, "
             "closing auction 15:50-16:00 (imbalance period; real continuous trading continues "
             "to 16:00), after-hours 16:00-20:00 ET; early closes 13:00 with after-hours to 17:00.",
+            "Not modelled: the overnight session of NYSE Arca and Nasdaq, 21:00-04:00 ET from "
+            "Sunday 2026-12-06 (trades before midnight carry the next day's trade date; NYSE "
+            "Extended Hours FAQ, nasdaq.com/23-5-trading); NYSE itself keeps 04:00-20:00.",
             "Not enforced: Limit Up-Limit Down bands, market-wide circuit breakers "
             "(7%/13%/20% S&P 500 decline), short-sale locates, pattern-day-trader limits.",
             "Source: https://www.nyse.com/trade/hours-calendars",
+        ),
+    )
+
+
+def _settled_in(latest: MarketRules, effective: date, days: int) -> MarketRules:
+    note = (
+        f"Historical us.equity rules for trades from {effective}: settlement T+{days}. Every "
+        "other field is the current profile's, carried and not verified for that era "
+        "(RuleVersion.carried)."
+    )
+    return replace(latest, settlement_days=days, notes=(note,))
+
+
+def equity_rulebook(latest: MarketRules) -> Rulebook:
+    """``us.equity`` dated by settlement cycle (trade date), ending at ``latest``.
+
+    * 1995-06-07: T+3, the first trade date of SEC Rule 15c6-1 (``finra_ntm_95_26``);
+    * 2017-09-05: T+2 (``sec_t2_2017``);
+    * 2024-05-28: T+1 (``finra_rn_24_04``, ``sec_t1_bulletin``, ``finra_rn_23_15``);
+    * 2026-04-04: the current profile, documented in full: the Section 31 rate of that date
+      (``finra_section31_2026``), the unamended Rule 612 ladder (``sec_612_exemption``) and the
+      NYSE calendar page.
+
+    The first three versions document the settlement cycle only; every other field is
+    ``carried`` from the current profile (the Section 31 rate is reset each fiscal year, and the
+    rates of those years are not encoded), so ``policy="strict"`` accepts dates from 2026-04-04
+    on.  The cycle changes on a trade date: a trade of Friday 2024-05-24 settles T+2 on
+    2024-05-29 (Memorial Day in between), and one of Tuesday 2024-05-28 settles T+1, also on
+    2024-05-29.
+    """
+    s = HISTORY_SOURCES
+    t3, t2, t1 = date(1995, 6, 7), date(2017, 9, 5), date(2024, 5, 28)
+    return Rulebook(
+        latest.id,
+        [
+            RuleVersion.partial(
+                t3,
+                _settled_in(latest, t3, 3),
+                ("settlement_days",),
+                (s["finra_ntm_95_26"],),
+                "T+3: first trade date of SEC Rule 15c6-1",
+                published=date(1995, 4, 1),
+            ),
+            RuleVersion.partial(
+                t2,
+                _settled_in(latest, t2, 2),
+                ("settlement_days",),
+                (s["sec_t2_2017"],),
+                "T+3 -> T+2: Rule 15c6-1(a) amended 2017-03-22, compliance 2017-09-05",
+                published=date(2017, 3, 22),
+            ),
+            RuleVersion.partial(
+                t1,
+                _settled_in(latest, t1, 1),
+                ("settlement_days",),
+                (s["finra_rn_24_04"], s["sec_t1_bulletin"], s["finra_rn_23_15"]),
+                "T+2 -> T+1: Rule 15c6-1 amended 2023-02-15, compliance 2024-05-28",
+                published=date(2023, 2, 15),
+            ),
+            RuleVersion(
+                date(2026, 4, 4),
+                latest,
+                (
+                    s["finra_section31_2026"],
+                    s["sec_612_exemption"],
+                    s["finra_rn_24_04"],
+                    s["nyse_calendar"],
+                ),
+                "current profile: Section 31 fee $20.60 per $1M of sales from 2026-04-04, "
+                "Rule 612 ladder as before its exempted 2024 amendment, T+1",
+                published=date(2026, 3, 17),
+            ),
+        ],
+        before=(
+            "Before 1995-06-07 regular-way trades settled T+5 (T+4 for trades of 1995-06-05 and "
+            "1995-06-06; NASD Notice to Members 95-26): not encoded."
         ),
     )

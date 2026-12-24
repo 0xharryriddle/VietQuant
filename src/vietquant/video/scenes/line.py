@@ -30,6 +30,7 @@ from vietquant.video.scenes.page import (
     _string,
 )
 from vietquant.video.storyboard import VideoError
+from vietquant.viz.svg import decimate
 
 # --------------------------------------------------------------------------- line
 
@@ -213,13 +214,8 @@ def _interp(xs: Sequence[float], ys: Sequence[float], x: float) -> float:
 
 
 def _decimate(pts: list[tuple[float, float]], limit: int = 400) -> list[tuple[float, float]]:
-    if len(pts) <= limit:
-        return pts
-    stride = math.ceil(len(pts) / limit)
-    kept = pts[::stride]
-    if kept[-1] != pts[-1]:
-        kept.append(pts[-1])
-    return kept
+    """The pixel points to draw, keeping each stretch's highest and lowest."""
+    return [pts[i] for i in decimate([[y for _, y in pts]], limit)]
 
 
 def _draw_line(p: _Page, box: Box) -> None:

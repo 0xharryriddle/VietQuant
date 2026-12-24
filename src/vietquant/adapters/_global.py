@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from vietquant.adapters._http import InvalidResponse, TransportError
 from vietquant.adapters.base import AdapterError
 from vietquant.runtime.clock import wall_ns
 from vietquant.runtime.events import Event
@@ -45,11 +46,11 @@ def now_ns() -> int:
 
 
 def loads(raw: str | bytes) -> Any:
-    """``json.loads`` with exact ``Decimal`` floats; invalid JSON is an ``AdapterError``."""
+    """``json.loads`` with exact ``Decimal`` floats; invalid JSON is an ``InvalidResponse``."""
     try:
         return json.loads(raw, parse_float=Decimal)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise AdapterError(f"invalid JSON payload: {exc}") from None
+        raise InvalidResponse(f"invalid JSON payload: {exc}") from None
 
 
 def dec(value: object, field: str) -> Decimal:
@@ -152,14 +153,24 @@ def http_failure(exc: AdapterError) -> tuple[int | None, str]:
     return int(match.group(1)), match.group(2) or ""
 
 
+def ambiguous_submit(exc: AdapterError, status: int | None) -> bool:
+    """A lost reply or duplicate client id cannot prove that no order exists."""
+    return (
+        isinstance(exc, TransportError | InvalidResponse)
+        or status in (408, 409)
+        or (status is not None and status >= 500)
+    )
+
+
 def json_message(detail: str) -> str:
-    """The ``message`` / ``errorMessage`` of a JSON error body, else the raw text."""
+    """The ``errorMessage`` / ``message`` / ``msg`` (SSI: ``{"code", "msg"}``) of a JSON error
+    body, else the raw text."""
     try:
         body = json.loads(detail)
     except json.JSONDecodeError:
         return detail
     if isinstance(body, dict):
-        for key in ("errorMessage", "message", "rejectReason"):
+        for key in ("errorMessage", "message", "msg", "rejectReason"):
             if isinstance(body.get(key), str):
                 return body[key]
     return detail

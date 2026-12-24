@@ -48,7 +48,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Studies and the lockbox](studies.md) | Search accounting: every trial recorded, the best result deflated by the true trial count (DSR) and checked for overfitting (PBO), and a holdout that opens once. |
 | [AI agents (MCP)](mcp.md) | The guard-railed MCP server: agents research through VietQuant tools, every backtest is a counted trial, budgets are enforced and the lockbox stays sealed. |
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
-| [Features and factors](features.md) | Leakage-safe feature panels, 51 TA-Lib-style indicators and 38 candlestick patterns checked against TA-Lib, similarity search, seasonality, rotation graphs, streaming indicators, factor reports and time-ordered splits. |
+| [Features and factors](features.md) | Leakage-safe feature panels, 51 TA-Lib-style indicators and 38 candlestick patterns (compared with TA-Lib 0.8.3 by an optional test that is skipped when TA-Lib is not installed), similarity search, seasonality, rotation graphs, streaming indicators, factor reports and time-ordered splits. |
 | [Expressions and factor mining](expressions.md) | A Qlib-compatible expression language, processors, an expression cache, point-in-time screens and factor mining whose every candidate is a counted trial. |
 | [Alpha158 and Alpha360](alpha158.md) | Qlib's Alpha158 and Alpha360 feature sets in pure Python, matched against Qlib itself. |
 | [Bars, events and labels](labels-and-bars.md) | Streaming consolidators (time, tick, volume, dollar, imbalance, run, Renko, range bars), CUSUM events, triple-barrier and meta labels with VN rules, sample uniqueness, fractional differencing, ADF and bet sizing. |
@@ -126,7 +126,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Publishing](publishing.md) | `vietquant publish`: push a training dataset or a model folder to the Hugging Face Hub with the standard library, as a dry run unless you pass `--yes`. |
 | [Course](learn.md) | `vietquant learn`: eighteen lessons in Vietnamese and English with exercises seeded from your student id and graded by VietQuant. |
 | [Evalbench](evalbench.md) | `vietquant evalbench`: a versioned benchmark of quant, research-method, trap and Vietnamese-rule questions whose keys VietQuant computes, with bootstrap intervals and a leaderboard. |
-| [Evals](evals.md) | `vietquant evals`: 46 public quant, finance and business benchmarks at pinned revisions, rule and LLM-judge scorers, pass@k, maj@n, cluster-bootstrap intervals, paired checkpoint comparison, sweeps and CI gates. |
+| [Evals](evals.md) | `vietquant evals`: 48 public quant, finance and business benchmarks at pinned revisions, rule and LLM-judge scorers, pass@k, maj@n, cluster-bootstrap intervals, paired checkpoint comparison, sweeps and CI gates. |
 | [Agent skills](agent-skills.md) | `vietquant agent`: playbooks in the open Agent Skills format for Claude Code, Codex, Cursor and `AGENTS.md`, and the MCP configuration. |
 | [Fine-tuning on the exercise bank](finetune.md) | An optional LoRA fine-tune of a small model on the training exercise bank with MLX on Apple silicon, in a separate environment. |
 | [Vietnamese and English app](app-vietnamese.md) | The local web app in Vietnamese and English, and its Ask page. |

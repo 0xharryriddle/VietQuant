@@ -15,7 +15,9 @@ vq_continuous_futures(
 \item{contracts}{Data frame with \code{symbol}, \code{day} (\code{Date}), \code{open}, \code{high},
 \code{low}, \code{close}, and optionally \code{volume}, \code{open_interest} and \code{expiry}
 (\code{Date}, one per contract). Without \code{expiry} the symbols must be VN30F
-codes (such as \code{"VN30F2612"}) whose expiry is derived.}
+codes (such as \code{"VN30F2612"}) whose expiry is derived. \code{day} and \code{expiry}
+may also be ISO text or \code{POSIXct}; a \code{POSIXct} gives the calendar day in its
+own time zone.}
 
 \item{roll}{\code{"expiry"} (roll \code{days_before} sessions before expiry),
 \code{"volume"} or \code{"oi"} (roll when the next contract's volume or open

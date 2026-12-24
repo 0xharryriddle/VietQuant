@@ -109,22 +109,40 @@ def _year_earlier(day: date) -> date:
         return day.replace(year=day.year - 1, day=28)
 
 
-def _target(period: str, frequency: str, transform: str) -> str | None:
-    """Period to compare with, or ``None`` for "the previous observation" (daily ``pop``)."""
-    kind = period_frequency(period)
-    if kind in _PER_YEAR:
-        back = _PER_YEAR[kind] if transform == "yoy" else 1
-        return _label(kind, _index(period, kind) - back)
-    day = date.fromisoformat(period)
-    if frequency == "W":
-        return (day - timedelta(days=364 if transform == "yoy" else 7)).isoformat()
-    if transform == "yoy":
-        return _year_earlier(day).isoformat()
-    return None
-
-
 _MONTHS = {"A": 12, "S": 6, "Q": 3, "M": 1}
 _TOLERANCE = timedelta(days=15)
+#: Days before the anniversary a daily ``yoy`` may look back for the last observation.
+_DAILY_YOY_DAYS = 7
+
+
+def _previous(
+    state: Mapping[str, MacroRow], current: MacroRow, frequency: str, transform: str
+) -> MacroRow | None:
+    """The row of ``state`` (period -> visible row) that ``current`` is compared with under
+    ``transform`` (``yoy``, ``pop`` or ``diff``), or ``None`` when it is not there.
+
+    Daily ``yoy`` takes the anniversary or, when that day has no observation (a weekend or a
+    holiday), the latest one up to seven days before it.  Daily ``pop`` takes the previous
+    observation; weekly series step 7 (``pop``) or 364 (``yoy``) days.
+    """
+    kind = period_frequency(current.period)
+    if kind == "D" and frequency in _MONTHS:
+        return _fiscal_previous(state, current, frequency, transform)
+    if kind in _PER_YEAR:
+        back = _PER_YEAR[kind] if transform == "yoy" else 1
+        return state.get(_label(kind, _index(current.period, kind) - back))
+    day = current.period_end
+    if frequency == "W":
+        return state.get((day - timedelta(days=364 if transform == "yoy" else 7)).isoformat())
+    if transform == "yoy":
+        anniversary = _year_earlier(day)
+        for back in range(_DAILY_YOY_DAYS + 1):
+            row = state.get((anniversary - timedelta(days=back)).isoformat())
+            if row is not None:
+                return row
+        return None
+    earlier = [r for r in state.values() if r.period_end < day]
+    return max(earlier, key=lambda r: r.period_end, default=None)
 
 
 def _months_back(day: date, months: int) -> date:
@@ -202,14 +220,7 @@ def _replay(
         if transform == "level":
             out[i] = _Aligned(current.value, current.period, current.pit)
             continue
-        if period_frequency(current.period) == "D" and frequency in _MONTHS:
-            previous = _fiscal_previous(state, current, frequency, transform)
-        elif (target := _target(current.period, frequency, transform)) is None:
-            # daily period over period: the previous visible observation
-            earlier = [r for r in state.values() if r.period_end < current.period_end]
-            previous = max(earlier, key=lambda r: r.period_end, default=None)
-        else:
-            previous = state.get(target)
+        previous = _previous(state, current, frequency, transform)
         if previous is None:
             out[i] = _Aligned(None, current.period, current.pit)
             continue
@@ -235,7 +246,8 @@ def align(
         the value itself;
     ``yoy``
         percent change against the same period one year earlier (``(x - y) / |y| * 100``;
-        ``None`` when that period is missing or zero);
+        ``None`` when that period is missing or zero); for daily series the same day a year
+        earlier or, if it has no value, the last observation up to seven days before it;
     ``pop``
         percent change against the previous period (previous observation for daily series;
         previous seven days for weekly ones; ``None`` when absent);

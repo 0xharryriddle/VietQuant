@@ -61,8 +61,8 @@ from decimal import Decimal, InvalidOperation
 from queue import Empty, SimpleQueue
 from typing import Any
 
-from vietquant.backtest.executors import board_quantity
 from vietquant.core.domain import Side, to_ns
+from vietquant.markets.base import board_quantity
 from vietquant.runtime.clock import LiveClock
 from vietquant.runtime.events import TimerEvent, split_instrument
 from vietquant.runtime.strategy import Strategy, to_decimal

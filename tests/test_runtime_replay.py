@@ -273,6 +273,56 @@ def test_recorded_session_replays_into_the_same_stream(tmp_path):
         list(read_jsonl(tmp_path / "missing.jsonl"))
 
 
+def test_merging_one_run_folder_twice_keeps_the_traded_volume(tmp_path):
+    import warnings
+
+    tape = [trade(1_700_000_000_000_000_000 + i, f"t{i}") for i in range(3)]
+    anonymous = trade(1_700_000_000_000_000_001, "", instrument="X:B")  # no trade id
+    sink = JsonlSink(tmp_path / "rec")
+    for event in merge_events(tape, [anonymous]):
+        sink.write(event)
+    sink.close()
+    assert sum(e.size for e in merge_events(tmp_path / "rec")) == 4
+    with pytest.warns(RuntimeWarning, match=r"dropped 3 event\(s\).*the first: trade t0 of X:A"):
+        twice = list(merge_events(tmp_path / "rec", tmp_path / "rec"))
+    # the three identified trades once; the trade without an id cannot be matched: kept twice
+    assert tags(twice) == ["t0", "t1", "", "", "t2"]
+    assert sum(e.size for e in twice) == 5
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        kept = tags(merge_events([trade(1, "x"), trade(2, "x")], [trade(3, "y")]))
+    assert kept == ["x", "x", "y"]  # a repeat inside one source is what the recorded run got
+
+
+def test_two_paper_runs_that_number_their_fills_alike_both_count():
+    def fill(ts, order, trade_id="PAPER-T1"):
+        return FillEvent(
+            ts_event=ts,
+            ts_init=ts,
+            client_order_id=order,
+            instrument="X:A",
+            side=Side.BUY,
+            price=Decimal(10),
+            quantity=Decimal(1),
+            trade_id=trade_id,
+        )
+
+    first, second = [fill(1, "A-1")], [fill(2, "B-1")]
+    assert list(merge_events(first, second)) == first + second
+    with pytest.warns(RuntimeWarning, match=r"dropped 1 event\(s\)"):  # one run read twice
+        assert list(merge_events(first, second, second)) == first + second
+
+
+def test_a_repeated_trade_is_recognised_for_an_hour():
+    hour = 3600 * 10**9
+    first = [trade(0, "a"), trade(hour - 1, "b"), trade(2 * hour, "c")]
+    again = [trade(hour - 2, "a"), trade(2 * hour - 2, "b"), trade(3 * hour + 1, "c")]
+    with pytest.warns(RuntimeWarning, match=r"dropped 2 event\(s\)"):
+        assert tags(merge_events(first, again[:2])) == ["a", "b", "c"]
+    late = [trade(5 * hour, "a")]  # far past the memory: nothing says it is the same trade
+    assert tags(merge_events(first, late)) == ["a", "b", "c", "a"]
+
+
 def test_gzip_member_boundaries_do_not_hide_events(tmp_path):
     sink = JsonlSink(tmp_path, compress=True, max_open_files=1)
     for i in range(4):

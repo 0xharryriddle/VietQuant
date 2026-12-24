@@ -2,25 +2,32 @@
 
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
 
 from vietquant.backtest.orders import OrderSpec
-from vietquant.core.domain import Contingency, ContingencyKind, Side, Trail, TrailKind
+from vietquant.core.domain import Contingency, ContingencyKind, Side, Trail, TrailKind, to_ns
+from vietquant.markets import get_market
 from vietquant.markets.base import (
     FeeSchedule,
     MarketRules,
+    PriceBand,
     TickLadder,
     TradingCalendar,
 )
+from vietquant.markets.vn import HOSE_STOCK_TICKS
 from vietquant.runtime.events import (
+    BookLevel,
+    BookSnapshot,
     FillEvent,
+    InstrumentStatus,
     LogEvent,
     OrderEvent,
     OrderState,
     QuoteTick,
+    StatusEvent,
     TradeTick,
     event_from_dict,
 )
@@ -170,6 +177,54 @@ def test_market_to_limit_takes_the_top_level_and_rests_the_remainder_at_that_pri
     assert probe.states(cid)[-1] is S.PARTIALLY_FILLED
     rt.process([trade(2, "9.95", "100")])  # a trade through the resting limit fills it, maker
     assert [(f.quantity, f.price, f.liquidity) for f in probe.fills][1:] == [(D(3), D(10), "maker")]
+    assert probe.states(cid)[-1] is S.FILLED
+
+
+def book(ts, asks, bids=(("24900", 100),)):
+    def levels(side):
+        return tuple(BookLevel(price=D(p), size=D(q)) for p, q in side)
+
+    return BookSnapshot(ts_event=ts, ts_init=ts, instrument=A, bids=levels(bids), asks=levels(asks))
+
+
+@pytest.mark.parametrize(
+    ("asks", "fills", "rests"),
+    [
+        # 300 at 25,000, then a limit one step above it: 25,050, where nothing is offered
+        ([("25000", 300), ("25100", 900)], [(300, 25_000)], 25_050),
+        # the step reaches the next level: it trades there, and the first level only once
+        ([("25000", 300), ("25050", 200)], [(300, 25_000), (200, 25_050)], 25_050),
+        # filled at the ceiling: there is no step above it to rest at
+        ([("26750", 300)], [(300, 26_750)], 26_750),
+        # a first trading day (±20%), which quotes do not say: the rest stays at the fill
+        ([("28000", 300)], [(300, 28_000)], 28_000),
+    ],
+)
+def test_a_market_to_limit_remainder_rests_a_step_past_the_last_price(asks, fills, rests):
+    hose = dict(
+        ticks=HOSE_STOCK_TICKS,
+        band=PriceBand(D("0.07")),
+        mtl_rest_ticks=1,
+        calendar=get_market("vn.hose").calendar,
+    )
+    rt, probe = build(**hose)
+    open_ns = to_ns(datetime(2026, 11, 9, 2, 30, tzinfo=UTC))  # 09:30 in Vietnam
+    opened = StatusEvent(
+        ts_event=open_ns,
+        ts_init=open_ns,
+        instrument=A,
+        status=InstrumentStatus.TRADING,
+        reference=D(25_000),
+    )
+    rt.process([opened, book(open_ns, asks)])
+    cid = send(rt, Side.BUY, 1000, "MTL")
+    assert [(f.quantity, f.price) for f in probe.fills] == fills
+    left = 1000 - sum(q for q, _ in fills)
+    # a trade at the resting price does not pass through it; one below it does
+    rt.process([trade(open_ns + 1, rests - 50, "5000")])
+    assert [(f.quantity, f.price, f.liquidity) for f in probe.fills][len(fills) :] == [
+        (left, rests, "maker")
+    ]
     assert probe.states(cid)[-1] is S.FILLED
 
 
@@ -334,8 +389,11 @@ def test_oms_allows_working_state_moves_and_rejects_moves_out_of_terminal_states
         oms.on_order_event(OrderEvent(client_order_id=cid, state=state, **base))
         assert order.state is state
     oms.on_order_event(OrderEvent(client_order_id=cid, state=S.CANCELED, **base))
+    # a working report that trails the cancel is superseded; another terminal state is refused
+    assert oms.on_order_event(OrderEvent(client_order_id=cid, state=S.TRIGGERED, **base)) is None
+    assert order.state is S.CANCELED
     with pytest.raises(InvalidTransition):
-        oms.on_order_event(OrderEvent(client_order_id=cid, state=S.TRIGGERED, **base))
+        oms.on_order_event(OrderEvent(client_order_id=cid, state=S.EXPIRED, **base))
     assert order.request().spec.trigger_price == D(5)  # type: ignore[attr-defined]
 
 

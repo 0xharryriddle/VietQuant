@@ -1,0 +1,123 @@
+{
+  "artifacts": [],
+  "card_sha256": "f5e8a102af3e7b7378177100d7239e06d0845d0a23d7844fde9bdc9e0a10c1d7",
+  "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±7% band, there were 324 limit-up closes on 215 days, 215 of them with other names that did not hit to compare; on those days the next 5-day return of the names that hit averaged 1.03% against 0.18% for the other names (one-sided p = 0.067), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.159,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.177
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 215,
+    "pbo": null,
+    "rejection_rule": "A hit is a close-to-close move of at least 98% of the venue's price band. Each event day is one observation: the forward return of the names that hit minus that of the other names on the same day. Reject unless the one-sided p-value of its mean (Bartlett error over the horizon) is below 0.05; fewer than 10 event days is inconclusive.",
+    "statistical_tests": 1,
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "After a stock closes limit-up (vn.hose), its next 5-day return is higher than that of the other names on the same day (continuation). Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-b88a9946c5fc",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Synthetic prices are not clamped by the band: a hit is a close-to-close move of at least 98% of the band.",
+    "Each event day is one observation (names that hit minus the other names that day); a Bartlett error allows for overlapping 5-day windows. Days on which every name hit have no comparison and are left out.",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "limit-up",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_events",
+      "label": "Limit hits",
+      "unit": "int",
+      "value": 324
+    },
+    {
+      "context": "limit-up",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_hit_days",
+      "label": "Days with a hit",
+      "unit": "int",
+      "value": 215
+    },
+    {
+      "context": "bar 10",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_event_days",
+      "label": "Event days",
+      "unit": "int",
+      "value": 215
+    },
+    {
+      "context": "5d",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_after",
+      "label": "Mean after event",
+      "unit": "pct",
+      "value": 0.010281103879775174
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_other",
+      "label": "Mean, other names same day",
+      "unit": "pct",
+      "value": 0.0017717048714242757
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "One-sided p-value",
+      "unit": "number",
+      "value": 0.06745526871009389
+    },
+    {
+      "context": "vn.hose",
+      "decimals": 0,
+      "headline": false,
+      "key": "band",
+      "label": "Price band",
+      "unit": "pct",
+      "value": 0.07
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run vn-trend-after-limit-up --lang en --seed 7",
+    "config_hash": "d53e29aca8ca234cd09acb3ed56012a5f69e7292c16821c96966cc3bccb996f0",
+    "data": {
+      "fingerprint": "5f196d5482957024c466977c6cc0657349574950e038c5c7615cb99753c3bc70",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5f196d5482",
+    "seed": 7
+  },
+  "question": "Does the trend continue for a week after a HOSE limit-up?",
+  "result_sha256": "b88a9946c5fc30ab219957965d02e8533958b6d60c37212ad44ba43f0b8d57fd",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "price_band",
+    "recipe:vn-trend-after-limit-up"
+  ],
+  "title": "[Synthetic data] Trend after a limit-up",
+  "verdict": "not_supported"
+}

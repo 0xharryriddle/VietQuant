@@ -316,6 +316,18 @@ def test_fetch_ingests_with_fake_provider(tmp_path: Path, monkeypatch: pytest.Mo
         call(session, "macro_fetch", concept="cpi_yoy")
 
 
+def test_fetch_concept_for_a_comma_list_of_countries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vietquant.cli import macro as cli
+
+    monkeypatch.setattr(cli, "make_provider", lambda name: FakeProvider())
+    session = make_session(tmp_path, macro_store=tmp_path / "new.sqlite", allow_network=True)
+    out = call(session, "macro_fetch", concept="gdp_nominal_usd", region="VNM, THA")
+    rows = out["concept_sync"]["rows"]
+    assert [(r["area"], r["status"]) for r in rows] == [("VNM", "ok"), ("THA", "ok")]
+
+
 def test_resources_and_templates(session: ResearchSession) -> None:
     registry = session.registry
     uris = {r.uri for r in registry.list_resources()}

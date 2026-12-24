@@ -7,7 +7,7 @@ Anything that wants to add endpoints (the live runtime node, for example) provid
     def register_routes(table: RouteTable, server: ApiServer) -> None:
         table.add(
             "POST", "/nodes/{name}/halt", halt_handler,
-            role="trader", summary="Halt a node", tags=("nodes",),
+            role="halt", summary="Halt a node", tags=("nodes",),
             response={"type": "object"},
         )
         server.hub.add_topic("node")  # WebSocket topics "node" and "node:<anything>"
@@ -17,6 +17,7 @@ handler is ``async def handler(req: Request) -> dict | Response``; it may raise
 :class:`ApiError`.  ``req.server.hub.publish(topic, event_dict, owner=None)`` pushes a
 ``runtime.events`` JSON dict to WebSocket subscribers; ``req.server.jobs.submit(...)`` runs
 blocking work on the bounded job pool.  Every route registered is listed in ``/openapi.json``.
+``role`` names the permission a route needs (:data:`vietquant.server.auth.PERMISSIONS`).
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from importlib import metadata
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
-from vietquant.server.auth import Principal
+from vietquant.server.auth import PERMISSIONS, Principal
 
 if TYPE_CHECKING:
     from vietquant.server.app import ApiServer
@@ -164,8 +165,8 @@ class RouteTable:
     ) -> Route:
         if method not in ("GET", "POST", "PUT", "DELETE") or not path.startswith("/"):
             raise ValueError(f"invalid route {method} {path}")
-        if role not in ("read", "trader"):
-            raise ValueError("role must be 'read' or 'trader'")
+        if role not in PERMISSIONS:
+            raise ValueError(f"role must be one of {list(PERMISSIONS)}")
         if any(r.method == method and r.path == path for r in self._routes):
             raise ValueError(f"route {method} {path} is already registered")
         if not summary:
@@ -251,7 +252,9 @@ def restrict_data(spec: object, workspace: str | None, where: str) -> None:
     """Allow only ``synthetic`` data or a workspace-relative ``csv``; no parquet/sql/plugins."""
     if not isinstance(spec, dict):
         return  # the config parser reports the shape error
-    extra = set(spec) - {"synthetic", "csv", "instruments"}
+    from vietquant.lab.untrusted import UNTRUSTED_DATA_FORMS
+
+    extra = set(spec) - UNTRUSTED_DATA_FORMS
     if extra:
         raise ApiError(
             400,
@@ -336,7 +339,9 @@ async def _run(req: Request, kind: str, fn: Callable[[], dict[str, Any]]) -> dic
         with untrusted_sql():
             return fn()
 
-    job = req.server.jobs.submit(kind, confined, req.principal.name)
+    jobs = req.server.jobs
+    assert jobs is not None  # ApiServer.start creates it before serving any request
+    job = jobs.submit(kind, confined, req.principal.name)
     if req.flag("async"):
         return Response(202, dumps({"job": job.public()}), headers={"Location": f"/jobs/{job.id}"})
     await job.finished.wait()
@@ -366,27 +371,34 @@ async def _version_handler(req: Request) -> dict[str, Any]:
 
 
 async def _markets(req: Request) -> dict[str, Any]:
+    """Every profile with its trading status (``suspended``, ``suspended_from``,
+    ``halt_reason``): a market that ended, such as ``vn.hnx`` after 2026-12-23, says so."""
     from vietquant import markets
+    from vietquant.markets.rulebook import halt_status
 
     out: list[dict[str, Any]] = []
     for market_id in markets.list_markets():
         try:
             rules = markets.get_market(market_id)
+            status = halt_status(markets.get_rulebook(market_id))
         except Exception as exc:  # a profile that fails to build is reported, not hidden
             out.append({"id": market_id, "error": f"{type(exc).__name__}: {exc}"})
         else:
-            out.append({"id": rules.id, "name": rules.name, "currency": rules.currency})
+            out.append({"id": rules.id, "name": rules.name, "currency": rules.currency, **status})
     return {"markets": out}
 
 
 async def _market(req: Request) -> dict[str, Any]:
     from vietquant import markets
+    from vietquant.markets.rulebook import halt_status
 
     market_id = req.params["id"]
-    if market_id not in markets.list_markets():
+    if market_id not in markets.list_rulebooks():  # markets and ids like "vn.hnx->vn.hose"
         raise ApiError(404, "not_found", f"Unknown market {market_id!r}.")
     try:
-        return _json_ready(markets.get_market(market_id).describe())
+        status = halt_status(markets.get_rulebook(market_id))
+        rules = markets.resolve_market(market_id)
+        return _json_ready({**rules.describe(), "id": market_id, **status})
     except Exception as exc:
         raise ApiError(500, "market_unavailable", f"{type(exc).__name__}: {exc}") from None
 
@@ -488,11 +500,15 @@ async def _rl_experiment(req: Request) -> dict | Response:
 
 
 async def _jobs(req: Request) -> dict[str, Any]:
-    return {"jobs": [job.public() for job in req.server.jobs.owned_by(req.principal.name)]}
+    jobs = req.server.jobs
+    assert jobs is not None  # ApiServer.start creates it before serving any request
+    return {"jobs": [job.public() for job in jobs.owned_by(req.principal.name)]}
 
 
 async def _job(req: Request) -> dict[str, Any]:
-    job = req.server.jobs.get(req.params["id"], req.principal.name)
+    jobs = req.server.jobs
+    assert jobs is not None  # ApiServer.start creates it before serving any request
+    job = jobs.get(req.params["id"], req.principal.name)
     if job is None:
         raise ApiError(404, "not_found", "Unknown job.")
     return {"job": job.public(include_result=True)}
@@ -628,7 +644,8 @@ async def _macro_regions(req: Request) -> dict[str, Any]:
     from vietquant.macro import regions
 
     try:
-        on = date.fromisoformat(_query(req, "on")) if _query(req, "on") else None
+        on_text = _query(req, "on")
+        on = date.fromisoformat(on_text) if on_text else None
         group = _query(req, "group")
         if group is None:
             return {"groups": {n: len(regions.members(n, on)) for n in regions.group_names()}}

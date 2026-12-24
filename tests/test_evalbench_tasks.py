@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from vietquant.evalbench import tasks
 from vietquant.evalbench.tasks import BenchError, Item, build, format_answer, load_items
 from vietquant.markets import get_market
 from vietquant.training.records import Answer
-from vietquant.training.tasks import generate
+from vietquant.training.tasks import generate, list_generators
 from vietquant.training.verify import score
 from vietquant.trapbench.traps import TRAPS
 
@@ -63,8 +64,8 @@ def test_sha_changes_when_a_key_changes(task_set: tasks.TaskSet) -> None:
     items = list(task_set.items)
     first = items[0]
     wrong = replace(first, answer=Answer("number", float(first.answer.value) + 1.0))
-    assert tasks.sha256_of([wrong, *items[1:]]) != task_set.sha256
-    assert tasks.sha256_of(items) == task_set.sha256
+    assert replace(task_set, items=(wrong, *items[1:])).sha256 != task_set.sha256
+    assert replace(task_set, items=tuple(items)).sha256 == task_set.sha256
 
 
 def test_unknown_version_and_filters_are_rejected(task_set: tasks.TaskSet) -> None:
@@ -232,6 +233,32 @@ def test_settlement_items_use_the_rule_in_force_on_the_trade_date(
         )
 
 
+@pytest.mark.parametrize(
+    ("trade", "first_sale"),
+    # The T+2 cycle applied to settlements from Monday 2022-08-29 (VSD), so the T+3-era trades
+    # of Thursday 25 and Friday 26 August released on 29 and 30 August, not 30 and 31.
+    [("2022-08-25", "2022-08-29"), ("2022-08-26", "2022-08-30"), ("2022-08-24", "2022-08-29")],
+)
+def test_a_settlement_item_across_the_t2_cut_over_follows_the_share_release(
+    trade: str, first_sale: str
+) -> None:
+    from datetime import date
+
+    from vietquant.evalbench import _items_vn
+
+    class Pick:
+        """Draws the 2022 window, then the trade date under test."""
+
+        def choice(self, seq: list[object]) -> object:
+            wanted = date.fromisoformat(trade)
+            for value in seq:
+                if value == wanted or (isinstance(value, tuple) and value[0] <= wanted <= value[1]):
+                    return value
+            raise AssertionError(f"{trade} is not offered")
+
+    assert _items_vn._settle(Pick()).answer.value == first_sale  # type: ignore[arg-type]
+
+
 def test_deflated_sharpe_ranking_items_match_the_function(task_set: tasks.TaskSet) -> None:
     import math
     import re
@@ -301,3 +328,125 @@ def test_item_from_dict_rejects_bad_rows() -> None:
             Item.from_dict({**good, key: bad})
     with pytest.raises(BenchError, match="missing 'prompt'"):
         Item.from_dict({k: v for k, v in good.items() if k != "prompt"})
+
+
+# ---------------------------------------------------------------------- v2
+
+
+def test_v2_keeps_the_v1_shape_and_v1_is_built_as_published(task_set: tasks.TaskSet) -> None:
+    v2 = build("v2")
+    assert v2.counts() == task_set.counts() and len({i.id for i in v2.items}) == len(v2)
+    assert (task_set.policy, v2.policy) == ("answer/1", "answer/2")
+    assert not any("family" in i.meta for i in task_set.items)  # v1 items are unchanged
+    reworded = {
+        "methods:lookahead_audit_method",
+        "vn_rules:band:0",
+        "vn_rules:band:2",
+        "vn_rules:tick_cost:0",
+    }
+    curated_v1 = [(i.id, i.answer) for i in task_set.items if i.category != "quant"]
+    curated_v2 = [(i.id, i.answer) for i in v2.items if i.category != "quant"]
+    assert curated_v1 == curated_v2  # only quant problems are redrawn
+    prompts_v1 = {i.id: i.prompt for i in task_set.items if i.category != "quant"}
+    changed = [i for i in v2.items if i.category != "quant" and prompts_v1[i.id] != i.prompt]
+    assert {i.group for i in changed} == reworded  # an option and the HNX items are reworded
+    for item in v2.items:
+        assert score(item.answer, format_answer(item.answer, item.lang), policy="answer/2") == 1.0
+
+
+def test_v1_hash_is_the_hash_of_the_published_results(task_set: tasks.TaskSet) -> None:
+    published = {
+        json.loads(path.read_text(encoding="utf-8"))["task_set"]["sha256"]
+        for path in (Path(__file__).parents[1] / "public" / "evalbench").glob("*.json")
+    }
+    # the last bits of a few keys depend on the Python version and the platform's math library
+    assert published == {task_set.sha256}
+    k = next(n for n, i in enumerate(task_set.items) if i.answer.type == "number")
+    items = list(task_set.items)
+    key = items[k].answer.value
+    items[k] = replace(items[k], answer=replace(items[k].answer, value=math.nextafter(key, 9e9)))
+    assert tasks.TaskSet("v1", tuple(items)).sha256 == task_set.sha256
+    items[k] = replace(items[k], answer=replace(items[k].answer, value=key * (1 + 1e-9)))
+    assert tasks.TaskSet("v1", tuple(items)).sha256 != task_set.sha256
+
+
+def test_v2_rewords_the_lookahead_audit_option_and_v1_keeps_the_published_text(
+    task_set: tasks.TaskSet,
+) -> None:
+    group = "methods:lookahead_audit_method"
+    for v1, v2 in zip(
+        (i for i in task_set.items if i.group == group),
+        (i for i in build("v2").items if i.group == group),
+        strict=True,
+    ):
+        first, rest = (
+            ("re-runs the strategy on data truncated at each date", "reruns the strategy with")
+            if v1.lang == "en"
+            else ("trên dữ liệu bị cắt tại từng ngày", "bỏ dữ liệu tương lai")
+        )
+        assert first in v1.prompt and rest not in v1.prompt
+        assert rest in v2.prompt and first not in v2.prompt
+        line = next(x for x in v2.prompt.splitlines() if rest in x)
+        assert line.startswith(f"{v2.answer.value}. ")  # the reworded option is still the key
+
+
+def test_v2_hnx_questions_name_the_last_hnx_session(task_set: tasks.TaskSet) -> None:
+    # HNX shares stop trading after 2026-12-23 and move to HOSE (vietquant.markets.vn_history):
+    # an undated HNX rule has no current answer, so v2 asks it on that day; v1 stays as published
+    v2 = build("v2")
+    hnx_v1 = [i for i in task_set.items if i.category != "quant" and "HNX" in i.prompt]
+    hnx_v2 = [i for i in v2.items if i.category != "quant" and "HNX" in i.prompt]
+    assert hnx_v1 and [i.id for i in hnx_v1] == [i.id for i in hnx_v2]
+    for old, new in zip(hnx_v1, hnx_v2, strict=True):
+        day = "23 Dec 2026" if new.lang == "en" else "23/12/2026"
+        assert day not in old.prompt and day in new.prompt, new.id
+
+
+def test_v2_quant_problems_come_from_the_heldout_partition() -> None:
+    from vietquant.training import identity
+
+    quant = [i for i in build("v2").items if i.category == "quant"]
+    assert {i.meta["generator"] for i in quant} == set(tasks.QUANT_GENERATORS)
+    for item in quant:
+        example = generate(item.meta["generator"], seed=item.meta["seed"], lang=item.lang)
+        assert (example.prompt, example.answer) == (item.prompt, item.answer)
+        assert item.meta["input_digest"] == example.meta["input_digest"]
+        assert identity.is_heldout(item.meta["input_digest"])
+        assert item.meta["family"] == item.meta["generator"]
+
+
+def test_v2_items_declare_their_training_bank_families() -> None:
+    v2 = build("v2")
+    overlap = v2.family_overlap()
+    assert overlap["quant"] == {"items": 136, "bank_family": 136}
+    by_family = {i.meta["family"]: i.meta["bank_families"] for i in v2.items}
+    assert by_family["methods:lookahead"] == ["concept_lookahead"]
+    assert by_family["vn_rules:settle"] == ["vn_settlement_date"]
+    assert by_family["methods:dsr_rank"] == ["deflated_sharpe"]
+    assert by_family.get("traps:limit_lock") == []  # no bank generator poses that trap
+    bank = {g.name for g in list_generators()}
+    for name, generators in tasks.BANK_FAMILIES.items():
+        assert name in by_family, name  # every declared family has items
+        assert generators and set(generators) <= bank, name
+
+
+def test_the_hash_at_12_digits_survives_last_bit_float_drift() -> None:
+    # the 3.11 and 3.12 values of the same trap oracle (sum() changed in Python 3.12)
+    items = list(build("v2").items)
+    k = next(n for n, i in enumerate(items) if i.answer.type == "number")
+    old, new = list(items), list(items)
+    old[k] = replace(items[k], answer=replace(items[k].answer, value=-0.4914847008843437))
+    new[k] = replace(items[k], answer=replace(items[k].answer, value=-0.4914847008843425))
+    assert tasks.sha256_of(old, stable_floats=True) == tasks.sha256_of(new, stable_floats=True)
+    assert tasks.sha256_of(old) != tasks.sha256_of(new)
+
+
+def test_v2_lockbox_item_names_the_current_force_rule_and_v1_keeps_its_text(
+    task_set: tasks.TaskSet,
+) -> None:
+    v1 = next(i for i in task_set.items if i.group == "methods:of_lockbox_peek")
+    v2 = next(i for i in build("v2").items if i.group == "methods:of_lockbox_peek")
+    published = "vietquant.research.study LockboxSpent; lockbox_open force=true contaminates"
+    assert v1.source == published
+    assert "lockbox_open tool refuses force" in v2.source and "force=True" in v2.source
+    assert (v2.id, v2.prompt, v2.answer) == (v1.id, v1.prompt, v1.answer)

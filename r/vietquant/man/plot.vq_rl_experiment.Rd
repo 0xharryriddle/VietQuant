@@ -28,6 +28,12 @@ the same as a \code{ggplot}.
 }
 \examples{
 \dontrun{
+ex <- vq_rl_experiment(list(
+  env = list(id = "vietquant/Execution-v0", config = list(quantity = 20, horizon_s = 5)),
+  agent = list(name = "reinforce"),
+  train = list(episodes = 40, eval_every = 20, eval_episodes = 3),
+  evaluate = list(episodes = 6, n_boot = 100)
+))
 plot(ex)
 plot(ex, "comparison")
 }

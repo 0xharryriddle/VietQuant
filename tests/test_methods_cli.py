@@ -49,6 +49,18 @@ def test_conformal_var_reports_the_backtest(
     assert table.read_text().startswith("t,loss,var")
 
 
+def test_out_refuses_to_replace_the_input(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    rng = random.Random(1)
+    data = write(tmp_path / "r.csv", {"ret": [rng.gauss(0, 0.01) for _ in range(300)]})
+    before = data.read_bytes()
+    same = tmp_path / "." / "r.csv"  # another spelling of the same file
+    code, out, err = run(capsys, "conformal-var", str(data), "--warmup", "50", "--out", str(same))
+    assert code == 2 and out == "" and f"--out {same} is an input of this command" in err
+    assert data.read_bytes() == before
+
+
 def test_forecast_compare_prefers_the_better_forecast(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
@@ -137,4 +149,4 @@ def test_invalid_input_exits_2(
     code, out, err = run(capsys, *(a.replace("{data}", str(data)) for a in argv))
     assert code == 2 and out == "" and err.startswith("vietquant: error: ") and message in err
     code, _, err = run(capsys, "conformal-var", str(tmp_path / "missing.csv"))
-    assert code == 2 and "unable to read" in err
+    assert code == 2 and f"cannot read {tmp_path / 'missing.csv'}: No such file" in err

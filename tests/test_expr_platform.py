@@ -6,6 +6,7 @@ import argparse
 import math
 import statistics
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import pytest
 
@@ -213,6 +214,30 @@ def test_cache_hit_equals_recompute_bitwise_and_keys_on_inputs(tmp_path, data):
     assert k1 != cache.key(text, data, engine="python", vwap="typical")
 
 
+def test_strict_cache_cannot_substitute_a_different_close_for_the_same_symbol(tmp_path):
+    cache = ExprCache(tmp_path, strict=True)
+    for close, volume in ((12, 34), (123, 4), (12, 34)):
+        bar = Bar("A", 1, Decimal(100), Decimal(200), Decimal(1), Decimal(close), Decimal(volume))
+        data = MarketData.from_bars([bar])
+        result = cache.evaluate("$close", data, engine="python")
+        assert result["value"] == (close,)
+        assert result == compile_expr("$close").evaluate(data, engine="python")
+    assert (cache.stats.misses, cache.stats.hits) == (2, 1)
+
+
+def test_explicit_fingerprint_does_not_reuse_a_legacy_cache_key(tmp_path, data, monkeypatch):
+    from vietquant.features import cache as storage
+
+    cache = ExprCache(tmp_path, strict=True)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(storage, "_VERSION", 1)
+        key = cache.key("$close", data, engine="python", fingerprint="precomputed")
+        cache.path(key).write_bytes(b"VQEXPR1\n")
+    result = cache.evaluate("$close", data, engine="python", fingerprint="precomputed")
+    assert result == compile_expr("$close").evaluate(data, engine="python")
+    assert cache.stats.misses == 1 and cache.stats.corrupt == 0
+
+
 def test_cache_numpy_and_python_entries_are_separate(tmp_path, data):
     pytest.importorskip("numpy")
     cache = ExprCache(tmp_path / "c")
@@ -356,6 +381,34 @@ def test_cli_eval_and_mine(tmp_path, capsys, data):
     out = capsys.readouterr().out
     assert "candidates recorded" in out and "dsr=" in out
     assert (tmp_path / "lb.csv").read_text().startswith("rank,expr,hash")
+
+
+def test_cli_outputs_refuse_to_replace_the_bars(tmp_path, capsys, data):
+    from vietquant.cli.factor import run_factor
+
+    path = _csv(tmp_path, data)
+    before = path.read_bytes()
+    for argv in (
+        ["factor", "eval", "Mean($close, 3)", "--data", str(path), "--out", str(path)],
+        ["factor", "mine", "--data", str(path), "--study", "s", "--store", str(tmp_path / "e.db"),
+         "--html", str(path)],
+    ):  # fmt: skip
+        assert run_factor(_parser().parse_args(argv)) == 2
+        assert f"{path} is an input of this command" in capsys.readouterr().err
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("tail", ["0", "-2"])
+def test_cli_eval_rejects_a_tail_below_one(tmp_path, capsys, data, tail):
+    from vietquant.cli.factor import run_factor
+
+    path = _csv(tmp_path, data)
+    args = _parser().parse_args(
+        ["factor", "eval", "Mean($close, 3)", "--data", str(path), "--tail", tail]
+    )
+    assert run_factor(args) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and f"--tail must be at least 1, got {tail}" in captured.err
 
 
 class Halve(processors_module.Processor):

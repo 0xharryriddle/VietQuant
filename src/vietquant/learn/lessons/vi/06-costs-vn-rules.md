@@ -61,9 +61,11 @@ phí khi mua 1.000 cổ phiếu giá 25.000 và bán giá 27.000: 37500 67500 t�
 
 Các con số cho thấy:
 
-- **Biên độ.** Cổ phiếu HOSE chỉ được dao động tối đa ±7% so với giá tham chiếu (HNX ±10%, UPCoM
-  ±15%), làm tròn theo bước giá; ngày giao dịch đầu tiên sau niêm yết dùng biên độ rộng hơn. Giá
-  sàn và giá trần là giới hạn nơi lệnh được khớp, không phải dự đoán.
+- **Biên độ.** Cổ phiếu HOSE chỉ được dao động tối đa ±7% so với giá tham chiếu (UPCoM ±15%), làm
+  tròn theo bước giá; ngày giao dịch đầu tiên sau niêm yết dùng biên độ rộng hơn. Giá sàn và giá
+  trần là giới hạn nơi lệnh được khớp, không phải dự đoán. HNX (±10%) có phiên giao dịch cổ phiếu
+  cuối cùng ngày 2026-12-23; cổ phiếu của sàn tạm ngừng hai ngày rồi giao dịch trên HOSE từ ngày
+  2026-12-28.
 - **Bước giá.** Trên HOSE, bước giá là 10 đồng dưới 10.000 đồng, 50 đồng từ 10.000 đến 49.950 đồng
   và 100 đồng từ 50.000 đồng (ETF và chứng quyền có bảo đảm khác).
 - **Thanh toán.** Cổ phiếu đã mua chỉ bán được sau khi thanh toán xong, hai ngày giao dịch sau

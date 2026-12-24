@@ -91,6 +91,19 @@ def test_feed_latency_rows_from_hand_events() -> None:
     assert m.entry(1100, ORD) == 210
 
 
+def test_a_local_clock_behind_the_venue_gives_no_rejected_row() -> None:
+    """A clock 50 ns behind: the replay shows each event at its exchange stamp, so the feed
+    latency is 0, not -50, and an order is accepted (a negative offset still rejects)."""
+    from vietquant.hft import Event
+
+    events = [Event(1, 1000, 950, 1, 100, 1), Event(1, 2000, 1950, 1, 100, 1)]
+    rows = order_latency_table_from_feed(events, offset_resp_ns=5, window_ns=1000)
+    assert rows == [(950, 950, 955), (1950, 1950, 1955)]
+    assert FeedLatency.from_events(events, window_ns=1000).entry(950, ORD) == 0
+    (rejected, _) = order_latency_table_from_feed(events, offset_entry_ns=-10, window_ns=1000)
+    assert rejected[1] == 0
+
+
 def test_cubic_latency_properties() -> None:
     m = CubicLatency(1000, seed=4)
     draws = [m.entry(0, ORD) for _ in range(20_000)]

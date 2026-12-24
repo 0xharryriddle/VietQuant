@@ -61,9 +61,10 @@ fees on buying 1,000 at 25,000 and selling at 27,000: 37500 67500 total 105000
 
 What the numbers show:
 
-- **Band.** HOSE stocks may move at most ±7% from the reference price (HNX ±10%, UPCoM ±15%),
-  rounded to the tick; a first listing day uses a wider band. The floor and ceiling are limits on
-  where an order can match, not predictions.
+- **Band.** HOSE stocks may move at most ±7% from the reference price (UPCoM ±15%), rounded to
+  the tick; a first listing day uses a wider band. The floor and ceiling are limits on where an
+  order can match, not predictions. HNX (±10%) holds its last share session on 2026-12-23; its
+  stocks are suspended for two days and trade on HOSE from 2026-12-28.
 - **Tick.** On HOSE the tick is 10 VND below 10,000 VND, 50 VND from 10,000 to 49,950 VND and 100
   VND from 50,000 VND (ETFs and covered warrants differ).
 - **Settlement.** Shares bought can be sold only after they settle, two trading days later

@@ -450,10 +450,99 @@ def test_a_kill_switch_armed_in_the_state_dir_blocks_restarts_but_not_run(tmp_pa
         with pytest.raises(SessionError) as refused:
             await second.start("t", by="restart")
         assert "kill switch is armed" in refused.value.fields["error"]
-        await second.start("t", minutes=1, by="42")  # /run: a person's decision re-arms
+        with pytest.raises(SessionError) as unnamed:  # a person, but nobody named the re-arm
+            await second.start("t", minutes=1, by="42")
+        assert "kill switch is armed" in unnamed.value.fields["error"]
+        # /run by someone with the re-arm permission: audited, then re-armed
+        await second.start("t", minutes=1, by="42", rearm_by="telegram:42")
+        audit = (config.state_dir / "killswitch" / "t.audit.jsonl").read_text()
+        assert '"action": "rearm"' in audit and '"by": "telegram:42"' in audit
         await second.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_live_kill_of_the_config_stops_a_running_session_and_a_rearm_clears_it(
+    tmp_path, monkeypatch
+) -> None:
+    import argparse
+
+    import test_runtime_reconcile as fakes
+
+    from vietquant.bot.sessions import SessionManager
+    from vietquant.cli.live import add_live_parser, run_live
+    from vietquant.runtime.node import TradingNode
+
+    def live(*argv: str) -> int:
+        parser = argparse.ArgumentParser(prog="vietquant")
+        add_live_parser(parser.add_subparsers(dest="command", required=True))
+        return run_live(parser.parse_args(["live", *argv]))
+
+    (tmp_path / "grid.json").write_text(json.dumps(fakes.node_config(name="grid")))
+    config = BotConfig.from_dict(
+        {
+            "users": {"42": "admin"},
+            "state_dir": str(tmp_path / "state"),
+            "lang": "en",
+            "sessions": {"t": {"config": "grid.json", "rules": "config"}},
+            "reports": {"every_min": 0},
+        },
+        base_dir=tmp_path,
+    )
+    request = tmp_path / "vietquant-kill-grid"  # what `live kill grid.json` creates
+
+    def sessions() -> SessionManager:
+        feed = fakes.FakeFeed([fakes.quote(), 30.0])
+        return SessionManager(
+            config,
+            node_factory=lambda cfg, **kw: TradingNode(cfg, **{**kw, "rules": {"*": fakes.RULES}}),
+            provider_factory=fakes.factory(feed, **{"fake-broker": fakes.FakeBroker()}),
+        )
+
+    async def scenario() -> None:
+        first = sessions()
+        session = await first.start("t", minutes=5, by="42")
+        await wait_until(lambda: session.node.runtime._started)
+        assert live("kill", str(tmp_path / "grid.json"), "--reason", "emergency") == 0
+        await wait_until(lambda: session.node.runtime.risk.killed)
+        assert "emergency" in session.node.runtime.risk.kill_reason
+        first.stop("t")
+        await session.task
+        assert first.kill_armed("t") is not None  # /run asks for the re-arm permission
+        with pytest.raises(SessionError) as refused:
+            await first.start("t", minutes=1, by="42")
+        assert "kill switch is armed" in refused.value.fields["error"]
+        real_unlink = Path.unlink
+
+        def unlink(path: Path, missing_ok: bool = False) -> None:  # a read-only config folder
+            if path == request:
+                raise PermissionError(13, "Permission denied", str(path))
+            real_unlink(path, missing_ok=missing_ok)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "unlink", unlink)
+            with pytest.raises(SessionError) as failed:
+                await first.start("t", minutes=1, by="42", rearm_by="telegram:42")
+        assert "PermissionError" in failed.value.fields["error"]
+        state = json.loads((config.state_dir / "killswitch" / "t.json").read_text())
+        assert state["armed"] is True and request.exists()  # the failed re-arm cleared nothing
+        await first.shutdown()
+
+        second = sessions()
+        again = await second.start("t", minutes=1, by="42", rearm_by="telegram:42")
+        assert not request.exists()  # the audited re-arm of /run removed the request too
+        await wait_until(lambda: again.node.runtime._started)
+        assert live("kill", str(tmp_path / "grid.json")) == 0
+        await wait_until(lambda: again.node.runtime.risk.killed)
+        second.resume("t", by="telegram:42")  # /resume while it runs
+        assert not request.exists()
+        await asyncio.sleep(0.1)  # several polls of the request files
+        assert not again.node.runtime.risk.killed
+        await second.shutdown()
+
+    asyncio.run(scenario())
+    audit = (config.state_dir / "killswitch" / "t.audit.jsonl").read_text()
+    assert str(request) in audit  # each removal of the request file is audited
 
 
 def test_a_session_that_fails_to_start_is_reported_and_retried(tmp_path, monkeypatch) -> None:
@@ -1161,6 +1250,36 @@ def test_the_child_wrapper_lowers_priority_and_caps_memory_then_runs_vietquant(t
     assert run.returncode == 0 and "usage: vietquant bot check" in run.stdout
 
 
+def test_the_child_wrapper_reports_limits_the_platform_refuses_then_runs(
+    monkeypatch, capsys
+) -> None:
+    import resource
+
+    from vietquant.bot import _child
+
+    def refuse_nice(increment: int) -> int:
+        raise PermissionError(1, "Operation not permitted")
+
+    def refuse_limit(kind: int, limits: tuple[int, int]) -> None:
+        raise ValueError("current limit exceeds maximum limit")  # what macOS raises
+
+    ran: list[list[str]] = []
+    monkeypatch.setattr(sys, "argv", list(sys.argv))  # main() replaces it
+    monkeypatch.setattr(os, "nice", refuse_nice)
+    monkeypatch.setattr(resource, "setrlimit", refuse_limit)
+    monkeypatch.setattr(_child.runpy, "run_module", lambda *a, **k: ran.append(list(sys.argv)))
+    _child.main(["768", "bot", "check", "--help"])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        "note: priority not lowered (PermissionError: [Errno 1] Operation not permitted)",
+        "note: memory limit of 768 MB not applied (ValueError: current limit exceeds maximum "
+        "limit); only the container's own limit, if any, bounds this job",
+    ]
+    assert ran == [["vietquant", "bot", "check", "--help"]]  # the job still runs
+    assert _child.apply_limits(0) == ["priority not lowered (PermissionError: [Errno 1] "
+                                      "Operation not permitted)"]  # fmt: skip
+
+
 # -- the node syncs its recording while it runs; config keys ---------------------------------
 
 
@@ -1250,7 +1369,7 @@ def test_run_by_hand_starts_from_the_config_and_clears_the_saved_set_values(tmp_
         assert saved["held"] == "paused" and saved["params"] == {"xv-btc.half_spread_bps": "3"}
 
         second = manager(config)
-        session = await second.start("t", minutes=30, by="42")  # /run
+        session = await second.start("t", minutes=30, by="42", rearm_by="telegram:42")
         strategy = session.tunable_strategies()[0]
         assert strategy.params()["half_spread_bps"] == D(2)  # the config's value, not 3
         assert "params" not in json.loads((config.state_dir / "sessions.json").read_text())["t"]

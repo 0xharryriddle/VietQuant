@@ -235,8 +235,9 @@ def latency_from_orders(orders: Sequence[RealOrder]) -> ConstantLatency:
     return ConstantLatency(max(entry, 0), resp)
 
 
-def implied_fee_model(orders: Sequence[RealOrder]) -> FeeModel:
-    """Maker and taker bps implied by the recorded fees (median of ``fee / notional``).
+def implied_fee_model(orders: Sequence[RealOrder], *, multiplier: Decimal) -> FeeModel:
+    """Maker and taker bps implied by the recorded fees (median of ``fee / notional``, the
+    notional being ``price * quantity * multiplier``, the contract multiplier of the asset).
 
     ``liquidity`` ``"maker"`` and ``"taker"`` are separated; fills with no label count for both
     when the other side has no sample.  Zero when nothing was filled.
@@ -244,7 +245,7 @@ def implied_fee_model(orders: Sequence[RealOrder]) -> FeeModel:
     rates: dict[str, list[Decimal]] = {"maker": [], "taker": [], "": []}
     for o in orders:
         for f in o.fills:
-            notional = f.price * f.quantity
+            notional = f.price * f.quantity * multiplier
             if notional > 0:
                 rates.get(f.liquidity, rates[""]).append(f.fee / notional * 10_000)
     median = {k: statistics.median(v) if v else None for k, v in rates.items()}
@@ -708,7 +709,7 @@ def diverge(
     settings to see what a change would have done.
     """
     lat = latency if latency is not None else latency_from_orders(real)
-    fee = fees if fees is not None else implied_fee_model(real)
+    fee = fees if fees is not None else implied_fee_model(real, multiplier=asset.multiplier)
     sim = replay_intents(
         tape,
         asset,

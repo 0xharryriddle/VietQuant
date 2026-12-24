@@ -214,7 +214,11 @@ class LatencyWrapper(Wrapper):
     The action chosen at decision ``t`` is applied at ``t + delay``; the first ``delay``
     decisions of an episode apply ``neutral_action`` (default: flat for environments with
     ``action_for_position``, otherwise the first allowed discrete action or the zero /
-    mid-range vector of a box).  ``info["latency"]`` is the delay.
+    mid-range vector of a box).  With ``delay > 0``, a delayed discrete action that the
+    environment's ``action_mask()`` no longer allows is replaced by the neutral action if that
+    is allowed, else by the first allowed action (with ``delay = 0`` the environment rejects a
+    forbidden action as usual).  ``info["latency"]`` is the delay and
+    ``info["latency_replaced"]`` says whether this step's action was replaced.
     """
 
     def __init__(self, env: Env, delay: int, neutral_action: Action | None = None) -> None:
@@ -242,8 +246,22 @@ class LatencyWrapper(Wrapper):
 
     def step(self, action: Action) -> StepResult:
         self._queue.append(action)
-        observation, reward, terminated, truncated, info = self.env.step(self._queue.pop(0))
-        return observation, reward, terminated, truncated, {**info, "latency": self.delay}
+        delayed = self._queue.pop(0)
+        mask = self.env.action_mask()
+        replaced = (
+            self.delay > 0
+            and mask is not None
+            and isinstance(delayed, int)
+            and self.action_space.contains(delayed)
+            and not mask[delayed]
+        )
+        if replaced:
+            assert mask is not None
+            neutral = self._neutral_action()
+            delayed = neutral if isinstance(neutral, int) and mask[neutral] else mask.index(True)
+        observation, reward, terminated, truncated, info = self.env.step(delayed)
+        info = {**info, "latency": self.delay, "latency_replaced": replaced}
+        return observation, reward, terminated, truncated, info
 
 
 # ---------------------------------------------------------------------- scenarios
@@ -782,15 +800,13 @@ def regime_conditioned_metrics(
     if result["ts"] is None:
         raise ValueError("the environment must report info['ts']")
     classified = classify_regimes(data, symbol, spec)
-    labels = {
-        stamp.isoformat(): label
-        for stamp, label in zip(classified.table["ts"], classified.table["regime"], strict=True)
-    }
+    # aware datetimes compare by instant, so an info stamp in any UTC offset finds its bar
+    labels = dict(zip(classified.table["ts"], classified.labels, strict=True))
     equity, stamps = result["equity"], result["ts"]
     returns = [b / a - 1.0 if a > 0 else 0.0 for a, b in zip(equity, equity[1:], strict=False)]
     groups: dict[str, list[float]] = {}
     for stamp, r in zip(stamps, returns, strict=False):
-        key = labels.get(_utc_iso(stamp)) or "unclassified"
+        key = labels.get(datetime.fromisoformat(stamp)) or "unclassified"
         groups.setdefault(key, []).append(r)
     cols: dict[str, list[object]] = {
         k: []
@@ -820,8 +836,3 @@ def regime_conditioned_metrics(
         for k, v in row.items():
             cols[k].append(v)
     return Table(cols, name="regime_conditioned_metrics")
-
-
-def _utc_iso(stamp: str) -> str:
-    """Normalise an ISO timestamp to the UTC form used by the regime table."""
-    return datetime.fromisoformat(stamp).astimezone(UTC).isoformat()

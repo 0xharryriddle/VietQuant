@@ -100,6 +100,45 @@ def test_parallel_sweep_records_every_set_in_the_study(panel: Panel, tmp_path) -
     assert study.n_trials == 10 == result.n_trials
 
 
+def test_sweep_on_a_sealed_study_needs_market_time_before_the_seal(tmp_path) -> None:
+    """P13: a panel reaching the seal, or with row-number timestamps, is refused before any
+    condition, signal or simulation runs; one that ends before the seal is recorded."""
+    study = Study.open("p13", path=tmp_path / "s.db")
+    cut = study.seal("2020-08-01")
+    closes = 100 + np.sin(np.arange(100)).reshape(-1, 1)
+    days = np.arange(100, dtype=np.int64) * 86_400 * 10**9
+    grid = {"fast": [3, 5], "slow": [11, 14]}
+    seen: list[dict] = []
+
+    def keep(params: dict) -> bool:
+        seen.append(params)
+        return True
+
+    spanning = Panel.from_arrays(closes * 0.999, closes, ["A"], ts_ns=cut - days[80] + days)
+    with pytest.raises(ValueError, match="at or after the seal"):
+        sweep(spanning, "sma_crossover", grid, study=study, condition=keep)
+    for stamps in (None, np.arange(100)):
+        ordinal = Panel.from_arrays(closes * 0.999, closes, ["A"], ts_ns=stamps)
+        with pytest.raises(ValueError, match="row numbers"):
+            sweep(ordinal, "sma_crossover", grid, study=study, condition=keep)
+    assert seen == [] and study.n_trials == 0
+    before = Panel.from_arrays(closes * 0.999, closes, ["A"], ts_ns=cut - days[-1] - 1 + days)
+    sweep(before, "sma_crossover", grid, study=study, condition=keep)
+    assert len(seen) == 4 and study.n_trials == 4
+    assert all(t.timestamps[-1] < cut for t in study.trials())
+    assert study.report().lockbox["trials_touching_lockbox"] == 0
+
+
+def test_explicit_nanosecond_market_times_are_not_inferred_from_spacing(tmp_path):
+    study = Study.open("ticks", path=tmp_path / "s.db")
+    cut = study.seal("2020-08-01")
+    stamps = cut + np.arange(-100, 0, dtype=np.int64)
+    close = 100 + np.sin(np.arange(100))
+    panel = Panel.from_arrays(close, close, ts_ns=stamps)
+    sweep(panel, "sma_crossover", {"fast": [3, 5], "slow": [11]}, study=study)
+    assert study.n_trials == 2 and all(t.timestamps[-1] == cut - 1 for t in study.trials())
+
+
 def test_process_engine_rejects_unpicklable_signal(panel: Panel) -> None:
     def local(p, fast):  # a closure is not picklable
         return np.full(p.shape, 0.1)

@@ -40,7 +40,7 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from decimal import Decimal
@@ -110,7 +110,7 @@ class Duration:
             return ts_ns + self.amount * env.need_bar_ns()
         calendar = env.need_calendar()
         day = from_ns(ts_ns).astimezone(env.tz).date()
-        return _local_midnight(calendar.add_trading_days(day, self.amount), env.tz)
+        return _local_midnight(calendar.add_trade_dates(day, self.amount), env.tz)
 
     def before(self, ts_ns: int, env: Environment) -> int:
         """The start of the look-back window of this span that ends at ``ts_ns``."""
@@ -123,7 +123,7 @@ class Duration:
         counted = 0
         while counted < self.amount - 1:
             day -= timedelta(days=1)
-            if calendar.is_trading_day(day):
+            if calendar.is_trade_date(day):
                 counted += 1
         return _local_midnight(day, env.tz)
 
@@ -805,6 +805,12 @@ class ProtectionManager:
 
     def active_locks(self, ts_ns: int) -> tuple[Lock, ...]:
         return tuple(lock for lock in self._locks if lock.start_ns <= ts_ns < lock.until_ns)
+
+    def restore(self, locks: Iterable[Lock]) -> None:
+        """Install locks saved before a restart (a node keeps its active locks in its risk state
+        file); a lock that does not extend the one already held is not recorded again."""
+        for lock in locks:
+            self._add(lock)
 
     def record_trade(self, trade: ClosedTrade) -> None:
         if self._closes and trade.close_ns < self._closes[-1]:

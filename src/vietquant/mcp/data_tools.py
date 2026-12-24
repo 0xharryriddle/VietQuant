@@ -33,6 +33,7 @@ from vietquant.mcp.registry import (
 from vietquant.mcp.tools import ResearchSession, Tool, ToolError, sanitize
 from vietquant.research.study import StudyError
 from vietquant.viz.dashboard import validate_payload
+from vietquant.viz.provenance import attach_data_provenance
 
 __all__ = ["MAX_RESOURCE_ROWS", "dashboard_payload", "install", "run_record"]
 
@@ -56,6 +57,8 @@ _TRIAL_COLUMNS = (
     "skew",
     "kurtosis",
     "created_at",
+    "return_basis",
+    "risk_free",
 )
 
 Table = tuple[list[str], list[list[Any]]]
@@ -149,11 +152,19 @@ def dashboard_payload(session: ResearchSession, record: RunRecord) -> dict[str, 
         del cache[stale]
     dataset = session.datasets.get(record.dataset)
     source = dataset.source if dataset is not None else record.dataset
+    if dataset is not None and dataset.synthetic_seed is not None:
+        source = "synthetic"
     loaded = LoadedData(dict(record.instruments), record.view, source)
     analysis = _analysis({"periods_per_year": record.periods_per_year})
     payload = lab.backtest_payload(
         record.result, loaded, record.summary, analysis, title=record.label
     )
+    if dataset is not None and dataset.synthetic_seed is not None:
+        attach_data_provenance(payload, {"source": "synthetic", "seed": dataset.synthetic_seed})
+    if record.result.benchmark_equity is not None:
+        payload["benchmark_method"] = (
+            "symbol" if record.config.benchmark else "equal_weight_no_costs"
+        )
     try:
         validate_payload(payload)
     except ValueError as exc:
@@ -415,7 +426,7 @@ def _parse_bound(text: str, name: str, *, end: bool) -> int:
     return ns - 1 if end and date_only else ns
 
 
-def _stats_for(view: Any, symbol: str, periods_per_year: int) -> dict[str, Any]:
+def _stats_for(view: Any, symbol: str, clock: va.Annualization) -> dict[str, Any]:
     bars = view.rows(symbol)
     closes = [float(b.close) for b in bars]
     returns = va.simple_returns(closes) if len(closes) > 1 else []
@@ -432,7 +443,8 @@ def _stats_for(view: Any, symbol: str, periods_per_year: int) -> dict[str, Any]:
         "last": _iso(bars[-1].ts_ns),
         "last_close": str(bars[-1].close),
         "total_return": closes[-1] / closes[0] - 1.0 if closes[0] > 0 else None,
-        "annualised_volatility": va.annualized_volatility(returns, periods_per_year)
+        "periods_per_year": clock.periods_per_year,
+        "annualised_volatility": va.annualized_volatility(returns, clock.periods_per_year)
         if len(returns) > 1
         else None,
         "max_drawdown": drawdown,
@@ -441,14 +453,29 @@ def _stats_for(view: Any, symbol: str, periods_per_year: int) -> dict[str, Any]:
     }
 
 
-def _dataset_stats(session: ResearchSession, handle: str, periods_per_year: int) -> dict[str, Any]:
+def _dataset_stats(
+    session: ResearchSession, handle: str, periods_per_year: int | None
+) -> dict[str, Any]:
+    """Statistics of the research view.  ``None`` infers each symbol's periods per year from its
+    own bars: the merged timeline of venues that close at different instants has more stamps a
+    day than any one symbol.  The top-level ``periods_per_year`` is the value all symbols share,
+    or ``None`` when they differ."""
     dataset = session._dataset(handle)
     view = session._visible(dataset.data)
     symbols = list(view.symbols)
-    stats = [_stats_for(view, s, periods_per_year) for s in symbols]
+    synthetic = dataset.synthetic_seed is not None
+    clocks = {
+        s: va.resolve_periods_per_year(
+            [b.ts_ns for b in view.rows(s)], periods_per_year, synthetic=synthetic
+        )
+        for s in symbols
+    }
+    stats = [_stats_for(view, s, clocks[s]) for s in symbols]
+    shared = {c.periods_per_year for c in clocks.values()}
     out: dict[str, Any] = {
         "dataset": handle,
-        "periods_per_year": periods_per_year,
+        "periods_per_year": shared.pop() if len(shared) == 1 else None,
+        "periods_per_year_inferred": periods_per_year is None,
         "research_view": session.study.sealed_start_ns is not None,
         "period": {
             "start": _iso(view.timeline[0]),
@@ -500,6 +527,8 @@ def _trials_csv(session: ResearchSession) -> str:
             "n_obs": trial.n_obs,
             "sharpe": trial.sharpe,
             "annualized_sharpe": trial.annualized_sharpe,
+            "return_basis": trial.return_basis,
+            "risk_free": trial.risk_free if isinstance(trial.risk_free, float) else None,
             "skew": trial.skew,
             "kurtosis": trial.kurtosis,
             "created_at": trial.created_at,
@@ -837,7 +866,7 @@ def _install_tools(session: ResearchSession) -> None:
 
     def dataset_bars(args: dict[str, Any]) -> dict[str, Any] | ToolOutput:
         handle = args["dataset"]
-        columns = list(args.get("columns") or _BAR_COLUMNS)
+        columns: list[str] = list(args.get("columns") or _BAR_COLUMNS)
         bad = [c for c in columns if c not in _BAR_COLUMNS]
         if bad:
             raise ToolError(f"unknown columns {bad}; choose from {list(_BAR_COLUMNS)}")
@@ -861,7 +890,7 @@ def _install_tools(session: ResearchSession) -> None:
         return _table_output(payload, columns, rows, args.get("format", "json"))
 
     def dataset_stats(args: dict[str, Any]) -> dict[str, Any]:
-        return _dataset_stats(session, args["dataset"], args.get("ppy", 252))
+        return _dataset_stats(session, args["dataset"], args.get("ppy"))
 
     session.add_tool(
         Tool(
@@ -958,7 +987,9 @@ def _install_tools(session: ResearchSession) -> None:
                         **_INT,
                         "minimum": 1,
                         "maximum": 1_000_000,
-                        "description": "periods per year for volatility (default 252)",
+                        "description": "periods per year for volatility; omitted: inferred "
+                        "per symbol from its own bar spacing (12 monthly, 52 weekly, the "
+                        "mean bars of a session day times 252 intraday, 252 daily)",
                     },
                 },
                 "required": ["dataset"],

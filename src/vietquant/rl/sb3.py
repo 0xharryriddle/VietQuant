@@ -51,6 +51,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
+from vietquant.distribution import extra_install_command
 from vietquant.rl.agents import Agent, Record, _int
 from vietquant.rl.core import Env
 from vietquant.rl.spaces import Box, Discrete
@@ -62,8 +63,6 @@ __all__ = [
     "load_sb3",
     "train_sb3",
 ]
-
-_EXTRA_HINT = "install the optional [drl] extra: pip install 'vietquant[drl]'"
 
 #: algorithm -> (module, class, action kinds)
 ALGOS: dict[str, tuple[str, str, tuple[type, ...]]] = {
@@ -111,7 +110,8 @@ def _require(algo: str) -> Any:
         raise ValueError(f"unknown algo {algo!r}; choose from {sorted(ALGOS)}")
     if not available(algo):
         raise ValueError(
-            f"deep-RL algorithm {algo!r} needs packages that are missing; {_EXTRA_HINT}"
+            f"deep-RL algorithm {algo!r} needs packages that are missing; "
+            f"{extra_install_command('drl')}"
         )
     module, cls, _ = ALGOS[algo]
     return getattr(importlib.import_module(module), cls)
@@ -265,7 +265,10 @@ class SB3Agent(Agent):
                 )
                 self.total += reward
                 self.steps += 1
-                if bool(self.locals["dones"][0]):
+                done = bool(self.locals["dones"][0])
+                if not done and max_episodes is not None and self.steps >= _MAX_PROBE_STEPS:
+                    raise _endless()  # whole episodes were asked for, this one does not end
+                if done:
                     record: Record = {
                         "episode": len(records),
                         "reward": self.total,
@@ -302,16 +305,23 @@ class SB3Agent(Agent):
             if vecnorm is not None:
                 self._rms = vecnorm.obs_rms
             start = int(self._model.num_timesteps)
+            collector = _Collector()
             try:
-                self._model.learn(
-                    total_timesteps=total_timesteps,
-                    callback=_Collector(),
-                    reset_num_timesteps=False,
-                    progress_bar=False,
-                )
+                # the step budget is an estimate from one probe episode: continue (the episode
+                # in progress carries over) until the requested episodes have finished
+                while True:
+                    self._model.learn(
+                        total_timesteps=total_timesteps,
+                        callback=collector,
+                        reset_num_timesteps=False,
+                        progress_bar=False,
+                    )
+                    if max_episodes is None or len(records) >= max_episodes:
+                        break
             except _Stop:
                 pass
-            self.timesteps_done += int(self._model.num_timesteps) - start
+            finally:
+                self.timesteps_done += int(self._model.num_timesteps) - start
         finally:
             torch.use_deterministic_algorithms(previous)
             torch.set_num_threads(previous_threads)
@@ -504,7 +514,11 @@ def _probe_length(env: Env, seed: int) -> int:
         steps += 1
         if terminated or truncated:
             return steps
-    raise ValueError(
+    raise _endless()
+
+
+def _endless() -> ValueError:
+    return ValueError(
         f"an episode did not end within {_MAX_PROBE_STEPS} steps; wrap the environment in TimeLimit"
     )
 

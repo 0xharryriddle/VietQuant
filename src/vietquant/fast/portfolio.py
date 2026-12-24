@@ -115,15 +115,17 @@ def _cut(array: Any, lo: int, hi: int) -> Any:
     return array if array is None or array.shape[0] == 1 else array[lo:hi]
 
 
-def _periods(freq: str | int | None) -> int:
-    if freq is None:
-        return 252
+def _periods(freq: str | int | None, panel: Panel) -> int:
+    """Periods per year of ``freq``; ``None`` infers them from the panel's timestamps."""
+    if freq is None:  # the warning names the caller of from_signals / from_orders
+        return analytics.warn_annualization(panel._annualization(None), stacklevel=3)
     if isinstance(freq, bool):
         raise ValueError("freq must be a positive integer or one of " + ", ".join(_FREQ))
-    if isinstance(freq, int | np.integer) and freq >= 1:
+    if isinstance(freq, str):
+        if freq.upper() in _FREQ:
+            return _FREQ[freq.upper()]
+    elif isinstance(freq, int | np.integer) and freq >= 1:
         return int(freq)
-    if isinstance(freq, str) and freq.upper() in _FREQ:
-        return _FREQ[freq.upper()]
     raise ValueError("freq must be a positive integer or one of " + ", ".join(_FREQ))
 
 
@@ -177,8 +179,10 @@ def limit_lock_mask(
     trading days; ``wide`` is an optional boolean ``(T, N)`` mask forcing the wide band, for
     first listing days).  A bar is locked when ``open == high == low == close`` sits at or beyond
     the ceiling (no buys) or floor (no sells); bars on closed days never lock and do not move
-    the reference.  ``band`` (a fraction) overrides the rules' band while keeping their ticks and
-    calendar.
+    the reference.  On a date whose rule version is ``suspended`` (``vn.hnx`` from 2026-12-24, a
+    mover's 24-25 December) neither side trades and the bar does not move the reference either,
+    as in the bar engine.  ``band`` (a fraction) overrides the rules' band while keeping their
+    ticks and calendar.
 
     Without ``rules``, ``band`` alone (a scalar or one value per symbol) gives a float
     approximation from the bars: a bar whose range lies within ``tol`` (relative) of ``previous
@@ -215,12 +219,15 @@ def limit_lock_mask(
         if not isinstance(source, Rulebook):
             raise TypeError("rules must be MarketRules, a Rulebook or a mapping of them")
         tz = source.latest.rules.calendar.tz
-        date = reference = last_close = current = None
+        date = reference = last_close = None
+        current = source.latest.rules  # replaced on the first bar
+        halted = False
         for t in range(t_len):
             today = from_ns(int(panel.ts_ns[t])).astimezone(tz).date()
             if today != date:
                 previous, date = date, today
-                current = source.at(today).rules
+                version = source.at(today)
+                current, halted = version.rules, version.suspended
                 reference = last_close
                 forced = bool(wide is not None and wide[t, j])
                 missed_wide = False
@@ -232,12 +239,15 @@ def limit_lock_mask(
                     and previous is not None
                 ):
                     if (today - previous).days - 1 >= after:
-                        gap = current.calendar.trading_days(
+                        gap = current.calendar.trade_dates(
                             previous + timedelta(days=1), today - timedelta(days=1)
                         )
                         missed_wide = len(gap) >= after
                 use_wide = (forced and current.wide_band is not None) or missed_wide
-            if not current.calendar.is_trading_day(date):
+            if halted:  # a suspended version trades nothing and keeps the reference
+                can_buy[t, j] = can_sell[t, j] = False
+                continue
+            if not current.calendar.is_trade_date(today):
                 continue
             if reference is not None and (override is not None or current.band is not None):
                 if override is not None:
@@ -1051,8 +1061,10 @@ def _numba_kernel() -> Any:
     except ModuleNotFoundError as exc:
         if exc.name != "numba":
             raise
+        from vietquant.distribution import extra_install_command
+
         raise ModuleNotFoundError(
-            "engine='numba' needs numba; install vietquant[jit] (or pip install numba), "
+            f"engine='numba' needs numba; {extra_install_command('jit')} (or pip install numba), "
             "or use engine='numpy'",
             name="numba",
         ) from None
@@ -1311,7 +1323,9 @@ def from_signals(
     ``(T,)`` or ``(P, T)``; ``init_cash`` is a number, a per-set array or ``"auto"`` (the least
     cash that makes every order payable, for ``amount``/``value`` sizes only).  ``leverage``
     caps gross exposure over equity for order increases (``None`` disables it).  ``freq`` is
-    ``"D"``, ``"W"``, ``"M"``, ``"Q"``, ``"Y"`` or periods per year (default 252).
+    ``"D"``, ``"W"``, ``"M"``, ``"Q"``, ``"Y"`` or periods per year; ``None`` (the default)
+    infers it from the panel's timestamps (:meth:`~vietquant.fast.panel.Panel.periods_per_year`:
+    52 for weekly bars, 252 for daily bars or a panel without timestamps).
 
     Returns a :class:`PortfolioResult`; ``result.fast(0)`` is the engine's ``FastResult``."""
     panel = as_panel(prices)
@@ -1358,7 +1372,7 @@ def from_signals(
         panel,
         common,
         mode_p=_fit({**sig, "size": size_grid}, t, n),
-        periods_per_year=_periods(freq),
+        periods_per_year=_periods(freq, panel),
         stops=stops,
         size=size_grid,
         size_type=size_type,
@@ -1434,7 +1448,7 @@ def from_orders(
         panel,
         common,
         mode_p=_fit(fit, t, n),
-        periods_per_year=_periods(freq),
+        periods_per_year=_periods(freq, panel),
         stops=stops,
         size=size_grid,
         size_type=size_type,

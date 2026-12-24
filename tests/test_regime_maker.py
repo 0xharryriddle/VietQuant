@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import replace
 from datetime import UTC
 from decimal import Decimal
 
@@ -1097,6 +1098,25 @@ def test_kit_parameters_are_tunable_and_listed_the_same_in_both_engines():
     rt.process([quote(0, R, 1000.0), quote(0, T, 1000.5)])
     step(rt, 1.2, 1000.0)
     assert spread(rt) >= D("0.7")  # about 8 bps of 1000, not 4
+
+
+def test_a_quote_model_on_a_venue_without_a_maker_rate_uses_the_commission():
+    def quotes(fees: FeeSchedule) -> dict[Side, D]:
+        market = replace(rules(), fees=fees)
+        rt = Runtime(
+            rules=lambda _i: market,
+            venue=SimulatedVenue(lambda _i: market),
+            initial_cash=D(1_000_000),
+        )
+        start(rt, maker(quote_model="glft"))
+        step(rt, 1.2, 1000.0)
+        return working(rt)
+
+    # FeeSchedule: no maker rate charges every fill commission_bps, which the model must price
+    flat = quotes(FeeSchedule(commission_bps=D(5)))
+    assert flat == quotes(FeeSchedule(commission_bps=D(5), maker_bps=D(5)))
+    assert flat != quotes(FeeSchedule(commission_bps=D(5), maker_bps=D(1)))  # the fee matters
+    assert set(flat) == {Side.BUY, Side.SELL}
 
 
 def test_constructor_rejects_bad_kit_settings():

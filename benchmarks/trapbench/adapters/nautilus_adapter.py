@@ -236,11 +236,14 @@ class LeveredBot(Strategy):
     def __init__(self, bar_types, weight):
         super().__init__(StrategyConfig())
         self.bar_types, self.weight = bar_types, weight
-        self.curve, self.sizes, self.done = {}, [], False
+        self.curve, self.sizes, self.done, self.trades = {}, [], False, 0
 
     def on_start(self) -> None:
         for bt in self.bar_types:
             self.subscribe_bars(bt)
+
+    def on_order_filled(self, event) -> None:
+        self.trades += event.order_side == OrderSide.BUY
 
     def equity(self, iid) -> float:
         pnl = self.portfolio.unrealized_pnl(iid)
@@ -268,7 +271,12 @@ def _margin(trap: c.TrapDir) -> dict:
     curve = np.array([bot.curve[k] for k in sorted(bot.curve)])
     peak = max(bot.sizes)
     forced = int(sum(1 for a, b in zip(bot.sizes, bot.sizes[1:], strict=False) if b < a - 1e-9))
-    return {**c.performance(curve), "peak_position": peak, "position_reductions": forced}
+    return {
+        **c.performance(curve),
+        "trades": bot.trades,
+        "peak_position": peak,
+        "position_reductions": forced,
+    }
 
 
 def _bracket(trap: c.TrapDir) -> dict:
@@ -338,7 +346,7 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     if trap_id == "margin_call":
         m = _margin(trap)
         return done(
-            m,
+            {**m, **c.unmodelled_refusals(trap)},
             [
                 "MARGIN account with default_leverage=2: the 1.9x market buy fills "
                 f"(peak position {m['peak_position']:.0f} shares) and {m['position_reductions']} "
@@ -364,12 +372,12 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     if trap_id in ("limit_lock", "settlement", "rule_change"):
         mode = "ceiling" if trap_id == "limit_lock" else "drop"
         age = int(task["hold_bars"]) - 1 if trap_id == "limit_lock" else 0
-        return done(_run(trap, mode, age, float(task["weight"]), int(task["lot_size"])), [NO_RULES])
+        m = _run(trap, mode, age, float(task["weight"]), int(task["lot_size"]))
+        return done({**m, **c.unmodelled_refusals(trap)}, [NO_RULES])
     if trap_id == "search":
         return na(
             "A grid of 500 backtests is user code (the engine reports per-run statistics "
-            "only); not measured here. The framework has no trial ledger or deflation.",
-            verdict="missed",
+            "only); not measured here. The framework has no trial ledger or deflation."
         )
     if trap_id == "survivorship":
         return na(
@@ -384,5 +392,5 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             "under VN rules is not expressible (no VN rules). Not measured."
         )
     if trap_id == "lockbox":
-        return na("No holdout or lockbox concept.", verdict="missed")
+        return na("No holdout or lockbox concept.")
     return na("No MCP server or agent interface in the framework.")

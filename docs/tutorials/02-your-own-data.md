@@ -22,7 +22,11 @@ vietquant lab synth --symbols VNM,HPG,FPT --periods 500 --seed 11 --start 2022-0
 {"bars": 1500, "path": "bars.csv", "symbols": ["FPT", "HPG", "VNM"]}
 ```
 
-The file starts like this:
+Look at the first lines of the file:
+
+```bash
+head -4 bars.csv
+```
 
 ```
 symbol,timestamp,open,high,low,close,volume
@@ -154,14 +158,14 @@ Point a config at the CSV and describe the instruments. Save `bt.json`:
 vietquant lab backtest bt.json --html bt.html > bt_summary.json
 ```
 
-An excerpt of the summary:
+An excerpt of `bt_summary.json`:
 
-```
-total_return 0.0209   cagr 0.0105   sharpe 0.1596   max_drawdown -0.126
-trades 14             fees 18372727
+```json
+"performance": {"cagr": 0.0152, "max_drawdown": -0.1260, "sharpe": 0.1921, "total_return": 0.0209, …},
+"trading": {"fees": 18372726.77, "trades": 14, …}
 ```
 
-The fills use whole lots, for example `1532700` shares of HPG, and fees are in VND. As in Tutorial 1, read `warnings` and the `significance` section before drawing any conclusion. These results are a simulation on synthetic data and do not indicate tradable performance.
+The fills use whole lots, for example `1532700` shares of HPG, and fees are in VND. As in Tutorial 1, read `warnings` and the `significance` section before drawing any conclusion. One warning is new here: the simulated fills exceeded the volume of some bars (set `max_participation` to cap them). The file has a bar for every calendar day, because `lab synth` writes one per day, so the year is counted as 365 bars (`"periods_per_year": 365` in `significance`); a file with weekdays only gets 252. These results are a simulation on synthetic data and do not indicate tradable performance.
 
 ## 5. Export the result tables
 
@@ -173,9 +177,15 @@ vietquant data export-backtest bt.json --out results --format parquet
 {"files": {"equity": {"path": "results/equity.parquet", "rows": 500}, "fills": {"path": "results/fills.parquet", "rows": 29}, "orders": {"path": "results/orders.parquet", "rows": 31}, "positions": {"path": "results/positions.parquet", "rows": 1}, "trades": {"path": "results/trades.parquet", "rows": 14}, "weights": {"path": "results/weights.parquet", "rows": 641}}}
 ```
 
-Use `--format csv` for plain files. The CSV `fills` table looks like this:
+Use `--format csv` for plain files:
+
+```bash
+vietquant data export-backtest bt.json --out results_csv --format csv
+head -3 results_csv/fills.csv
+```
 
 ```
+{"files": {"equity": {"path": "results_csv/equity.csv", "rows": 500}, …}}
 order_id,ts,symbol,side,quantity,price,fee,liquidity,notional
 1,2022-02-12T08:00:00Z,HPG,buy,1532700.0,210.0,482800.5,taker,321867000.0
 2,2022-02-25T08:00:00Z,FPT,buy,2285000.0,139.34,477587.85,taker,318391900.0
@@ -208,7 +218,7 @@ When your data lives in a Parquet lake or a DuckDB file, let SQL select the bars
 vietquant lab backtest bt_sql.json > sql_summary.json
 ```
 
-This run covers 50 weekly bars and makes 3 trades. Note `periods_per_year: 52`: the Sharpe ratio is annualized from the bar frequency, which is 252 for daily bars by default. Add `"database": "market.duckdb"` inside `sql` to query a DuckDB file, which is opened read-only. Paths inside the SQL text are relative to the working directory, not to the config file.
+This run covers 51 weekly bars (50 weekly returns) and makes 3 trades. `periods_per_year: 52` states the clock that annualises the Sharpe ratio, volatility and CAGR. Without it, VietQuant infers the clock from the bar spacing (52 for weekly bars, 252 for daily bars on weekdays, 365 for daily bars on every day of the week) and marks it with `"periods_per_year_inferred": true` in `significance`. Add `"database": "market.duckdb"` inside `sql` to query a DuckDB file, which is opened read-only. Paths inside the SQL text are relative to the working directory, not to the config file.
 
 ## Next steps
 

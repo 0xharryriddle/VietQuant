@@ -818,17 +818,18 @@ def _button(ui: UI, entry: tuple[str, str, str], data: str) -> tuple[str, str]:
     return (f"{icon} {vi if ui.lang == 'vi' else en}", data)
 
 
-def session_buttons(session: Any, ui: UI, *, can_trade: bool) -> Buttons:
+def session_buttons(session: Any, ui: UI, *, can_trade: bool, boot: str) -> Buttons:
     """The navigation under a session screen: ``v:<screen>:<session>`` edits the message in
-    place, ``a:<action>:<session>`` runs the matching command (with its role check and its
-    confirmation)."""
+    place, ``a:<action>:<session>:<boot>`` runs the matching command (with its role check and
+    its confirmation); ``boot`` names the bot process that drew the screen, so a press queued
+    while the bot was down is recognised as stale."""
     name = session.name
 
     def view(code: str) -> tuple[str, str]:
         return _button(ui, VIEWS[code], f"v:{code}:{name}")
 
     def act(code: str) -> tuple[str, str]:
-        return _button(ui, _ACTIONS[code], f"a:{code}:{name}")
+        return _button(ui, _ACTIONS[code], f"a:{code}:{name}:{boot}")
 
     if not session.running:
         row = [view("st")]

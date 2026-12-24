@@ -10,7 +10,7 @@ market ``calendar`` (a :class:`vietquant.markets.base.TradingCalendar`, e.g. fro
 
 A bar's return is its close-to-close return from the previous bar in the sample, so the first
 bar after a market closure carries the whole closure's move.  Vietnamese helpers use
-:mod:`vietquant.markets.vn_calendar` (lunar conversion, official 2023-2026 closures, computed
+:mod:`vietquant.markets.vn_calendar` (lunar conversion, official 2023-2027 closures, computed
 baseline otherwise).
 """
 
@@ -87,7 +87,7 @@ def _month_days(
     for key in {(d.year, d.month) for d in dates}:
         first = date(key[0], key[1], 1)
         last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-        out[key] = calendar.trading_days(first, last)
+        out[key] = calendar.trade_dates(first, last)
     return out
 
 
@@ -243,8 +243,9 @@ def event_window_returns(
                 best[idx] = offset
     groups: dict[int, list[float]] = {}
     for idx, offset in best.items():
-        if returns[idx] is not None:
-            groups.setdefault(offset, []).append(returns[idx])
+        r = returns[idx]
+        if r is not None:
+            groups.setdefault(offset, []).append(r)
     return [_stat(o, groups[o]) for o in sorted(groups)]
 
 

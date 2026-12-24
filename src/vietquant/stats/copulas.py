@@ -58,7 +58,7 @@ from vietquant.numerics import (
     normal_sf,
     quad,
 )
-from vietquant.stats._validate import finite_series, int_at_least, same_length
+from vietquant.stats._validate import finite_series, int_at_least, is_flat, same_length
 from vietquant.stats.distributions import t_sf
 
 _TWO_PI = 2.0 * math.pi
@@ -467,6 +467,22 @@ def _frank_pos_d(u: float, v: float, th: float) -> float:
     return a * -math.expm1(-th * (1.0 - u)) + b * -math.expm1(-th * u)
 
 
+def _logaddexp(a: float, b: float) -> float:
+    m = max(a, b)
+    return m + math.log1p(math.exp(min(a, b) - m))
+
+
+def _joe_log_s(u: float, v: float, th: float) -> float:
+    """``log(a + b - a b)`` with ``a = (1 - u)^th``, ``b = (1 - v)^th``, kept in logs.
+
+    Both powers underflow for large ``theta`` near ``(1, 1)``; with ``hi = max(log a, log b)``,
+    ``s = e^hi (1 + e^(lo - hi) (1 - e^hi))`` stays finite there.
+    """
+    la, lb = th * math.log1p(-u), th * math.log1p(-v)
+    hi, lo = max(la, lb), min(la, lb)
+    return hi + math.log1p(math.exp(lo - hi) * -math.expm1(hi))
+
+
 def _cdf0(fam: str, u: float, v: float, th: float, nu: float | None) -> float:
     if u <= 0.0 or v <= 0.0:
         return 0.0
@@ -487,8 +503,7 @@ def _cdf0(fam: str, u: float, v: float, th: float, nu: float | None) -> float:
         if th < 0.0:
             return u - _cdf0("frank", u, 1.0 - v, -th, None)
         return -math.log1p(math.expm1(-th * u) * math.expm1(-th * v) / math.expm1(-th)) / th
-    a, b = (1.0 - u) ** th, (1.0 - v) ** th
-    return 1.0 - (a + b - a * b) ** (1.0 / th)
+    return -math.expm1(_joe_log_s(u, v, th) / th)
 
 
 def _logpdf0(fam: str, u: float, v: float, th: float, nu: float | None) -> float:
@@ -522,13 +537,11 @@ def _logpdf0(fam: str, u: float, v: float, th: float, nu: float | None) -> float
             return _logpdf0("frank", u, 1.0 - v, -th, None)
         d = _frank_pos_d(u, v, th)
         return math.log(th * -math.expm1(-th)) - th * (u + v) - 2.0 * math.log(d)
-    ab, bb = 1.0 - u, 1.0 - v
-    a, b = ab**th, bb**th
-    s = a + b - a * b
+    log_s = _joe_log_s(u, v, th)
     return (
         (th - 1.0) * (math.log1p(-u) + math.log1p(-v))
-        + (1.0 / th - 2.0) * math.log(s)
-        + math.log(th - 1.0 + s)
+        + (1.0 / th - 2.0) * log_s
+        + math.log(th - 1.0 + math.exp(log_s))
     )
 
 
@@ -565,9 +578,10 @@ def _d2(fam: str, u: float, v: float, th: float, nu: float | None) -> float:
             return _d2("frank", u, 1.0 - v, -th, None)
         d = _frank_pos_d(u, v, th)
         return math.exp(-th * v) * -math.expm1(-th * u) / d
-    a, b = (1.0 - u) ** th, (1.0 - v) ** th
-    s = a + b - a * b
-    return s ** (1.0 / th - 1.0) * (1.0 - v) ** (th - 1.0) * (1.0 - a)
+    log_s = _joe_log_s(u, v, th)
+    return math.exp((1.0 / th - 1.0) * log_s + (th - 1.0) * math.log1p(-v)) * -math.expm1(
+        th * math.log1p(-u)
+    )
 
 
 def _d2inv(fam: str, p: float, v: float, th: float, nu: float | None) -> float:
@@ -589,9 +603,12 @@ def _d2inv(fam: str, p: float, v: float, th: float, nu: float | None) -> float:
     if fam == "frank":
         if th < 0.0:
             return _d2inv("frank", p, 1.0 - v, -th, None)
-        b = math.exp(-th * v)
-        ratio = p * math.expm1(-th) / (b - p * math.expm1(-th * v))
-        return min(max(-math.log1p(ratio) / th, 0.0), 1.0)
+        # u = -log((b (1 - p) + p e^-th) / (b (1 - p) + p)) / th with b = e^(-th v), in logs:
+        # the direct form cancels to 0 or below once b underflows (theta above about 38)
+        quiet = -th * v + math.log1p(-p)
+        log_p = math.log(p)
+        u = -(_logaddexp(quiet, log_p - th) - _logaddexp(quiet, log_p)) / th
+        return min(max(u, 0.0), 1.0)
     lo, hi = 1e-15, 1.0 - 1e-15
     flo, fhi = _d2(fam, lo, v, th, nu) - p, _d2(fam, hi, v, th, nu) - p
     if flo >= 0.0:
@@ -794,17 +811,24 @@ class Copula:
         if f == "gumbel":
             alpha = 1.0 / th
             if th == 1.0:
-                s = 1.0
+                log_s = 0.0
             else:
+                # positive stable frailty (Kanter), in logs: sin(theta_u)^(1/alpha) underflows
+                # and the last power overflows for large theta
                 theta_u = rng.uniform(0.0, math.pi)
                 w = rng.expovariate(1.0)
-                s = (
-                    math.sin(alpha * theta_u)
-                    / math.sin(theta_u) ** (1.0 / alpha)
-                    * (math.sin((1.0 - alpha) * theta_u) / w) ** ((1.0 - alpha) / alpha)
+                log_s = (
+                    math.log(math.sin(alpha * theta_u))
+                    - math.log(math.sin(theta_u)) / alpha
+                    + (1.0 - alpha)
+                    / alpha
+                    * (math.log(math.sin((1.0 - alpha) * theta_u)) - math.log(w))
                 )
             e1, e2 = rng.expovariate(1.0), rng.expovariate(1.0)
-            return math.exp(-((e1 / s) ** alpha)), math.exp(-((e2 / s) ** alpha))
+            return (
+                math.exp(-math.exp(alpha * (math.log(e1) - log_s))),
+                math.exp(-math.exp(alpha * (math.log(e2) - log_s))),
+            )
         v = min(max(rng.random(), eps), 1.0 - eps)
         p = min(max(rng.random(), eps), 1.0 - eps)
         return _d2inv(f, p, v, th, None), v
@@ -999,6 +1023,8 @@ def spearman_rho_sample(x: Sequence[float], y: Sequence[float]) -> float:
     """Sample Spearman rank correlation (Pearson correlation of average ranks)."""
     xs, ys = finite_series(x, "x", minimum=2), finite_series(y, "y", minimum=2)
     same_length(x=xs, y=ys)
+    if is_flat(xs) or is_flat(ys):  # ranks would order its rounding noise
+        raise ValueError("a series is constant; rank correlation is undefined")
     rx, ry = _average_ranks(xs), _average_ranks(ys)
     n = len(rx)
     mx, my = sum(rx) / n, sum(ry) / n
@@ -1041,6 +1067,8 @@ def kendall_tau(x: Sequence[float], y: Sequence[float]) -> float:
     """Sample Kendall tau-b in ``O(n log n)`` (Knight 1966), ties handled."""
     xs, ys = finite_series(x, "x", minimum=2), finite_series(y, "y", minimum=2)
     same_length(x=xs, y=ys)
+    if is_flat(xs) or is_flat(ys):  # ranks would order its rounding noise
+        raise ValueError("a series is constant; Kendall tau is undefined")
     n = len(xs)
     order = sorted(range(n), key=lambda i: (xs[i], ys[i]))
     xo = [xs[i] for i in order]
@@ -1140,7 +1168,9 @@ def _fit_1d(family: str, rot: int, us: list[float], vs: list[float]) -> tuple[Co
     if family == "frank":
         best: tuple[float, float] | None = None
         for sgn in (1.0, -1.0):
-            x, fx = _grid_golden(lambda a, s=sgn: ll_of(s * math.exp(a)), math.log(1e-3), 3.9)
+            x, fx = _grid_golden(
+                lambda a, s=sgn: ll_of(s * math.exp(a)), math.log(1e-3), math.log(_THETA_MAX)
+            )
             if best is None or fx > best[1]:
                 best = (sgn * math.exp(x), fx)
         assert best is not None

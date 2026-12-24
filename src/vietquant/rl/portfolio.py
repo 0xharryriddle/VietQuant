@@ -87,7 +87,8 @@ class PortfolioEnv(BarEnv):
 
     ``info``: ``ts``, ``equity``, ``weight:<symbol>``, ``target_weight:<symbol>`` (weights held
     after the last fill), ``cash_weight``, ``gross_leverage``, ``cost``, ``turnover``, ``pnl``
-    (gross of ``cost``), ``drawdown``, ``rebalanced``, ``step``, ``episode_seed`` and, with a
+    (gross of ``cost``), ``drawdown``, ``rebalanced``, ``step``, ``episode_seed``, ``ruined``
+    (equity at or below ``stop_equity * initial_equity``: the episode ends early) and, with a
     benchmark, ``benchmark_equity``.
     """
 
@@ -343,6 +344,7 @@ class PortfolioEnv(BarEnv):
             rebalanced=rebalanced,
             step=self._step_count,
             episode_seed=self._episode_seed,
+            ruined=self._ruined,
         )
         if self.benchmark is not None:
             info["benchmark_equity"] = self._bench_equity

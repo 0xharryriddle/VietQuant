@@ -21,9 +21,15 @@ financed by a loan ``L`` this means the call fires at the first mark where
 * ``largest_position``: the largest ``V_i`` first;
 * ``pro_rata``: the same fraction of every position.
 
-Quantities are rounded **up** to the lot size (never above the position).  The engine sends
-them as ordinary market orders tagged ``margin_call``, so they obey VN locks, T+n settlement,
-price bands and fees, and can fail or fill partly; the check repeats at every bar.
+The plan pays for itself: a forced notional ``v`` lowers equity by ``liquidation_fee_rate * v`` and
+the target by ``(1 + buffer) * maintenance_i * v``, so it closes the shortfall
+``S = (1 + buffer) * MR - equity`` by the difference.  A position whose fee is at least that much
+cannot help in part; it is closed in full, after the others, if a shortfall is left.
+With ``buffer=0`` the plan goes past the call level, not just onto it.  Commissions, taxes and
+slippage are not planned for.  Quantities are rounded **up** to the lot size (never above the
+position).  The engine sends them as reduce-only market orders tagged
+``margin_call``, so they obey VN locks, T+n settlement (the settled part is sold first), price
+bands and fees, and can fail or fill partly; the check repeats at every bar.
 """
 
 from __future__ import annotations
@@ -141,16 +147,17 @@ def assess(policy: MarginPolicy, equity: Decimal, items: Sequence[MarginItem]) -
     return MarginStatus(equity, requirement, "ok")
 
 
-def _round_up(quantity: Decimal, lot: Decimal, cap: Decimal) -> Decimal:
+def _round_up(quantity: Decimal, lot: Decimal, cap: Decimal, past: bool) -> Decimal:
+    """Whole lots covering ``quantity`` (``past``: more than it), at most ``cap``."""
     rounded = (quantity / lot).to_integral_value(rounding=ROUND_CEILING) * lot
-    return min(rounded, cap)
+    return min(rounded + lot if past and rounded == quantity else rounded, cap)
 
 
 def plan_liquidation(
     policy: MarginPolicy, equity: Decimal, items: Sequence[MarginItem]
 ) -> list[MarginRequest]:
-    """Forced orders restoring ``equity >= (1 + buffer) * MR'`` at the marks (all positions when
-    equity is not positive)."""
+    """Forced orders restoring ``equity >= (1 + buffer) * MR'`` at the marks, the liquidation fee
+    included (all positions when equity is not positive)."""
     live = [i for i in items if i.quantity != 0]
     requirement = sum((i.maintenance * i.value for i in live), _ZERO)
     if not live:
@@ -166,25 +173,37 @@ def plan_liquidation(
         for item in sorted(live, key=lambda i: i.symbol):
             request(item, abs(item.quantity))
         return out
-    excess = requirement - equity / (_ONE + policy.buffer)  # requirement to shed
-    if excess <= 0:
+    target = _ONE + policy.buffer
+    shortfall = target * requirement - equity
+    past = policy.buffer == 0  # equity equal to the requirement is still a call
+    if shortfall < 0 or (shortfall == 0 and not past):
         return []
+
+    def relief(item: MarginItem) -> Decimal:  # of the shortfall, per unit closed
+        rate = target * item.maintenance - policy.liquidation_fee_rate
+        return rate * item.mark * item.multiplier
+
     if policy.order == "pro_rata":
-        fraction = min(_ONE, excess / requirement) if requirement > 0 else _ONE
+        whole = sum((relief(i) * abs(i.quantity) for i in live), _ZERO)
+        fraction = min(_ONE, shortfall / whole) if whole > 0 else _ONE
         for item in sorted(live, key=lambda i: i.symbol):
-            request(item, _round_up(abs(item.quantity) * fraction, item.lot, abs(item.quantity)))
+            held = abs(item.quantity)
+            request(item, _round_up(held * fraction, item.lot, held, past))
         return out
     if policy.order == "largest_loss":
         ranked = sorted(live, key=lambda i: (i.unrealized, i.symbol))
     else:
         ranked = sorted(live, key=lambda i: (-i.value, i.symbol))
     for item in ranked:
-        if excess <= 0:
-            break
-        per_unit = item.maintenance * item.mark * item.multiplier
+        per_unit = relief(item)
         if per_unit <= 0:
             continue
-        quantity = _round_up(excess / per_unit, item.lot, abs(item.quantity))
+        quantity = _round_up(shortfall / per_unit, item.lot, abs(item.quantity), past)
         request(item, quantity)
-        excess -= quantity * per_unit
+        shortfall -= quantity * per_unit
+        if shortfall < 0 or (shortfall == 0 and not past):
+            return out
+    for item in ranked:  # closing part of these costs more than it frees
+        if item.maintenance > 0 and relief(item) <= 0:
+            request(item, abs(item.quantity))
     return out

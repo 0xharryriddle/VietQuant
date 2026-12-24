@@ -22,7 +22,13 @@
 #'   it).
 #' @examples
 #' \dontrun{
-#' runs <- vq_experiments(kind = "backtest", metrics = "sharpe>0.5")
+#' # a registry with one run, written from Python (R only reads registries)
+#' path <- tempfile(fileext = ".db")
+#' reticulate::py_run_string(sprintf(paste(
+#'   "import vietquant.experiments as e",
+#'   "with e.track('backtest', {'fast': 10}, name='sma', store=e.ExperimentStore(%s)) as t:",
+#'   "    t.log_metrics(sharpe=0.8)", sep = "\n"), jsonlite::toJSON(path, auto_unbox = TRUE)))
+#' runs <- vq_experiments(path, kind = "backtest", metrics = "sharpe>0.5")
 #' runs[, c("id", "name", "metric.sharpe")]
 #' }
 #' @export
@@ -38,7 +44,7 @@ vq_experiments <- function(path = NULL, kind = NULL, status = NULL, name = NULL,
   if (!is.null(limit) && !(is.numeric(limit) && length(limit) == 1L && limit >= 1)) {
     stop("`limit` must be a positive number", call. = FALSE)
   }
-  columns_to_df(reticulate::py_to_r(vq_try(
+  columns_to_df(py_r(vq_try(
     bridge$experiments(path, json, if (is.null(limit)) NULL else as.integer(limit))
   )))
 }
@@ -53,13 +59,18 @@ vq_experiments <- function(path = NULL, kind = NULL, status = NULL, name = NULL,
 #'   `duration_s` and `error`. Unknown or ambiguous ids raise `vq_error`.
 #' @examples
 #' \dontrun{
-#' run <- vq_experiment(vq_experiments(limit = 1)$id)
+#' path <- tempfile(fileext = ".db")
+#' reticulate::py_run_string(sprintf(paste(
+#'   "import vietquant.experiments as e",
+#'   "with e.track('backtest', {'fast': 10}, name='sma', store=e.ExperimentStore(%s)) as t:",
+#'   "    t.log_metrics(sharpe=0.8)", sep = "\n"), jsonlite::toJSON(path, auto_unbox = TRUE)))
+#' run <- vq_experiment(vq_experiments(path, limit = 1)$id, path)
 #' run$metrics$sharpe
 #' }
 #' @export
 vq_experiment <- function(id, path = NULL) {
   require_feature("vietquant.experiments", "ExperimentStore", "vq_experiment()")
-  run <- reticulate::py_to_r(vq_try(
+  run <- py_r(vq_try(
     bridge$experiment(check_registry(path), check_string(id, "id"))
   ))
   run$created <- as.POSIXct(sub("\\+00:00$", "", run$created), format = "%Y-%m-%dT%H:%M:%OS",

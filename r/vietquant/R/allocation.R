@@ -37,7 +37,9 @@ cov_rows <- function(cov) {
 #' @param constraints Named list of weight constraints: `long_only`, `lower`,
 #'   `upper`, `budget`, `max_gross`, `current`, `turnover_penalty`, `groups`,
 #'   `group_bounds`, `net_bounds`, `max_assets`, ... (see the `Constraints`
-#'   class in docs/portfolio-estimators.md).
+#'   class in docs/portfolio-estimators.md). A named vector for `lower`, `upper`
+#'   or `current` is matched to the assets by name (an unknown or missing name
+#'   is an error); an unnamed one is in column order.
 #' @param ... Options of `mean_risk`: `level`, `target`, `risk_free`,
 #'   `risk_aversion`, `risk_limit`, `min_return`, `tol`, `backend`.
 #' @return A data frame with `asset` and `weight` and the attribute
@@ -53,7 +55,7 @@ cov_rows <- function(cov) {
 vq_mean_risk <- function(returns, measure = "cvar", objective = "min_risk", mu = NULL,
                          constraints = list(), ...) {
   require_feature("vietquant.portfolio", "mean_risk", "vq_mean_risk()")
-  res <- reticulate::py_to_r(vq_try(bridge$mean_risk(
+  res <- py_r(vq_try(bridge$mean_risk(
     returns_json(returns), check_string(measure, "measure"), check_string(objective, "objective"),
     vector_json(mu, "mu"), named_json(constraints, "constraints"), obj_json(list(...))
   )))
@@ -62,7 +64,7 @@ vq_mean_risk <- function(returns, measure = "cvar", objective = "min_risk", mu =
 
 hier_call <- function(method, returns, mu, cov, options) {
   options$cov <- cov_rows(cov)
-  res <- reticulate::py_to_r(vq_try(bridge$hierarchical(
+  res <- py_r(vq_try(bridge$hierarchical(
     method, returns_json(returns), vector_json(mu, "mu"), obj_json(compact(options))
   )))
   allocation_df(res)
@@ -82,7 +84,7 @@ hier_call <- function(method, returns, mu, cov, options) {
 #' @param n_clusters Number of clusters, or `"gap"` to pick by the gap
 #'   statistic.
 #' @param clusters Optional fixed clusters: a character vector with one label
-#'   per asset, or a named list of asset names.
+#'   per asset, in column order or named by asset.
 #' @param ... Further options (`max_clusters`, `alpha`).
 #' @return A data frame with `asset` and `weight` and the attribute
 #'   `"allocation"`.
@@ -145,7 +147,9 @@ vq_nco <- function(returns, cov = NULL, mu = NULL, inner = "min_variance", outer
 #' @param weights Named numeric target weights.
 #' @param prices Named numeric prices per share, covering every weighted asset.
 #' @param cash Cash to invest, a number or an exact decimal string.
-#' @param lots Lot size in shares: one number or a named vector (HOSE: 100).
+#' @param lots Lot size in shares: one number for every asset, or a vector named
+#'   by asset (matched by name, whatever its length; every weighted asset needs
+#'   one, other names are not used). HOSE: 100.
 #' @param method `"greedy"`, `"lp"` or `"exact"` (branch and bound).
 #' @param fees A proportional rate (fraction of notional) paid on top of the
 #'   notional, or `NULL`.
@@ -173,9 +177,10 @@ vq_discrete_allocation <- function(weights, prices, cash, lots = 100, method = "
     stop("`cash` must be a number or a decimal string", call. = FALSE)
   }
   options <- compact(list(fees = fees, node_limit = if (is.null(node_limit)) NULL else as.integer(node_limit)))
-  res <- reticulate::py_to_r(vq_try(bridge$discrete_allocation(
+  res <- py_r(vq_try(bridge$discrete_allocation(
     value_json(as.list(weights)), value_json(as.list(prices)), as.character(cash),
-    value_json(if (length(lots) > 1L) as.list(lots) else lots), check_string(method, "method"),
+    value_json(if (length(lots) > 1L || !is.null(names(lots))) as.list(lots) else lots),
+    check_string(method, "method"),
     obj_json(options)
   )))
   out <- cols_df(res$table)

@@ -19,6 +19,8 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from vietquant.viz.provenance import DATA_SOURCES
+
 __all__ = [
     "METRIC_FORMATS",
     "render_dashboard",
@@ -708,8 +710,9 @@ def _check_rl(p: Mapping[str, Any]) -> None:
     count = len(names)
     if not count or ev["reference"] not in names or "agent" not in names:
         raise _fail("evaluation.policies must include agent and the reference policy")
-    for key in ("mean", "ci_low", "ci_high"):
-        _sized(ev[key], count, f"evaluation.{key}", nullable=False)
+    _sized(ev["mean"], count, "evaluation.mean", nullable=False)
+    for key in ("ci_low", "ci_high"):  # None: every test episode replayed one path
+        _sized(ev[key], count, f"evaluation.{key}")
     returns = _list(ev["returns"], "evaluation.returns")
     if len(returns) != count:
         raise _fail("evaluation.returns must have one array per policy")
@@ -746,7 +749,7 @@ def _check_rl(p: Mapping[str, Any]) -> None:
     rows = _table(
         p["comparison"], "comparison",
         {"policy": "str", "kind": "str", "episodes": "num", "mean_return": "num",
-         "ci_low": "num", "ci_high": "num", "diff_mean": "num?", "diff_pvalue": "num?",
+         "ci_low": "num?", "ci_high": "num?", "diff_mean": "num?", "diff_pvalue": "num?",
          "agent_diff_mean": "num?", "agent_diff_pvalue": "num?"},
     )  # fmt: skip
     if rows != count:
@@ -831,8 +834,9 @@ def _check_rl_tune(p: Mapping[str, Any]) -> None:
          "expected_max_null": "num?", "sharpe": "num?", "psr_zero": "num?", "dsr": "num?",
          "bootstrap_optimism": "num?", "corrected_score": "num?", "pvalue_bonferroni": "num?"},
     )  # fmt: skip
-    if selection.get("sharpe_basis") is not None and not isinstance(selection["sharpe_basis"], str):
-        raise _fail("selection.sharpe_basis must be a string or null")
+    for key in ("sharpe_basis", "corrected_score_reason"):
+        if selection.get(key) is not None and not isinstance(selection[key], str):
+            raise _fail(f"selection.{key} must be a string or null")
 
 
 def _check_rl_offline(p: Mapping[str, Any]) -> None:
@@ -1152,6 +1156,8 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
     _check_metrics(data.get("metrics", []))
     if not all(isinstance(w, str) for w in _list(data.get("warnings", []), "warnings")):
         raise _fail("warnings must be strings")
+    if data.get("data_provenance") is not None:
+        _check_data_provenance(data["data_provenance"])
     {
         "backtest": _check_backtest,
         "orderbook": _check_orderbook,
@@ -1167,6 +1173,22 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
         "marl": _check_marl,
         **CHECKS,
     }[kind](data)
+
+
+def _check_data_provenance(value: object) -> None:
+    block = _mapping(value, "data_provenance")
+    if set(block) - {"source", "seed", "name"}:
+        raise _fail("data_provenance holds only source, seed and name")
+    if block.get("source") not in DATA_SOURCES:
+        raise _fail(f"data_provenance.source must be one of {', '.join(DATA_SOURCES)}")
+    seed = block.get("seed")
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int) or seed < 0):
+        raise _fail("data_provenance.seed must be a non-negative integer")
+    if "seed" in block and block["source"] != "synthetic":
+        raise _fail("data_provenance.seed belongs to synthetic data")
+    name = block.get("name")
+    if name is not None and (not isinstance(name, str) or not name):
+        raise _fail("data_provenance.name must be a non-empty string")
 
 
 # ---------------------------------------------------------------- rendering
@@ -1188,28 +1210,36 @@ def _embed_json(value: object) -> str:
     )
 
 
-def _page(title: str, config: object) -> str:
+PAGE_LANGUAGES = ("en", "vi")
+
+
+def _page(title: str, config: object, lang: str = "en") -> str:
+    if lang not in PAGE_LANGUAGES:
+        raise ValueError(f"lang must be one of {', '.join(PAGE_LANGUAGES)}")
     script = _asset("dashboard.js")
     if "</script" in script.lower():
         raise ValueError("dashboard script must not contain a closing script tag")
     return (
-        '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f'<!doctype html>\n<html lang="{lang}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         '<meta name="color-scheme" content="light dark">\n'
         '<meta name="theme-color" content="#f4f8f6" media="(prefers-color-scheme: light)">\n'
         '<meta name="theme-color" content="#141715" media="(prefers-color-scheme: dark)">\n'
         f"<title>{_text(title)} \u00b7 VietQuant Lab</title>\n"
         f"<style>\n{_asset('dashboard.css')}</style>\n</head>\n<body>\n"
-        '<div id="app"></div>\n'
+        '<main id="app"></main>\n'
         f'<script type="application/json" id="vq-data">{_embed_json(config)}</script>\n'
         f"<script>\n{script}</script>\n</body>\n</html>\n"
     )
 
 
-def render_dashboard(payload: Mapping[str, Any]) -> str:
-    """Validates ``payload`` and returns a single self-contained HTML document."""
+def render_dashboard(payload: Mapping[str, Any], *, lang: str = "en") -> str:
+    """Validates ``payload`` and returns a single self-contained HTML document.
+
+    ``lang="vi"`` marks the page Vietnamese, so the dashboard translates its labels and notes when
+    it opens, as it does inside the app; numbers are the computed ones in both languages."""
     validate_payload(payload)
-    return _page(payload["title"], payload)
+    return _page(payload["title"], payload, lang)
 
 
 def write_dashboard(payload: Mapping[str, Any], path: str | Path) -> Path:
@@ -1261,7 +1291,7 @@ def render_index(entries: Sequence[Mapping[str, str]], title: str) -> str:
         '<meta name="theme-color" content="#141715" media="(prefers-color-scheme: dark)">\n'
         f"<title>{_text(title)} \u00b7 VietQuant Lab</title>\n"
         f"<style>\n{_asset('dashboard.css')}</style>\n</head>\n<body>\n"
-        '<div class="vq-app">\n<header class="vq-head">'
+        '<main class="vq-app">\n<header class="vq-head">'
         f'<h1 class="vq-title">{_text(title)}</h1></header>\n'
-        f'<div class="vq-cards">\n{body}\n</div>\n</div>\n</body>\n</html>\n'
+        f'<div class="vq-cards">\n{body}\n</div>\n</main>\n</body>\n</html>\n'
     )

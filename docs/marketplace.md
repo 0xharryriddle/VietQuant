@@ -45,7 +45,7 @@ One entry is one immutable release (a name and a version are never changed; publ
 
 This entry describes the repo's own [`examples/plugin_package`](../examples/plugin_package), shortened here to two entry points (the real entry lists five). The tests build that package into a wheel locally, index it, sign it with a key generated in a temporary directory and verify it. The `sha256`, `size` and signature above are an illustration: your build has its own.
 
-Rules the loader enforces: the artifact is a `.whl` or `.tar.gz` whose file name ends the https `url`; `sha256` is 64 hex digits; `source` is an https URL; each entry-point group is the group of a slot (`vietquant.` followed by a slot id of [the layer stack](layers.md), for example `vietquant.strategies` or `vietquant.covariance_estimators`) and each name is made of letters, digits and `_ . / : -` (the slot applies its own stricter rule when the plugin loads); `author`, `license`, `summary`, `requires_python` and `requires_dist` may not hold line breaks or other control characters, so an entry cannot add lines to the printed install plan; unknown fields are refused. Entries are sorted and the file is byte-stable.
+Rules the loader enforces: the artifact is a `.whl` or `.tar.gz` whose file name ends the https `url`; `sha256` is 64 hex digits; `source` is an https URL; each entry-point group is the group of a slot (`vietquant.` followed by a slot id of [the layer stack](layers.md), for example `vietquant.strategies` or `vietquant.covariance_estimators`) and each name is made of letters, digits and `_ . / : -` (the slot applies its own stricter rule when the plugin loads), and each target is one `module:attribute` line (optional `[extras]`); `author`, `license`, `summary`, `requires_python` and `requires_dist` may not hold line breaks or other control characters, so an entry cannot add lines to the printed install plan; unknown fields are refused. Entries are sorted and the file is byte-stable.
 
 ## Publish: `index`
 
@@ -58,7 +58,7 @@ vietquant marketplace index dist/NAME-VERSION-py3-none-any.whl --index marketpla
   --signature dist/NAME-VERSION-py3-none-any.whl.sig --principal alice@example.org
 ```
 
-`index` reads name, version, author, licence, dependencies and entry points **from the artifact itself** (a wheel's `METADATA` and `entry_points.txt`, or an sdist's `PKG-INFO` and `pyproject.toml`; nothing is extracted or imported), computes the SHA-256 and size, and refuses an artifact that provides no VietQuant entry point. `--author` and `--license` override the artifact's metadata. The signature is optional.
+`index` reads name, version, author, licence, dependencies and entry points **from the artifact itself** (a wheel's `METADATA` and `entry_points.txt`, or an sdist's `PKG-INFO` and `pyproject.toml`; nothing is extracted or imported), computes the SHA-256 and size, and refuses an artifact that provides no VietQuant entry point. A wheel's `entry_points.txt` is read by `importlib.metadata`, the parser that registers the plugin once it is installed, so the entry shows every entry point Python will register (an indented line is an entry of its own there, not the continuation of the previous one). A file with a line that is not `name = target`, or with one name declared twice with different targets in a group, is refused. `--author` and `--license` override the artifact's metadata. The signature is optional.
 
 ## Consume: `list`, `show`, `verify`, `install-plan`
 

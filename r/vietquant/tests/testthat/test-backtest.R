@@ -71,6 +71,41 @@ test_that("a bars data frame can be backtested", {
   expect_error(vq_backtest(list(strategy = list(name = "buy_and_hold")), data = 1), "data.frame")
 })
 
+test_that("drawdown dates in the summary are epoch milliseconds of equity bars", {
+  skip_without_python()
+  bt <- vq_backtest(cfg_synth(symbols = "AAA", periods = 100, seed = 7, strategy = "buy_and_hold",
+                              params = list()))
+  starts <- vapply(bt$summary$drawdowns, function(d) d$start, numeric(1))
+  expect_gt(length(starts), 0L)
+  # epoch ms of 2019 dates are about 1.55e12; a wrapped 32-bit integer is below 2^31
+  expect_true(all((starts / 1000) %in% as.numeric(bt$equity$ts)))
+})
+
+test_that("venue multipliers reach the fills and round trips", {
+  skip_without_python()
+  bt <- vq_backtest(list(
+    data = list(synthetic = list(symbols = "VN30F2501", periods = 120, seed = 4)),
+    strategy = list(name = "sma_crossover", params = list(fast = 5, slow = 20)),
+    market = list(id = "vn.vn30f", rules = "current"),
+    account = list(initial_cash = "1000000000")
+  ))
+  expect_equal(nrow(bt$positions), 0L)  # flat at the end, so round trips explain the equity
+  eq <- bt$equity$equity
+  expect_equal(sum(bt$trades$pnl), eq[length(eq)] - eq[1])
+  # VN30F: 100,000 VND per index point
+  expect_equal(bt$fills$notional, bt$fills$price * bt$fills$quantity * 1e5)
+})
+
+test_that("a saved and reloaded result says it must be run again", {
+  skip_without_python()
+  q <- vq_inspect(vq_synthetic_bars("AAA", 30, 1))
+  bt <- vq_backtest(cfg_synth(symbols = "AAA"))
+  reloaded <- unserialize(serialize(list(q = q, bt = bt), NULL))
+  expect_error(vq_dashboard(reloaded$q, tempfile(fileext = ".html"), open = FALSE),
+               "no longer holds")
+  expect_error(vq_tearsheet(reloaded$bt), "no longer holds")
+})
+
 test_that("config errors surface as vq_config_error", {
   skip_without_python()
   err <- expect_error(vq_backtest(list(data = 1, strategy = 2)), class = "vq_config_error")

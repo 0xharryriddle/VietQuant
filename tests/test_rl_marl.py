@@ -6,10 +6,16 @@ import json
 import math
 import random
 import statistics
+import sys
+from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).parent))
+from test_rl_offline import FirstStepZero, steps_chain
+
 from vietquant.rl.agents import QLearningAgent
+from vietquant.rl.evaluate import evaluate_policy
 from vietquant.rl.marl import (
     CentralisedCriticTrainer,
     FictitiousSelfPlay,
@@ -149,6 +155,11 @@ def test_policy_mixture_is_deterministic_per_seed_and_respects_weights():
         PolicyMixture([lambda o, i=None: 0], [0.0])
 
 
+def test_policy_mixture_keeps_a_stateful_components_reset():
+    result = evaluate_policy(steps_chain(), PolicyMixture([FirstStepZero()]), episodes=3, seed=0)
+    assert result["returns"] == [1.0] * 3
+
+
 # ----------------------------------------------------------------------------- game accounting
 def test_play_is_deterministic_and_reports_quality_and_zero_sum_welfare():
     game = _game(("market_maker", "trader"))
@@ -169,6 +180,35 @@ def test_play_is_deterministic_and_reports_quality_and_zero_sum_welfare():
     assert {"learner:market_maker", "learner:trader", "noise", "informed"} <= set(welfare)
     # the hidden fundamental is only read by the metrics: informed traders profit from it
     assert welfare["informed"] > 0
+
+
+class _TouchThenIdle:
+    """Stateful: quotes at the touch for the first 5 steps of an episode, then pauses."""
+
+    def __init__(self, game: MarketGame, seat: str) -> None:
+        self.touch = game.baselines("market_maker")["quote_touch"]
+        self.idle = game.idle_policy(seat)
+        self.steps = 0
+
+    def reset_state(self) -> None:
+        self.steps = 0
+
+    def __call__(self, observation, info=None):
+        self.steps += 1
+        return (self.touch if self.steps <= 5 else self.idle)(observation, info)
+
+
+def test_play_starts_stateful_policies_fresh_every_episode():
+    game = _game(("market_maker", "trader"))
+
+    def policies():
+        return {"s0": _TouchThenIdle(game, "s0"), "s1": game.baselines("trader")["long"]}
+
+    # the second of two episodes equals a fresh run of that episode alone
+    assert (
+        play(game, policies(), episodes=2, seed=5)[1]
+        == play(game, policies(), episodes=1, seed=6)[0]
+    )
 
 
 def test_pause_makers_leave_quality_to_the_population():

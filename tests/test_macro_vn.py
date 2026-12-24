@@ -244,6 +244,9 @@ def test_sbv_provider_fetch_uses_one_page_per_group_and_filters_the_range(monkey
 
     outside = provider.fetch("central_rate_usd", start="2025-04", end="2025-04-30")
     assert outside.points == () and "only 2025-03-14" in outside.warnings[0]
+    # the day 2025-03-14 lies inside March 2025, 2025-Q1 and 2025
+    assert provider.fetch("central_rate_usd", end="2025-03").points == first.points
+    assert provider.fetch("central_rate_usd", start="2025", end="2025-Q1").points == first.points
     inside = provider.fetch("interbank_rate_3m", start="2025-03-01", end="2025-03-31")
     assert inside.points[0].value == Decimal("7.26")
     omo = provider.fetch("omo_sell_7d_rate")
@@ -461,6 +464,20 @@ def test_cpi_workbook_standard_layout() -> None:
     assert values["usd_mom"] == Decimal("-0.25")
     assert all(isinstance(v, Decimal) for v in values.values())
     assert len(values) == 15
+
+
+def test_cpi_workbook_float_noise_is_rounded_to_twelve_digits() -> None:
+    # the live October 2026 workbook stores the month-on-month index 100.204 as this binary float
+    cells = cpi_cells(2026, 10)
+    cells["E10"] = N("100.20399999999999")
+    book = make_xlsx(
+        [
+            ("Cả nước", cells, "visible"),
+            ("Lạm phát cơ bản", core_cells(2026, 10), "visible"),
+        ]
+    )
+    _period, _base, values = vn_gso.parse_cpi_workbook(book)
+    assert values["cpi_mom"] == Decimal("0.204")
 
 
 def test_cpi_workbook_december_layout_reads_columns_by_header() -> None:
@@ -686,13 +703,68 @@ def test_gso_fetch_cpi_dates_each_release_by_its_post_time(monkeypatch) -> None:
     assert result.warnings == ()
     posts_call = next(params for url, params in router.calls if url.endswith("/posts"))
     assert posts_call["tags"] == vn_gso._CPI_TAG
-    assert posts_call["after"] == "2026-09-30T00:00:00" and posts_call["before"].startswith(
+    assert posts_call["after"] == "2026-09-20T00:00:00" and posts_call["before"].startswith(
         "2026-12-30"
     )
     # the press release (post 102) is not a data release and is never queried for media
     assert all(params.get("parent") != 102 for _, params in router.calls)
     assert result.meta.unit == "percent" and result.meta.seasonal == "NSA"
     assert result.citation.source == "vn_gso" and len(result.citation.content_hash) == 64
+
+
+def test_gso_fetch_keeps_the_months_inside_quarter_and_year_bounds(monkeypatch) -> None:
+    router = cpi_router(monkeypatch)
+    result = vn_gso.VnGso().fetch("cpi_yoy", start="2026-Q3", end="2026")
+    assert [p.period for p in result.points] == ["2026-09", "2026-10"]
+    posts_call = next(params for url, params in router.calls if url.endswith("/posts"))
+    # the July 2026 release is posted in August, after the 20th of the window's first month
+    assert posts_call["after"] == "2026-07-20T00:00:00"
+
+
+class DatedNsoRouter(NsoRouter):
+    """``NsoRouter`` whose posts endpoint honours ``after``/``before`` like WordPress does."""
+
+    def __call__(self, method, url, *, params=None, **kw):
+        if url.endswith("/posts"):
+            self.calls.append((url, dict(params or {})))
+            after, before = params.get("after", ""), params.get("before", "9999")
+            kept = [p for p in self.posts if after < p["date_gmt"] < before]
+            return json.dumps(kept).encode()
+        return super().__call__(method, url, params=params, **kw)
+
+
+def test_gso_fetch_reads_only_the_releases_of_the_window(monkeypatch) -> None:
+    # post times of the live CPI releases (posts?tags=883, listed 2026-12-23): the 29th of the
+    # month itself until July 2024, the 6th of the next month from August 2024 on
+    posted = {
+        (2024, 6): "2024-06-29T01:36:17",
+        (2024, 7): "2024-07-29T02:00:37",
+        (2024, 8): "2024-09-06T02:07:32",
+        (2024, 9): "2024-10-06T02:05:41",
+    }
+    posts, media, files = [], {}, {}
+    for (year, month), when in posted.items():
+        pid = year * 100 + month
+        title = f"Chỉ số giá tiêu dùng, chỉ số giá vàng và chỉ số giá đô la Mỹ tháng {month}"
+        posts.append({"id": pid, "date_gmt": when, "link": "x", "title": {"rendered": title}})
+        media[pid] = media_for(pid, f"cpi-{pid}")
+        files[f"https://www.nso.gov.vn/wp-content/uploads/cpi-{pid}.xlsx"] = cpi_workbook(
+            year, month
+        )
+    router = DatedNsoRouter(posts[::-1], media, files)
+    monkeypatch.setattr(vn_gso, "request", router)
+
+    def workbooks(start: str, end: str) -> tuple[list[str], list[int]]:
+        router.calls.clear()
+        result = vn_gso.VnGso().fetch("cpi_yoy", start=start, end=end)
+        parents = [int(p["parent"]) for url, p in router.calls if url.endswith("/media")]
+        return [p.period for p in result.points], sorted(parents)
+
+    # the August release, posted on 6 September, is not read for a September window
+    assert workbooks("2024-09", "2024-09") == (["2024-09"], [202409])
+    # the July release, posted on 29 July, is read for a July window, the June one is not
+    points, read = workbooks("2024-07", "2024-07")
+    assert points == ["2024-07"] and 202407 in read and 202406 not in read
 
 
 def test_gso_cpi_index_carries_the_base_year_as_revision(monkeypatch) -> None:
@@ -922,8 +994,40 @@ def test_hnx_fetch_requests_weekdays_and_caches_days(monkeypatch) -> None:
     assert router.headers[0]["Content-Type"].startswith("application/x-www-form-urlencoded")
     again = provider.fetch("yield_par_1y", start="2026-11-25", end="2026-11-26")
     assert [p.value for p in again.points] == [Decimal("1.8"), Decimal("1.8")]
-    assert len(router.dates) == 6  # all days came from the in-memory cache
+    # 25 November came from the in-memory cache; 26 November, the day before today, is asked again
+    assert router.dates[6:] == ["26/11/2026"]
     assert vn_bonds.VnHnxBonds.publication_lag == {"D": 1}
+
+
+def test_hnx_a_day_published_later_is_seen_by_the_same_provider(monkeypatch) -> None:
+    router = HnxRouter(set())
+    monkeypatch.setattr(vn_bonds, "request", router)
+    today = [date(2026, 11, 23)]  # a Monday, asked before HNX publishes its curve
+    provider = vn_bonds.VnHnxBonds(today=lambda: today[0])
+    assert provider.fetch("yield_par_10y", start="2026-11-23").points == ()
+    router.trading_days.add("23/11/2026")  # published in the afternoon
+    assert [p.period for p in provider.fetch("yield_par_10y", start="2026-11-23").points] == [
+        "2026-11-23"
+    ]
+    today[0] = date(2026, 11, 30)
+    provider.fetch("yield_par_10y", start="2026-11-23", end="2026-11-23")
+    provider.fetch("yield_par_10y", start="2026-11-23", end="2026-11-23")
+    assert router.dates.count("23/11/2026") == 3  # a week later the day is final and cached
+
+
+def test_hnx_asks_once_for_an_old_day_without_a_curve(monkeypatch) -> None:
+    # 30 April and 1 May 2026 are Vietnamese holidays: HNX answers "no data" for them
+    router = HnxRouter({"27/04/2026", "28/04/2026", "29/04/2026"})
+    monkeypatch.setattr(vn_bonds, "request", router)
+    provider = hnx()  # today is 2026-11-27
+    for code in ("yield_spot_10y", "yield_par_1y"):
+        provider.fetch(code, start="2026-04-27", end="2026-05-01")
+    assert len(router.dates) == 5  # each weekday once, the two holidays included
+    # a day without a curve stays open for a week: 2026-11-20 is asked again, 11-19 is not
+    router.dates.clear()
+    for _ in range(2):
+        provider.fetch("yield_spot_10y", start="2026-11-19", end="2026-11-20")
+    assert router.dates == ["19/11/2026", "20/11/2026", "20/11/2026"]
 
 
 def test_hnx_fetch_caps_the_number_of_days_keeping_the_latest(monkeypatch) -> None:

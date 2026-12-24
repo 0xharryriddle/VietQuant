@@ -154,7 +154,10 @@ def order_latency_table_from_feed(
     One event per ``window_ns`` (default 1 s) is sampled; with feed latency ``L`` the row is
     ``req = local_ts``, ``exch = req + mul_entry*L + offset_entry``, ``resp = exch + mul_resp*L +
     offset_resp``.  This follows hftbacktest's "Order Latency Data" tutorial (which multiplies
-    the feed latency by a constant).  A negative entry latency becomes a rejected row.
+    the feed latency by a constant).  A local clock behind the exchange makes ``local_ts -
+    exch_ts`` negative; ``L`` is then 0, as the engine replays such an event at its exchange
+    time, so on such a tape the rows are a lower bound.  A negative entry latency (a negative
+    ``offset_entry_ns``) becomes a rejected row.
     """
     if window_ns < 1:
         raise ValueError("window_ns must be positive")
@@ -166,7 +169,7 @@ def order_latency_table_from_feed(
         if next_ts is not None and ev.local_ts < next_ts:
             continue
         next_ts = ev.local_ts + window_ns
-        lat = ev.local_ts - ev.exch_ts
+        lat = max(0, ev.local_ts - ev.exch_ts)
         entry = int(mul_entry * lat + offset_entry_ns)
         resp_lat = max(0, int(mul_resp * lat + offset_resp_ns))
         req = ev.local_ts

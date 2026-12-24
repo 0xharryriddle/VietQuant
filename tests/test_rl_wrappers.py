@@ -191,6 +191,39 @@ def test_seeded_reset_restores_the_baseline_but_unseeded_reset_accumulates():
     assert loaded.get_state()["count"] == count + 1
 
 
+def test_freeze_keeps_the_trained_statistics_through_seeded_evaluation_resets():
+    from vietquant.rl.evaluate import evaluate_policy
+
+    env, raw = NormalizeObservation(Toy()), Toy()
+    seen = []
+    for episode in range(4):
+        seed = 0 if episode == 0 else None
+        env.reset(seed=seed)
+        seen.append(raw.reset(seed=seed)[0])
+        for _ in range(5):
+            env.step(1)
+            seen.append(raw.step(1)[0])
+    trained = env.get_state()
+    assert trained["count"] == len(seen) == 24
+    env.freeze()
+    counts = []
+
+    def policy(observation, info=None):
+        counts.append(env.get_state()["count"])
+        return 1
+
+    evaluate_policy(env, policy, episodes=2, seed=100)
+    assert set(counts) == {24} and env.get_state() == trained
+    first, _ = env.reset(seed=11)
+    observed, _ = Toy().reset(seed=11)
+    for dim in range(2):  # brute-force z-score with the statistics of the 24 training observations
+        column = [o[dim] for o in seen]
+        expected = (observed[dim] - statistics.fmean(column)) / math.sqrt(
+            statistics.pvariance(column) + 1e-8
+        )
+        assert first[dim] == pytest.approx(min(max(expected, -10.0), 10.0), abs=1e-9)
+
+
 def test_set_state_rejects_malformed_statistics():
     env = NormalizeObservation(Toy())
     good = env.get_state()

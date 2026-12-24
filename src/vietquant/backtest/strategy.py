@@ -15,18 +15,19 @@ from __future__ import annotations
 import functools
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from decimal import Context as DecimalContext
 from decimal import Decimal, Inexact, getcontext
 from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol
 
-from vietquant.backtest.orders import BasketLink, OrderSpec
+from vietquant.backtest.orders import TOUCH_TYPES, BasketLink, OrderSpec, stop_level
 from vietquant.backtest.portfolio import Portfolio, Position
 from vietquant.backtest.timeframes import (
     DataView,
     Informative,
     TimeState,
+    WarmupSpec,
     canonical_timeframe,
     check_warmup,
     make_schedule,
@@ -269,6 +270,14 @@ class Context:
         out._owner = self._owner if owner is None else owner
         return out
 
+    def priced(self, symbol: str) -> Instrument:
+        """The instrument on the tick ladder of the venue rules in force: ``round_price``,
+        ``tick_at`` and ``shift_price`` then use the step at the price (HOSE: 10, 50 or 100 VND)
+        instead of the flat ``tick_size``.  Without rules it is the plain instrument."""
+        instrument = self._instrument(symbol)
+        look = getattr(self._sink, "priced", None)
+        return instrument if look is None else look(symbol)
+
     @property
     def now(self) -> datetime:
         """The current bar's close time as an aware UTC datetime."""
@@ -471,9 +480,7 @@ class Context:
             if kind is OrderType.NEGOTIATED
             else instrument.round_price(limit, side)
         )
-        trig = (
-            None if trigger is None else instrument.round_price(_decimal(trigger, "trigger"), side)
-        )
+        trig = None if trigger is None else self._trigger(symbol, side, trigger, kind)
         if kind is None:
             if trail_spec is not None:
                 kind = (
@@ -485,6 +492,17 @@ class Context:
                 kind = OrderType.STOP if price is None else OrderType.STOP_LIMIT
             else:
                 kind = OrderType.MARKET if price is None else OrderType.LIMIT
+        if (
+            kind is OrderType.MARKET
+            and trig is None
+            and trail_spec is None
+            and expire_ns is None
+            and venue_type is None
+            and not (post_only or reduce_only)
+        ):
+            # a plain market order: no combination below can refuse it, and the sink builds and
+            # validates the order itself
+            return self._sink.submit(symbol, side, abs(rounded), None, tif, tag, kind)
         spec = OrderSpec(
             trigger_price=trig,
             trail=trail_spec,
@@ -500,6 +518,16 @@ class Context:
         if spec.is_default:
             return self._sink.submit(symbol, side, abs(rounded), price, tif, tag, kind)
         return self._sink.submit(symbol, side, abs(rounded), price, tif, tag, kind, spec)
+
+    def _trigger(
+        self, symbol: str, side: Side, trigger: Decimal, kind: OrderType | None
+    ) -> Decimal:
+        """``trigger`` on the instrument's price grid: a touch order's rounded passively, a
+        stop's by :func:`~vietquant.backtest.orders.stop_level`."""
+        instrument, raw = self._instrument(symbol), _decimal(trigger, "trigger")
+        if kind in TOUCH_TYPES:
+            return instrument.round_price(raw, side)
+        return stop_level(side, raw, instrument, self.price(symbol))
 
     def stop(
         self,
@@ -573,8 +601,9 @@ class Context:
         trailing stop and ``time_stop_bars`` a market exit that many bars after the entry fills.
         The exits are reduce-only and form a group (``exit_group="ouo"`` reduces the others by
         every partial fill, ``"oco"`` cancels them); ``release="on_partial"`` sizes them to the
-        entry's filled quantity as it fills.  They are first eligible at the bar after the entry
-        fills.  Returns a :class:`Bracket` of ids."""
+        entry's filled quantity as it fills. An exit fill cancels any unfilled entry remainder.
+        Exits are first eligible on the bar after release; with ``on_fill`` a partial entry has
+        no active protection while the parent is working. Returns a :class:`Bracket` of ids."""
         if stop is None and target is None and trail is None and time_stop_bars is None:
             raise ValueError("a bracket needs at least one of stop, target, trail, time_stop_bars")
         if exit_group not in ("ouo", "oco"):
@@ -614,7 +643,7 @@ class Context:
 
         stop_id = target_id = trail_id = time_id = None
         if stop is not None:
-            level = instrument.round_price(_decimal(stop, "stop"), side)
+            level = stop_level(side, _decimal(stop, "stop"), instrument, reference)
             stop_id = leg(OrderType.STOP, "stop", trigger_price=level)
         if target is not None:
             limit = instrument.round_price(_decimal(target, "target"), side)
@@ -739,7 +768,7 @@ class Context:
             quantity=None if quantity is None else instrument.round_quantity(abs(quantity)),
             trigger_price=None
             if trigger is None
-            else instrument.round_price(_decimal(trigger, "trigger"), found.side),
+            else self._trigger(found.symbol, found.side, trigger, found.type),
         )
 
     def order_target_risk(self, symbol: str, risk_fraction: float, stop_distance: Decimal) -> int:
@@ -914,7 +943,7 @@ class _Decl:
         self.frames: list[Informative] = []
         self.schedules: list[tuple[object, Callable[[Context], object]]] = []
         self.consolidators: list[tuple[str, Consolidator, Callable[[Context, Bar], object]]] = []
-        self.warmup = None
+        self.warmup: WarmupSpec | None = None
 
 
 class Strategy(ABC):
@@ -927,7 +956,7 @@ class Strategy(ABC):
     ``on_open_position`` / ``on_close_position`` / ``on_increased`` / ``on_reduced`` report
     position changes.  Declare in ``__init__`` or ``on_start``."""
 
-    name: ClassVar[str] = "strategy"
+    name: str = "strategy"
     warmup_bars: ClassVar[int] = 0
     timeframes: ClassVar[Sequence[str]] = ()
 
@@ -978,7 +1007,7 @@ class Strategy(ABC):
     def _vq_decl(self) -> _Decl:
         decl = self.__dict__.get("_vq_decl_")
         if decl is None:
-            decl = self.__dict__["_vq_decl_"] = _Decl()
+            decl = vars(self)["_vq_decl_"] = _Decl()
         return decl
 
     def _vq_live(self) -> tuple[TimeState, object] | None:
@@ -1080,7 +1109,7 @@ class Strategy(ABC):
         if cached is not None and cached[0] is n:  # the class default is read once per value
             return cached[1]
         spec = check_warmup(n, None)
-        own["_vq_wspec"] = (n, spec)
+        vars(self)["_vq_wspec"] = (n, spec)
         return spec
 
     def _vq_inner(self) -> Strategy | None:
@@ -1098,8 +1127,9 @@ class Strategy(ABC):
 
     def _vq_collect(self, state: TimeState, wrap: Callable[[Context], Context]) -> None:
         owner = state.add_owner(self, wrap)
-        self.__dict__["_vq_run"] = (state, owner)
-        self.__dict__["_vq_warm"] = False
+        own = vars(self)
+        own["_vq_run"] = (state, owner)
+        own["_vq_warm"] = False
         decl = self._vq_decl()
         for tf in self.timeframes:
             state.add_frame(Informative(canonical_timeframe(tf)))
@@ -1131,7 +1161,7 @@ def _check_positive_int(value: int, name: str) -> None:
         raise ValueError(f"{name} must be a positive integer")
 
 
-def _resolve(ctx: Context, symbols: Sequence[str] | None) -> tuple[str, ...]:
+def _resolve(ctx: Context, symbols: Iterable[str] | None) -> tuple[str, ...]:
     chosen = tuple(symbols) if symbols is not None else ctx.symbols
     unknown = sorted(set(chosen) - set(ctx.symbols))
     if unknown:

@@ -114,6 +114,23 @@ def test_research_tools_listed_with_strict_schemas(make) -> None:
         assert "evidence" in tools[name]["outputSchema"]["properties"], name
 
 
+def test_report_qualifies_a_forced_local_reopen_and_mcp_cannot_repeat_it(make) -> None:
+    h = make(seal=SEAL, max_trials=1)
+    handle = h.dataset()
+    args = {"dataset": handle, "strategy": "buy_and_hold", "periods_per_year": 12}
+    h.ok("backtest", args)
+    assert h.ok("budget")["exhausted"]
+    assert h.study.trials()[0].periods_per_year == 12
+    h.ok("lockbox_open", args)
+    assert "force" in h.err("lockbox_open", {**args, "force": True})
+    assert h.ok("study_report")["lockbox"]["opened"] == 1
+    data = h.session.datasets[handle].data
+    h.study.open_lockbox(data, lambda m: [0.0] * len(m.timeline), config={}, force=True)
+    report = h.ok("study_report")
+    assert report["eligibility"] == "blocked"
+    assert "contaminated" in report["eligibility_reasons"]
+
+
 def test_optimize_refused_before_running_when_over_budget(make, monkeypatch) -> None:
     h = make(max_trials=5)
     handle = h.dataset()
@@ -219,6 +236,44 @@ def test_factor_mine_is_bounded_by_the_reservation(make) -> None:
     assert h.study.n_trials == used
 
 
+def test_one_data_fingerprint_for_the_same_bars_on_every_path(make, tmp_path: Path) -> None:
+    """MCP tools, a lab run with its sweep and a lab-config search on the same bars record the
+    fingerprint of the bars before the seal; the full bars give another one."""
+    from vietquant.data.spec import load_data
+    from vietquant.experiments import fingerprint
+    from vietquant.lab.run import run_backtest_config
+    from vietquant.research.optimize import optimize
+
+    h = make(seal=SEAL)
+    handle = h.dataset()  # synthetic AAA-DDD, seed 7, 400 days from 2020-01-01
+    run = {"dataset": handle, "strategy": "sma_crossover", "params": {"fast": 10, "slow": 40}}
+    h.ok("backtest", run)
+    h.ok("optimize", _search(handle, space={"fast": [5, 15]}, n_trials=2))
+    factor = {"dataset": handle, "expressions": ["CSRank(Mean($close, 5))"], "min_names": 3}
+    h.ok("factor_eval", factor)
+    synthetic = {"symbols": ["AAA", "BBB", "CCC", "DDD"], "periods": 400, "seed": 7}
+    data = {"synthetic": {**synthetic, "start": "2020-01-01T00:00:00Z"}}
+    spec = {"data": data, "strategy": {"name": "sma_crossover", "params": {"fast": 10, "slow": 40}}}
+    lab = Study.open("lab", path=tmp_path / "s.db")
+    lab.seal(SEAL)
+    run_backtest_config({**spec, "sweep": {"x": {"param": "fast", "values": [5, 15]}}}, study=lab)
+    searched = Study.open("search", path=tmp_path / "s.db")
+    searched.seal(SEAL)
+    optimize(spec, {"params": {"fast": [5, 15]}}, sampler="grid", n_trials=2, study=searched)
+    prints = [
+        t.data_fingerprint
+        for study in (h.study, lab, searched)
+        for t in study.trials(with_returns=False)
+    ]
+    full = load_data(data).data
+    before_seal = full.between(full.timeline[0], SEAL_NS - 1)
+    assert len(prints) == 1 + 2 + 1 + 3 + 2
+    assert set(prints) == {fingerprint(before_seal)}
+    unsealed = Study.open("unsealed", path=tmp_path / "s.db")
+    run_backtest_config(spec, study=unsealed)
+    assert unsealed.trials()[0].data_fingerprint == fingerprint(full) != prints[0]
+
+
 def test_audit_lookahead_and_labels_are_not_trials(make) -> None:
     h = make(max_trials=3)
     handle = h.dataset()
@@ -233,6 +288,15 @@ def test_audit_lookahead_and_labels_are_not_trials(make) -> None:
     )
     assert audit["audit"]["status"] in ("pass", "biased", "inconclusive")
     assert audit["audit"]["n_runs"] >= 1
+    coverage = audit["audit"]["coverage"]
+    signals, quiet = coverage["signals"], coverage["quiet"]
+    assert signals["requested"] == 3 and quiet["requested"] == 1  # n_quiet: max(1, 3 // 4)
+    assert signals["population"] == audit["audit"]["n_order_times"]
+    assert signals["checked"] == min(3, signals["population"]) and quiet["checked"] == 1
+    assert coverage["checked_times"] == audit["audit"]["n_sampled"] == audit["audit"]["n_runs"] - 1
+    assert audit["audit"]["scope"] == "sampled" and quiet["scope"] == "sampled"
+    assert 0 < quiet["miss_if_one"] < 1 and quiet["affected_for_95"] > 1
+    assert "not proof that no decision looks ahead" in audit["note"]
     _check_evidence(audit, h.study)
     labels = h.ok("labels", {"dataset": handle, "symbol": "AAA", "target": 0.03, "max_rows": 5})
     assert labels["n_events"] > 0 and len(labels["rows"]) == 5 and labels["rows_truncated"]

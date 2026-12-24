@@ -63,12 +63,13 @@ def _validation_section(
         )  # fmt: skip
     except ValueError as exc:
         raise LabConfigError(f"validation: {exc}") from None
-    index = {t: i for i, t in enumerate(ts)}
+    index: dict[object, int] = {t: i for i, t in enumerate(ts)}
     oos_pos: list[bool] = []
     for row in wf.folds.rows():
         start, stop = index[row["oos_start"]], index[row["oos_end"]] + 1
-        mask = val.filter_mask(score[:stop], sign=row["sign"], q=row["q"], hysteresis=hy,
-                               min_duration=md)  # fmt: skip
+        sign, q = row["sign"], row["q"]
+        assert isinstance(sign, int) and isinstance(q, float)  # walk_forward_filter's folds
+        mask = val.filter_mask(score[:stop], sign=sign, q=q, hysteresis=hy, min_duration=md)
         pos = ([False] * shift + mask)[:stop]
         oos_pos.extend(pos[start:stop])
     oos_returns = list(wf.oos_returns)
@@ -118,8 +119,9 @@ def _validation_section(
         "holdout": None,
     }
     if cfg["random"] is not None:
+        # the random masks replace the real one, so they apply to the unfiltered returns
         bench = val.random_filter_benchmark(
-            oos_returns, oos_pos, n=cfg["random"]["n"], seed=seed,
+            base_oos, oos_pos, n=cfg["random"]["n"], seed=seed,
             preserve=cfg["random"]["preserve"], periods_per_year=ppy,
         )  # fmt: skip
         tables["random_benchmark"] = bench["random"]
@@ -144,7 +146,7 @@ def _validation_section(
         except val.HoldoutUsedError:
             res = holdout.result
             cached = True
-            if res is None or (res["sign"], res["q"]) != (chosen["sign"], chosen["q"]):
+            if res is None or any(res.get(key) != value for key, value in hp.items()):
                 raise LabConfigError(
                     "validation.holdout_start: this holdout was already evaluated in this "
                     "process with a different filter; a holdout can be used once"

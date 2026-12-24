@@ -6,8 +6,15 @@ Session node configs are read once, at start-up, from files; a chat can choose a
 tune the parameters listed under ``tunable``, never upload a config or raise a risk limit.
 
 Roles, lowest first: ``viewer`` reads (status, P&L, research), ``trader`` also starts, stops,
-pauses and tunes paper and testnet sessions, ``admin`` also controls live sessions and resumes
-after a kill.
+pauses and tunes paper and testnet sessions, ``admin`` also controls live sessions.
+
+Re-arming a kill switch (``/resume``, or ``/run`` of a session whose switch is armed) is a
+permission of its own: the users listed in ``rearm_users`` (default: the admins) may re-arm any
+session, and a ``trader`` may also re-arm a ``paper`` session.  ``rearm_users`` grants nothing
+else: a ``viewer`` listed there can re-arm but not start, tune or trade.
+
+Research jobs get an allowlisted environment (:func:`vietquant.bot.research.child_env`);
+``research.env`` names further variables a job may read (a data vendor's key, a proxy).
 """
 
 from __future__ import annotations
@@ -126,6 +133,8 @@ class AlertConfig:
     min_free_gb: float | None = 2.0
     cooldown_s: float = 300.0
     fills: str = "off"
+    #: an executor's market close that waits, goes after a wait, or cannot be sent (urgent)
+    exits: bool = True
 
 
 @dataclass(frozen=True)
@@ -152,9 +161,18 @@ class BotConfig:
     allow_live: bool = False
     recordings_max_gb: float | None = 20.0
     source: Path | None = None
+    rearm_users: tuple[int, ...] | None = None  # None: the admins
+    research_env: tuple[str, ...] = ()
 
     def role(self, user_id: int) -> str | None:
         return self.users.get(user_id)
+
+    def may_rearm(self, user_id: int) -> bool:
+        """Whether ``user_id`` may re-arm any session's kill switch (``rearm_users``, else the
+        admins).  A ``trader`` may also re-arm a paper session (see the module docs)."""
+        if self.rearm_users is not None:
+            return user_id in self.rearm_users
+        return self.users.get(user_id) == "admin"
 
     @classmethod
     def load(cls, path: str | Path, *, setup: bool = False) -> BotConfig:
@@ -202,6 +220,7 @@ class BotConfig:
                 "commands_per_minute",
                 "allow_live",
                 "recordings_max_gb",
+                "rearm_users",
             },
         )
         tg = _keys(top.get("telegram", {}), "telegram", {"token_env", "api_base", "poll_timeout_s"})
@@ -228,6 +247,15 @@ class BotConfig:
                 "users is empty: nobody could use the bot (run `vietquant bot telegram CONFIG "
                 "--setup` and send /whoami to learn your id)"
             )
+        rearm_raw = top.get("rearm_users")
+        rearm_users: tuple[int, ...] | None = None
+        if rearm_raw is not None:
+            if not isinstance(rearm_raw, list):
+                raise BotConfigError("rearm_users must list Telegram user ids")
+            rearm_users = tuple(_chat_id(u, "rearm_users") for u in rearm_raw)
+            strangers = sorted(u for u in rearm_users if u not in users)
+            if strangers:
+                raise BotConfigError(f"rearm_users: {strangers} are not listed in users")
         alert_chats = tuple(_chat_id(c, "alert_chats") for c in top.get("alert_chats", []))
         if not alert_chats:
             alert_chats = tuple(u for u, r in users.items() if r in ("trader", "admin"))
@@ -256,8 +284,17 @@ class BotConfig:
 
         alerts = _alerts(top.get("alerts", {}))
         research = _keys(
-            top.get("research", {}), "research", {"timeout_s", "max_jobs", "max_memory_mb"}
+            top.get("research", {}), "research", {"timeout_s", "max_jobs", "max_memory_mb", "env"}
         )
+        env_raw = research.get("env", [])
+        if not isinstance(env_raw, list) or not all(
+            isinstance(n, str) and n.isidentifier() for n in env_raw
+        ):
+            raise BotConfigError("research.env must list environment variable names")
+        if token_env in env_raw or f"{token_env}_FILE" in env_raw:
+            raise BotConfigError("research.env must not pass the chat token to research jobs")
+        if "VIETQUANT_ALLOW_MAINNET" in env_raw:
+            raise BotConfigError("research.env must not pass VIETQUANT_ALLOW_MAINNET")
         timeout = _number(research.get("timeout_s", 900), "research.timeout_s", low=1)
         jobs = int(_number(research.get("max_jobs", 1), "research.max_jobs", low=1, integer=True))
         memory = research.get("max_memory_mb", 768)
@@ -294,6 +331,8 @@ class BotConfig:
             if top.get("recordings_max_gb", 20) is None
             else _number(top.get("recordings_max_gb", 20), "recordings_max_gb", low=0.01),
             source=source,
+            rearm_users=rearm_users,
+            research_env=tuple(env_raw),
         )
 
 
@@ -329,6 +368,7 @@ def _alerts(data: Any) -> AlertConfig:
             "min_free_gb",
             "cooldown_s",
             "fills",
+            "exits",
         },
     )
     defaults = AlertConfig()
@@ -350,6 +390,10 @@ def _alerts(data: Any) -> AlertConfig:
             values[name] = None if value is None else _number(value, f"alerts.{name}")
     if "cooldown_s" in raw:
         values["cooldown_s"] = _number(raw["cooldown_s"], "alerts.cooldown_s")
+    if "exits" in raw:
+        if not isinstance(raw["exits"], bool):
+            raise BotConfigError("alerts.exits must be true or false")
+        values["exits"] = raw["exits"]
     fills = raw.get("fills", defaults.fills)
     if fills not in _FILL_MODES:
         raise BotConfigError(f"alerts.fills must be one of {', '.join(_FILL_MODES)}")
@@ -390,7 +434,8 @@ def tunable_warnings(
         if not isinstance(entry, dict):
             continue
         sid = entry.get("id")
-        params = entry.get("params") if isinstance(entry.get("params"), dict) else {}
+        params = entry.get("params")
+        params = params if isinstance(params, dict) else {}
         instruments = entry.get("instruments")
         instrument = params.get("instrument")
         if instrument is None and isinstance(instruments, list) and len(instruments) == 1:
@@ -421,8 +466,11 @@ def tunable_warnings(
 def _session(name: str, spec: Any, base: Path) -> SessionSpec:
     if not isinstance(name, str) or not name or not all(c.isalnum() or c in "_-" for c in name):
         raise BotConfigError(f"session name {name!r}: use letters, digits, _ and -")
-    if len(name) > 24:
-        raise BotConfigError(f"session name {name!r} is longer than 24 characters")
+    # "a:resume:<name>:<6 letters>" is button data, which Telegram caps at 64 bytes
+    if len(name) > 24 or len(name.encode()) > 48:
+        raise BotConfigError(
+            f"session name {name!r} is longer than 24 characters or 48 bytes in UTF-8"
+        )
     raw = _keys(
         spec,
         f"sessions.{name}",

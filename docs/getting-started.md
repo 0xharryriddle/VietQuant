@@ -16,17 +16,17 @@ pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.gi
 pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.4.0/vietquant-0.4.0-py3-none-any.whl"
 ```
 
-Drop `@v0.4.0` to install the latest `main`.
+Release 0.4.0 is one distribution, so these commands install all of it, the Research Card, `ask` and the MCP server included. Do not add `vietquant-agents` to it: that distribution was split out after the release, and the `v0.4.0` tag has no `packages/vietquant-agents`.
 
-The first Research Card below, `vietquant ask`, the MCP server, Studio and the other agent-facing commands belong to the second distribution, `vietquant-agents`, which installs into the same `vietquant/` package and needs the same version of the core. Install both in one command:
+This guide follows `main`. There, the first Research Card below, `vietquant ask`, the MCP server, Studio and the other agent-facing commands belong to the second distribution, `vietquant-agents`, which installs into the same `vietquant/` package and needs the same version of the core. Install both from the same ref in one command:
 
 ```bash
 pip install \
-  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0" \
-  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
+  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@main" \
+  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@main#subdirectory=packages/vietquant-agents"
 ```
 
-With the core alone, `vietquant --help` lists every command and marks the ones that need `vietquant-agents`; running one prints one line with the install command and exits 2. See [architecture](architecture.md#two-distributions) for which packages are in which.
+The first requirement alone installs the core; to pin the pair, write one commit in place of `main` in both. With the core alone, `vietquant --help` lists every command and marks the ones that need `vietquant-agents`; running one prints one line with the command that installs both from the commit the core came from (or from `main`) and exits 2. See [architecture](architecture.md#two-distributions) for which packages are in which.
 
 For R, see [R](r.md). To work from source, run `uv sync --group dev --group studio --extra all` instead (see [CONTRIBUTING](../CONTRIBUTING.md)). Check the install:
 
@@ -51,7 +51,7 @@ vietquant ask "Is there a January effect?" --lang en --card january.html
 
 ```bash
 vietquant app --open                     # http://127.0.0.1:8700
-vietquant app --workspace ~/data --port 8800
+vietquant app --workspace ~/data --port 8800   # ~/data must be an existing folder
 ```
 
 The app runs entirely on your machine and listens on loopback only.
@@ -105,7 +105,7 @@ symbol,timestamp,open,high,low,close,volume
 AAA,2024-01-02T07:30:00+00:00,10.50,10.80,10.40,10.75,120000
 ```
 
-Then reference the file from a config:
+Then reference the file from a config, `config.json`:
 
 ```json
 {

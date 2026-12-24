@@ -19,15 +19,17 @@ It also installs the command-line modules of those commands (`vietquant ask`, `c
 
 ## Install
 
-The distribution is not on PyPI yet. Install it next to the core from GitHub, in one command, so the pinned core version is the one you get:
+The distribution is not on PyPI yet, and no release contains it: release 0.4.0 is one distribution, `vietquant`, that already holds these packages (`pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"`), and its tag has no `packages/vietquant-agents`. Do not install this distribution next to it.
+
+From `main`, install it next to the core from the same ref, in one command, so the pinned core version and the sources are the ones of one tree:
 
 ```bash
 pip install \
-  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0" \
-  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
+  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@main" \
+  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@main#subdirectory=packages/vietquant-agents"
 ```
 
-`vietquant-agents` requires exactly the same version of `vietquant`. The `studio` extra adds matplotlib for PNG charts; add `[studio]` to the second requirement.
+To pin the pair, write one commit in place of `main` in both requirements. `vietquant-agents` requires exactly the same version of `vietquant`. The `studio` extra adds matplotlib for PNG charts; add `[studio]` to the second requirement.
 
 ## Build from the repository
 

@@ -6,7 +6,9 @@ and investor-level gates with carry-forward, audit holdbacks, side pockets (exis
 participate pro rata, later subscribers do not) and multi-manager pass-through expenses
 (Millennium/Citadel-style platform costs charged to investors with the performance fee on
 profit after expenses). Exact mechanics are document-dependent; every such choice is a
-parameter or is stated in the docstring.
+parameter or is stated in the docstring. ``holdback`` and ``designate_side_pocket`` are
+standalone calculators: ``FundAdministrator`` and the fund spec apply gates, lock-ups, notice and
+pass-through expenses, but no holdback, side pocket or suspension.
 
 All money is ``Decimal``. Computed amounts are rounded toward zero to ``MONEY_QUANT`` (1e-8)
 so that sums never exceed the amount being split; allocations of a total are exact (the

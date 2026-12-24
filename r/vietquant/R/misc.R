@@ -9,7 +9,7 @@
 #' @export
 vq_strategies <- function() {
   require_py()
-  cat <- reticulate::py_to_r(py_mod("lab")$strategy_catalog())
+  cat <- py_r(py_mod("lab")$strategy_catalog())
   out <- data.frame(
     name = names(cat),
     description = vapply(cat, function(s) s$description %||% NA_character_, character(1)),
@@ -59,7 +59,7 @@ vq_mm_eval <- function(episodes = 5, seed = 0, episode_s = 60) {
   res <- vq_try(vq$evaluate_market_making(
     episodes = as.integer(episodes), seed = as.integer(seed), episode_s = as.numeric(episode_s)
   ))
-  res <- reticulate::py_to_r(res)
+  res <- py_r(res)
   rows <- lapply(names(res), function(p) as.data.frame(c(list(policy = p), res[[p]]),
                                                        stringsAsFactors = FALSE))
   as_df(do.call(rbind, rows))

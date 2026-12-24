@@ -199,6 +199,7 @@ def append_stream_journal(
     _text(chunk_id, "chunk id")
     request_bytes = _request_bytes(request)
     frozen = _load_strict_json(request_bytes)
+    assert isinstance(frozen, dict)  # _request_bytes encodes the request's field dict
     with _open(Path(path), writable=True) as connection:
         connection.execute("BEGIN IMMEDIATE")
         history, checkpoint = _history(connection)

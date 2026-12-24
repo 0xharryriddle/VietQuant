@@ -554,6 +554,36 @@ def test_sabr_calibration_with_atm_constraint_and_shift() -> None:
     assert (fit2.alpha, fit2.rho, fit2.nu) == pytest.approx((0.02, 0.2, 0.5), rel=1e-6)
 
 
+def test_hagan_expansion_outside_its_range_raises() -> None:
+    # beta = 1 at the money: alpha (1 + T (rho nu alpha / 4 + (2 - 3 rho^2) nu^2 / 24))
+    #   = 0.2 (1 + 10 (-0.09 - 0.43 * 4 / 24)) = -0.12333 (Hagan et al. 2002, eq. 3.3): not a vol
+    args = (100.0, 100.0, 10.0, 0.2, 1.0, -0.9, 2.0)
+    for fn in (sabr_lognormal_vol, sabr_lognormal_vol_obloj, sabr_normal_vol):
+        with pytest.raises(ValueError, match="outside its range"):
+            fn(*args)
+
+
+def test_z_over_x_keeps_its_digits_for_large_negative_z() -> None:
+    # z = nu / alpha ln(F/K) = -6.9e7: (root + z - rho) / (1 - rho) - 1 cancelled to about -1.
+    # Reference: alpha z / x(z) (1 + T (...)) evaluated in mpmath with 50 digits.
+    vol = sabr_lognormal_vol(100.0, 200.0, 0.5, 1e-8, 1.0, 0.75, 1.0)
+    assert vol == pytest.approx(0.038358884731166602, rel=1e-8)
+
+
+def test_sabr_calibration_rejects_trial_points_outside_the_expansion() -> None:
+    # Long-dated noise-free smiles from known parameters.  On the way the optimiser tries points
+    # where the expansion is not positive, where no alpha matches the ATM vol, or where z is
+    # huge; those steps are rejected instead of aborting the fit.
+    f = 100.0
+    ks = [f * math.exp(x) for x in (-0.5, -0.25, 0.0, 0.25, 0.5)]
+    vols = [sabr_lognormal_vol(f, k, 20.0, 0.25, 1.0, 0.12, 0.7) for k in ks]
+    fit = sabr_calibrate(f, 20.0, ks, vols, beta=1.0)
+    assert (fit.alpha, fit.rho, fit.nu) == pytest.approx((0.25, 0.12, 0.7), rel=1e-6)
+    vols = [sabr_lognormal_vol(f, k, 5.0, 0.25, 1.0, -0.6, 0.69) for k in ks]
+    fit = sabr_calibrate(f, 5.0, ks, vols, beta=1.0, atm_vol=vols[2])
+    assert (fit.alpha, fit.rho, fit.nu) == pytest.approx((0.25, -0.6, 0.69), rel=1e-6)
+
+
 def test_sabr_rejected_inputs() -> None:
     good = (100.0, 100.0, 1.0, 0.2, 0.5, -0.3, 0.4)
     sabr_lognormal_vol(*good)

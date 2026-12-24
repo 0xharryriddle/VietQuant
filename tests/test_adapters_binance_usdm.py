@@ -21,7 +21,13 @@ from vietquant import diagnostics as diag
 from vietquant.adapters import _http
 from vietquant.adapters._crypto import decode_decimal
 from vietquant.adapters._ws import RECONNECTED
-from vietquant.adapters.base import AdapterError, MissingCredentials, OrderRequest
+from vietquant.adapters.base import (
+    AdapterError,
+    MissingCredentials,
+    OrderRequest,
+    RestoredOrder,
+    UnknownOutcome,
+)
 from vietquant.adapters.binance import sign
 from vietquant.adapters.binance_usdm import (
     BinanceUsdmBroker,
@@ -450,6 +456,8 @@ def test_broker_defaults_to_the_testnet_and_gates_mainnet(monkeypatch) -> None:
     mainnet = BinanceUsdmBroker(network="mainnet", max_order_notional="100")
     assert mainnet._base == "https://fapi.binance.com" and mainnet.max_order_notional == 100
     assert mainnet._env == ("BINANCE_USDM_API_KEY", "BINANCE_USDM_API_SECRET")
+    # real orders: only the testnet broker declares paper trading
+    assert not mainnet.info.paper_trading and broker.info.paper_trading
     with pytest.raises(ValueError, match="recv_window"):
         BinanceUsdmBroker(recv_window_ms=0)
 
@@ -691,6 +699,45 @@ def test_venue_refusals_become_rejected_events_and_other_errors_raise(monkeypatc
     assert rejected.state is OrderState.REJECTED and rejected.client_order_id == "vq-2"
     assert rejected.reason == "-2019: Margin is insufficient."
     assert SECRET not in json.dumps(venue.requests)
+
+
+def test_post_only_and_fok_refusals_are_marked_as_the_orders_own_answers(monkeypatch) -> None:
+    from vietquant.runtime.events import NO_MATCH, WOULD_TAKE
+
+    venue = Venue(monkeypatch)
+    base = "POST https://demo-fapi.binance.com/fapi/v1/order failed with HTTP 400:"
+    unrecorded = "The order will not be recorded in the order history"
+    gtx = {
+        "code": -5022,
+        "msg": "Due to the order could not be executed as maker, the Post Only order will be "
+        f"rejected. {unrecorded}",
+    }
+    fok = {
+        "code": -5021,
+        "msg": "Due to the order could not be filled immediately, the FOK order has been "
+        f"rejected. {unrecorded}",
+    }
+    margin = USER["rest"]["errors"]["insufficient_margin"]
+    refusals = [AdapterError(f"{base} {json.dumps(e)}") for e in (gtx, fok, margin)]
+
+    async def main() -> list[OrderEvent]:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        events = broker.events()
+        venue.queue("POST", "/fapi/v1/order", *refusals)
+        out = []
+        for cid in ("maker", "fok", "big"):
+            await broker.submit(order(client_order_id=cid))
+            out.append(await asyncio.wait_for(anext(events), 2))
+        await broker.close()
+        return out
+
+    refused = asyncio.run(main())
+    assert [(e.client_order_id, e.state, e.reason_code) for e in refused] == [
+        ("maker", OrderState.REJECTED, WOULD_TAKE),
+        ("fok", OrderState.REJECTED, NO_MATCH),
+        ("big", OrderState.REJECTED, ""),  # a margin refusal is a failure
+    ]
 
 
 def test_notional_cap_is_enforced_before_signing(monkeypatch) -> None:
@@ -1047,6 +1094,7 @@ def test_a_submit_timeout_or_5xx_is_an_unknown_outcome_and_the_order_stays_known
         "/fapi/v1/order",
         _http.TransportError("POST https://demo-fapi.binance.com/fapi/v1/order failed: timed out"),
         http_error(503, '{"code":-1007,"msg":"Timeout waiting for response from backend server."}'),
+        http_error(400, '{"code":-1006,"msg":"Execution status unknown."}'),
         http_error(400, '{"code":-2019,"msg":"Margin is insufficient."}'),
     )
 
@@ -1054,7 +1102,7 @@ def test_a_submit_timeout_or_5xx_is_an_unknown_outcome_and_the_order_stays_known
         broker = BinanceUsdmBroker()
         await broker.connect()
         events = broker.events()
-        for cid in ("u-1", "u-2"):
+        for cid in ("u-1", "u-2", "u-lost"):
             with pytest.raises(UnknownOutcome, match="UNKNOWN"):
                 await broker.submit(order(client_order_id=cid))
         assert {"u-1", "u-2"} <= set(broker._symbols)  # still known: cancel() can address them
@@ -1273,12 +1321,92 @@ def test_a_failed_countdown_stops_the_first_order_of_a_symbol(monkeypatch) -> No
             "/fapi/v1/countdownCancelAll",
             _http.TransportError("POST /fapi/v1/countdownCancelAll failed: timed out"),
         )
-        with pytest.raises(AdapterError, match="countdownCancelAll"):
+        with pytest.raises(AdapterError, match="countdownCancelAll.*not sent") as caught:
             await broker.submit(order(client_order_id="x-1"))
+        # a refusal: the timeout was not on the order, which never left
+        assert not isinstance(caught.value, (UnknownOutcome, _http.TransportError))
         await broker.close()
 
     asyncio.run(main())
     assert venue.calls("POST", "/fapi/v1/order") == []  # no order rests unprotected
+
+
+def test_a_mark_price_timeout_refuses_the_order_unsent(monkeypatch) -> None:
+    venue = Venue(monkeypatch)
+    venue.queue(
+        "GET",
+        "/fapi/v1/premiumIndex",
+        _http.TransportError("GET https://x/fapi/v1/premiumIndex failed: timed out"),
+    )
+
+    async def main() -> None:
+        broker = BinanceUsdmBroker(max_order_notional=1000)
+        await broker.connect()
+        with pytest.raises(AdapterError, match="not sent") as caught:
+            await broker.submit(order(order_type="market", price=None, time_in_force="ioc"))
+        assert not isinstance(caught.value, (UnknownOutcome, _http.TransportError))
+        await broker.close()
+
+    asyncio.run(main())
+    assert venue.calls("POST", "/fapi/v1/order") == []
+
+
+def test_an_unreadable_success_reply_to_a_submit_is_an_unknown_outcome(monkeypatch) -> None:
+    venue = Venue(monkeypatch)
+    venue.queue("POST", "/fapi/v1/order", b"<html>gateway</html>")  # HTTP 200, not JSON
+
+    async def main() -> None:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        with pytest.raises(UnknownOutcome, match="UNKNOWN.*invalid JSON"):
+            await broker.submit(order())
+        await broker.close()
+
+    asyncio.run(main())
+    assert len(venue.calls("POST", "/fapi/v1/order")) == 1  # never resent
+
+
+def test_gap_recovery_skips_the_trades_the_start_snapshot_holds(monkeypatch) -> None:
+    venue = Venue(monkeypatch)
+    trades: list[dict[str, Any]] = []  # the venue's trades of BTCUSDT, filtered as Binance does
+    answer = venue._request
+
+    def request(method: str, url: str, **kwargs: Any) -> bytes:
+        if urlsplit(url).path != "/fapi/v1/userTrades":
+            return answer(method, url, **kwargs)
+        answer(method, url, **kwargs)  # recorded
+        query = dict(parse_qsl(urlsplit(url).query))
+        start = int(query["startTime"])
+        return json.dumps([t for t in trades if t["time"] >= start]).encode()
+
+    monkeypatch.setattr(_http, "request", request)
+    restored = RestoredOrder(
+        "OLD-1", "BINANCE_USDM:BTCUSDT", Side.BUY, Decimal("0.008"), "limit", Decimal(47000),
+        venue_order_id="7",
+    )  # fmt: skip
+
+    async def main() -> list[Any]:
+        broker = BinanceUsdmBroker()
+        broker.restore_orders([restored])
+        await broker.connect()
+        await broker.positions()  # the start snapshot the node seeds its ledger from
+        seeded = broker._seeded_ms
+        # trade 500 is in that snapshot; trade 501 came after it and the stream missed it
+        trades.extend(
+            [{**trade_row(500, 7), "time": seeded}, {**trade_row(501, 7), "time": seeded + 5}]
+        )
+        broker._gap("user data stream reconnected")
+        await asyncio.gather(*broker._recovery)
+        events = []
+        while not broker._queue.empty():
+            events.append(broker._queue.get_nowait())
+        await broker.close()
+        return events
+
+    events = asyncio.run(main())
+    fills = [e for e in events if isinstance(e, FillEvent)]
+    assert [(f.trade_id, f.client_order_id) for f in fills] == [("501", "OLD-1")]
+    assert venue.calls("GET", "/fapi/v1/order") == []  # the restored venue id named it
 
 
 def test_finished_orders_are_pruned_from_the_symbol_map(monkeypatch) -> None:

@@ -201,6 +201,13 @@ def _rows_layout(
                 break
         if fits:
             break
+    if not fits:  # e.g. a two-line footer on a square canvas: one numeral size smaller
+        variant, cap = variants[-1], round(sizes[-1] * 0.85)
+        heights = [
+            p.dry(lambda f=f, cap=cap: _figure_row(p, f, 0, 0, box.w, level=1, cap=cap))
+            for f in variant
+        ]
+        fits = sum(heights) + SPACE_M * (n - 1) <= box.h
     if not fits:
         p.issue(
             "overflow",

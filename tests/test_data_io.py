@@ -333,6 +333,38 @@ def test_lab_parquet_and_sql_sources_resolve_relative_paths(tmp_path: Path) -> N
     assert run.summary["fills"] and run.summary["performance"]
 
 
+def test_lab_runs_a_long_sql_query_but_keeps_the_limit_on_names(tmp_path: Path) -> None:
+    from vietquant import lab
+
+    pytest.importorskip("pyarrow")
+    pytest.importorskip("duckdb")
+    write_bars(sample(), tmp_path / "bars.parquet")
+    query = f"SELECT * FROM read_parquet('{tmp_path / 'bars.parquet'}') WHERE symbol = 'AAA'"
+    query += " AND 1 = 1" * ((1000 - len(query)) // 10 + 1)
+    assert len(query) >= 1000
+    config = {"data": {"sql": {"query": query}}, "strategy": {"name": "buy_and_hold"}}
+    run = lab.run_backtest_config(config, base_dir=tmp_path)
+    assert run.summary["fills"]
+    long_name = {"data": {"source": {"name": "x" * 201}}, "strategy": {"name": "buy_and_hold"}}
+    with pytest.raises(lab.LabConfigError, match="at most 200 characters"):
+        lab.run_backtest_config(long_name)
+
+
+def test_lab_and_study_accept_a_file_path_longer_than_200_characters(tmp_path: Path) -> None:
+    from vietquant.data.spec import load_data
+    from vietquant.research.study import Study
+
+    folder = tmp_path / ("d" * 120) / ("e" * 120)
+    folder.mkdir(parents=True)
+    write_bars(sample(), folder / "bars.csv")
+    path = str(folder / "bars.csv")
+    assert len(path) > 200
+    assert load_data({"csv": path}).data.symbols == ("AAA", "BBB")
+    assert load_data({"csv": path, "tz": "UTC"}).data.symbols == ("AAA", "BBB")
+    study = Study.from_config({"name": "long", "path": str(folder / "study.db")})
+    assert study.path == folder / "study.db"
+
+
 @pytest.mark.parametrize(
     ("spec", "message"),
     [

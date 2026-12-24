@@ -34,8 +34,9 @@ the live service):
 DNSE limits: only OHLCV is available.  ``ref`` is the previous close, so it is **not** adjusted
 on ex-rights days (and the first requested day gets a reference from a short look-back); ceiling
 and floor are derived from it with the HOSE/HNX/UPCoM band rules and ignore first-day and
-long-suspension wide bands; value, foreign columns, sector and listed shares are ``None``.  A
-bar is dated by its open (bar time minus one day, Vietnam time) as the adapter close-stamps it.
+long-suspension wide bands; value, foreign columns, sector and listed shares are ``None``.  The
+adapter stamps a daily bar at the Vietnamese close (15:00 Vietnam time) of its trading date, so a
+bar is dated by the Vietnam-time date of its stamp (:func:`vietquant.data.sessions.session_date`).
 """
 
 from __future__ import annotations
@@ -55,14 +56,20 @@ from vietquant.adapters.ssi import (
     _page_rows,
     _Session,
 )
+from vietquant.core.domain import to_ns
 from vietquant.data.io import read_table
+from vietquant.data.sessions import DailyLabel, daily_clock, session_date
 from vietquant.markets import vn
 from vietquant.markets.vn_calendar import vn_is_holiday
+from vietquant.markets.vn_history import HNX_TO_HOSE_DATE
 from vietquant.studio.panel import (
     INDEX_COLUMNS,
     PANEL_COLUMNS,
     VENUES,
     MarketDataset,
+    check_shares,
+    check_vnd_prices,
+    ungrouped,
 )
 from vietquant.tables import Table
 
@@ -96,13 +103,13 @@ def parse_date(value: object) -> date:
     raise ValueError(f"unrecognised date {value!r}; use dd/MM/yyyy, yyyy/MM/dd or yyyy-MM-dd")
 
 
-def _number(value: object, field: str) -> float | None:
+def _number(value: object, where: str) -> float | None:
     if value is None or value == "":
         return None
     try:
-        return float(str(value).replace(",", "")) if isinstance(value, str) else float(value)  # type: ignore[arg-type]
-    except ValueError:
-        raise ValueError(f"field {field!r} is not a number: {value!r}") from None
+        return float(ungrouped(value)) if isinstance(value, str) else float(value)  # type: ignore[arg-type]
+    except ValueError as error:
+        raise ValueError(f"{where} is not a number: {error}") from None
 
 
 def _meta(source: str, params: dict[str, Any], notes: list[str]) -> dict[str, Any]:
@@ -117,11 +124,19 @@ def _meta(source: str, params: dict[str, Any], notes: list[str]) -> dict[str, An
 _RULES: dict[str, Any] = {}
 
 
-def _derived_limits(venue: str, ref: float) -> tuple[float, float] | None:
+def _venue_on(venue: str, day: date) -> str:
+    """The venue of a share row dated ``day``.  Every HNX share trades on HOSE from 2026-12-28
+    ("toàn bộ cổ phiếu niêm yết ... sẽ được tổ chức giao dịch tập trung tại HOSE",
+    ``tbtc_all_shares_2026``), so ``HNX`` reads ``HOSE`` from that day."""
+    return "HOSE" if venue == "HNX" and day >= HNX_TO_HOSE_DATE else venue
+
+
+def _derived_limits(venue: str, ref: float, day: date) -> tuple[float, float] | None:
+    """Floor and ceiling from the band of ``venue`` on ``day`` (:func:`_venue_on`)."""
     if not _RULES:
         _RULES.update(HOSE=vn.hose(), HNX=vn.hnx(), UPCOM=vn.upcom())
     try:
-        floor, ceiling = vn.price_limits(_RULES[venue], Decimal(repr(round(ref))))
+        floor, ceiling = vn.price_limits(_RULES[_venue_on(venue, day)], Decimal(repr(round(ref))))
     except ValueError:
         return None
     return float(floor), float(ceiling)
@@ -136,7 +151,7 @@ def _fill_reference(rows: list[dict[str, Any]]) -> None:
             row["ref"] = previous[symbol]
         ref = row.get("ref")
         if ref is not None and (row.get("ceiling") is None or row.get("floor") is None):
-            limits = _derived_limits(row["venue"], ref)
+            limits = _derived_limits(row["venue"], ref, row["date"])
             if limits is not None:
                 row["floor"], row["ceiling"] = limits
         previous[symbol] = row["close"]
@@ -347,7 +362,8 @@ def fetch_dnse(
     venue: str = "HOSE",
     data: Any = None,
 ) -> MarketDataset:
-    """Daily OHLCV from DNSE for ``symbols`` (``"HNX:SHS"`` or plain tickers on ``venue``).
+    """Daily OHLCV from DNSE for ``symbols`` (``"HNX:SHS"`` or plain tickers on ``venue``); a
+    row of an HNX share dated from 2026-12-28 is filed under HOSE, where it trades then.
 
     ``data`` is any object with ``bars(symbol, interval, start, end) -> Table`` (default
     :class:`vietquant.adapters.dnse.DnseData`).  See the module docstring for what DNSE lacks.
@@ -376,7 +392,7 @@ def fetch_dnse(
                 row: dict[str, Any] = {
                     "date": day,
                     "symbol": ticker.upper(),
-                    "venue": market,
+                    "venue": _venue_on(market, day),
                     "open": float(bar["open"]),  # type: ignore[arg-type]
                     "high": float(bar["high"]),  # type: ignore[arg-type]
                     "low": float(bar["low"]),  # type: ignore[arg-type]
@@ -385,7 +401,7 @@ def fetch_dnse(
                     "ref": previous,
                 }
                 if previous is not None:
-                    limits = _derived_limits(market, previous)
+                    limits = _derived_limits(market, previous, day)
                     if limits is not None:
                         row["floor"], row["ceiling"] = limits
                 rows.append(row)
@@ -428,9 +444,9 @@ def fetch_dnse(
 
 
 def _bar_date(ts: object) -> date:
-    """Trading date of a close-stamped daily bar (``ts`` = open + 1 day)."""
+    """Trading date of a daily bar stamped at the Vietnamese close of that date."""
     assert isinstance(ts, datetime)
-    return (ts - timedelta(days=1)).astimezone(_ICT).date()
+    return session_date(to_ns(ts), DailyLabel.CLOSE, daily_clock("vn")[0])
 
 
 # --------------------------------------------------------------------------- CSV
@@ -474,7 +490,7 @@ def from_csv(
     scale = _UNITS[price_unit]
     raw = _read_mapped(panel_path, columns, PANEL_COLUMNS, "panel")
     n = len(raw)
-    data: dict[str, list[object]] = {}
+    data: dict[str, Sequence[object]] = {}
     for name in raw.columns:
         values = raw[name]
         if name == "date":
@@ -484,7 +500,22 @@ def from_csv(
         elif name in ("symbol", "venue", "sector"):
             data[name] = [None if v is None else str(v).strip() for v in values]
         else:
-            numbers = [_number(v, name) for v in values]
+            if price_unit == "thousand_vnd" and name in _PRICE_COLUMNS:
+                # "25,500" thousand VND is 25.5 with a decimal comma or 25.5 million VND
+                for i, v in enumerate(values):
+                    if isinstance(v, str) and "," in v and "." not in v:
+                        raise ValueError(
+                            f"panel row {i + 2} {name!r}: {v!r} is ambiguous in thousands of "
+                            "VND; write 25.5 for twenty-five and a half, or 25500.0"
+                        )
+            numbers = [_number(v, f"panel row {i + 2} {name!r}") for i, v in enumerate(values)]
+            if name in ("volume", "foreign_room", "listed_shares"):
+                # adjusted feeds rescale volume, so it may hold a fraction
+                check_shares(values, numbers, f"panel {name!r}", whole=name != "volume")
+            if name == "close" and price_unit == "vnd":
+                advice = "write 25500, or load a file in thousands of VND with "
+                advice += "price_unit='thousand_vnd'"
+                check_vnd_prices(values, numbers, "panel 'close'", advice)
             if name in _PRICE_COLUMNS:
                 numbers = [None if v is None else v * scale for v in numbers]
             data[name] = numbers
@@ -500,7 +531,7 @@ def from_csv(
         indices = Table({c: [] for c in INDEX_COLUMNS}, name="indices")
     else:
         raw_idx = _read_mapped(indices_path, index_columns, INDEX_COLUMNS, "indices")
-        idx: dict[str, list[object]] = {}
+        idx: dict[str, Sequence[object]] = {}
         for name in raw_idx.columns:
             values = raw_idx[name]
             if name == "date":
@@ -508,7 +539,9 @@ def from_csv(
             elif name == "index":
                 idx[name] = [None if v is None else str(v).strip() for v in values]
             else:
-                numbers = [_number(v, name) for v in values]
+                numbers = [
+                    _number(v, f"indices row {i + 2} {name!r}") for i, v in enumerate(values)
+                ]
                 idx[name] = (
                     [None if v is None else int(v) for v in numbers]
                     if name in ("advances", "declines", "unchanged", "ceilings", "floors")

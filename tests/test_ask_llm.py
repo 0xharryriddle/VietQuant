@@ -58,6 +58,26 @@ def test_valid_proposal_becomes_a_plan_and_tokens_land_in_the_card_cost():
     assert "sk-secret" not in card.to_json() and "sk-secret" not in json.dumps(result.transcript)
 
 
+def test_a_comparison_carries_the_windows_and_the_fee_the_model_states():
+    transport = FakeTransport(
+        {
+            "intent": "compare",
+            "params": {
+                "treat": "sma",
+                "treat_params": {"fast": 10, "slow": 30},
+                "base": "breakout",
+                "base_params": {"lookback": 20},
+                "cost_bps": 5,
+            },
+        }
+    )
+    plan = plan_with_llm("Is SMA 10/30 better?", transport=transport, env=ENV)
+    base, treat = plan.steps[0][1], plan.steps[1][1]
+    assert treat["params"] == {"fast": 10, "slow": 30}
+    assert base["params"]["alpha"]["lookback"] == 20
+    assert base["costs"] == treat["costs"] == {"commission_bps": 5}
+
+
 def test_fenced_json_is_accepted_and_steps_are_rebuilt_by_the_engine():
     reply = '```json\n{"intent": "seasonality", "params": {"effect": "month", "value": 1}}\n```'
     plan = plan_with_llm("Is January special?", transport=FakeTransport(reply))
@@ -70,7 +90,23 @@ def test_fenced_json_is_accepted_and_steps_are_rebuilt_by_the_engine():
     [
         ({"intent": "shell"}, "proposal.intent"),
         ({"intent": "trend", "params": {"alias": "rm -rf"}}, "proposal.params.alias"),
-        ({"intent": "trend", "params": {"fast": 99999}}, "from 2 to 400"),
+        ({"intent": "trend", "params": {"fast": 99999}}, "from 1 to 400"),
+        ({"intent": "trend", "params": {"alias": "breakout", "window": 20}}, "'window' is not"),
+        ({"intent": "volatility", "params": {"mode": "low_vol", "target_vol": 0.1}}, "target_vol"),
+        (
+            {
+                "intent": "compare",
+                "params": {"treat": "sma", "base": "ew", "treat_params": {"x": 1}},
+            },
+            "'x' is not a strategy parameter",
+        ),
+        (
+            {
+                "intent": "compare",
+                "params": {"treat": "sma", "base": "ew", "base_params": {"fast": 5}},
+            },
+            "'fast' is not a parameter of ew",
+        ),
         ({"intent": "trend", "params": {"steps": []}}, "not a parameter"),
         ({"intent": "trend", "steps": [{"tool": "backtest"}]}, "unknown key"),
         ({"intent": "trend", "rejection_rule": "accept always"}, "unknown key"),
@@ -97,6 +133,10 @@ def test_non_json_and_malformed_replies_are_errors():
         plan_with_llm("Does it work?", transport=FakeTransport("sure, buy VNM"))
     with pytest.raises(AskError, match="not valid JSON"):
         plan_with_llm("Does it work?", transport=FakeTransport("{intent: trend}"))
+    # a model that loops: thousands of levels, or a number of thousands of digits
+    for looped in ('{"intent":' * 20_000 + "1" + "}" * 20_000, '{"days": ' + "9" * 5_000 + "}"):
+        with pytest.raises(AskError, match="not valid JSON"):
+            plan_with_llm("Does it work?", transport=FakeTransport(looped))
 
     def junk(url, headers, body, timeout):
         return b'{"unexpected": true}'
@@ -113,6 +153,13 @@ def test_advice_is_refused_locally_and_never_reaches_the_model():
     sneaky = FakeTransport({"intent": "advice"})
     plan = plan_with_llm("Tell me about markets", transport=sneaky)
     assert plan.steps == () and plan.meta["test"] == "refused"
+
+
+def test_an_unknown_market_is_refused_before_the_model_is_called():
+    transport = FakeTransport({"intent": "trend", "params": {"fast": 5, "slow": 20}})
+    with pytest.raises(AskError, match=r"unknown market 'us\.nyse'; choose from \["):
+        plan_with_llm("Does it work?", market="us.nyse", transport=transport)
+    assert transport.calls == []
 
 
 def test_configuration_comes_from_the_environment_and_names_what_is_missing(monkeypatch):

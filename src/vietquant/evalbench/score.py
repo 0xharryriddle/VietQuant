@@ -1,15 +1,22 @@
 """Grade responses, summarise with bootstrap confidence intervals, write result files and cards.
 
-Scores are means of per-item scores in [0, 1] from :func:`vietquant.training.verify.check`.  An item
-without a response scores 0 and is counted in ``missing``.  Confidence intervals are percentile
-bootstrap intervals that resample whole *problems* (the Vietnamese and English versions of one
-problem stay together, since they share inputs), so they are wider than item-level intervals and
-honest about the paired design.  The bootstrap seed is fixed and recorded; equal inputs give equal
-results.
+Scores are means of per-item scores in [0, 1] from :func:`vietquant.training.verify.check` under
+the task set's scorer policy (``answer/1`` for ``v1``, ``answer/2`` for ``v2``).  An item without
+a response scores 0 and is counted in ``missing``.  Confidence intervals are percentile bootstrap
+intervals that resample whole *problems* (the Vietnamese and English versions of one problem stay
+together, since they share inputs), so they are wider than item-level intervals and honest about
+the paired design.  The bootstrap seed is fixed and recorded; equal inputs give equal results.
 
-A result file (``vietquant.evalbench.result/1``) holds the task-set hash, the model name, the run
-configuration and its hash, the date of the run *as recorded by the caller* (never part of the
-hash), the scores by category, language and both, and the score of every item.
+A result file (``vietquant.evalbench.result/1``) holds the task-set hash, the scorer policy, the
+model name, the run configuration and its hash, the date of the run *as recorded by the caller*
+(never part of the hash), the scores by category, language and both, and the score of every item.
+A ``v2`` result also holds ``task_set.family_overlap``: how many answered items belong to a family
+of VietQuant's training bank (their inputs are held out of every training recipe).  A result
+without ``scorer_policy`` was written before policies were recorded and was graded by
+``answer/1``.  The optional ``training_relation`` says whether the evaluated model was trained
+or tuned on VietQuant's training bank (``"bank"``: in-domain on the items of a bank family) or
+not (``"none"``); the person who ran the evaluation states it, cards and leaderboards show it,
+and a result without it says nothing either way.
 """
 
 from __future__ import annotations
@@ -27,12 +34,13 @@ from typing import Any
 from vietquant.card import Cost, Metric, ResearchCard
 from vietquant.evalbench.tasks import CATEGORIES, BenchError, Item, TaskSet
 from vietquant.training.records import LANGS
-from vietquant.training.verify import check
+from vietquant.training.verify import POLICIES, check
 
 __all__ = [
     "BOOTSTRAP_RESAMPLES",
     "BOOTSTRAP_SEED",
     "RESULT_SCHEMA",
+    "TRAINING_RELATIONS",
     "Graded",
     "bootstrap_ci",
     "config_hash",
@@ -40,10 +48,13 @@ __all__ = [
     "load_result",
     "make_card",
     "make_result",
+    "result_policy",
     "validate_result",
 ]
 
 RESULT_SCHEMA = "vietquant.evalbench.result/1"
+#: Values of a result's optional ``training_relation`` (see the module docstring).
+TRAINING_RELATIONS = ("bank", "none")
 BOOTSTRAP_SEED = 20_260_607
 BOOTSTRAP_RESAMPLES = 2_000
 _LEVEL = 0.95
@@ -56,21 +67,30 @@ class Graded:
     extracted: str | None
     reason: str
     answered: bool  # a response was supplied (it may still hold no final answer)
+    policy: str  # the scorer policy that graded it
 
 
-def grade(items: Iterable[Item], responses: Mapping[str, str]) -> list[Graded]:
-    """Score ``responses`` (id to text) against ``items``; absent responses score 0."""
+def grade(items: Iterable[Item], responses: Mapping[str, str], *, policy: str) -> list[Graded]:
+    """Score ``responses`` (id to text) against ``items`` under scorer ``policy`` (the task
+    set's :attr:`~vietquant.evalbench.tasks.TaskSet.policy`); absent responses score 0."""
+    if policy not in POLICIES:
+        raise BenchError(f"scorer policy must be one of {', '.join(POLICIES)}, got {policy!r}")
     out: list[Graded] = []
     for item in items:
         if item.id not in responses:
-            out.append(Graded(item.id, 0.0, None, "no response", False))
+            out.append(Graded(item.id, 0.0, None, "no response", False, policy))
             continue
         text = responses[item.id]
         if not isinstance(text, str):
             raise BenchError(f"response for {item.id}: expected text")
-        verdict = check(item.answer, text)
-        out.append(Graded(item.id, verdict.score, verdict.extracted, verdict.reason, True))
+        verdict = check(item.answer, text, policy=policy)
+        out.append(Graded(item.id, verdict.score, verdict.extracted, verdict.reason, True, policy))
     return out
+
+
+def result_policy(result: Mapping[str, Any]) -> str:
+    """The scorer policy of a result document (``answer/1`` when it predates the field)."""
+    return str(result.get("scorer_policy", "answer/1"))
 
 
 def bootstrap_ci(
@@ -154,16 +174,30 @@ def make_result(
     usage: Mapping[str, int] | None = None,
     n_resamples: int = BOOTSTRAP_RESAMPLES,
     seed: int = BOOTSTRAP_SEED,
+    training_relation: str | None = None,
+    cut_off: int = 0,
 ) -> dict[str, Any]:
-    """The result document of one run over ``selection`` (a subset of ``full``)."""
+    """The result document of one run over ``selection`` (a subset of ``full``);
+    ``training_relation`` is recorded when given (one of :data:`TRAINING_RELATIONS`), and
+    ``cut_off``, the number of replies that stopped at the token limit, when there are any."""
     if not model.strip():
         raise BenchError("model name must not be empty")
+    if training_relation is not None and training_relation not in TRAINING_RELATIONS:
+        raise BenchError(
+            f"training relation must be one of {', '.join(TRAINING_RELATIONS)}, "
+            f"got {training_relation!r}"
+        )
     try:
         date.fromisoformat(run_date)
     except ValueError:
         raise BenchError(f"date must be YYYY-MM-DD, got {run_date!r}") from None
     if not selection.items:
         raise BenchError("no items selected")
+    if any(g.policy != full.policy for g in graded):
+        raise BenchError(
+            f"task set {full.version} is graded with scorer policy {full.policy}; "
+            "grade(..., policy=task_set.policy)"
+        )
     pairs = list(zip(selection.items, graded, strict=True))
     by_category = {
         c: _summary([p for p in pairs if p[0].category == c], n_resamples, seed)
@@ -183,14 +217,21 @@ def make_result(
         for lang in by_language
         if any(p[0].category == c and p[0].lang == lang for p in pairs)
     }
+    task_set: dict[str, Any] = {
+        "version": full.version,
+        "sha256": full.sha256,
+        "subset_sha256": selection.subset_sha256(),
+        "n": len(selection),
+    }
+    if full.version != "v1":
+        task_set["family_overlap"] = selection.family_overlap()
+    relation = {} if training_relation is None else {"training_relation": training_relation}
+    cut = {"cut_off": cut_off} if cut_off else {}
     return {
         "schema": RESULT_SCHEMA,
-        "task_set": {
-            "version": full.version,
-            "sha256": full.sha256,
-            "subset_sha256": selection.subset_sha256(),
-            "n": len(selection),
-        },
+        "task_set": task_set,
+        "scorer_policy": full.policy,
+        **relation,
         "model": model,
         "runner": runner,
         "run": dict(run),
@@ -210,6 +251,7 @@ def make_result(
         },
         "answered": sum(g.answered for g in graded),
         "missing": sum(not g.answered for g in graded),
+        **cut,
         "errors": sorted(errors),
         "usage": dict(usage or {}),
         "items": {g.id: round(g.score, 6) for g in graded},
@@ -248,6 +290,10 @@ def validate_result(raw: Any, source: str = "result") -> dict[str, Any]:
         isinstance(ts.get(k), str) and ts[k] for k in ("version", "sha256", "subset_sha256")
     ):
         raise BenchError(f"{source}.task_set: needs version, sha256 and subset_sha256")
+    if result_policy(raw) not in POLICIES:
+        raise BenchError(f"{source}.scorer_policy: one of {', '.join(POLICIES)}")
+    if "training_relation" in raw and raw["training_relation"] not in TRAINING_RELATIONS:
+        raise BenchError(f"{source}.training_relation: one of {', '.join(TRAINING_RELATIONS)}")
     scores = raw.get("scores")
     if not isinstance(scores, dict):
         raise BenchError(f"{source}.scores: expected an object")
@@ -297,6 +343,13 @@ _TEXT = {
         "f_missing_fix": "Run the remaining items before comparing this score with others.",
         "f_errors": "{n} item(s) failed after retries and scored 0",
         "f_errors_fix": "Rerun with the same cache file to retry only the failed items.",
+        "in_domain": "{n} of {total} items belong to problem families of VietQuant's training "
+        "bank; their inputs are held out of every training recipe, but a model tuned on the bank "
+        "is in-domain on them. Graded under scorer policy {policy}.",
+        "relation_bank": "The evaluated model was trained or tuned on VietQuant's training bank, "
+        "as the evaluator states: its score on items of a bank family is in-domain.",
+        "relation_none": "The evaluator states that the evaluated model was not trained on "
+        "VietQuant's training bank.",
         "limits": (
             "The items are synthetic and templated; the score measures command of these "
             "conventions, not trading skill or profitability.",
@@ -326,6 +379,15 @@ _TEXT = {
         "f_missing_fix": "Hãy chạy nốt các câu còn lại trước khi so điểm này với kết quả khác.",
         "f_errors": "{n} câu lỗi sau khi thử lại và bị chấm 0",
         "f_errors_fix": "Chạy lại với cùng tệp cache để chỉ thử lại các câu lỗi.",
+        "in_domain": "{n} trên {total} câu thuộc các họ bài toán có trong ngân hàng bài tập huấn "
+        "luyện của VietQuant; đầu vào của chúng được giữ ngoài mọi công thức huấn luyện, nhưng mô "
+        "hình đã tinh chỉnh trên ngân hàng này là trong miền ở các câu đó. Chấm theo chính sách "
+        "{policy}.",
+        "relation_bank": "Theo người chạy đánh giá, mô hình được đánh giá đã được huấn luyện hoặc "
+        "tinh chỉnh trên ngân hàng bài tập của VietQuant: điểm ở các câu thuộc họ bài toán của "
+        "ngân hàng là trong miền.",
+        "relation_none": "Theo người chạy đánh giá, mô hình được đánh giá chưa được huấn luyện "
+        "trên ngân hàng bài tập của VietQuant.",
         "limits": (
             "Các câu hỏi là dữ liệu mô phỏng theo mẫu; điểm đo mức nắm vững các quy ước này, "
             "không đo kỹ năng giao dịch hay khả năng sinh lời.",
@@ -455,6 +517,19 @@ def make_card(
             }
         )
     boot = result["bootstrap"]
+    limits = w["limits"]
+    evidence_extra: dict[str, Any] = {}
+    overlap = ts.get("family_overlap")
+    if overlap:
+        in_domain = sum(row["bank_family"] for row in overlap.values())
+        total = sum(row["items"] for row in overlap.values())
+        policy = result_policy(result)
+        limits = (*limits, w["in_domain"].format(n=in_domain, total=total, policy=policy))
+        evidence_extra = {"scorer_policy": policy, "bank_family_items": in_domain}
+    relation = result.get("training_relation")
+    if relation is not None:
+        limits = (*limits, w[f"relation_{relation}"])
+        evidence_extra["training_relation"] = relation
     card = ResearchCard(
         kind="bench",
         title=w["title"].format(version=version, model=model),
@@ -473,8 +548,9 @@ def make_card(
             "missing": result["missing"],
             "bootstrap_resamples": boot["resamples"],
             "findings": findings,
+            **evidence_extra,
         },
-        limits=w["limits"],
+        limits=limits,
         provenance={
             "data": {
                 "source": f"vietquant evalbench {version}",

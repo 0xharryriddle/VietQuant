@@ -2,9 +2,9 @@
 
 # VietQuant
 
-**Quantitative research and trading infrastructure where every number is verifiable.**
+**Local quantitative research with a record of what was tested and what remains uncertain.**
 
-Backtests lie in known ways: they trade on prices you could not have traded, keep stocks that went bankrupt, read earnings before they were announced, apply today's exchange rules to last decade, and report the best of a thousand tries as if it were the only one. VietQuant is built so that each of these is either impossible or flagged. It is a research-to-fund platform for global markets: US equities and ETFs, CME futures, G10 FX and crypto perpetuals. Research, backtests, paper trading and broker adapters cover those markets and Vietnam; the hedge-fund layer (investor terms, accounting, pods, risk and reporting) is a simulation only and does not trade live. Vietnam (HOSE, HNX, UPCoM, VN30F) is a fully supported market with dated, sourced venue rules, not the only one. Everything the fund layer produces is a simulation on synthetic or user-supplied data, not a track record. Built in Vietnam, for every market. Use it as a Python library, a CLI, an app, an API server, an MCP server for AI agents, or an R package.
+VietQuant simulates strategies and portfolios on synthetic or user-supplied data. Its tools help investigate unavailable prices, data revisions, historical trading restrictions and selection bias. They cannot detect every mistake. Market, broker and rule coverage vary by venue and date. Fund results are simulations; neither those results nor paper fills demonstrate live performance.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
@@ -20,59 +20,63 @@ Backtests lie in known ways: they trade on prices you could not have traded, kee
 
 ## Why VietQuant
 
-- **Every trial counts.** A [`Study`](docs/studies.md) records every backtest, sweep point, model and agent run, deflates the best result by the number of trials actually run (deflated Sharpe ratio) and estimates the probability of backtest overfitting. A sealed holdout opens once.
-- **Point-in-time by construction.** A [`Universe`](docs/data.md#point-in-time-universe-and-fundamentals) of listings, delistings and index memberships as of each date, fundamentals that become visible on their announcement date (restatements on theirs), and orders that fill no earlier than the next bar.
-- **Venue rules as dated data.** Price bands, tick ladders, board lots, T+n settlement, auctions, taxes, holidays, corporate actions and futures margin, as sourced [versions with effective dates](docs/markets.md#rule-history): a backtest of 2017 runs under 2017's rules, and the 299 HNX stocks moving to HOSE on 2026-12-28 switch rules that day. CME futures contract specifications ship with their source URL and a per-contract verification flag (11 of 24 confirmed from CME search snippets; margins and perpetual-futures filters are placeholders).
-- **From strategy to fund.** [`vietquant.fund`](docs/hedge-fund.md) runs a multi-strategy hedge fund as a simulation: investor terms with high-water marks, hurdles, gates and side pockets, share-class and series [accounting](docs/fund-accounting.md), pods with drawdown ladders on a [platform](docs/fund-platform.md), [systematic strategies](docs/systematic-strategies.md), [risk and attribution](docs/fund-risk.md) and an investor report, over [global markets](docs/global-markets.md). Every number comes from a seeded run on synthetic or user-supplied data.
-- **One code path.** A bar strategy runs unchanged in the backtest engine, the event runtime's replay, a paper venue on a live feed, and a broker; the simulated venue enforces the same market rules and reproduces the engine's fills.
-- **AI agents with guard rails.** `vietquant mcp` lets Claude, Codex or any MCP client research with VietQuant, over stdio or Streamable HTTP. Every backtest the agent runs is a counted trial under a budget, the lockbox stays sealed and every result carries its evidence. The agent can also read the data behind a result (dataset bars, run tables, point-in-time macro series) and look at PNG charts of it. MCP Apps hosts get an interactive dashboard ([guide](docs/mcp.md)).
-- **Measured, not claimed.** The [Trap Bench](docs/trapbench.md) runs fifteen research and execution traps through VietQuant and other frameworks against independent oracles, Alpha158 and Alpha360 are [checked against Qlib](docs/alpha158.md) itself, indicators against TA-Lib and tick-level fills against hftbacktest, and [speed](docs/performance.md#5-versus-other-frameworks) is measured against backtrader, backtesting.py, NautilusTrader, vectorbt and Optuna on the same workload, losses included.
+- **Count recorded trials.** A [`Study`](docs/studies.md) separates its DSR diagnostic from research eligibility. It flags contaminated holdouts and prevents pooled ranking across different annualisation clocks or risk-free bases. Runs not recorded in the study remain unknown.
+- **Point-in-time inputs.** Supply a dated [`Universe`](docs/data.md#point-in-time-universe-and-fundamentals), announcement and restatement timestamps and an explicit bar convention. A next-bar fill alone cannot make a revised dataset point-in-time.
+- **Dated venue rules.** Check [effective dates and limitations](docs/markets.md#rule-history) before applying a profile. A daily settlement date does not establish intraday availability. Coverage for HOSE, HNX, UPCoM, VN30F, US equities and other markets is not uniform. CME margin and perpetual-futures filters are simulation assumptions.
+- **From strategy to fund.** [`vietquant.fund`](docs/hedge-fund.md) runs a multi-strategy hedge fund as a simulation: investor terms with high-water marks, hurdles and gates, share-class and series [accounting](docs/fund-accounting.md), pods with drawdown ladders on a [platform](docs/fund-platform.md), [systematic strategies](docs/systematic-strategies.md), [risk and attribution](docs/fund-risk.md) and an investor report, over [global markets](docs/global-markets.md). Every number comes from a seeded run on synthetic or user-supplied data.
+- **Separate execution environments.** Reuse bar strategies in replay and paper runs. Broker execution, queue priority, recovery and actual fills are not certified by simulation. Read the [live limitations](docs/live.md) before operating a node.
+- **Research agents.** The [MCP server](docs/mcp.md) exposes study-scoped tools over stdio or Streamable HTTP. Set a trial budget and seal a holdout. MCP cannot force a second opening. This does not constrain code outside the session.
+- **Scoped comparisons.** The [Trap Bench](docs/trapbench.md) runs fifteen research and execution traps. Inspect the [Qlib reference comparisons](docs/alpha158.md) and [performance workloads](docs/performance.md#5-versus-other-frameworks). Results apply to those inputs and versions, not to general market accuracy.
 - **Zero core dependencies, local and reproducible.** The core is pure Python with exact `Decimal` money; pandas, NumPy, scikit-learn, LightGBM, PyTorch and the Rust core are optional. Every run is a JSON config with a seed, and the registry records config hashes, code versions and data fingerprints.
 
 ## Measured against other frameworks
 
-The [Trap Bench](docs/trapbench.md) builds fifteen seeded synthetic worlds, each hiding one way a backtest can lie, and computes the realistic result with a small independent oracle that shares no code with the engine. Each framework then does the task the way its documentation does it, with default settings. `✓` reports the realistic result or refuses the trade; `✗` reports the inflated one; `–` has no way to express the task; *not run* could express it (Qlib's point-in-time operators, zipline's Pipeline loaders) but was not set up. The first ten rows were run on 2026-11-26 (zipline-reloaded 3.0.4) and the last five on 2026-11-27 (zipline-reloaded 3.2.1), except cells marked *doc*, which are read from the framework's documentation.
+The [Trap Bench](docs/trapbench.md) builds fifteen seeded synthetic worlds and compares scenarios against reference calculations. VietQuant's protections are partly opt-in, so it has two columns: with the setting each trap needs (**guards on**) and without any of them (**defaults**). The other frameworks ran the way their documentation shows ([two settings differ](docs/trapbench.md#fairness)), so the defaults column is the like-for-like one. They were run on 2026-12-23 and VietQuant on 2026-12-24, graded by the same rules.
 
-| Trap | VietQuant | vectorbt 1.2.1 | backtrader 1.9.78 | backtesting.py 0.6.6 | bt 1.4.1 | NautilusTrader 1.231 | zipline-reloaded | Qlib 0.9.7 |
-|---|---|---|---|---|---|---|---|---|
-| `same_bar`: fill at the close that made the signal | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✓ | – |
-| `search`: best of 500 noise strategies | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ *doc* | ✗ *doc* | ✗ *doc* |
-| `survivorship`: delisted stocks dropped | ✓ | ✗ | ✗ | – | ✗ | – | ✗ | *not run* |
-| `announcement_lag`: earnings read at period end | ✓ | – | – | – | – | – | *not run* | *not run* |
-| `limit_lock`: buying a stock locked at its ceiling | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | ✗ |
-| `settlement`: selling before T+2 | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | – |
-| `rule_change`: today's rules applied to 2022 | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | – |
-| `parity`: backtest and simulated venue disagree | ✓ | – | – | – | – | – | – | – |
-| `lockbox`: holdout evaluated twice | ✓ | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* |
-| `agent_search`: an AI agent's 200 tries | ✓ | – | – | – | – | – | – | – |
-| `stop_gap`: a stop the market gaps through, filled at the stop price | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✗ | – |
-| `intrabar_conflict`: stop and target in one bar, the optimistic one taken | ✓ | ✗ | ✗ | ✗ | – | ✗ | ✗ | – |
-| `t2_stop`: a protective stop on shares not yet settled (T+2) | ✓ | ✗ | ✗ | – | – | ✗ | ✗ | – |
-| `lookahead_indicator`: a centred indicator that peeks ahead, unflagged | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | – |
-| `margin_call`: a 1.9× margin loan never called in a crash | ✓ | – | – | ✗ | ✗ | ✗ | ✗ | – |
+`✓` agrees with the reference, or refuses or flags the trap. `✗` was measured and is wrong on the side of the trap, usually an inflated result. `↓` was measured and is wrong on the cautious side. `–` cannot express the task, gives no answer to it, or was only read in the documentation.
 
-Several of these frameworks can pass a trap with custom code, and NautilusTrader and LEAN share one code path between backtest and live by design; the per-cell remarks ([first ten](benchmarks/trapbench/results/2026-11-26.md), [last five](benchmarks/trapbench/results/2026-11-27.md)) say how. The limit, settlement, rule-change and `t2_stop` traps test Vietnamese venue rules that the others do not model, which is exactly the inflation a researcher would get using them for HOSE. In `intrabar_conflict`, backtrader and backtesting.py are pessimistic but miss that an open already beyond the target fills the target. QuantConnect's MCP server, checked from its documentation, has no trial ledger for `agent_search`. Reproduce with `vietquant trapbench run` and [`benchmarks/trapbench`](benchmarks/trapbench/README.md).
+| Trap | VietQuant, guards on | VietQuant, defaults | vectorbt 1.2.2 | backtrader 1.9.78 | backtesting.py 0.6.6 | bt 1.4.1 | NautilusTrader 1.231 | zipline-reloaded 3.2.1 | Qlib 0.9.7 |
+|---|---|---|---|---|---|---|---|---|---|
+| `same_bar`: fill at the close that made the signal | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✓ | – |
+| `search`: best of 500 noise strategies | ✓ | – | – | – | – | – | – | – | – |
+| `survivorship`: delisted stocks dropped | ✓ | ✗ | ✗ | ✗ | – | ✗ | – | ✗ | – |
+| `announcement_lag`: earnings read at period end | ✓ | ✓ | – | – | – | – | – | – | – |
+| `limit_lock`: buying a stock locked at its ceiling | ✓ | ✗ | ✗ | ✗ | – | ✗ | ✗ | ✗ | ✓ |
+| `settlement`: selling before T+2 | ✓ | ✗ | ✗ | ✗ | – | ✗ | ✗ | ↓ | – |
+| `rule_change`: today's rules applied to 2022 | ✓ | ✗ | ✗ | ✗ | – | ✗ | ✗ | ↓ | – |
+| `parity`: backtest and simulated venue disagree | ✓ | ✗ | – | – | – | – | – | – | – |
+| `lockbox`: holdout evaluated twice | ✓ | ✗ | – | – | – | – | – | – | – |
+| `agent_search`: an AI agent's 200 tries | ✓ | ✗ | – | – | – | – | – | – | – |
+| `stop_gap`: a stop the market gaps through, filled at the stop price | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✗ | – |
+| `intrabar_conflict`: stop and target in one bar, the optimistic one taken | ✓ | ✓ | ✗ | ↓ | ↓ | – | ✗ | ✗ | – |
+| `t2_stop`: a protective stop on shares not yet settled (T+2) | ✓ | ✗ | ✗ | ✗ | – | – | ✗ | ✗ | – |
+| `lookahead_indicator`: a centred indicator that peeks ahead, unflagged | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | – |
+| `margin_call`: a 1.9× margin loan never called in a crash | ✓ | ✗ | – | – | ✗ | ✗ | ✗ | ✗ | – |
 
-The verdicts do not depend on a lucky seed: `vietquant trapbench robustness --seeds 1-20` rebuilds every world on 20 seeds, and VietQuant matches the oracle on all 300 runs while the naive path misses all 300.
+With the guards on VietQuant catches fifteen; with its defaults it catches four and misses ten. Two of those ten are not inflated: in `margin_call` the default leverage limit refuses the purchase, so nothing trades, and in `agent_search` every try is counted but no budget stops the agent. One known gap is not in the table: the look-ahead audit reruns a strategy on shortened data, so it does not flag a signal that was computed from the whole sample beforehand and passed in.
+
+The [report](benchmarks/trapbench/results/2026-12-23.md) has a remark on the setup of every cell. Qlib's `limit_lock` cell checks its exchange component, not a whole run. Some alternative configurations can avoid a miss. The engines and the references can share assumptions; this is not independent certification. See the [interpretation](docs/trapbench.md) before comparing frameworks.
+
+`vietquant trapbench robustness --seeds 1-20` varies the simulated worlds. Repeating an assumption across seeds does not establish that the assumption matches a real venue.
 
 ## Features
 
 | Area | What you get |
 |---|---|
-| **Verifiable research** | Search accounting with deflated Sharpe ratios and PBO across every trial, a one-shot lockbox, a point-in-time universe with delistings and index membership, announcement-dated fundamentals with a look-ahead audit, and the [Trap Bench](docs/trapbench.md). |
-| **Markets** | Global first: US equities and ETFs (NYSE calendar, T+1), CME futures (contract specifications, sessions, placeholder margins), 24/5 G10 FX, and crypto spot and perpetuals ([global markets](docs/global-markets.md)). Vietnam is fully supported: venue profiles for HOSE, HNX, UPCoM, HOSE ETFs, covered warrants and VN30F (official holiday lists, lunar calendar, price bands with the wide listing-day band, lots, T+2, ATO/ATC, taxes, futures margin, settlement and expiry, stock status and restricted-stock auctions, foreign room). The Vietnam venues carry a sourced, dated rule history; global profiles carry their source and verification status. |
-| **Hedge fund** | A simulated multi-strategy fund ([overview](docs/hedge-fund.md)): investor terms with equalisation, high-water marks, hurdles, gates and side pockets and the fund [accounting](docs/fund-accounting.md) behind them; a pod [platform](docs/fund-platform.md) with drawdown ladders and capital allocation; [systematic strategies](docs/systematic-strategies.md) (time-series momentum, trend following, cross-sectional long/short with an optional Daniel–Moskowitz crash guard, residual momentum, value–momentum and multi-factor blends, carry, risk-parity volatility targeting); a factor library and relative-value tools; [risk and attribution](docs/fund-risk.md); and an investor report in Markdown, HTML or JSON. Run it with `vietquant fund run` or the MCP `fund_run` tool. |
+| **Research checks** | DSR on comparable recorded trials, PBO on an aligned cohort, a holdout ledger, point-in-time inputs, look-ahead diagnostics and the [Trap Bench](docs/trapbench.md). |
+| **Markets** | Global first: US equities and ETFs (NYSE calendar, T+1), CME futures (contract specifications, sessions, placeholder margins), 24/5 G10 FX, and crypto spot and perpetuals ([global markets](docs/global-markets.md)). Vietnam is fully supported: venue profiles for HOSE, HNX (its share market ended on 2026-12-23), UPCoM, HOSE ETFs, covered warrants and VN30F (official holiday lists, lunar calendar, price bands with the wide listing-day band, lots, T+2, ATO/ATC, taxes, futures margin, settlement and expiry, stock status and restricted-stock auctions, foreign room). The Vietnam venues carry a sourced, dated rule history; global profiles carry their source and verification status. |
+| **Hedge fund** | A simulated multi-strategy fund ([overview](docs/hedge-fund.md)): investor terms with equalisation, high-water marks, hurdles and gates and the fund [accounting](docs/fund-accounting.md) behind them; a pod [platform](docs/fund-platform.md) with drawdown ladders and capital allocation; [systematic strategies](docs/systematic-strategies.md) (time-series momentum, trend following, cross-sectional long/short with an optional Daniel–Moskowitz crash guard, residual momentum, value–momentum and multi-factor blends, carry, risk-parity volatility targeting); a factor library and relative-value tools; [risk and attribution](docs/fund-risk.md); and an investor report in Markdown, HTML or JSON. Run it with `vietquant fund run` or the MCP `fund_run` tool. |
 | **LLM training data** | `vietquant training` builds datasets for training models on quantitative finance and the Vietnamese market ([guide](docs/training-data.md)): 75 exercise generators whose answer keys VietQuant functions compute, with worked steps in Vietnamese and English (SFT); prompts with a grader and TRL-compatible reward functions (RLVR); preference pairs with eight named defects such as look-ahead, advice and wrong units (DPO/KTO); tool-use conversations over the real MCP tools; and a pre-training pipeline with a bilingual glossary, rulebooks, PII scrubbing, quality filters and near-duplicate removal. Recipes give byte-identical datasets with a dataset card and manifest. |
-| **Post-training and evals** | [Post-training](docs/post-training.md): one reward for TRL, verl, OpenRLHF and `verifiers`, an OpenRLHF reward server, LLaMA-Factory and Axolotl files, rejection sampling (`training rft`), RL data from benchmark train splits with licences recorded and question-level decontamination. [Evals](docs/evals.md): 46 public quant, finance and business benchmarks (FinQA, TAT-QA, FinanceMath, FinanceReasoning, BizBench, MMLU-Pro business, FinBen, BizFinBench.v2, VMLU, Vals Finance Agent, FinSearchComp, GDPval and others) at pinned revisions, rule and LLM-judge scoring, pass@k and maj@n, paired checkpoint comparison, sweeps and CI gates |
+| **Post-training and evals** | [Post-training](docs/post-training.md): one reward for TRL, verl, OpenRLHF and `verifiers`, an OpenRLHF reward server, LLaMA-Factory and Axolotl files, rejection sampling (`training rft`), RL data from benchmark train splits with licences recorded and question-level decontamination. [Evals](docs/evals.md): 48 public quant, finance and business benchmarks (FinQA, TAT-QA, FinanceMath, FinanceReasoning, BizBench, MMLU-Pro business, FinBen, BizFinBench.v2, VMLU, Vals Finance Agent, FinSearchComp, GDPval and others) at pinned revisions, rule and LLM-judge scoring, pass@k and maj@n, paired checkpoint comparison, sweeps and CI gates |
 | **Video material for agents** | `vietquant video` turns the data and news an agent collected into what its own video tool needs ([guide](docs/video.md), [design contract](docs/video-design.md)): an analysis of facts and ranked insights that reports news moves as coincidences, never causes; template storyboards for market wraps, news briefs and explainers; narration ready for TTS, SRT and WebVTT captions and retiming to measured voice-over; designed SVG frames per build, animated SVG and HTML components and an animation spec; and an audit of wording, number provenance, pacing, fit, contrast and safe zones. Also as the MCP `video` toolset. VietQuant does not encode the video. |
-| **Research Cards and Ask** | The unit of output is a [Research Card](docs/research-cards.md): one claim built only from computed numbers, a verdict, the rejection rule stated before the run, evidence, limits, cost and two hashes that `vietquant card verify` re-checks. `vietquant ask` turns a Vietnamese or English question into a pre-registered plan and runs it with no network, model or key ([guide](docs/ask.md)); `research-auto` counts every hypothesis in one study. 76 [recipes](docs/recipes.md) are classic questions as data. [Badges](docs/badges.md) record what was checked mechanically. |
+| **Research Cards and Ask** | A [Research Card](docs/research-cards.md) links a claim to a rule, metrics, limits and hashes. [Badge checks](docs/badges.md) do not establish that the prose is true. [Ask](docs/ask.md) runs a Vietnamese or English question locally. A synthetic run tests a method, not a named security or sector. See [recipes](docs/recipes.md). |
 | **Data catalog and packs** | `vietquant data catalog` lists every data source with its authentication, licence, redistribution terms and point-in-time dating ([catalog](docs/data-catalog.md)); a [data pack](docs/data-packs.md) describes a dataset by content hash, with a licence per file, and cards cite it without redistributing licensed data. |
 | **News and events** | A point-in-time news store (`published_at` against `captured_at`), ingest from JSONL, CSV and RSS/Atom, an event study that writes a card, and a video brief ([guide](docs/news-events.md)). |
 | **Track record, registry and products** | A hash-chained [signal feed](docs/signal-feed.md) of pre-registered exposures with optional SSH signatures and a realised track record; a git-hostable [registry](docs/registry.md) of sealed cards with a static site; [products](docs/products.md) (thread, article, video brief, paper-trading config, pitch) made from one card. Four [playbooks](docs/playbooks/newsletter.md) show one-person businesses built on cards. |
-| **Agents, benchmark and course** | [Agent skills](docs/agent-skills.md) for Claude Code, Codex and Cursor with the MCP configuration; [Evalbench](docs/evalbench.md), 316 computed questions that score an assistant on quant methods, traps and Vietnamese rules; a ten-lesson eighteen-lesson [course](docs/learn.md) in Vietnamese and English with graded exercises, from research hygiene to the mathematics of market making and production HFT engineering. |
+| **Agents, benchmark and course** | [Agent skills](docs/agent-skills.md) for Claude Code, Codex and Cursor with the MCP configuration; [Evalbench](docs/evalbench.md), 316 computed questions that score an assistant on quant methods, traps and Vietnamese rules; an eighteen-lesson [course](docs/learn.md) in Vietnamese and English with graded exercises, from research hygiene to the mathematics of market making and production HFT engineering. |
 | **Publishing and plugins** | [Hugging Face publishing](docs/publishing.md) as a dry run unless `--yes`; a [plugin marketplace](docs/marketplace.md) index with hash and SSH-signature checks and hash-pinned install plans. Plugins are not sandboxed. An optional [LoRA fine-tune](docs/finetune.md) on the exercise bank runs with MLX in its own environment. |
 | **Backtesting** | Event-driven multi-asset bar engine with exact `Decimal` accounting, dated venue rules, a point-in-time universe, corporate actions with listing dates and simulated rights issues, commissions and taxes, slippage and market-impact models, participation caps, leverage and short limits. Opt-in account realism: margin interest and margin calls with forced liquidation, borrow fees, funding, T+n cash settlement with advances, deposits and withdrawals, VN30F variation margin, expiry and rolls, and foreign room ([financing](docs/financing.md)). A NumPy vectorised engine with the same timing for large sweeps, and an optional Numba-compiled one. |
-| **Orders and execution** | Market, limit, stop, stop-limit, MIT, LIT, trailing, MTL/MOK/MAK, GTD, post-only and reduce-only orders; brackets, OCO/OUO/OTO groups and all-or-none baskets; HNX PLO, negotiated put-through orders and the odd-lot board; netting or hedging position modes; stops emulated where the venue has none, pending until T+2 shares settle; intrabar conflict policies; touch, through, probabilistic and queue-aware limit fills; seeded venue rejections; square-root, Almgren–Chriss and transient impact calibrated from your own fills; TWAP, VWAP, POV and iceberg algos, Almgren–Chriss, Obizhaeva–Wang and Gatheral–Schied–Slynko schedules as an algo, and implementation-shortfall TCA; Hummingbot-style position, DCA, grid, arbitrage and market-making executors. |
+| **Orders and execution** | Market, limit, stop, stop-limit, MIT, LIT, trailing, MTL/MOK/MAK, GTD, post-only and reduce-only orders; brackets, OCO/OUO/OTO groups and all-or-none baskets; HNX PLO (until 2026-12-23), negotiated put-through orders and the odd-lot board; netting or hedging position modes; stops emulated where the venue has none, pending until T+2 shares settle; intrabar conflict policies; touch, through, probabilistic and queue-aware limit fills; seeded venue rejections; square-root, Almgren–Chriss and transient impact calibrated from your own fills; TWAP, VWAP, POV and iceberg algos, Almgren–Chriss, Obizhaeva–Wang and Gatheral–Schied–Slynko schedules as an algo, and implementation-shortfall TCA; Hummingbot-style position, DCA, grid, arbitrage and market-making executors. |
 | **Parameter search** | Grid, random, Latin hypercube, successive halving, Hyperband, TPE, Gaussian-process, genetic and CMA-ES samplers with constraints, caching and parallel workers; walk-forward optimisation with purge and embargo; every trial counted for the deflated Sharpe ratio; stop grids on the vectorised engine. |
 | **Strategy frameworks** | LEAN-style insights with scoring, portfolio construction, risk and execution models; backtrader-style sizers; Qlib-style nested execution of daily decisions on intraday bars with implementation shortfall; bt-style algo stacks; multi-timeframe data, schedules and warm-up identical in backtest and runtime ([framework](docs/framework.md)). |
 | **Tick-level backtesting** | Tick, L2 and L3 replay with exchange and local clocks, hftbacktest-compatible queue and latency models, partial fills, fees with rebates and variable tick ladders, cross-checked fill for fill against hftbacktest; your own taker fills deplete the replayed book and can move later fill prices; an optional Rust core. Calibrated from your own recordings: feed and order latency, queue model, venue fees and perpetual funding, plus a report of simulated against real fills ([guide](docs/hft-calibration.md)). |
@@ -102,17 +106,17 @@ pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4
 pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.4.0/vietquant-0.4.0-py3-none-any.whl"
 ```
 
-Drop `@v0.4.0` from the first command to install the latest `main` instead.
+Release 0.4.0 is one distribution: either command installs all of it, Research Cards, `ask` and the MCP server included. Do not add `vietquant-agents` to it; that distribution was split out after the release, and the `v0.4.0` tag has no `packages/vietquant-agents`. What was added since (`Unreleased` in the [changelog](CHANGELOG.md)) is only on `main`.
 
-VietQuant is two distributions built from one source tree. `vietquant` is the quant core: data, backtesting, order books, models, the runtime, the app, the API server and the chat bot. `vietquant-agents` adds what builds on it: Research Cards, `ask` and `recipes`, news, products, the signal feed, the registry and marketplace, Studio, video, the MCP server, agent skills, training data, Evalbench, evals, the course and Hugging Face publishing. Install both for everything in this README:
+This README describes `main`, where VietQuant is two distributions built from one source tree. `vietquant` is the quant core: data, backtesting, order books, models, the runtime, the app, the API server and the chat bot. `vietquant-agents` adds what builds on it: Research Cards, `ask` and `recipes`, news, products, the signal feed, the registry and marketplace, Studio, video, the MCP server, agent skills, training data, Evalbench, evals, the course and Hugging Face publishing. Install both from the same ref, in one command, for everything in this README:
 
 ```bash
 pip install \
-  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0" \
-  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
+  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@main" \
+  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@main#subdirectory=packages/vietquant-agents"
 ```
 
-`vietquant-agents` requires the same version of `vietquant`. With the core alone, `vietquant --help` still lists every command and marks the ones that need `vietquant-agents` (`ask`, `card`, `studio`, `mcp`, `evals`, ...); running one prints one line that names the distribution and the install command, and exits 2. Core options that write a card (`vietquant lab backtest --card`, `fund --card`), the app's Ask page and the Trap Bench's MCP trap say the same. Both wheels install into the same `vietquant/` directory, and no file belongs to both ([architecture](docs/architecture.md#two-distributions)). The Docker bot image includes `vietquant-agents`; the API server image does not need it.
+The first requirement alone installs the core. To pin the pair, write one commit in place of `main` in both requirements. `vietquant-agents` requires the same version of `vietquant`. With the core alone, `vietquant --help` still lists every command and marks the ones that need `vietquant-agents` (`ask`, `card`, `studio`, `mcp`, `evals`, ...); running one prints one line that names the distribution and the command that installs both from the commit the core came from (or from `main` when the install recorded no commit), and exits 2. Core options that write a card (`vietquant lab backtest --card`, `fund --card`), the app's Ask page and the Trap Bench's MCP trap say the same. Both wheels install into the same `vietquant/` directory, and no file belongs to both ([architecture](docs/architecture.md#two-distributions)). The Docker bot image includes `vietquant-agents`; the API server image does not need it.
 
 | Extra | Adds | Install |
 |---|---|---|
@@ -123,7 +127,7 @@ pip install \
 | `jit` | numba (compiled vectorised engine, `engine="numba"`) | `pip install "vietquant[jit] @ git+…"` |
 | `ml` | numpy, scikit-learn, lightgbm | `pip install "vietquant[ml] @ git+…"` |
 | `rl` | gymnasium (Gymnasium adapters) | `pip install "vietquant[rl] @ git+…"` |
-| `studio` (of `vietquant-agents`) | matplotlib (PNG charts for Studio reports) | `pip install "vietquant-agents[studio] @ git+…#subdirectory=packages/vietquant-agents"` |
+| `studio` (of `vietquant-agents`) | matplotlib (PNG charts for Studio reports) | add `[studio]` to the `vietquant-agents` requirement of the two-requirement command above; in 0.4.0 it is `vietquant[studio]` |
 | `drl` | PyTorch, Stable-Baselines3, sb3-contrib | `pip install "vietquant[drl] @ git+…"` |
 | `agents` | the `vietquant-agents` distribution, pinned to this version (resolved from an index or `--find-links`; from GitHub use the two-requirement command above) | `pip install "vietquant[agents]"` |
 | `all` | every extra of the core except `agents`, `drl` and `jit` | `pip install "vietquant[all] @ git+…"` |
@@ -138,20 +142,14 @@ Ask a question and get one self-checking [Research Card](docs/research-cards.md)
 
 ```console
 $ vietquant quickstart --lang en --out card-demo
-SMA 20/50 crossover
-===================
-
-Verdict: Not supported
+[Synthetic data] SMA 20/50 crossover
+...
+Verdict: Not supported · Eligibility: Limited
 Question: Does the 20/50 SMA crossover work?
-Hypothesis: The SMA crossover 20/50 strategy earns a positive Sharpe ratio that remains statistically significant after costs and after counting every configuration tried.
-  → Reject if the deflated Sharpe probability of the best of the 3 configurations tried is below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. Inconclusive if the sample is shorter than the minimum track record length.
+…
+Trials counted: 3 · Deflated Sharpe probability: 0.84 · Probability of backtest overfitting: 0.88 · Look-ahead audit: pass (7/755)
+…
 
-On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 86% and the probability of backtest overfitting (PBO) is 88%, above the 50% bar, so the hypothesis is not supported.
-…
-Trials counted: 3 · Deflated Sharpe probability: 0.86 · Probability of backtest overfitting: 0.88 · Look-ahead audit: pass
-…
-result_sha256 71ca31929d39f479  card_sha256 6f7a34bc58508707
-hashes OK
 Rerun command: vietquant recipes run sma-20-50 --lang en --seed 7
 Statistics on historical or simulated data, not investment advice.
 ```
@@ -161,7 +159,7 @@ Then ask your own question in Vietnamese or English, check the card and rerun it
 ```bash
 vietquant ask "Is there a January effect?" --card january.html     # plan, run, card
 vietquant ask "Hiệu ứng tháng 1 có tồn tại không?" --lang vi --plan   # only the pre-registered plan
-vietquant card verify card-demo/card.json                          # re-hash: exit 1 if edited
+vietquant card verify card-demo/card.json                          # re-hash: exit 1 on a hash mismatch
 vietquant card reproduce card-demo/card.json                       # rerun and compare hashes
 vietquant recipes list                                             # 76 ready-made research questions
 ```
@@ -170,10 +168,10 @@ A card says what was tested, how many trials it took, and what the result does n
 
 ### More commands
 
-Every dashboard below comes from one command on the bundled synthetic examples. Add `--card OUT` to `lab backtest`, `fund run|demo`, `video export` or `training build` to also write a Research Card:
+Every dashboard below comes from one command on the synthetic examples in this repository. The wheels do not contain `examples/`, so clone the repository and run the commands in it. Add `--card OUT` to `lab backtest`, `fund run|demo`, `video export` or `training build` to also write a Research Card:
 
 ```bash
-vietquant trapbench run                                                          # fifteen research traps, each against an independent oracle
+vietquant trapbench run                                                          # fifteen research traps, each against a reference calculation
 vietquant trapbench robustness --seeds 1-20                                      # every trap again on 20 seeds
 vietquant markets vn.hose --history                                              # dated, sourced venue rule versions
 vietquant lab backtest examples/lab/backtest_momentum.json --html momentum.html  # backtest, sweep and factor report
@@ -231,7 +229,7 @@ To use your own data, point `"data"` at a CSV or Parquet file, a DuckDB query or
 
 ## Tutorials
 
-Step-by-step walkthroughs; each one runs end to end on synthetic data (tutorial 12 also uses a public live feed).
+Step-by-step walkthroughs; each one runs end to end on synthetic data (tutorial 12 also uses a public live feed and tutorial 27 downloads official macro series).
 
 | # | Tutorial | You will learn to |
 |---|---|---|

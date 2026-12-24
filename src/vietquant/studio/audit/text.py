@@ -115,8 +115,8 @@ _FINDINGS: dict[str, tuple[str, str]] = {
         "Kurtosis of {kurtosis} (above {thr_kurt}): returns have fat tails and the Sharpe understates tail risk.",
     ),
     "bench_underperform": (
-        "Lợi suất quy năm {ann_return} thấp hơn benchmark {bench_name} ({bench_ann_return}).",
-        "Annualised return of {ann_return} is below the {bench_name} benchmark ({bench_ann_return}).",
+        "Lợi suất quy năm {cmp_ann_return} thấp hơn benchmark {bench_name} ({bench_ann_return}).",
+        "Annualised return of {cmp_ann_return} is below the {bench_name} benchmark ({bench_ann_return}).",
     ),
     "bench_corr_high": (
         "Tương quan với benchmark {bench_name} là {bench_corr} (trên {thr_corr}): phần lớn biến động "
@@ -238,11 +238,17 @@ def audit_article(sheet: FactSheet, lang: str, *, charts: Sequence[str] = ()) ->
     keys = ["total_return", "ann_return", "ann_vol", "sharpe", "sortino", "max_dd", "calmar"]
     show_bench = has("bench_total_return")
     header = [("Chỉ số" if vi else "Metric"), ("Chiến lược" if vi else "Strategy")]
+    # the benchmark covers fewer periods: the strategy is also shown over just those
+    partial = show_bench and sheet.value("cmp_n") < sheet.value("n_obs")
+    if partial:
+        header.append("Chiến lược (cùng kỳ benchmark)" if vi else "Strategy (benchmark's periods)")
     if show_bench:
         header.append(r("Benchmark ({bench_name})", "Benchmark ({bench_name})"))
     rows = []
     for key in keys:
         row = [label(key), sheet.fmt(key, lang)]
+        if partial:
+            row.append(sheet.fmt(f"cmp_{key}", lang) if f"cmp_{key}" in sheet.facts else "—")
         if show_bench:
             bkey = "bench_sharpe" if key == "sharpe" else f"bench_{key}"
             row.append(sheet.fmt(bkey, lang) if bkey in sheet.facts else "—")
@@ -351,8 +357,8 @@ def audit_article(sheet: FactSheet, lang: str, *, charts: Sequence[str] = ()) ->
         )
         rob.append(
             r(
-                "Nhãn pha lấy từ mô hình nhảy thống kê trên chỉ số, chỉ dùng thông tin đến phiên trước.",
-                "Regimes come from an online statistical jump model on the index, using information up to the previous session only.",
+                "Nhãn pha lấy từ mô hình nhảy thống kê hai trạng thái trên chỉ số. Hai trạng thái được ước lượng trên toàn bộ lịch sử chỉ số; mỗi phiên được xếp theo nhãn của phiên trước, nhãn này dùng giá đến phiên đó. Vì vậy phần chia theo pha mô tả quá khứ, không thể dùng để giao dịch.",
+                "Regimes come from a two-state statistical jump model on the index. The two states are fitted on the whole index history; each session is classed by the previous session's label, which uses prices up to that close. The split therefore describes the past and could not have been traded.",
             )
         )
         rob.append("")

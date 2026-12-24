@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import socket
+import threading
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -108,6 +110,27 @@ def test_streamed_chunks_are_joined() -> None:
     fake = Fake({GH + "a.bin": [iter([b"ab", b"cd", b"ef"])]})
     root = F.fetch(spec(Source("github", "o/r", REV, ("a.bin",))), transport=fake)
     assert (root / "a.bin").read_bytes() == b"abcdef"
+
+
+def test_a_download_that_breaks_off_is_no_whole_file(monkeypatch) -> None:
+    whole, asked = b'{"id": 1}\n{"id": 2}\n', []
+    monkeypatch.setattr(F, "_sleep", lambda seconds: None)
+
+    def serve(server: socket.socket) -> None:
+        for sent in (10, len(whole)):  # the first connection closes after one of two lines
+            connection, _ = server.accept()
+            with connection:
+                asked.append(connection.recv(65_536))
+                head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(whole)}\r\n\r\n"
+                connection.sendall(head.encode() + whole[:sent])
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        thread = threading.Thread(target=serve, args=(server,), daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.getsockname()[1]}/items.jsonl"
+        root = F.fetch(spec(Source("url", paths=(url,))), transport=F.urllib_get(5))
+        thread.join(5)
+    assert len(asked) == 2 and (root / "items.jsonl").read_bytes() == whole
 
 
 def test_pinned_sha256_mismatch_is_rejected() -> None:
@@ -236,6 +259,14 @@ def test_zip_path_traversal_is_refused(name, tmp_path) -> None:
 # ---------------------------------------------------------------------- hf_rows
 
 
+class Page(list):
+    """One answer as chunks, with response headers."""
+
+    def __init__(self, body: bytes, **headers: str) -> None:
+        super().__init__([body])
+        self.headers = {k.replace("_", "-"): v for k, v in headers.items()}
+
+
 def rows_server(total: int, *, endpoint: str = "rows", truncated: int | None = None):
     def route(url: str, headers):
         parsed = urllib.parse.urlsplit(url)
@@ -252,7 +283,8 @@ def rows_server(total: int, *, endpoint: str = "rows", truncated: int | None = N
             }
             for i in range(offset, min(offset + length, total))
         ]
-        return json.dumps({"rows": rows, "num_rows_total": total, "features": []}).encode()
+        body = json.dumps({"rows": rows, "num_rows_total": total, "features": []}).encode()
+        return Page(body, X_Revision=REV)
 
     return route
 
@@ -281,6 +313,15 @@ def test_hf_rows_pages_through_num_rows_total() -> None:
     assert offsets == ["0", "100", "200"]
     entry = json.loads((root / "manifest.json").read_text())["files"][0]
     assert entry["path"] == "rows/default/test.jsonl" and entry["rows"] == 250
+
+
+def test_hf_rows_refuses_rows_of_another_revision() -> None:
+    toy = spec(Source("hf_rows", "org/name", REV, config="default", split="test"))
+    body = json.dumps({"rows": [], "num_rows_total": 0}).encode()
+    for answer in (Page(body, X_Revision="b" * 40), Page(body)):
+        with pytest.raises(EvalError, match=f"not the pinned {REV}"):
+            F.fetch(toy, transport=Rows(lambda u, h, a=answer: a), split="test")
+        assert not (F.cache_root() / "toy/rows/default/test.jsonl").exists()
 
 
 def test_hf_rows_where_uses_the_filter_endpoint() -> None:

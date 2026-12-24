@@ -29,6 +29,7 @@ from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.killswitch import read_state
 from vietquant.runtime.node import TradingNode
 from vietquant.runtime.nodeconfig import NodeConfigError
+from vietquant.runtime.orderjournal import OrderJournal
 from vietquant.runtime.reconcile import (
     Kind,
     LocalOrder,
@@ -37,6 +38,7 @@ from vietquant.runtime.reconcile import (
     Reconciler,
 )
 from vietquant.runtime.risk import RiskConfig
+from vietquant.runtime.venues import BrokerVenue
 
 D = Decimal
 S = OrderState
@@ -526,6 +528,112 @@ def test_runtime_adopts_a_venue_order_and_closes_a_local_one_the_venue_lost():
     assert rt.reconcile("hl", [hand], []).clean
 
 
+def test_runtime_reconciles_orders_restored_from_the_order_journal(tmp_path):
+    def request(cid: str) -> OrderRequest:
+        return OrderRequest(cid, HL, Side.BUY, D("0.1"), "limit", D(90), "gtc")
+
+    def event(cid: str, state: S) -> OrderEvent:
+        return venue_order(HL, cid, f"V-{cid}", state=state, quantity="0.1", price="90")
+
+    def execution(cid: str, trade_id: str) -> FillEvent:
+        return FillEvent(
+            ts_event=T0, ts_init=T0, client_order_id=cid, instrument=HL, side=Side.BUY,
+            price=D(90), quantity=D("0.1"), trade_id=trade_id,
+        )  # fmt: skip
+
+    path = tmp_path / "orders.jsonl"
+    journal = OrderJournal.open(path)
+    for cid in ("OLD-1", "OLD-2", "OLD-3"):
+        journal.submit(request(cid), T0)
+    journal.sent("OLD-1")  # acknowledged, still working when the last run ended
+    journal.record(event("OLD-1", S.ACCEPTED))
+    journal.lost("OLD-2", "TransportError: timed out")  # nobody knows
+    journal.sent("OLD-3")  # filled and finished
+    journal.record(event("OLD-3", S.ACCEPTED))
+    journal.record(execution("OLD-3", "t3"))
+    journal.record(event("OLD-3", S.FILLED))
+    journal.close()
+
+    venue = BrokerVenue(None, name="hl")
+    rt = Runtime(
+        rules={"*": RULES},
+        venue=venue,
+        initial_cash=D(10_000),
+        reconcile=ReconcileConfig.from_dict({"confirmations": 1, "missing_grace_s": 0}),
+    )
+    rt.start(T0)
+    assert rt.attach_journal(OrderJournal.load(path), venue) == ("OLD-2",)
+    assert [(o.client_order_id, o.state, o.strategy_id) for o in rt.oms.open_orders()] == [
+        ("OLD-1", S.ACCEPTED, "recovered"),
+        ("OLD-2", S.SUBMITTED, "recovered"),
+    ]
+    assert rt.oms.find("OLD-3").filled == D("0.1")  # type: ignore[union-attr]
+    assert venue.unknown_outcome == {"OLD-2"}
+    rt.clock.advance_to(T0 + NS)
+    out = rt.reconcile("hl", [], [], pending=venue.unknown_outcome)
+    # the acknowledged order is gone from the venue; the unresolved one may still arrive
+    assert [(m.kind, m.client_order_id) for m in out.mismatches] == [(Kind.MISSING_ORDER, "OLD-1")]
+    assert out.unresolved == ("OLD-2",) and not out.clean
+    assert rt.oms.get("OLD-1").state is S.CANCELED and rt.oms.get("OLD-2").is_open
+    rt._on_venue_event(execution("OLD-1", "t1"))  # a fill trailing the cancel: booked once
+    rt._on_venue_event(execution("OLD-1", "t1"))
+    rt._on_venue_event(execution("OLD-3", "t3"))  # booked by the last run: ignored
+    assert rt.accounting.quantity(HL) == D("0.1")
+    assert rt.oms.get("OLD-1").filled == D("0.1")
+
+
+def test_runtime_ends_a_hold_only_on_two_snapshots_that_list_the_instrument(tmp_path):
+    eth = "HYPERLIQUID:ETH"
+    path = tmp_path / "orders.jsonl"
+    journal = OrderJournal.open(path, keep_finished=1)
+    for n in (1, 2, 3):
+        cid = f"VQX-{n:08d}"
+        journal.submit(OrderRequest(cid, HL, Side.BUY, D("0.1"), "limit", D(90), "gtc"), T0)
+        journal.sent(cid)
+        journal.record(venue_order(HL, cid, f"V-{n}", state=S.CANCELED, quantity="0.1"))
+    journal.hold(HL, "execution report without a trade id", "VQX-00000003", T0)
+    journal.close()
+
+    venue = BrokerVenue(None, name="hl")
+    rt = Runtime(
+        rules={"*": RULES},
+        venue=venue,
+        initial_cash=D(10_000),
+        order_prefix="VQX",
+        reconcile=ReconcileConfig.from_dict(
+            {"confirmations": 1, "missing_grace_s": 0, "policy": {"position_drift": "log"}}
+        ),
+    )
+    rt.start(T0)
+    back = OrderJournal.load(path)
+    assert rt.attach_journal(back, venue) == ()
+    back.start()
+    assert rt.oms.new_id() == "VQX-00000004"  # 1 and 2 were trimmed, 3 is still journaled
+    assert list(venue.holds) == [HL]
+    rec = rt.reconciler
+    assert rec is not None
+
+    def check(positions, pending=()) -> tuple[str, ...]:
+        rec.begin()
+        return rt.reconcile("hl", [], positions, pending=pending).held
+
+    flat = [venue_position(HL, "0")]  # listed, and equal to the (flat) ledger
+    # nothing that proves the ledger (no positions, an empty list, one without the instrument)
+    # breaks a run of agreeing snapshots: the next agreeing one is a first again
+    for gap in (None, [], [venue_position(eth, "0")]):
+        assert check(flat) == (HL,) and rec.due(rt.clock.now_ns)  # a second look is asked for
+        assert check(gap) == (HL,) and not rec.due(rt.clock.now_ns)
+    assert check(flat) == (HL,) and rec.due(rt.clock.now_ns)
+    assert check([venue_position(HL, "0.3")]) == (HL,)  # drift, logged: the count restarts
+    assert check(flat) == (HL,)
+    assert check(flat, pending={"VQX-00000003"}) == (HL,)  # a send on it may still land
+    assert check(flat) == (HL,)
+    assert check(flat) == () and venue.holds == {}
+    assert rt.reconcile("hl", [], flat).clean
+    back.close()
+    assert OrderJournal.load(path).holds() == {}
+
+
 def test_runtime_adopts_the_venue_position_by_booking_the_difference():
     rt = make_runtime(reconcile={"policy": {"position_drift": "adopt"}})
     out = rt.reconcile("hl", [], [venue_position(HL, "2", "101")])
@@ -657,7 +765,9 @@ def test_node_reconcile_now_adopts_an_order_and_survives_an_unreadable_snapshot(
         assert [m.kind for m in outcome.mismatches] == [Kind.UNKNOWN_ORDER]
         assert node.runtime.oms.get("EXT-V50").external
         broker.fail_positions = True
-        assert await node.reconcile_now() == []  # logged, not fatal
+        (failed,) = await node.reconcile_now()  # logged, not fatal, and never clean
+        assert failed.failed == "AdapterError: HTTP 503" and not failed.clean
+        assert not (failed.checked_orders or failed.checked_positions or failed.mismatches)
         assert not node.runtime.risk.killed
 
     result = asyncio.run(drive(node, scenario))

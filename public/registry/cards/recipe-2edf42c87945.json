@@ -1,0 +1,100 @@
+{
+  "artifacts": [],
+  "card_sha256": "1fc07cc8385e0d8b3bc4fc1414f32a36ad9615df72525b81a52a81310889ec95",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the factor “low volatility” had a mean rank IC of 0.031 (IC information ratio 0.09); after counting 3 candidates, its deflated probability is 54%, below the 95% bar, so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.325,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.344
+  },
+  "evidence": {
+    "deflated_sharpe": 0.537007935754,
+    "eligibility": "limited",
+    "eligibility_reasons": [
+      "unsealed",
+      "high_pbo"
+    ],
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.612903225806,
+    "rejection_rule": "Reject if the deflated Sharpe probability of the factor, after counting all 3 candidates tried, is below 0.95 or its mean IC is not positive.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "The factor “low volatility” has a positive rank IC with the next 5-day return that stays significant after counting every candidate tried. Synthetic data only. This does not answer the question for any real security, sector or market named in it.",
+  "id": "recipe-2edf42c87945",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "IC is measured on the whole research sample; no separate lockbox.",
+    "Canonical expression: Mul(-1,Std(Sub(Div($close,Ref($close,1)),1),60))",
+    "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+  ],
+  "metrics": [
+    {
+      "context": "low volatility",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "Mean rank IC",
+      "unit": "number",
+      "value": 0.03143585386576041
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC information ratio",
+      "unit": "number",
+      "value": 0.08966425767471324
+    },
+    {
+      "context": "3 candidates; bar 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Deflated probability",
+      "unit": "pct",
+      "value": 0.5370079357539297
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Candidates",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.4.0+g1c7b7093b908",
+    "command": "vietquant recipes run factor-low-vol --lang en --seed 7",
+    "config_hash": "5b0d145ca8873818776d77b8f1ecac89f4712691848fc226bd17bc8620463fe3",
+    "data": {
+      "fingerprint": "56a1034066d3aec46535a11727e9e42db2fd6758305d1cb1299f191a657dd64d",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_56a1034066",
+    "seed": 7
+  },
+  "question": "Does the low-volatility factor predict next-week returns?",
+  "result_sha256": "2edf42c879452463e837d3e118182903f3010190f1bd1348c107794b82ecb684",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-low-vol"
+  ],
+  "title": "[Synthetic data] Low-volatility factor",
+  "verdict": "not_supported"
+}

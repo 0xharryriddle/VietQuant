@@ -839,26 +839,6 @@ _WEEKDAYS = {
     "en": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
     "vi": ("thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu", "thứ Bảy", "Chủ nhật"),
 }
-_PHASES = {
-    "en": {
-        "pre_open": "pre-open",
-        "opening_auction": "opening auction",
-        "continuous": "continuous trading",
-        "break": "break",
-        "closing_auction": "closing auction",
-        "post_close": "post-close",
-        "closed": "closed",
-    },
-    "vi": {
-        "pre_open": "trước giờ mở cửa",
-        "opening_auction": "khớp lệnh định kỳ mở cửa",
-        "continuous": "khớp lệnh liên tục",
-        "break": "nghỉ giữa phiên",
-        "closing_auction": "khớp lệnh định kỳ đóng cửa",
-        "post_close": "giao dịch sau giờ",
-        "closed": "đóng cửa",
-    },
-}
 
 
 def _num(value: Decimal, lang: str) -> str:
@@ -918,6 +898,8 @@ def _worked_examples(rules: Any, lang: str) -> list[str]:
 
 
 def _rulebook_text(rules: Any, lang: str, year: int) -> str:
+    from vietquant.ask.venue import PHASE_NAMES
+
     vi = lang == "vi"
     cal = rules.calendar
     lines: list[str] = []
@@ -936,7 +918,7 @@ def _rulebook_text(rules: Any, lang: str, year: int) -> str:
         lines.append(f"{head}:")
         for s in cal.regular:
             end = "24:00" if _clock(s.end) == "23:59" and s.end.second == 59 else _clock(s.end)
-            lines.append(f"- {_PHASES[lang][s.phase.value]}: {_clock(s.start)}-{end}")
+            lines.append(f"- {PHASE_NAMES[lang][s.phase.value]}: {_clock(s.start)}-{end}")
     else:
         lines.append("Giao dịch liên tục cả ngày." if vi else "Trades around the clock.")
     ladder = "; ".join(

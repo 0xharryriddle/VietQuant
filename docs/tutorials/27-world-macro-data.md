@@ -209,7 +209,7 @@ wrote /tmp/vq27/macro.sqlite, /tmp/vq27/bars.csv and the lab configs
 **A revision is invisible before its `available_at`.** March 2026 CPI was first published as 1.98 on 2026-04-06 and revised to 1.53 on 2026-06-05. The same question at two instants:
 
 ```bash
-REPO=$PWD
+export REPO=$PWD
 cd /tmp/vq27
 vietquant macro show demo:VN_CPI_YOY --store macro.sqlite --as-of 2026-05-01 | tail -3
 vietquant macro show demo:VN_CPI_YOY --store macro.sqlite --as-of 2026-06-10 | tail -4
@@ -254,8 +254,10 @@ With `--strict` there is nothing: every PMI row is an estimate. Keep that in min
 
 ```json
 {
+  "title": "SMA crossover gated by a PMI above 50 \u00b7 synthetic macro store",
   "data": {"csv": "bars.csv"},
   "market": "vn.hose",
+  "account": {"initial_cash": "1000000000"},
   "strategy": {
     "name": "macro_filter",
     "params": {
@@ -264,7 +266,10 @@ With `--strict` there is nothing: every PMI row is an estimate. Keep that in min
       "when_off": "flat"
     }
   },
-  "macro": {"store": "macro.sqlite", "series": [{"name": "pmi", "series": "demo:VN_PMI"}]}
+  "macro": {
+    "store": "macro.sqlite",
+    "series": [{"name": "pmi", "series": "demo:VN_PMI"}]
+  }
 }
 ```
 
@@ -312,6 +317,7 @@ fills 20  total_return 0.1882  sharpe 1.166
 macro_coverage pmi: lookups 305 missing 0 estimated 305 (share 1.00) strict False
 risk_free demo:POLICY_RATE percent_pa: mean annual rate 0.0446, 304 periods, 0 missing, 0 estimated
 report_currency {"base_currency": "VND", "currency": "USD", "estimated_rates": 0, "fx_contribution": -0.04545056429088312, "fx_effect": -0.03825261158594484, "note": "presentation only: fills, fees and equity of the run stay in the base currency", "performance": {"cagr": 0.11693667436846167, "max_drawdown": -0.06750951928166449, "sharpe": 1.283405263065138, "total_return": 0.14271835820911694, "volatility": 0.08927725425469155}, "quote": "VND per USD", "series": "demo:VNDUSD", "total_return": 0.14271835820911694, "total_return_base": 0.18816892250000006, "warnings": [], "window": [0, 304]}
+warning: macro: 305 of 305 lookups used estimated rows (pmi); their publication dates are assumed from a lag, not stated by the source. Set macro.strict to ignore them.
 ```
 
 - **Risk-free.** The Sharpe fell from 1.675 (a zero rate) to 1.166. For each return period the rate public at that period's start is divided by `periods_per_year`, so the policy cut of 2025-11-14 and the hike of 2026-06-15 enter on the day they were published, not on the day the series is stored. The mean annual rate over the 304 periods was 4.46%. `"estimated": 0` says no rate was a guess; a period with no public value would use 0 and warn.

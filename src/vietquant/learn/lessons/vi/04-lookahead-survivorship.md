@@ -46,8 +46,10 @@ Sharpe thiên lệch 20.4, Sharpe trung thực -0.06
 
 Quy tắc thiên lệch trông như một phép màu. Cách chữa nằm ở cấu trúc: tín hiệu tính bằng dữ liệu
 đến thanh `t` chỉ được khớp lệnh ở thanh `t + 1` trở đi. Để kiểm tra một chiến lược thay vì tin
-nó, `vietquant audit lookahead CONFIG` chạy lại cấu hình trên dữ liệu bị cắt bớt và kiểm tra rằng
-không quyết định nào phụ thuộc vào các thanh về sau (bài 7 sẽ chạy lệnh này).
+nó, `vietquant audit lookahead CONFIG` chạy lại cấu hình sau khi bỏ các thanh về sau tại những
+thời điểm quyết định được lấy mẫu và kiểm tra rằng quyết định tại đó không đổi (bài 7 sẽ chạy
+lệnh này). Kết quả đạt chỉ bao phủ các thời điểm đã kiểm tra; báo cáo cho biết đã kiểm tra bao
+nhiêu thời điểm và khả năng mẫu bỏ sót một lỗi chỉ xảy ra ở vài thời điểm.
 
 ## Thiên lệch người sống sót
 

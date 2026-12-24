@@ -39,6 +39,9 @@ DIRECTION_INDICATORS = ("efficiency_ratio", "adx", "variance_ratio", "hurst", "r
 _GARCH_REFIT = 126
 _GARCH_MIN_FIT = 250
 _GARCH_MAX_FIT = 1_500
+# smallest window each direction indicator accepts (rolling_hurst, variance_ratio with q = 2,
+# rolling_regression); the others take 2
+_DIR_WINDOW_MIN = {"hurst": 32, "variance_ratio": 4, "regression_r2": 3}
 
 
 def _is_int(value: object) -> bool:
@@ -80,13 +83,14 @@ class RegimeSpec:
             raise ValueError(f"direction must be one of {DIRECTION_INDICATORS}")
         for name, low in (
             ("vol_window", 2),
-            ("dir_window", 2),
+            ("dir_window", _DIR_WINDOW_MIN.get(self.direction, 2)),
             ("percentile_window", 10),
             ("min_duration", 1),
         ):
             value = getattr(self, name)
             if not _is_int(value) or value < low:
-                raise ValueError(f"{name} must be an integer >= {low}")
+                suffix = f" for direction {self.direction!r}" if name == "dir_window" else ""
+                raise ValueError(f"{name} must be an integer >= {low}{suffix}")
         if not _is_int(self.shift) or self.shift < 0:
             raise ValueError("shift must be an integer >= 0")
         for name in ("vol_quantile", "dir_quantile"):

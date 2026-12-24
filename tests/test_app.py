@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
 import time
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -106,6 +109,7 @@ def test_catalog_lists_builtin_strategies(server):
     assert {m["name"] for m in catalog["slippage_models"]} == set(SLIPPAGE_MODELS)
     assert "trend" in catalog["demos"]["backtests"] and "instrument" in catalog["demos"]["book"]
     assert catalog["flow_defaults"]["levels"] == 10
+    assert {"vn.hose", "us.equity"} <= set(catalog["markets"])  # the Data page's venue choices
 
 
 def test_backtest_returns_valid_payload(server):
@@ -230,7 +234,132 @@ def test_csv_upload_roundtrip_preview_and_backtest(server):
     }
     status, _, raw = post(server, "/api/backtest", config)
     assert status == 200
-    validate_payload(json.loads(raw)["payload"])
+    payload = json.loads(raw)["payload"]
+    validate_payload(payload)
+    # an uploaded file is named, never called synthetic, and has no seed to show
+    assert payload["data_provenance"] == {"source": "csv", "name": "bars.csv"}
+    assert not any(w.startswith("Synthetic data") for w in payload["warnings"])
+
+
+def same_size_bars(phase: float) -> str:
+    """Four symbols of 200 daily bars whose every field has a fixed width, so two phases give
+    files of the same size with different prices."""
+    rows = ["symbol,timestamp,open,high,low,close,volume"]
+    for k, symbol in enumerate(("AAA", "BBB", "CCC", "DDD")):
+        for i in range(200):
+            day = date(2023, 1, 2) + timedelta(days=i)
+            close = 500 + 200 * math.sin(i / (6 + k) + phase + k)
+            rows.append(
+                f"{symbol},{day.isoformat()}T00:00:00Z,{close:.4f},{close * 1.01:.4f},"
+                f"{close * 0.99:.4f},{close:.4f},1000"
+            )
+    return "\n".join(rows) + "\n"
+
+
+CACHED_RUNS = [
+    (
+        "/api/backtest",
+        {
+            "data": {"csv": "same.csv"},
+            "strategy": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}},
+        },
+        lambda result: result["summary"]["performance"]["total_return"],
+    ),
+    (
+        "/api/backtest/html",
+        {
+            "data": {"csv": "same.csv"},
+            "strategy": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}},
+        },
+        lambda page: embedded_payload(page)["series"]["equity"],
+    ),
+    (
+        "/api/portfolio",
+        {"data": {"csv": "same.csv"}, "lookback": 120},
+        lambda result: result["summary"],
+    ),
+    ("/api/data/same.csv/inspect", {}, lambda result: result["payload"]["prices"]),
+]
+
+
+@pytest.mark.parametrize(("path", "body", "pick"), CACHED_RUNS, ids=[c[0] for c in CACHED_RUNS])
+def test_a_replaced_file_is_read_again_even_with_the_same_size_and_time(tmp_path, path, body, pick):
+    """A run, its export and the data report are memoised; a workspace file replaced since by
+    one of the same size and modification time must not serve the old result."""
+
+    def run(app):
+        status, _, raw = post(app, path, body)
+        assert status == 200, raw[:300]
+        return pick(raw.decode() if path.endswith("/html") else json.loads(raw))
+
+    target = tmp_path / "same.csv"
+    first, second = same_size_bars(0.0), same_size_bars(1.5)
+    assert len(first) == len(second) and first != second
+    app = AppServer(port=0, workspace=tmp_path).start()
+    try:
+        target.write_text(first)
+        before = run(app)
+        stamp = target.stat()
+        target.write_text(second)
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        assert (target.stat().st_size, target.stat().st_mtime_ns) == (
+            stamp.st_size,
+            stamp.st_mtime_ns,
+        )
+        again = run(app)
+    finally:
+        app.shutdown()
+    fresh_app = AppServer(port=0, workspace=tmp_path).start()  # no cache: the oracle
+    try:
+        fresh = run(fresh_app)
+    finally:
+        fresh_app.shutdown()
+    assert fresh != before
+    assert again == fresh
+
+
+def test_a_file_replaced_during_a_run_leaves_no_result_under_its_old_content(tmp_path):
+    """The file is hashed for the key, replaced, and only then read by the run: that result
+    belongs to the new content and must not answer for the old one when it comes back."""
+    path, body, pick = CACHED_RUNS[0]
+    target = tmp_path / "same.csv"
+    first, second = same_size_bars(0.0), same_size_bars(1.5)
+    app = AppServer(port=0, workspace=tmp_path)
+    guard = app.guard_config
+
+    def replaced_first(config):
+        target.write_text(second)
+        return guard(config)
+
+    app.start()
+    try:
+        target.write_text(first)
+        app.guard_config = replaced_first
+        raced = pick(json.loads(post(app, path, body)[2]))
+        app.guard_config = guard
+        assert raced == pick(json.loads(post(app, path, body)[2]))
+        target.write_text(first)
+        restored = pick(json.loads(post(app, path, body)[2]))
+    finally:
+        app.shutdown()
+    assert restored != raced
+
+
+def test_the_data_listing_describes_the_replaced_file(tmp_path):
+    target = tmp_path / "same.csv"
+    first = same_size_bars(0.0)
+    second = first.replace("AAA,", "ZZZ,")  # same size, other symbol
+    app = AppServer(port=0, workspace=tmp_path).start()
+    try:
+        target.write_text(first)
+        assert json.loads(call(app, "GET", "/api/data/same.csv")[2])["symbols"][0] == "AAA"
+        stamp = target.stat()
+        target.write_text(second)
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        info = json.loads(call(app, "GET", "/api/data/same.csv")[2])
+    finally:
+        app.shutdown()
+    assert info["symbols"] == ["BBB", "CCC", "DDD", "ZZZ"]
 
 
 def test_csv_upload_validation(server):
@@ -301,6 +430,74 @@ def test_html_export_is_self_contained(server):
     assert status == 200 and b'"kind":"orderbook"' in raw.replace(b" ", b"")
 
 
+def embedded_payload(page: str) -> dict:
+    start = page.index('id="vq-data">') + len('id="vq-data">')
+    return json.loads(page[start : page.index("</script>", start)])
+
+
+def test_trend_demo_runs_as_served_with_the_cash_the_form_shows(server):
+    """UX-01: the trend demo leaves account out. The form's empty initial-cash field shows the
+    catalog default; the run must start from that cash, as if it had been typed in."""
+    catalog = json.loads(call(server, "GET", "/api/catalog")[2])
+    demo = catalog["demos"]["backtests"]["trend"]
+    cash = catalog["defaults"]["account"]["initial_cash"]
+    status, _, raw = post(server, "/api/backtest", demo)
+    assert status == 200
+    served = json.loads(raw)
+    status, _, raw = post(server, "/api/backtest", {**demo, "account": {"initial_cash": cash}})
+    typed = json.loads(raw)
+    assert status == 200
+    equity = served["payload"]["series"]["equity"]
+    # SMA 20/100 holds nothing before bar 100, so the first equity point is the starting cash
+    assert equity[0] == pytest.approx(float(cash)) and float(cash) > 0
+    assert equity == typed["payload"]["series"]["equity"]
+
+
+def test_exports_name_synthetic_data_and_its_seed(server):
+    """UX-02/UX-10: the downloaded dashboard and tearsheet say the prices are generated and give
+    the seed, and that seed regenerates the very prices the report shows."""
+    from vietquant.data.spec import load_data
+
+    status, _, raw = post(server, "/api/backtest/html", SMALL_BACKTEST)
+    assert status == 200
+    payload = embedded_payload(raw.decode())
+    assert payload["data_provenance"] == {"source": "synthetic", "seed": 3}
+    assert payload["warnings"][0].startswith("Synthetic data, seed 3: generated by a random model")
+    regenerated = load_data(SMALL_BACKTEST["data"]).data
+    for symbol, series in payload["prices"].items():
+        closes = [float(c) for c in regenerated.series(symbol, "close")[1]]
+        assert series["c"] == pytest.approx(closes)
+    other = load_data({"synthetic": {**SMALL_BACKTEST["data"]["synthetic"], "seed": 4}}).data
+    assert payload["prices"]["AAA"]["c"] != pytest.approx(
+        [float(c) for c in other.series("AAA", "close")[1]]
+    )
+
+    status, _, raw = post(server, "/api/backtest/tearsheet", SMALL_BACKTEST)
+    page = raw.decode()
+    assert status == 200
+    assert "synthetic data, seed 3" in page  # in the provenance line, in place of "synthetic"
+    assert " · synthetic · " not in page
+    assert "Synthetic data, seed 3: generated by a random model" in page
+
+
+def test_order_book_records_the_seed_it_simulated(server):
+    """A book config without a seed runs on the spec's seed; the label names that one."""
+    status, _, raw = post(server, "/api/book", {k: v for k, v in SMALL_BOOK.items() if k != "seed"})
+    payload = json.loads(raw)["payload"]
+    assert status == 200
+    seed = payload["data_provenance"]["seed"]
+    assert payload["data_provenance"]["source"] == "synthetic"
+    assert f"seed {seed}" in payload["subtitle"]  # the simulator's own provenance item
+
+
+def test_html_export_follows_the_requested_language(server):
+    for query, lang in (("", "en"), ("?lang=en", "en"), ("?lang=vi", "vi")):
+        status, _, raw = post(server, f"/api/backtest/html{query}", SMALL_BACKTEST)
+        assert status == 200 and f'<html lang="{lang}">' in raw.decode()
+    status, _, raw = post(server, "/api/backtest/html?lang=fr", SMALL_BACKTEST)
+    assert status == 400 and error_of(raw)["code"] == "invalid_config"
+
+
 def read_events(response, minimum_frames: int) -> list[tuple[str, dict]]:
     events: list[tuple[str, dict]] = []
     name = None
@@ -362,6 +559,96 @@ def test_javascript_parses(path):
     assert result.returncode == 0, result.stderr
 
 
+# ---------------------------------------------------------------- design tokens (docs/design.md)
+TEXT_ROLES = ("text", "text-2", "text-3", "accent", "up", "down", "warn")
+SURFACES = ("bg", "surface", "sunken")
+_SIMPLE = re.compile(r"\.[\w-]+|#[\w-]+|\[[^\]]*\]|::?[\w-]+(?:\([^)]*\))?|\*|[a-zA-Z][\w-]*")
+
+
+def _top_level(text: str, sep: str) -> list[str]:
+    """``text`` split on ``sep`` outside parentheses (``:not(a, b)`` stays whole)."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0 and (ch == sep or (sep == " " and ch.isspace())):
+            parts.append(text[start:i])
+            start = i + 1
+    return [p.strip() for p in [*parts, text[start:]] if p.strip()]
+
+
+def _theme_tokens() -> dict[str, dict[str, str]]:
+    css = (ROOT / "src/vietquant/viz/assets/dashboard.css").read_text(encoding="utf-8")
+
+    def block(selector: str) -> dict[str, str]:
+        start = css.index(selector + " {") + len(selector) + 2
+        return dict(
+            re.findall(r"--([\w-]+):\s*(#[0-9a-f]{6})\b", css[start : css.index("}", start)])
+        )
+
+    light, dark = block(":root"), block(':root[data-theme="dark"]')
+    assert block(':root:not([data-theme="light"])') == dark  # the system and the switch agree
+    return {"light": light, "dark": {**light, **dark}}
+
+
+def _css_rules() -> list[tuple[list[frozenset[str]], str | None, str | None]]:
+    """(compound selectors, colour token, background token) of every selector in the app CSS."""
+    out = []
+    for name in ("viz/assets/dashboard.css", "app/static/app.css"):
+        css = (ROOT / "src/vietquant" / name).read_text(encoding="utf-8")
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        for head, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            color = re.search(r"(?<![\w-])color:\s*var\(--([\w-]+)\)", body)
+            fill = re.search(r"background(?:-color)?:\s*var\(--([\w-]+)\)", body)
+            if not (color or fill):
+                continue
+            for selector in _top_level(head, ","):
+                plain = re.sub(r"\s*[>+~]\s*", " ", selector)
+                compounds = [frozenset(_SIMPLE.findall(c)) for c in _top_level(plain, " ")]
+                out.append((compounds, color and color[1], fill and fill[1]))
+    return out
+
+
+def _drawn_pairs() -> set[tuple[str, str]]:
+    """Text colour on background pairs the CSS draws: both set by one rule, a colour set on the
+    same element as a fill state (``.btn-primary`` under ``.btn-primary:hover``), or a colour set
+    inside a filled element (``.upload p`` inside ``.upload.over``) unless a rule for that filled
+    state sets the colour again (``.upload.over p``)."""
+    rules = _css_rules()
+    texts = [(c, color) for c, color, _ in rules if color]
+    pairs = set()
+    for compounds, color, fill in rules:
+        if not fill:
+            continue
+        last = compounds[-1]
+        if color:
+            pairs.add((color, fill))
+        for inner, ink in texts:
+            same = len(inner) == len(compounds) and inner[:-1] == compounds[:-1]
+            if not color and same and inner[-1] < last:
+                pairs.add((ink, fill))
+            inside = any(c <= last for c in inner[:-1])
+            again = any(o != inner and o[-1] >= inner[-1] and last in o[:-1] for o, _ in texts)
+            if inside and not again:
+                pairs.add((ink, fill))
+    return pairs
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_design_tokens_meet_the_contrast_the_design_asks_for(theme):
+    """UX-15: docs/design.md asks 4.5:1 for every text role on the page surfaces, 3:1 for control
+    borders, and 4.5:1 for each text and background pair the app and dashboard CSS draw."""
+    from vietquant.video.design import contrast
+
+    tk = _theme_tokens()[theme]
+    low = [
+        (ink, ground, round(contrast(tk[ink], tk[ground]), 2))
+        for ink, ground in {*((r, s) for r in TEXT_ROLES for s in SURFACES), *_drawn_pairs()}
+        if contrast(tk[ink], tk[ground]) < 4.5
+    ]
+    assert not low, low
+    assert all(contrast(tk["line-strong"], tk[s]) >= 3 for s in ("bg", "surface"))
+
+
 def test_catalog_exposes_plugin_names(server):
     from vietquant import plugins
 
@@ -415,11 +702,48 @@ def test_inspect_is_guarded_like_other_posts(server):
         ("quality.csv", {"other": 1}, 400),
         ("quality.csv", [], 400),
         ("quality.csv", {"frequency": "1month"}, 400),
+        ("quality.csv", {"market": 5}, 400),
     ],
 )
 def test_inspect_rejects_bad_requests(server, name, body, status):
     post(server, "/api/data?name=quality.csv", BARS.read_text(), headers=CSV_HEADERS)
     assert post(server, f"/api/data/{quote(name, safe='')}/inspect", body)[0] == status
+
+
+def weekday_bars_at_utc_midnight(count: int) -> str:
+    """Weekday daily bars stamped 00:00Z, the way a date-only source writes them."""
+    rows = ["symbol,timestamp,open,high,low,close,volume"]
+    day = date(2024, 1, 2)
+    while len(rows) <= count:
+        if day.weekday() < 5:
+            rows.append(f"VNA,{day.isoformat()}T00:00:00Z,100,101,99,100,1000")
+        day += timedelta(days=1)
+    return "\n".join(rows) + "\n"
+
+
+def test_inspect_dates_daily_bars_on_the_chosen_venue(server):
+    """UX-07: without a venue a bar at 00:00Z belongs to the previous UTC day, so every Monday
+    bar lands on a Sunday and the weekdays look like gaps. On the HOSE calendar the same bars
+    are the venue's trading days and have no gap."""
+    csv = weekday_bars_at_utc_midnight(286)
+    post(server, "/api/data?name=weekdays.csv&replace=1", csv, headers=CSV_HEADERS)
+    path = "/api/data/weekdays.csv/inspect"
+    utc = json.loads(post(server, path, {})[2])["summary"]
+    status, _, raw = post(server, path, {"market": "vn.hose"})
+    venue = json.loads(raw)
+    assert status == 200 and utc["issues"]["gap"] > 0
+    assert venue["summary"]["issues"]["gap"] == 0
+    assert venue["summary"]["score"] > utc["score"]
+    assert venue["payload"]["subtitle"].endswith("vn.hose calendar")
+    validate_payload(venue["payload"])
+
+
+def test_inspect_refuses_an_unknown_market_by_name(server):
+    post(server, "/api/data?name=quality.csv", BARS.read_text(), headers=CSV_HEADERS)
+    status, _, raw = post(server, "/api/data/quality.csv/inspect", {"market": "vn.nope"})
+    error = error_of(raw)
+    assert status == 400 and error["code"] == "invalid_config"
+    assert "'vn.nope'" in error["message"] and "vn.hose" in error["message"]
 
 
 def test_tearsheet_export_is_standalone_and_guarded(server):

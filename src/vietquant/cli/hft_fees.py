@@ -167,6 +167,7 @@ def _load(
         instrument=args.instrument,
         tick_size=args.tick_size,
         lot_size=args.lot_size,
+        multiplier=None,
         ref=None,
     )
     asset, events, source, _ = load_tape(ns)

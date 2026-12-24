@@ -26,7 +26,14 @@ from vietquant.server.nodes import NodeSpec, load_node_specs, node_extension
 D = Decimal
 TRADER = "trader-secret-token"
 VIEWER = "viewer-secret-token"
-TOKENS = ",".join([f"alice:trader:{hash_token(TRADER)}", f"bob:{hash_token(VIEWER)}"])
+RISK = "risk-secret-token"
+TOKENS = ",".join(
+    [
+        f"alice:trader:{hash_token(TRADER)}",
+        f"bob:{hash_token(VIEWER)}",
+        f"carol:risk:{hash_token(RISK)}",
+    ]
+)
 
 RULES = MarketRules(
     id="t.nodes",
@@ -158,13 +165,14 @@ def paper_config(name):
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
     base = tmp_path_factory.mktemp("nodes")
+    halt = {**paper_config("paper_halt"), "killswitch": {"state_file": "paper_halt.json"}}
     specs = [
         NodeSpec(config["name"], config, base)
         for config in (
             backtest_config("bt"),
             backtest_config("bt_ws"),
             paper_config("paper_ws"),
-            paper_config("paper_halt"),
+            halt,
             paper_config("paper_roles"),
             paper_config("paper_viewer"),
         )
@@ -177,6 +185,7 @@ def srv(tmp_path_factory):
     ):
         # Every event a node publishes (fills, orders, "node finished") wakes ``wait_for``.
         CHANGES.tap(mp, running.server.hub, "publish")
+        running.node_dir = base  # type: ignore[attr-defined]
         yield running
 
 
@@ -319,7 +328,7 @@ def test_halt_blocks_new_orders_and_rearm_resumes(srv):
     call(srv, "POST", "/nodes/paper_halt/start")
     feed.push()
     wait_for(lambda: node(srv, "paper_halt")["fills"] == 1, "first fill")
-    assert call(srv, "POST", "/nodes/paper_halt/rearm")[0] == 409  # not halted yet
+    assert call(srv, "POST", "/nodes/paper_halt/rearm", token=RISK)[0] == 409  # not halted yet
 
     status, halted = call(srv, "POST", "/nodes/paper_halt/halt", {"reason": "operator check"})
     assert status == 200 and halted["killed"] is True
@@ -337,8 +346,17 @@ def test_halt_blocks_new_orders_and_rearm_resumes(srv):
     rejected = call(srv, "GET", "/nodes/paper_halt/orders?state=rejected")[1]["orders"]
     assert rejected and "kill" in rejected[0]["reason"].lower()
 
-    status, rearmed = call(srv, "POST", "/nodes/paper_halt/rearm")
+    # whoever trades cannot undo the stop; the risk role can, and the audit has it first
+    status, body = call(srv, "POST", "/nodes/paper_halt/rearm", {"reason": "checked"})
+    assert status == 403 and body["error"]["code"] == "forbidden"
+    assert node(srv, "paper_halt")["killed"] is True
+    status, rearmed = call(srv, "POST", "/nodes/paper_halt/rearm", {"reason": "checked"}, RISK)
     assert status == 200 and rearmed["killed"] is False and rearmed["kill_reason"] == ""
+    lines = (srv.node_dir / "paper_halt.audit.jsonl").read_text().splitlines()
+    entries = [json.loads(line) for line in lines]
+    assert [e["action"] for e in entries] == ["kill", "rearm"]
+    assert (entries[1]["by"], entries[1]["reason"]) == ("api:carol", "checked")
+    assert "operator check" in entries[1]["kill_reason"]
     feed.push()
     wait_for(lambda: node(srv, "paper_halt")["fills"] == 2, "trading after rearm")
 
@@ -380,14 +398,21 @@ def test_roles_and_errors(srv):
     for action in ("start", "stop", "halt", "rearm"):
         status, body = call(srv, "POST", f"/nodes/paper_viewer/{action}", token=VIEWER)
         assert status == 403, action
-    assert node(srv, "paper_viewer")["state"] == "running"  # the viewer changed nothing
+    for action in ("start", "stop"):  # the risk role halts and re-arms, it does not trade
+        assert call(srv, "POST", f"/nodes/paper_viewer/{action}", token=RISK)[0] == 403, action
+    assert node(srv, "paper_viewer")["state"] == "running"  # nobody changed anything
+    assert call(srv, "POST", "/nodes/paper_viewer/halt", token=RISK)[0] == 200
+    status, body = call(srv, "POST", "/nodes/paper_viewer/rearm", token=RISK)
+    assert status == 409 and body["error"]["code"] == "no_audit"  # no kill-switch files
+    assert node(srv, "paper_viewer")["killed"] is True
     feed.push(None)
     wait_for(lambda: node(srv, "paper_viewer")["state"] == "finished", "feed end")
 
     for path in ("", "/orders", "/fills", "/positions"):
         assert call(srv, "GET", f"/nodes/nope{path}")[0] == 404, path
     for action in ("start", "stop", "halt", "rearm"):
-        status, body = call(srv, "POST", f"/nodes/nope/{action}")
+        token = RISK if action == "rearm" else TRADER
+        status, body = call(srv, "POST", f"/nodes/nope/{action}", token=token)
         assert status == 404 and body["error"]["code"] == "unknown_node", action
     for query in ("limit=0", "limit=x", "offset=-1", "limit=100000"):
         assert call(srv, "GET", f"/nodes/bt/fills?{query}")[0] == 400, query
@@ -410,8 +435,8 @@ def test_openapi_documents_the_node_routes(srv):
         ("/nodes/{name}/positions", "get", "read"),
         ("/nodes/{name}/start", "post", "trader"),
         ("/nodes/{name}/stop", "post", "trader"),
-        ("/nodes/{name}/halt", "post", "trader"),
-        ("/nodes/{name}/rearm", "post", "trader"),
+        ("/nodes/{name}/halt", "post", "halt"),
+        ("/nodes/{name}/rearm", "post", "rearm"),
     ):
         assert spec["paths"][path][method]["x-vietquant-role"] == role, path
     documented = {(m.upper(), p) for p, ops in spec["paths"].items() for m in ops}

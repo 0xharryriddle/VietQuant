@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 from importlib import import_module
-from importlib.metadata import version
 from pathlib import Path
 from typing import NamedTuple
 
+import vietquant
 from vietquant.distribution import (
     AGENTS_CLI_MODULES,
     AGENTS_DISTRIBUTION,
@@ -26,48 +26,58 @@ class _Command(NamedTuple):
     help: str | None
 
 
-# Every command defined in a module of ``vietquant.cli``, in the order ``--help`` lists them.
+# Every command defined in a module of ``vietquant.cli``, in the order ``--help`` lists them:
+# the main commands first, before the commands that ``build_parser`` defines itself.
 # tests/test_cli_lazy.py checks the table against the fully built parser.  A function that
-# registers several commands appears once per command.
+# registers several commands appears once per command, in the order it registers them.
 _COMMANDS: dict[str, _Command] = {
     "lab": _Command("lab", "add_lab_parser", "multi-asset backtests, order books and dashboards"),
-    "app": _Command("kit", "add_kit_parsers", "open the local VietQuant app on 127.0.0.1"),
-    "plugins": _Command("kit", "add_kit_parsers", "list strategies, models and data plugins"),
-    "layers": _Command(
-        "layers",
-        "add_layers_parser",
-        "the layer stack: slots, components, import rules, what is switched off",
-    ),
-    "diag": _Command(
-        "diag", "add_diag_parser", "timings, counters and errors per layer and component"
+    "live": _Command(
+        "live", "add_live_parser", "run strategies on the event runtime: backtest, paper or live"
     ),
     "data": _Command(
         "data",
         "add_data_parser",
         "inspect, convert, resample and query bar data (CSV, Parquet, DuckDB)",
     ),
+    "ask": _Command(
+        "ask",
+        "add_ask_parsers",
+        "ask a research question (Vietnamese or English) and get a Research Card",
+    ),
+    "recipes": _Command("ask", "add_ask_parsers", "classic research questions that run in seconds"),
+    "quickstart": _Command(
+        "ask",
+        "add_ask_parsers",
+        "run one recipe on synthetic data and write the card (HTML, JSON, MD)",
+    ),
+    "research-auto": _Command(
+        "ask", "add_ask_parsers", "try related hypotheses under one study and one trial budget"
+    ),
+    "card": _Command(
+        "card", "add_card_parser", "show, verify, check, render or reproduce a Research Card"
+    ),
+    "trapbench": _Command(
+        "trapbench",
+        "add_trapbench_parser",
+        "Trap Bench: is the reported result realistic when the researcher walks into a trap?",
+    ),
+    "providers": _Command(
+        "catalog", "add_catalog_parsers", "list data and broker providers, or describe one"
+    ),
+    "markets": _Command("catalog", "add_catalog_parsers", "list market profiles, or describe one"),
     "regime": _Command(
         "regime", "add_regime_parser", "classify market regimes and run the one-config regime study"
-    ),
-    "fund": _Command(
-        "fund",
-        "add_fund_parser",
-        "simulate a hedge fund: pods, platform, fees, investors, risk (synthetic data)",
-    ),
-    "methods": _Command(
-        "methods",
-        "add_methods_parser",
-        "conformal VaR, forecast tests, factor tests, learned portfolios, rough vol",
     ),
     "rl": _Command(
         "rl",
         "add_rl_parser",
         "reinforcement-learning environments: list, check, run and evaluate agents",
     ),
-    "studio": _Command(
-        "studio",
-        "add_studio_parser",
-        "VN market datasets and publishable reports (threads, articles, charts)",
+    "fund": _Command(
+        "fund",
+        "add_fund_parser",
+        "simulate a hedge fund: pods, platform, fees, investors, risk (synthetic data)",
     ),
     "training": _Command(
         "training",
@@ -77,10 +87,35 @@ _COMMANDS: dict[str, _Command] = {
     "video": _Command(
         "video",
         "add_video_parser",
-        "make a finance/quant explainer video from a JSON brief (frames, captions, mp4)",
+        "make a finance/quant video editing kit from a JSON brief (frames, captions)",
+    ),
+    "app": _Command("kit", "add_kit_parsers", "open the local VietQuant app on 127.0.0.1"),
+    "plugins": _Command("kit", "add_kit_parsers", "list strategies, models and data plugins"),
+    "feed": _Command(
+        "live", "add_feed_parser", "record or tail a market-data provider's live stream"
+    ),
+    "layers": _Command(
+        "layers",
+        "add_layers_parser",
+        "the layer stack: slots, components, import rules, what is switched off",
+    ),
+    "diag": _Command(
+        "diag", "add_diag_parser", "timings, counters and errors per layer and component"
+    ),
+    "methods": _Command(
+        "methods",
+        "add_methods_parser",
+        "conformal VaR, forecast tests, factor tests, learned portfolios, rough vol",
+    ),
+    "studio": _Command(
+        "studio",
+        "add_studio_parser",
+        "VN market datasets and publishable reports (threads, articles, charts)",
     ),
     "lake": _Command(
-        "lake", "add_lake_parser", "local Parquet data lake: info, ingest, query, compact, export"
+        "lake",
+        "add_lake_parser",
+        "local Parquet data lake: info, ingest, declare-closed, query, compact, export",
     ),
     "exp": _Command(
         "exp",
@@ -97,11 +132,6 @@ _COMMANDS: dict[str, _Command] = {
         "add_mcp_parser",
         "MCP server for AI agents: every backtest counted in a study, lockbox sealed",
     ),
-    "trapbench": _Command(
-        "trapbench",
-        "add_trapbench_parser",
-        "Trap Bench: is the reported result realistic when the researcher walks into a trap?",
-    ),
     "bench": _Command(
         "bench",
         "add_bench_parser",
@@ -110,19 +140,9 @@ _COMMANDS: dict[str, _Command] = {
     "serve": _Command(
         "serve", "add_serve_parser", "run the API server (REST + WebSocket, bearer tokens)"
     ),
-    "live": _Command(
-        "live", "add_live_parser", "run strategies on the event runtime: backtest, paper or live"
-    ),
     "bot": _Command(
         "bot", "add_bot_parser", "chat bot (Telegram) that runs and watches sessions and research"
     ),
-    "feed": _Command(
-        "live", "add_feed_parser", "record or tail a market-data provider's live stream"
-    ),
-    "providers": _Command(
-        "catalog", "add_catalog_parsers", "list data and broker providers, or describe one"
-    ),
-    "markets": _Command("catalog", "add_catalog_parsers", "list market profiles, or describe one"),
     "optimize": _Command(
         "optimize",
         "add_optimize_parser",
@@ -163,23 +183,6 @@ _COMMANDS: dict[str, _Command] = {
     ),
     "filings": _Command(
         "filings", "add_filings_parser", "company filings, point in time: SEC EDGAR, EDINET, ESEF"
-    ),
-    "ask": _Command(
-        "ask",
-        "add_ask_parsers",
-        "ask a research question (Vietnamese or English) and get a Research Card",
-    ),
-    "recipes": _Command("ask", "add_ask_parsers", "classic research questions that run in seconds"),
-    "quickstart": _Command(
-        "ask",
-        "add_ask_parsers",
-        "run one recipe on synthetic data and write the card (HTML, JSON, MD)",
-    ),
-    "research-auto": _Command(
-        "ask", "add_ask_parsers", "try related hypotheses under one study and one trial budget"
-    ),
-    "card": _Command(
-        "card", "add_card_parser", "show, verify, render or reproduce a Research Card"
     ),
     "news": _Command(
         "news",
@@ -331,8 +334,9 @@ def build_parser(argv: Sequence[str] | None = None) -> argparse.ArgumentParser:
     text alone, so ``vietquant --help`` and ``vietquant doctor`` import no command module.
     """
     parser = argparse.ArgumentParser(prog="vietquant")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {version('vietquant')}")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {vietquant.__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+    _add_lazy_commands(commands, argv)
     doctor = commands.add_parser("doctor", help="inspect the local Python runtime")
     doctor.add_argument("--json", action="store_true", help="print structured JSON")
     commands.add_parser("tool", help="invoke one local JSON tool request from stdin")
@@ -602,5 +606,4 @@ def build_parser(argv: Sequence[str] | None = None) -> argparse.ArgumentParser:
                 action="append",
                 help="inclusive label end per decision; repeat in order",
             )
-    _add_lazy_commands(commands, argv)
     return parser

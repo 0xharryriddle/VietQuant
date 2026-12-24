@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vietquant.core.jsonio import _json_lines
+from vietquant.distribution import extra_install_command
 from vietquant.training import decontam
 from vietquant.training.export import write_jsonl
 from vietquant.training.records import TrainingDataError
@@ -377,13 +379,14 @@ def _row(fmt: str, item: Any, spec: Any, index: int) -> dict[str, Any]:
 
 
 def write_parquet(path: Path, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Write ``rows`` as one parquet file with pyarrow (``pip install 'vietquant[data]'``)."""
+    """Write ``rows`` as one parquet file with pyarrow (the ``data`` extra)."""
     try:
         import pyarrow as pa
         import pyarrow.parquet as pq
     except ImportError:
         raise TrainingDataError(
-            "parquet output needs pyarrow: pip install 'vietquant[data]' (JSONL is always written)"
+            f"parquet output needs pyarrow: {extra_install_command('data')} "
+            "(JSONL is always written)"
         ) from None
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pylist([dict(r) for r in rows]), path)
@@ -455,7 +458,7 @@ def from_evals(
         raise TrainingDataError(f"formats must be from {', '.join(FORMATS)}; got {unknown}")
     if parquet and not _have_pyarrow():
         raise TrainingDataError(
-            "--parquet needs pyarrow: pip install 'vietquant[data]' (or drop --parquet)"
+            f"--parquet needs pyarrow: {extra_install_command('data')} (or drop --parquet)"
         )
     specs = resolve(selector)
     skipped = {s.id: r for s in specs if (r := _skip_reason(s))}
@@ -768,7 +771,7 @@ def decontaminate_dir(
         if skip_root is not None and path.resolve().is_relative_to(skip_root):
             continue
         rel = path.relative_to(dataset_dir).as_posix()
-        kept: list[dict[str, Any]] = []
+        kept: list[Any] = []  # the JSON values of the lines that pass, objects or not
         stats = {
             "rows": 0,
             "flagged": 0,
@@ -776,22 +779,21 @@ def decontaminate_dir(
             "exact_duplicates": 0,
             "overlaps": Counter(),
         }
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if not line.strip():
-                continue
+        for number, line in _json_lines(path.read_text(encoding="utf-8")):
             try:
                 row = json.loads(line)
             except json.JSONDecodeError:
                 raise TrainingDataError(f"{path}:{number}: invalid JSON line") from None
             stats["rows"] += 1
-            bench = by_benchmark.setdefault(_row_benchmark(row), {"rows": 0, "flagged": 0})
+            record = row if isinstance(row, Mapping) else {}  # a JSON list or scalar: unreadable
+            bench = by_benchmark.setdefault(_row_benchmark(record), {"rows": 0, "flagged": 0})
             bench["rows"] += 1
-            text = row_text(row) if isinstance(row, Mapping) else ""
+            text = row_text(record)
             if not text:
                 stats["unreadable"] += 1
                 kept.append(row)
                 continue
-            _, hits, exact = reference.check_row(text, row_question(row), threshold)
+            _, hits, exact = reference.check_row(text, row_question(record), threshold)
             stats["exact_duplicates"] += exact
             if hits:
                 stats["flagged"] += 1

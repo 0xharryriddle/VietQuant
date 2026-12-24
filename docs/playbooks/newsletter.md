@@ -28,14 +28,10 @@ To make a card from a backtest of your own config instead, build it from the sum
 ```console
 $ vietquant lab backtest lab.json > summary.json
 $ python lab_card.py lab.json summary.json card.json
-card backtest-3e022fb2857e
-$ vietquant audit lookahead lab.json
-lookahead audit: PASS - no sampled decision depends on later data
-  sampled 22 of 249 decision times (17 with orders), 23 backtests
-  biased entry signals 0, exit signals 0, quiet times 0
+$ vietquant audit lookahead lab.json --json > audit.json
 ```
 
-Run the look-ahead audit on every strategy you write about; put its result on the card (`lookahead_audit: pass`).
+Read `audit.json` before publication. Record the actual status and checked/candidate counts, not an automatic pass. A failing or inconclusive audit is not support. See [coverage and limits](../strategy-audit.md).
 
 ### 2. Make the issue
 

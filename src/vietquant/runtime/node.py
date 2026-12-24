@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import signal
+import time
 from collections.abc import (
     Callable,
     Iterable,
@@ -52,12 +53,15 @@ from vietquant.runtime.events import (
     FillEvent,
     LogEvent,
     OrderEvent,
+    OrderState,
     PositionEvent,
     QuoteTick,
 )
 from vietquant.runtime.kernel import COMPONENT
 from vietquant.runtime.killswitch import (
     Code,
+    audit_path,
+    risk_state_path,
 )
 from vietquant.runtime.nodebuild import NodeBuild, _BrokerSlot
 from vietquant.runtime.nodeconfig import (
@@ -69,18 +73,23 @@ from vietquant.runtime.nodeconfig import (
     _strings,
     _text,
     killswitch_paths,
+    legacy_killswitch_paths,
 )
 from vietquant.runtime.nodekill import _STOP, NodeKill
 from vietquant.runtime.noderesult import NodeResult
+from vietquant.runtime.oms import ManagedOrder
+from vietquant.runtime.orderjournal import JournalError
 from vietquant.runtime.recorder import EventSink
-from vietquant.runtime.recovery import ADOPTED_PREFIX
 from vietquant.runtime.replay import merge_events, window
 
 _ZERO = Decimal(0)
+# in the error of an unattended start refused for a lost kill-switch state (a supervisor holds it)
+UNATTENDED_REFUSAL = "an unattended start does not trade an account whose state was lost"
 _CHANNELS = frozenset({"trades", "quotes", "book", "bars", "status", "funding"})
 _FEED_DONE = object()
 _YIELD_EVERY = 256  # events processed between two yields to the event loop
 _CONFLATE_BACKLOG = 64  # queued items from which ``run.conflate_quotes`` starts dropping quotes
+_SHUTDOWN_RECANCEL_S = 0.25  # first gap before a stop sends the cancels of open orders again
 
 
 class _Conflated:
@@ -106,7 +115,17 @@ class TradingNode(NodeBuild, NodeKill):
         events: Iterable[Event] | None = None,
         provider_factory: Callable[..., Any] | None = None,
         sinks: Sequence[EventSink] = (),
+        unattended: bool = False,
+        request_files: Iterable[Path] = (),
     ) -> None:
+        """``unattended``: nobody asked for this start (a supervisor's autostart or restart).
+        Such a start is refused when the kill-switch state file is missing while a broker
+        reports positions or open orders: the state of an account that trades was lost, so a
+        person checks it and starts the node by hand.
+
+        ``request_files``: more kill request files the node watches besides its trigger file
+        (a bot session watches the one ``vietquant live kill CONFIG`` creates); each trips the
+        running node, refuses a start while it exists and is removed by the audited re-arm."""
         cfg = _obj(dict(config), "config", _TOP_KEYS)
         self.config = cfg
         self.base_dir = base_dir or Path.cwd()
@@ -138,10 +157,29 @@ class TradingNode(NodeBuild, NodeKill):
         self._reconcile_task: asyncio.Task[None] | None = None
         self._dead_man_task: asyncio.Task[None] | None = None
         self._dead_man_due = 0.0
+        self._dead_man_armed: set[str] = set()  # providers whose broker armed the switch
         self._slots: list[_BrokerSlot] = []
         self._state_path, self._trigger_path = killswitch_paths(
             cfg, base_dir=self.base_dir, mode=self.mode
         )
+        self._legacy_paths = legacy_killswitch_paths(cfg, base_dir=self.base_dir, mode=self.mode)
+        watched = (self._trigger_path, self._legacy_paths[1])
+        self._request_files = tuple(
+            path for path in dict.fromkeys(map(Path, request_files)) if path not in watched
+        )
+        self._unsaved_kill = None  # the armed state of a kill whose write failed
+        self._kill_save_failed = False
+        self._audit_path = audit_path(self._state_path, self._trigger_path)
+        self._risk_path = None if self._state_path is None else risk_state_path(self._state_path)
+        self._risk_saved: dict[str, Any] | None = None
+        self._risk_due = 0.0
+        self._recancel_due = 0.0  # monotonic time of the next resend of the kill's cancels
+        self._recancel_gap = 0.0  # the gap before that resend (doubles, see nodekill)
+        self._recancel_passes = 0
+        self._unattended = unattended
+        self._state_missing = False
+        self._flatten_requested = False
+        self._flatten_task: asyncio.Task[Any] | None = None
         self._accounts: dict[int, AccountEvent] = {}
         self._build(rules)
 
@@ -202,8 +240,7 @@ class TradingNode(NodeBuild, NodeKill):
         result.killed = rt.risk.killed
         result.kill_reason = rt.risk.kill_reason
         result.kill_code = rt.kill_code
-        if rt.notifier is not None:
-            rt.notifier.flush()
+        if rt.notifier is not None:  # at most 10 s for what is queued (run_live closed it)
             rt.notifier.close()
         return result
 
@@ -243,12 +280,14 @@ class TradingNode(NodeBuild, NodeKill):
 
     async def run_live(self, *, install_signal_handlers: bool = True) -> NodeResult:
         """Run a paper or live session until feeds end, ``run.duration_s`` elapses, SIGINT or
-        ``request_stop()``; then cancel open orders (``run.cancel_on_shutdown``, default
-        true), stop strategies, close the venue, recorder and providers."""
+        ``request_stop()``; then shut down (see :meth:`_shutdown`): no new orders, cancel the
+        open ones (``run.cancel_on_shutdown``, default true), stop strategies, close the venue,
+        recorder and providers."""
         if self.mode == "backtest":
             raise NodeConfigError("mode 'backtest' uses run(); run_live() is for paper/live")
         feeds = self._feed_specs()
         self._check_kill_state()
+        self._restore_risk_state()
         rt = self.runtime
         loop = asyncio.get_running_loop()
         self._loop = loop
@@ -279,8 +318,32 @@ class TradingNode(NodeBuild, NodeKill):
         timer: asyncio.TimerHandle | None = None
         supervisor: asyncio.Task[None] | None = None
         try:
+            if self.mode == "live":
+                rt.log(
+                    "warning",
+                    "Real orders enabled. Live trading is not recommended: unresolved submits "
+                    "are kept in the order journal and block new exposure on their instrument "
+                    "until the broker confirms them. Check open orders, fills and positions at "
+                    "the broker.",
+                    "node",
+                )
+            kill = self._kill_cfg
+            if (
+                self._state_path is not None
+                and "name" not in self.config
+                and kill.scope == "node"
+                and (kill.state_file is None or kill.trigger_file is None)
+            ):
+                rt.log(
+                    "warning",
+                    "the config has no 'name': its kill-switch files are the directory-wide ones "
+                    "every unnamed node there shares, so a kill request reaches all of them",
+                    "killswitch",
+                )
             await self._start_venue()
+            self._record_start()
             await self._start_dead_man()
+            self._poll_trigger_file()  # a request made while the venue connected
             rt.start()
             for spec in feeds:
                 provider = self._make_provider(spec["provider"], spec["options"])
@@ -309,6 +372,8 @@ class TradingNode(NodeBuild, NodeKill):
             await self._shutdown()
             self._queue = None
             self._stop_early = False
+            if self.runtime.notifier is not None:  # off the loop: other sessions may share it
+                await asyncio.to_thread(self.runtime.notifier.close)
         return self._finish()
 
     def _feed_specs(self) -> list[dict[str, Any]]:
@@ -352,9 +417,22 @@ class TradingNode(NodeBuild, NodeKill):
                     f"provider {info.name!r} sends real orders; use mode 'live' (with --live) "
                     "or a paper-trading provider"
                 )
+            unsafe = self._needs_reduce_only()
+            if unsafe and not getattr(info, "reduce_only", False):
+                raise NodeConfigError(
+                    f"provider {info.name!r} does not enforce reduce-only orders "
+                    f"(ProviderInfo.reduce_only), so {' and '.join(unsafe)} could open the "
+                    "opposite position: turn it off or use a broker that enforces reduce-only"
+                )
             slot.venue.bind(broker)
+            expect = getattr(broker, "expect_instruments", None)
+            if callable(expect):  # optional: names what the node trades before positions()
+                expect(sorted({i for s in rt.strategies for i in s.instruments}))
             self._providers.append(broker)
-        await rt.venue.start()
+        try:
+            await rt.venue.start()  # a broker venue locks its order journal here
+        except JournalError as exc:
+            raise NodeConfigError(str(exc)) from None
         if self._slots:
             await self._sync_brokers()
 
@@ -364,9 +442,26 @@ class TradingNode(NodeBuild, NodeKill):
         rt = self.runtime
         accounts: list[AccountEvent] = []
         positions: list[PositionEvent] = []
+        open_orders = 0
+        as_of = rt.clock.now_ns  # fills stamped up to here are in the positions read below
         for slot in self._slots:
             accounts.append(await slot.venue.broker.account())
             positions += await slot.venue.broker.positions()
+            if self._unattended and self._state_missing:
+                orders = await slot.venue.open_orders_snapshot()
+                if orders is None:
+                    raise NodeConfigError(
+                        f"{UNATTENDED_REFUSAL}: cannot verify open orders on {slot.provider}; "
+                        "check the account, then start the node by hand"
+                    )
+                open_orders += len(orders)
+        held = sum(1 for p in positions if p.quantity != 0)
+        if self._unattended and self._state_missing and (held or open_orders):
+            raise NodeConfigError(
+                f"kill-switch state file {self._state_path} is missing while the broker reports "
+                f"{held} position(s) and {open_orders} open order(s): {UNATTENDED_REFUSAL}; "
+                "check the account, then start the node by hand"
+            )
         for position in positions:
             limit = rt.risk.position_limit(position.instrument)
             if limit is not None and abs(position.quantity) > limit:
@@ -382,7 +477,7 @@ class TradingNode(NodeBuild, NodeKill):
                         f"configured {rt.accounting.currency}; set account.currency"
                     )
             cash = sum((a.cash for a in accounts), _ZERO)
-            rt.accounting.seed(cash, positions)
+            rt.seed_ledger(cash, positions, as_of)
             rt.log(
                 "info",
                 f"ledger seeded from broker: cash {cash}, {len(positions)} positions",
@@ -494,24 +589,53 @@ class TradingNode(NodeBuild, NodeKill):
         return kept
 
     async def _shutdown(self) -> None:
+        """End a session.  From the first step no strategy timer fires and no new order is sent
+        (a strategy answering a cancel acknowledgement with a requote is refused; the kill
+        switch's flatten and margin liquidations still go).  With ``run.cancel_on_shutdown`` the
+        open orders are cancelled; submits still inside a broker are awaited (at most
+        ``killswitch.cancel_timeout_s``) and, if there were any, the orders that were not yet
+        acknowledged at the first pass are cancelled again, since a cancel can reach the venue
+        before the order does.  While orders of the node stay open, the cancels are sent again
+        (after 0.25 s, then each gap twice the last) until ``killswitch.cancel_timeout_s`` has
+        passed.  The dead man's switch is cleared unless the kill switch is armed or orders are
+        still open, in which case what may still work at a broker is logged (see
+        :meth:`_clear_dead_man`); the risk state is saved, and a kill whose state file could not
+        be written is retried until it is (see :meth:`_persist_kill`).  Last, strategies stop
+        and the venue, the recorder and the providers close."""
         rt = self.runtime
         try:
             rt.close_timers()  # no strategy timer may requote while the orders are cancelled
+            rt.close_sends()
             if self._dead_man_task is not None:
                 self._dead_man_task.cancel()
                 await asyncio.gather(self._dead_man_task, return_exceptions=True)
             if self._run_cfg.get("cancel_on_shutdown", True):
+                unacked = {
+                    o.client_order_id
+                    for o in rt.oms.open_orders()
+                    if o.state is OrderState.SUBMITTED
+                }
                 rt.cancel_all()
-                for _ in range(200):  # let cancel acknowledgements arrive (<= ~2 s)
-                    if not any(
-                        not o.client_order_id.startswith(ADOPTED_PREFIX)
-                        for o in rt.oms.open_orders()
-                    ):
-                        break
-                    await asyncio.sleep(0.01)
+                bound = [s.venue for s in self._slots if s.venue.bound_broker is not None]
+                timeout = self._kill_cfg.cancel_timeout_s
+                settled = sum(await asyncio.gather(*(v.settle(timeout) for v in bound)))
+                if settled and unacked:
+                    again = rt.cancel_orders(lambda o: o.client_order_id in unacked)
+                    if again:
+                        rt.log(
+                            "warning",
+                            f"shutdown: {settled} submit(s) were in flight at the first cancel; "
+                            f"cancelling {again} order(s) again",
+                            "node",
+                        )
+                await self._cancel_until_closed(timeout)
+            elif rt.risk.killed:  # the kill's own cancels: keep asking for them as well
+                await self._cancel_until_closed(self._kill_cfg.cancel_timeout_s)
             if self._background:
                 await asyncio.gather(*list(self._background), return_exceptions=True)
             await self._clear_dead_man()
+            self._save_risk_state(force=True)
+            await self._persist_kill()
             rt.stop()
         finally:
             await rt.venue.stop()
@@ -525,6 +649,26 @@ class TradingNode(NodeBuild, NodeKill):
                     except Exception as exc:
                         rt.log("warning", f"closing provider failed: {exc}", "node")
 
+    async def _cancel_until_closed(self, seconds: float) -> None:
+        """Wait up to ``seconds`` for the node's own open orders to close, sending
+        their cancels again after 0.25 s and then after gaps that double: a cancel the broker
+        refused (an outage, a rate limit) gets more tries before the process ends."""
+        rt = self.runtime
+
+        def own(order: ManagedOrder) -> bool:
+            return not order.external
+
+        now = time.monotonic()
+        deadline = now + seconds
+        gap = _SHUTDOWN_RECANCEL_S
+        resend = now + gap
+        while any(own(o) for o in rt.oms.open_orders()) and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+            if time.monotonic() >= resend:
+                rt.cancel_orders(own)
+                gap *= 2
+                resend = time.monotonic() + gap
+
 
 class _FeedError:
     __slots__ = ("exc", "provider")
@@ -534,4 +678,4 @@ class _FeedError:
         self.exc = exc
 
 
-__all__ = ["TradingNode"]
+__all__ = ["UNATTENDED_REFUSAL", "TradingNode"]

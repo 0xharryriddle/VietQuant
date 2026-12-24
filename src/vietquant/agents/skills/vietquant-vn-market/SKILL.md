@@ -27,8 +27,9 @@ vietquant markets vn.hose --history           # every dated rule version and its
 - **Ticks are on the price, not the percentage.** Band limits round inward to the tick grid: the ceiling down, the floor up.
 - **Costs.** Commission applies to both legs; the sale tax applies to sales only. VN30F pays a fixed fee per contract plus a small tax on each fill.
 - **VN30F.** Contract value is index points times the multiplier; initial margin is a share of that value; the position is marked to market every day; the last trading day is the third Thursday of the month, or the previous trading day when it is a holiday.
-- **Sessions.** An order outside its session is queued or rejected by the venue. HNX has an after-hours session at a fixed price; HOSE has none. Check the session table before simulating intraday fills.
-- **Pending changes.** HNX stocks are scheduled to move to HOSE on 2026-12-28; `vn.hnx` describes the exchange up to that date. Short selling, securities lending and T+0 are only under study: do not backtest them as law.
+- **Sessions.** An order outside its session is queued or rejected by the venue. HNX had an after-hours session at a fixed price; HOSE has none. Check the session table before simulating intraday fills.
+- **HNX shares moved to HOSE.** The last HNX share session was 2026-12-23; the shares were suspended on 2026-12-24 and 2026-12-25 and trade on HOSE from 2026-12-28. `vn.hnx` describes HNX up to 2026-12-23 and refuses every order from 2026-12-24: use `vn.hose` for these shares now, and `vietquant.markets.vn_history.hnx_to_hose()` for a backtest across the date. UPCoM, bonds and VN30F stay with HNX.
+- **Not law yet.** Short selling, securities lending and T+0 are only under study: do not backtest them as law.
 
 ## Checking an order in code
 

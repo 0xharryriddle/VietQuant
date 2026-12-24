@@ -8,15 +8,20 @@ import math
 import random
 import urllib.request
 import zipfile
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import ZeroCost
+from vietquant.backtest.futures_lifecycle import FuturesConfig
 from vietquant.backtest.strategy import Context, Strategy
+from vietquant.core.domain import AssetClass, Bar, Instrument, from_ns, to_ns
+from vietquant.data.bars import MarketData
 from vietquant.fund import data as fd
 from vietquant.fund.data import (
     FillPolicy,
@@ -30,6 +35,7 @@ from vietquant.fund.data import (
     continuous_to_bars,
     day_ns,
     download_french,
+    first_position_day,
     format_french_csv,
     funding_schedules,
     fx_identity_error,
@@ -45,6 +51,7 @@ from vietquant.fund.data import (
     to_base_prices,
     to_base_returns,
 )
+from vietquant.fund.universe import cme_rules
 
 # ------------------------------------------------------------------ (a) FX
 
@@ -179,6 +186,36 @@ def test_quarterly_expiry_hand_dates() -> None:
     assert [s for s, _ in cycle] == ["ESH6", "ESM6", "ESU6", "ESZ6"]
 
 
+def test_quarterly_expiry_skips_exchange_holidays() -> None:
+    # Friday 2026-06-19 is Juneteenth: ESM6 stopped trading on Thursday 18 June
+    assert quarterly_expiry("ES", 2026, 6) == date(2026, 6, 18)
+    # Good Friday 2008-03-21: CME advisory Q2008-056 moved ESH8 to Thursday 20 March
+    assert quarterly_expiry("ES", 2008, 3) == date(2008, 3, 20)
+    # ZN: last business day 2024-03-28 (Good Friday 29th), seven business days earlier is 19 Mar
+    assert quarterly_expiry("ZN", 2024, 3) == date(2024, 3, 19)
+    # ZN Dec 2025: 31 Dec, then 30, 29, 26, 24, 23, 22, 19 (Christmas skipped)
+    assert quarterly_expiry("ZN", 2025, 12) == date(2025, 12, 19)
+    # ZF and ZT trade until the last business day of the month (CBOT chapters 20 and 21)
+    assert quarterly_expiry("ZT", 2026, 3) == date(2026, 3, 31)
+    assert quarterly_expiry("ZF", 2024, 3) == date(2024, 3, 28)
+
+
+def test_treasury_chain_rolls_before_the_first_position_day() -> None:
+    # two business days before Friday 1 March 2024, the first business day of the delivery month
+    assert first_position_day("ZN", 2024, 3) == date(2024, 2, 28)
+    assert first_position_day("ES", 2024, 3) is None  # cash settled
+    chain = synthetic_contract_chain("ZN", 1, date(2023, 10, 2), 200)
+    series = continuous_front(chain, days_before=1)
+    # last close a long may hold: Tue 27 Feb; one session earlier the series is on ZNM4
+    znh4 = [r.day for r in series.rows if r.contract == "ZNH4"]
+    assert max(znh4) == date(2024, 2, 23)
+    roll = next(e for e in series.rolls if e.from_contract == "ZNH4")
+    assert (roll.day, roll.to_contract) == (date(2024, 2, 26), "ZNM4")
+    # an equity-index chain still rolls by its last trading day
+    es = continuous_front(synthetic_contract_chain("ES", 1, date(2023, 10, 2), 200))
+    assert max(r.day for r in es.rows if r.contract == "ESH4") == date(2024, 3, 13)
+
+
 def test_continuous_chain_difference_adjustment_and_roll_yield() -> None:
     carry = 0.04
     chain = synthetic_contract_chain(
@@ -212,6 +249,11 @@ ALL = ("ES", "NQ", "ZN", "GC", "CL", "6E", "6J", "EURUSD", "BTCUSDT", "ETHUSDT")
 
 def _ret(u: fd.GlobalUniverse, sym: str) -> dict[int, float]:
     return {t: r for t, r in zip(u.timestamps, u.returns[sym], strict=True) if r is not None}
+
+
+def _previous_bar(u: fd.GlobalUniverse, sym: str) -> dict[int, int]:
+    stamps = [b.ts_ns for b in u.data.rows(sym)]
+    return dict(zip(stamps[1:], stamps[:-1], strict=True))
 
 
 def _stats(xs: list[float]) -> tuple[float, float]:
@@ -253,7 +295,9 @@ def test_correlation_within_standard_error_of_target(
     plain: fd.GlobalUniverse, a: str, b: str
 ) -> None:
     ra, rb = _ret(plain, a), _ret(plain, b)
-    common = sorted(set(ra) & set(rb))
+    pa, pb = _previous_bar(plain, a), _previous_bar(plain, b)
+    # returns over the same span: a holiday of one venue folds two days into its next return
+    common = sorted(t for t in set(ra) & set(rb) if pa.get(t) == pb.get(t))
     xa, xb = [ra[t] for t in common], [rb[t] for t in common]
     ma, sa = _stats(xa)
     mb, sb = _stats(xb)
@@ -378,6 +422,110 @@ def test_funding_schedule_maps_daily_rate_to_three_settlements() -> None:
     assert float(sum(rate for _, rate in events)) == pytest.approx(
         u.funding["BTCUSDT"][3], abs=1e-15
     )  # type: ignore[arg-type]
+
+
+def test_funding_settles_on_the_utc_eight_hour_marks_after_each_close() -> None:
+    u = synthetic_global_universe(2, START, 30, ("BTCUSDT",), regime=None)
+    close = u.timestamps[3]
+    assert close == to_ns(datetime(2026, 1, 8, 22, tzinfo=UTC))  # Thursday's 22:00 UTC close
+    events = funding_schedules(u)["BTCUSDT"].events(close, close + 86_400_000_000_000)
+    marks = [to_ns(datetime(2026, 1, 9, hour, tzinfo=UTC)) for hour in (0, 8, 16)]
+    assert [t for t, _ in events] == marks
+    assert all(rate != 0 for _, rate in events)  # the panel's rate, not the schedule default
+
+
+def test_every_member_venue_dates_the_daily_stamp_on_its_own_date() -> None:
+    zones = [ZoneInfo(z) for z in ("America/New_York", "America/Chicago", "UTC")]
+    for day in (date(2026, 1, 12), date(2026, 3, 9), date(2026, 7, 13), date(2026, 11, 2)):
+        moment = from_ns(day_ns(day))
+        assert moment == datetime(day.year, day.month, day.day, 22, tzinfo=UTC)
+        assert all(moment.astimezone(z).date() == day for z in zones)
+
+
+class EveryBar(Strategy):
+    name = "every_bar"
+
+    def __init__(self, symbol: str) -> None:
+        super().__init__()
+        self.symbol = symbol
+
+    def on_bar(self, ctx: Context) -> None:
+        ctx.order(self.symbol, D(1))
+
+
+def test_us_etf_fills_on_mondays_across_the_spring_dst_change() -> None:
+    # March 2026 has no NYSE holiday; New York moves to EDT on Sunday 8 March
+    first = date(2026, 3, 2)
+    u = synthetic_global_universe(3, first, 28, ("SPY",), regime=None)
+    result = run_backtest(
+        u.data,
+        u.instruments,
+        EveryBar("SPY"),
+        u.backtest_config(initial_cash=D(10**9), cost=ZeroCost()),
+    )
+    weekdays = [d for d in (first + timedelta(days=k) for k in range(28)) if d.weekday() < 5]
+    filled = [from_ns(f.ts_ns).date() for f in result.fills]
+    assert filled == weekdays[1:]  # each order fills on the next session
+    assert [d for d in filled if d.weekday() == 0] == [
+        date(2026, 3, 9),
+        date(2026, 3, 16),
+        date(2026, 3, 23),
+    ]
+    assert not any("daily bar(s)" in w for w in result.warnings)
+
+
+def test_synthetic_bars_skip_the_days_each_venue_is_closed() -> None:
+    first = date(2024, 1, 1)
+    u = synthetic_global_universe(4, first, 366, ("ES", "SPY", "BTCUSDT"), regime=None)
+    days = {s: [from_ns(b.ts_ns).date() for b in u.data.rows(s)] for s in ("ES", "SPY", "BTCUSDT")}
+    weekdays = [d for d in (first + timedelta(days=k) for k in range(366)) if d.weekday() < 5]
+    good_friday, july_3, july_5 = date(2024, 3, 29), date(2024, 7, 3), date(2024, 7, 5)
+    nyse_closed = {date(2024, 1, 1), date(2024, 1, 15), date(2024, 2, 19), good_friday,
+                   date(2024, 5, 27), date(2024, 6, 19), date(2024, 7, 4), date(2024, 9, 2),
+                   date(2024, 11, 28), date(2024, 12, 25)}  # fmt: skip
+    assert days["SPY"] == [d for d in weekdays if d not in nyse_closed]
+    assert good_friday not in days["ES"] and date(2024, 4, 1) in days["ES"]
+    assert len(days["BTCUSDT"]) == 366 and good_friday in days["BTCUSDT"]  # crypto never closes
+    # the first SPY bar (2 January) is flat, and the return over 4 July matches the two closes
+    spy = {from_ns(b.ts_ns).date(): b for b in u.data.rows("SPY")}
+    assert spy[date(2024, 1, 2)].open == spy[date(2024, 1, 2)].close
+    assert spy[july_5].open == spy[july_3].close
+    i = u.timestamps.index(day_ns(july_5))
+    move = float(spy[july_5].close / spy[july_3].close) - 1.0
+    assert u.returns["SPY"][i] == pytest.approx(move, abs=1e-4)
+    assert u.returns["SPY"][u.timestamps.index(day_ns(date(2024, 7, 4)))] is None
+    # the engine, which checks every daily bar against the venue's calendar, finds none closed
+    for symbol in ("ES", "SPY", "BTCUSDT"):
+        result = run_backtest(
+            u.data,
+            u.instruments,
+            EveryBar(symbol),
+            u.backtest_config(initial_cash=D(10**12), cost=ZeroCost()),
+        )
+        assert not any("daily bar(s)" in w for w in result.warnings), symbol
+
+
+def test_cme_settlement_of_a_trade_date_moves_that_dates_bar() -> None:
+    days = [date(2026, 3, 9) + timedelta(days=k) for k in range(5)]  # Monday .. Friday
+    closes = [D(5000), D(5010), D(5020), D(5030), D(5040)]
+    bars, prev = [], closes[0]
+    for day, close in zip(days, closes, strict=True):
+        high, low = max(prev, close), min(prev, close)
+        bars.append(Bar("ES", day_ns(day), prev, high, low, close, D(1000)))
+        prev = close
+    cfg = BacktestConfig(
+        initial_cash=D(1_000_000),
+        cost=ZeroCost(),
+        markets={"ES": cme_rules("ES")},
+        max_leverage=D(5),
+        futures=FuturesConfig(settle_prices={"ES": {date(2026, 3, 11): D(5100)}}),
+    )
+    es = Instrument("ES", AssetClass.FUTURE, "USD", D("0.25"), D(1), D(50))
+    result = run_backtest(MarketData.from_bars(bars), {"ES": es}, Hold({"ES": D(1)}), cfg)
+    # one contract bought at Tuesday's open 5000, x50: settlements 5010 (Tue), 5100 (the given
+    # Wednesday price), 5030 (Thu), 5040 (Fri)
+    variation = [e.amount for e in result.ledger if e.kind == "variation"]
+    assert variation == [D(500), D(4500), D(-3500), D(500)]
 
 
 class Hold(Strategy):

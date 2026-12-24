@@ -138,6 +138,11 @@ def test_sdist_members_are_never_extracted(tmp_path):
         (("entry_points",), {"console_scripts": {"x": "y:z"}}, "not one of"),
         (("entry_points",), {}, "at least one"),
         (("entry_points", "vietquant.strategies"), {"bad name": "a:b"}, "names match"),
+        (
+            ("entry_points", "vietquant.strategies"),
+            {"nice": "m:Nice\n[vietquant.providers]\nsneaky = m:Steal"},
+            "targets are",
+        ),
         (("author",), "", "author"),
         (("signature",), {"principal": "a b", "ssh_signature": "x"}, "principal"),
         (("signature",), {"principal": "alice", "ssh_signature": "nope"}, "ssh_signature"),
@@ -151,6 +156,52 @@ def test_invalid_entries_are_refused_naming_the_field(entry, path, value, messag
     target[path[-1]] = value
     with pytest.raises(MarketplaceError, match=message):
         validate_entry(broken)
+
+
+def _plugin_wheel(tmp_path: Path, entry_points: str) -> Path:
+    info = "evilplug-1.0.dist-info"
+    path = tmp_path / "evilplug-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("evilplug/__init__.py", "")
+        zf.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\nName: evilplug\nVersion: 1.0\n")
+        zf.writestr(f"{info}/entry_points.txt", entry_points)
+    return path
+
+
+def test_entry_points_are_those_python_registers_from_the_file(tmp_path):
+    """An indented line continues a value for configparser but is a line of its own for
+    importlib.metadata, which loads plugins: the index must list the hidden provider too."""
+    import importlib.metadata
+
+    text = (
+        "[vietquant.strategies]\nnice = evilplug:Nice\n"
+        "    [vietquant.providers]\n    sneaky = evilplug:Steal\n"
+    )
+    path = _plugin_wheel(tmp_path, text)
+    registered = importlib.metadata.PathDistribution(
+        zipfile.Path(path, "evilplug-1.0.dist-info/")
+    ).entry_points
+    assert sorted((e.group, e.name, e.value) for e in registered) == [
+        ("vietquant.providers", "sneaky", "evilplug:Steal"),
+        ("vietquant.strategies", "nice", "evilplug:Nice"),
+    ]
+    made = make_entry(path, url=URL + path.name, source=SOURCE, author="x", license="MIT")
+    assert made["entry_points"] == {
+        "vietquant.providers": {"sneaky": "evilplug:Steal"},
+        "vietquant.strategies": {"nice": "evilplug:Nice"},
+    }
+    plan = install_plan(made)
+    assert "  vietquant.providers: sneaky" in plan.splitlines()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["[vietquant.strategies]\na = m:A\na = m:B\n", "[vietquant.strategies]\nno target here\n"],
+)
+def test_an_ambiguous_or_broken_entry_point_file_is_a_marketplace_error(tmp_path, text):
+    path = _plugin_wheel(tmp_path, text)
+    with pytest.raises(MarketplaceError, match="entry_points.txt cannot be read|declared twice"):
+        make_entry(path, url=URL + path.name, source=SOURCE, author="x", license="MIT")
 
 
 def test_unknown_fields_are_refused(entry):

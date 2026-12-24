@@ -149,7 +149,8 @@ def _parse(name: str, lang: str, text: str) -> Lesson:
 def list_lessons(lang: str = "vi") -> tuple[Lesson, ...]:
     """The lessons in course order."""
     folder = resources.files("vietquant.learn").joinpath("lessons", _lang(lang))
-    items = sorted(p for p in folder.iterdir() if p.name.endswith(".md"))
+    # by name: the resources of a zipped install are not orderable paths
+    items = sorted((p for p in folder.iterdir() if p.name.endswith(".md")), key=lambda p: p.name)
     lessons = tuple(_parse(p.name, lang, p.read_text(encoding="utf-8")) for p in items)
     if [lesson.number for lesson in lessons] != list(range(1, len(lessons) + 1)):
         raise LearnError(f"lessons/{lang}: numbers must run 01, 02, … without gaps")
@@ -265,13 +266,13 @@ def grade(
     directory: Path | str | None = None,
 ) -> Grade:
     """Grade ``answer`` and record the attempt in the student's progress file."""
-    from vietquant.training.verify import check, extract_final
+    from vietquant.training.verify import check, final_answer
 
     if not isinstance(answer, str) or not answer.strip():
         raise LearnError("answer: write the answer text")
     lesson = lesson if isinstance(lesson, Lesson) else get_lesson(lesson, lang)
     ex, example = _build(lesson, number, student, lang)
-    text = answer if extract_final(answer) is not None else f"Final answer: {answer.strip()}"
+    text = answer if final_answer(answer) is not None else f"Final answer: {answer.strip()}"
     verdict = check(example.answer, text)
     correct = verdict.score >= 1.0
     folder = Path(directory) if directory is not None else default_dir()

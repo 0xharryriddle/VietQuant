@@ -287,7 +287,7 @@ Estimation, tests, stationarity and the volatility and mean-reversion models use
 **Key concepts and formulas.**
 
 - Round trip latency `L_{rt} = t_{ack} - t_{send} = L_{up} + L_{match} + L_{down}` and feed delay `Δ_t = t_{recv} - t_{exch}` using the matching-engine timestamp; a clock offset between your machine and the venue is inside `Δ_t`.
-- Backlog of the strategy loop, `L = λ W` (Little's law) for message rate `λ` and time in system `W`: if the service time `s` per message satisfies `λ s > 1`, the delay grows without bound.
+- Backlog of the strategy loop, `L = λ W` (Little's law) for message rate `λ` and time in system `W`: if the service time `s` per message satisfies `λ s > 1`, the delay grows without bound. From an empty queue, a message arriving at `T` waits `(λ s − 1) T`, and the message processed at `T` is `T (1 − 1/(λ s))` old.
 - Typed units: `Price[quote/base]×Size[base] = Notional[quote]`. Integer ticks and lots to avoid rounding: `p = n_{tick} τ`, `q = n_{lot}ℓ` for tick size `τ` and lot size `ℓ`.
 - The 80/20 order of work: model, strategy and latency first; inventory, sizing and hedging in a simple, conservative form until the strategy earns its keep.
 

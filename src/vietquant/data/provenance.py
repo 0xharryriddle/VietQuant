@@ -36,6 +36,7 @@ from typing import Any
 from vietquant.tables import Table
 
 __all__ = [
+    "PIT_KINDS",
     "Citation",
     "PartialBarError",
     "SourcedTable",
@@ -48,6 +49,10 @@ __all__ = [
     "sourced",
     "sourced_bars",
 ]
+
+#: How the instant a value became known was established (:mod:`vietquant.macro.model` defines
+#: each label; fundamental records use the same ones).
+PIT_KINDS = ("vintage", "release", "captured", "estimated")
 
 ICT = timezone(timedelta(hours=7))  # Vietnam has no DST
 SESSION_CLOSE = time(15, 0)  # DNSE docs: board T3 (post-close put-through) runs 14:45-15:00
@@ -193,7 +198,9 @@ def last_bar_partial(
 
     Intraday bars (shorter than a day) are partial when ``last_ts`` is after ``fetched_at``.
     Daily and longer bars are partial until ``session_close`` of the last trading day they
-    cover (a week bar covers five days).
+    cover (a week bar covers five days).  A daily bar covers the local date of the instant just
+    before its stamp, so a bar stamped at its session close (15:00) and one stamped at the next
+    local midnight name the same day.
     """
     if last_ts.tzinfo is None or fetched_at.tzinfo is None:
         raise ValueError("last_ts and fetched_at must be timezone-aware")
@@ -201,6 +208,9 @@ def last_bar_partial(
         raise ValueError("interval_seconds must be positive")
     if interval_seconds < 86400:
         return last_ts > fetched_at
+    if interval_seconds == 86400:
+        last_day = (last_ts - timedelta(microseconds=1)).astimezone(tz).date()
+        return fetched_at < datetime.combine(last_day, session_close, tzinfo=tz)
     opened = (last_ts - timedelta(seconds=interval_seconds)).astimezone(tz).date()
     days = interval_seconds // 86400
     last_day = opened + timedelta(days=min(days - 1, 4) if days >= 7 else days - 1)

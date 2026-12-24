@@ -1,6 +1,9 @@
+# The Python object(s) behind `x` (a vq_quality holds a list of two). Objects saved and
+# reloaded keep only null pointers.
 py_handle <- function(x) {
   h <- attr(x, "py", exact = TRUE)
-  if (is.null(h) || (inherits(h, "python.builtin.object") && reticulate::py_is_null_xptr(h))) {
+  parts <- if (inherits(h, "python.builtin.object")) list(h) else h
+  if (is.null(h) || any(vapply(parts, reticulate::py_is_null_xptr, logical(1)))) {
     stop("this object no longer holds its Python result (was it saved and reloaded?); ",
          "run it again", call. = FALSE)
   }
@@ -76,6 +79,10 @@ vq_dashboard <- function(x, file = NULL, open = interactive(), title = NULL) {
 #'   string.
 #' @examples
 #' \dontrun{
+#' bt <- vq_backtest(list(
+#'   data = list(synthetic = list(symbols = "AAA", periods = 250, seed = 1)),
+#'   strategy = list(name = "sma_crossover", params = list(fast = 10, slow = 40))
+#' ))
 #' vq_tearsheet(bt, "tearsheet.html")
 #' }
 #' @export
@@ -84,7 +91,7 @@ vq_tearsheet <- function(x, file = NULL) {
   if (!inherits(x, "vq_backtest")) {
     stop("`x` must be a vq_backtest", call. = FALSE)
   }
-  html <- reticulate::py_to_r(vq_try(py_mod("viz.svg")$tearsheet(py_handle(x))))
+  html <- py_r(vq_try(py_mod("viz.svg")$tearsheet(py_handle(x))))
   if (is.null(file)) {
     return(html)
   }

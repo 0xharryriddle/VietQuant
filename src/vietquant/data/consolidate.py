@@ -334,8 +334,9 @@ class TimeBars(_Base):
     hours) are skipped and counted in ``skipped``.  ``auctions`` says what to do with auction
     sessions: ``"separate"`` (default) makes each its own single bar (ATO and ATC are one bar
     each), ``"exclude"`` drops them, ``"merge"`` treats them like continuous trading.  For
-    ``d`` the bucket is the trading day (all included sessions, closing at the last session
-    end).  A bar input that closes exactly on its bucket edge completes the bar immediately;
+    ``d`` the bucket is the trade date (its included sessions, closing at the end of its last own
+    session; a session marked ``next_day``, such as the CME Sunday evening, goes to the next trade
+    date's bar).  A bar input that closes exactly on its bucket edge completes the bar immediately;
     otherwise a bar completes when an input of a later bucket arrives, ``on_time`` advances the
     clock without data, and ``flush`` emits the partial bar stamped at its nominal close edge.
     """
@@ -385,15 +386,24 @@ class TimeBars(_Base):
         if not sessions:
             return None
         if self.unit == "d":
-            # a day bucket: all included sessions of the local date, closing at the last end
-            if not any(s.start <= local.time() < s.end for s in sessions):
+            # a day bucket: the trade date, closing at the end of its last own session (a daily
+            # stamp: 23:59:59.999999 for a day that trades until 24:00); a session booked on the
+            # next trade date (the Globex Sunday evening) builds that date's bar
+            clock = local.time()
+            session = next((s for s in sessions if s.contains(clock)), None)
+            if session is None:
                 return None
-            end = self._local_ns(day, sessions[-1].end, cal)
+            if session.next_day:
+                day = cal.next_trade_date(day)
+                sessions = [s for s in cal.sessions(day) if self._included(s.phase)]
+            own = [s for s in sessions if not s.next_day]
+            end = self._local_ns(day, own[-1].end, cal)
             return day, end
+        clock = local.time()
         for idx, s in enumerate(sessions):
-            if not s.start <= local.time() < s.end:
+            if not s.contains(clock):
                 continue
-            end = self._local_ns(day, s.end, cal)
+            end = to_ns(s.ends_at(day, cal.tz))
             if s.phase in _AUCTION_PHASES or s.phase is Phase.POST_CLOSE:
                 if self.auctions == "separate":
                     return (day, idx, 0), end
@@ -839,20 +849,21 @@ class RenkoBars(_Base):
         self._vol += tick.volume
         self._n += 1
         price = tick.price
-        if self._close_ref is None:
+        close_ref, open_ref = self._close_ref, self._open_ref
+        if close_ref is None or open_ref is None:  # the first price (both are set together)
             self._close_ref = self._open_ref = price
             return []
         out: list[Bar] = []
+        b = self.brick
         while True:
-            c, b = self._close_ref, self.brick
-            if price >= c + b and self._dir >= 0:
-                o, n_close, d = c, c + b, 1
-            elif price <= c - b and self._dir <= 0:
-                o, n_close, d = c, c - b, -1
-            elif self._dir > 0 and price <= self._open_ref - b:  # type: ignore[operator]
-                o, n_close, d = self._open_ref, self._open_ref - b, -1  # type: ignore[operator]
-            elif self._dir < 0 and price >= self._open_ref + b:  # type: ignore[operator]
-                o, n_close, d = self._open_ref, self._open_ref + b, 1  # type: ignore[operator]
+            if price >= close_ref + b and self._dir >= 0:
+                o, n_close, d = close_ref, close_ref + b, 1
+            elif price <= close_ref - b and self._dir <= 0:
+                o, n_close, d = close_ref, close_ref - b, -1
+            elif self._dir > 0 and price <= open_ref - b:
+                o, n_close, d = open_ref, open_ref - b, -1
+            elif self._dir < 0 and price >= open_ref + b:
+                o, n_close, d = open_ref, open_ref + b, 1
             else:
                 break
             volume, self._vol = self._vol, _ZERO
@@ -871,7 +882,8 @@ class RenkoBars(_Base):
                     tick.ts_ns,
                 )
             )
-            self._open_ref, self._close_ref, self._dir = o, n_close, d
+            open_ref, close_ref, self._dir = o, n_close, d
+            self._open_ref, self._close_ref = o, n_close
         return out
 
     def peek(self) -> Bar | None:

@@ -28,7 +28,8 @@ check_count <- function(x, name, min = 1) {
 #'   features; larger values give fewer, longer regimes.
 #' @param continuous Fit the continuous jump model (state probabilities on a
 #'   simplex grid).
-#' @param train_end `POSIXct`/`Date`/ISO string; fit the centroids on bars up
+#' @param train_end `POSIXct`/`Date`/text time (as for `start` in
+#'   [vq_synthetic_bars()], UTC when it has no offset); fit the centroids on bars up
 #'   to it. `NULL` fits on all bars (in-sample).
 #' @param online `TRUE` for causal labels, `FALSE` for the back-tracked path.
 #' @param seed Integer seed of the k-means++ initialisations.
@@ -51,7 +52,7 @@ vq_jump_regimes <- function(df, symbol, n_states = 2, jump_penalty = 50, continu
   n_states <- check_count(n_states, "n_states", 2)
   check_number(jump_penalty, "jump_penalty", 0)
   te <- iso_instant(train_end)
-  res <- reticulate::py_to_r(vq_try(bridge$jump(
+  res <- py_r(vq_try(bridge$jump(
     df_to_bars(df), symbol, n_states, as.numeric(jump_penalty), isTRUE(continuous), te,
     isTRUE(online), as.integer(seed)
   )))
@@ -118,7 +119,8 @@ autoplot.vq_jump_regimes <- function(object, ...) {
 #'   `exceed`) with attributes `exceed_rate`, `expected`, `n_scored`,
 #'   `kupiec_lr` and `kupiec_pvalue`. `vq_conformal_intervals()`: a data frame
 #'   (`t`, `prediction`, `actual`, `lower`, `upper`, `alpha_t`, `covered`)
-#'   with attributes `coverage`, `target`, `n_scored` and `mean_width`.
+#'   with attributes `coverage`, `target`, `n_scored` and `mean_width`. `t`
+#'   counts from 0: the row with `t = k` is observation `k + 1` of the input.
 #' @examples
 #' \dontrun{
 #' set.seed(1)
@@ -128,7 +130,7 @@ autoplot.vq_jump_regimes <- function(object, ...) {
 #' @export
 vq_conformal_var <- function(returns, level = 0.99, gamma = 0.005, window = 250, warmup = 250) {
   require_feature("vietquant.stats", "adaptive_conformal_var", "vq_conformal_var()")
-  res <- reticulate::py_to_r(vq_try(bridge$conformal_var(
+  res <- py_r(vq_try(bridge$conformal_var(
     num_json(returns, "returns"), as.numeric(level), as.numeric(gamma),
     if (is.null(window)) NULL else check_count(window, "window"), check_count(warmup, "warmup")
   )))
@@ -149,7 +151,7 @@ vq_conformal_var <- function(returns, level = 0.99, gamma = 0.005, window = 250,
 vq_conformal_intervals <- function(predictions, actuals, alpha = 0.1, gamma = 0.005,
                                    window = NULL, warmup = 30, delay = 1) {
   require_feature("vietquant.stats", "adaptive_conformal_intervals", "vq_conformal_intervals()")
-  res <- reticulate::py_to_r(vq_try(bridge$conformal_intervals(
+  res <- py_r(vq_try(bridge$conformal_intervals(
     num_json(predictions, "predictions"), num_json(actuals, "actuals"), as.numeric(alpha),
     as.numeric(gamma), if (is.null(window)) NULL else check_count(window, "window"),
     check_count(warmup, "warmup"), check_count(delay, "delay")
@@ -183,7 +185,7 @@ vq_conformal_intervals <- function(predictions, actuals, alpha = 0.1, gamma = 0.
 vq_forecast_compare <- function(actual, a, b, horizon = 1, loss = c("squared", "absolute")) {
   require_feature("vietquant.stats", "diebold_mariano", "vq_forecast_compare()")
   loss <- match.arg(loss)
-  reticulate::py_to_r(vq_try(bridge$forecast_compare(
+  py_r(vq_try(bridge$forecast_compare(
     num_json(actual, "actual"), num_json(a, "a"), num_json(b, "b"),
     check_count(horizon, "horizon"), loss
   )))
@@ -209,12 +211,20 @@ vq_forecast_compare <- function(actual, a, b, horizon = 1, loss = c("squared", "
 #'   `n_selected`, `selected`, penalties; attributes `inference` and `lags`.
 #' @examples
 #' \dontrun{
-#' res <- vq_double_selection(assets, candidates["new"], controls, inference = "asymptotic")
+#' set.seed(3)
+#' n <- 240
+#' controls <- as.data.frame(matrix(rnorm(n * 6, 0, 0.02), n, 6,
+#'                                  dimnames = list(NULL, paste0("c", 1:6))))
+#' new <- 0.5 * controls$c1 + rnorm(n, 0, 0.02)
+#' assets <- as.data.frame(sapply(1:10, function(i) {
+#'   0.8 * controls$c1 + 0.3 * new * (i %% 2) + rnorm(n, 0, 0.02)
+#' }))
+#' vq_double_selection(assets, data.frame(new = new), controls, inference = "asymptotic")
 #' }
 #' @export
 vq_double_selection <- function(test_assets, candidates, controls, ...) {
   require_feature("vietquant.portfolio", "double_selection", "vq_double_selection()")
-  res <- reticulate::py_to_r(vq_try(bridge$double_selection(
+  res <- py_r(vq_try(bridge$double_selection(
     returns_json(test_assets), returns_json(candidates), returns_json(controls),
     named_json(list(...), "...")
   )))
@@ -235,7 +245,8 @@ vq_double_selection <- function(test_assets, candidates, controls, ...) {
 #'   columns and the label (the return from `ts` to the next period).
 #' @param signals Character vector of signal columns.
 #' @param label Label column.
-#' @param train_end `POSIXct`/`Date`/ISO string ending the training window.
+#' @param train_end `POSIXct`/`Date`/text time (as for `start` in
+#'   [vq_synthetic_bars()], UTC when it has no offset) ending the training window.
 #' @param ... Options of `vietquant.portfolio.learn_portfolio`, e.g. `cost`,
 #'   `risk_aversion`, `speeds`, `ridges`, `random_features`, `feature_scale`,
 #'   `cost_scale`, `seed`, `annualize`, `importance`.
@@ -243,7 +254,10 @@ vq_double_selection <- function(test_assets, candidates, controls, ...) {
 #'   cost-blind benchmark), `performance`, `weights`, `importance` and `notes`.
 #' @examples
 #' \dontrun{
-#' fit <- vq_learn_portfolio(panel, c("mom", "rev"), "fwd_ret_1", "2022-01-01", cost = 0.02)
+#' bars <- vq_synthetic_bars(LETTERS[1:8], 400, 3)
+#' panel <- vq_features(bars, c("momentum:20:1", "rsi:14"), horizons = 1)
+#' fit <- vq_learn_portfolio(panel, c("momentum_20_1", "rsi_14"), "fwd_ret_1", "2019-09-01",
+#'                           cost = 0.02)
 #' fit$summary$test
 #' }
 #' @export
@@ -258,7 +272,7 @@ vq_learn_portfolio <- function(panel, signals, label = "fwd_ret_1", train_end, .
   if (missing(train_end)) {
     stop("`train_end` is required", call. = FALSE)
   }
-  res <- reticulate::py_to_r(vq_try(bridge$learn_portfolio(
+  res <- py_r(vq_try(bridge$learn_portfolio(
     df_to_table(panel), as.list(signals), check_string(label, "label"),
     iso_instant(train_end), named_json(list(...), "...")
   )))
@@ -286,8 +300,9 @@ vq_learn_portfolio <- function(panel, signals, label = "fwd_ret_1", train_end, .
 #' @param dt Step in years.
 #' @param s0 Initial price.
 #' @param seed Integer seed.
-#' @return `vq_rough_bergomi()`: a data frame with `path`, `step`, `t`,
-#'   `price` and `variance`. `vq_roughness()`: a list with `hurst` and
+#' @return `vq_rough_bergomi()`: a data frame with `path` (numbered from 0),
+#'   `step` (0 is the start, `s0`), `t` (`step * dt`), `price` and `variance`.
+#'   `vq_roughness()`: a list with `hurst` and
 #'   `moments` (per `q` the scaling slope and its R-squared).
 #' @examples
 #' \dontrun{
@@ -298,7 +313,7 @@ vq_learn_portfolio <- function(panel, signals, label = "fwd_ret_1", train_end, .
 vq_rough_bergomi <- function(n_steps, n_paths = 1, hurst = 0.1, eta = 1.9, rho = -0.9,
                              xi0 = 0.04, dt = 1 / 252, s0 = 100, seed = 0) {
   require_feature("vietquant.synth", "rough_bergomi_paths", "vq_rough_bergomi()")
-  res <- reticulate::py_to_r(vq_try(bridge$rough_bergomi(
+  res <- py_r(vq_try(bridge$rough_bergomi(
     check_count(n_steps, "n_steps"), check_count(n_paths, "n_paths"), as.integer(seed),
     as.numeric(dt), as.numeric(hurst), as.numeric(eta), as.numeric(rho), as.numeric(xi0),
     as.numeric(s0)
@@ -313,7 +328,7 @@ vq_rough_bergomi <- function(n_steps, n_paths = 1, hurst = 0.1, eta = 1.9, rho =
 vq_roughness <- function(log_vol, max_lag = 30) {
   require_feature("vietquant.synth", "roughness_exponent", "vq_roughness()")
   max_lag <- check_count(max_lag, "max_lag", 2)
-  res <- reticulate::py_to_r(vq_try(bridge$roughness(
+  res <- py_r(vq_try(bridge$roughness(
     num_json(log_vol, "log_vol"), as.list(seq_len(max_lag))
   )))
   list(hurst = res$hurst, moments = columns_to_df(res$table))

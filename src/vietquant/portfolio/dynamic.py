@@ -216,9 +216,9 @@ def gp_policy(
     except LinAlgError:
         raise ValueError("cov must be symmetric positive definite") from None
     c_inv = inv(c)
-    if isinstance(cost, Mapping):
+    if isinstance(cost, bool | Mapping):
         raise ValueError("cost must be a number or a matrix")
-    if isinstance(cost, int | float) and not isinstance(cost, bool):
+    if isinstance(cost, int | float):
         lam = _num("cost", cost, 0.0, open_low=True)
         theta = [lam] * n
         u = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]

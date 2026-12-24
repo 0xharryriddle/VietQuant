@@ -166,12 +166,17 @@ def test_run_rejects_invalid_config(
 def test_run_rejects_missing_and_malformed_files(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    code, _, err = run(capsys, "run", str(tmp_path / "missing.json"))
-    assert code == 2 and err == "vietquant: error: unable to read or write a local file\n"
+    missing = tmp_path / "missing.json"
+    code, _, err = run(capsys, "run", str(missing))
+    assert code == 2
+    assert err == f"vietquant: error: cannot read {missing}: No such file or directory\n"
     broken = tmp_path / "broken.json"
     broken.write_text("{not json", encoding="utf-8")
     code, _, err = run(capsys, "run", str(broken))
-    assert code == 2 and err == "vietquant: error: invalid rl input\n"
+    assert code == 2 and err == (
+        f"vietquant: error: invalid JSON in {broken} at line 1, column 2: "
+        "Expecting property name enclosed in double quotes\n"
+    )
     duplicate = tmp_path / "dup.json"
     duplicate.write_text('{"env": {}, "env": {}}', encoding="utf-8")
     assert run(capsys, "run", str(duplicate))[0] == 2
@@ -205,7 +210,7 @@ def test_evaluate_reproduces_the_trained_agents_test_results(
 def test_evaluate_rejects_bad_agents(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     config = write_json(tmp_path / "exp.json", SMALL)
     code, _, err = run(capsys, "evaluate", str(config), "--agent", str(tmp_path / "nope.json"))
-    assert code == 2 and "unable to read" in err
+    assert code == 2 and f"cannot read {tmp_path / 'nope.json'}" in err
     for payload in ({"type": "q_learning"}, [1], {"type": "ppo", "version": 1}):
         bad = write_json(tmp_path / "bad_agent.json", payload)
         code, out, err = run(capsys, "evaluate", str(config), "--agent", str(bad))

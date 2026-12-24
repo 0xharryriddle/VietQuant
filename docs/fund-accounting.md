@@ -35,7 +35,7 @@ pass-through:  perf_i = phi * max(gross_i - exp_i, 0), gross and expenses alloca
 side pocket:   participation_i = holding_i / total holdings
 ```
 
-Also available: `investor_gate`, `notice_ok`, `cutoff_date`, `earliest_dealing_date`, `dealing_dates` (Mon to Fri plus a holiday set you pass; crypto funds can use `last_calendar_day`), `designate_side_pocket`, `pass_through_economics`.
+Also available: `investor_gate`, `notice_ok`, `cutoff_date`, `earliest_dealing_date`, `dealing_dates` (Mon to Fri plus a holiday set you pass; crypto funds can use `last_calendar_day`), `designate_side_pocket`, `pass_through_economics`. `holdback` and `designate_side_pocket` are standalone calculators: the `FundAdministrator` and the fund spec have no holdbacks, side pockets or suspension.
 
 Pitfalls: gated remainders compound (feed `carried` back at each dealing day with that day's NAV); rolling lock-ups are free only on anniversaries; pass-through makes the fund-level gross return differ from the investor's net return (both are returned); `pass_through_economics` has no hurdle or HWM.
 
@@ -99,6 +99,8 @@ deficit (G < P)       contingent redemption = phi * (min(G_end, P) - subscriptio
 fee date              EC applied = min(EC, f * shares) -> extra shares at post-fee NAV
                       CR -> shares redeemed at post-fee NAV
 Trinity convention    EC cut by phi * shares * max(0, sub G - G); recaptured on recovery up to the cap
+after a fee date      a tranche that keeps EC restates sub G = NAV + EC / (phi * shares), on its
+                      share count after the EC shares: no fee while it recovers its own entry price
 Crowe convention      EC never cut; the unapplied part is retained until the next HWM
 redemption            premium: shares*NAV + EC * (redeemed/held); deficit: shares*NAV - CR
 ```
@@ -126,34 +128,53 @@ for method in ("series", "equalisation_shares"):
     last = run.points[-1]
     print(method, round_money(last.nav), {k: round_money(v) for k, v in last.capital.items()})
     print("  fees:", {k: str(round_money(v)) for k, v in run.fees_by_kind().items()})
-    print("  invariants:", {k: f"{float(v):.1e}" for k, v in run.invariants().items()})
+    print("  invariants below 1e-12:", max(run.invariants().values()) < D("1e-12"))
 ```
 
 ```text
 series 1424877.47 {'A': Decimal('872554.60'), 'B': Decimal('552322.87')}
   fees: {'management': '25356.26', 'performance_accrual': '0.00', 'performance_redemption': '5376.18', 'performance_crystallised': '43719.33'}
-  invariants: {'capital_vs_nav': '5.0e-22', 'pnl_identity': '7.3e-24', 'assets_vs_gav': '4.8e-22', 'statements': '3.6e-23'}
+  invariants below 1e-12: True
 equalisation_shares 1424877.35 {'A': Decimal('872554.60'), 'B': Decimal('552322.76')}
   fees: {'management': '25356.26', 'performance_accrual': '-0.00', 'performance_redemption': '5376.18', 'performance_crystallised': '43719.44'}
-  invariants: {'capital_vs_nav': '5.6e-22', 'pnl_identity': '5.9e-24', 'assets_vs_gav': '4.9e-22', 'statements': '4.3e-23'}
+  invariants below 1e-12: True
 ```
 
 The two methods agree to within share-rounding dust: both charge each investor the fee on their own entry level, and differ only in the bookkeeping.
 
-The run returns a `FundRun`: `points` (a `NavPoint` per valuation date with gross and net P&L, fees, flows, NAV and per-investor capital), `transactions` (each order with its status: `filled`, `carried` or `refused`, cash, shares and a note), `fee_ledger`, `fees_by_kind()`, `statement(investor, start, end)` (an `InvestorStatement` capital account) and `invariants()`.
+The run returns a `FundRun`: `points` (a `NavPoint` per valuation date with gross and net P&L, fees, flows, NAV, per-investor capital and per-investor postings), `transactions` (each order with its status: `filled`, `carried` or `refused`, cash, shares and a note), `fee_ledger`, `fees_by_kind()`, `statement(investor, start, end)` (an `InvestorStatement` capital account), `reconciliation_breaks(tolerance)` and `invariants()`.
+
+### Investor statements come from postings
+
+Every `NavPoint` posts, per investor, what happened on that date: gross P&L, management fee, expenses, retained lock-up income, subscriptions, redemptions paid, lock-up fees, the performance fee **booked** at a fee date (`perf_crystallised_by_investor`) and on redeemed shares (`perf_redemption_by_investor`), and the **hypothetical** accrued performance fee after the date's dealing (`fee_accrued_by_investor`). The booked fee of a fee date is the money the investor's tranches pay the manager (`SettlementLine.manager_fee`): the tranche fee, less an equalisation credit converted into shares, plus a contingent redemption or depreciation-deposit charge, plus the value of any share rounding. The accrued fee is what the holding would pay if crystallised now; it is not paid, and a later loss reverses it.
+
+`statement(investor, start, end)` adds the postings of the window `(start, end]` to the opening capital:
+
+```
+performance_fee = performance_fee_booked + performance_fee_accrual   (accrual = change of the hypothetical accrued fee)
+net_pnl         = gross_pnl + income - management_fee - expenses - performance_fee - redemption_fee
+reconciliation_delta = closing - (opening + subscriptions - redemptions + net_pnl)
+```
+
+`opening` and `closing` are the capital valued tranche by tranche at `start` and `end`, so the delta is an independent check: a gross P&L allocated to the wrong investor, a fee moved between investors, or a corrupted opening or closing balance appears as a delta of that size and is never absorbed by the performance fee. `reconciliation_breaks(tolerance)` lists every date and investor whose valued capital misses the previous capital plus that date's postings; a corrupted stored balance breaks its own date and the next one (if any), so a window statement cannot hide it.
+
+Read `performance_fee_booked` for fees the manager has received and `performance_fee_accrual` (with `accrued_performance_fee`, the level at `end`) for fees that are still hypothetical. A `NavPoint` built without the three per-investor fee fields (they default to empty, as in records made before they existed) reports its whole performance fee as `reconciliation_delta`, never as a booked fee.
+
+A custom `EqualizationMethod` must fill `SettlementLine.manager_fee` and `Valuation.fee_accrued_by_investor`; without them its fees show up in `fee_postings` and `statements`.
 
 ### Invariants
 
-`invariants()` returns the maximum absolute violation of four identities, in `Decimal`; they should be rounding dust (about 1e-20 on these sizes):
+`invariants()` returns the maximum absolute violation of five identities, in `Decimal`; they should be rounding dust (about 1e-20 on these sizes):
 
 | Identity | Meaning |
 |---|---|
 | `capital_vs_nav` | investor capital sums to NAV |
 | `pnl_identity` | gross P&L = net P&L + management fee + expenses + performance fee |
 | `assets_vs_gav` | assets reconcile to gross asset value |
-| `statements` | investor statements add up (closing = opening + subscriptions - redemptions + net P&L) |
+| `statements` | for every date and investor, valued capital = previous capital + that date's postings - change of the accrued fee (the largest `reconciliation_breaks` delta) |
+| `fee_postings` | per-investor booked fees sum to the fees paid on each date, and per-investor accrued fees to the fund's accrued fee |
 
-A violation larger than dust means a bug, not a rounding choice.
+A violation larger than dust means a bug, not a rounding choice. The checks find wrong allocations and corrupted balances; they do not prove a fee formula right. That is what the oracles in [Validation](#validation) are for.
 
 ## Pitfalls
 
@@ -162,8 +183,8 @@ A violation larger than dust means a bug, not a rounding choice.
 - `day_count="monthly"` accepts month-end dates only (`ValueError` otherwise); `accrual_frequency="monthly"` needs at most one valuation date per calendar month. For daily valuation use daily accrual with `ACT/365`, `ACT/360` or `BUS/252`.
 - Lock-ups run from the investor's most recent subscription (a top-up re-locks the holding); month-end to month-end counts whole months. Requests refused by a hard lock-up do not use fund-gate capacity. A soft lock-up fee is waived when nobody remains to receive it.
 - The hurdle clock is cumulative from the date the HWM was last set; some funds restart it each year.
-- Share rounding is per source: Crowe's 18.518 and Trinity's 0.018, 0.057, 0.034 truncate; the series roll-up 853.890 rounds half up. Each class has a `rounding` parameter; the fee line absorbs the dust.
-- A fund-level gate carries the unfilled part to the next dealing date. Between those dates the investor's holding still earns and pays fees.
+- Share rounding is per source: Crowe's 18.518 and Trinity's 0.018, 0.057, 0.034 truncate; the series roll-up 853.890 rounds half up. Each class has a `rounding` parameter. The value of the rounding is booked to the manager on the line of the investor whose shares were rounded (it can be negative), so an investor's booked fee differs from the partnership fee by at most one share quantum (0.001 share at the post-fee NAV) per conversion.
+- A gate carries the unfilled part to the next dealing date. Between those dates the investor's holding still earns and pays fees. An `amount` order is carried as the unpaid currency amount; a `fraction` order as the same fraction of the remaining holding, so the carried part moves with the fund. Requests that together reach the holding (`fraction=1`, an amount above the holding, or an amount plus a fraction that add up to it) are one full redemption: under the fund gate it ends with nothing invested once the gate lets it through; under `investor_gate_fraction` each date pays that fraction of the *current* holding, so it shrinks geometrically and stays carried. A subscription by an investor whose fraction order is carried does not enlarge what is carried: the new money stays invested. `FundRun.carried` values what is still waiting after the last date in currency.
 
 ## Markets
 
@@ -179,7 +200,22 @@ The administrator is currency- and market-agnostic. Pass gross portfolio returns
 | Equalisation table 2 | Crowe Horwath (2017) | fees 2000/2000/0/2000, EC +1000/+4000/-2000, shares 9.259, 18.518 |
 | Deficit and premium tables, series roll-up | Trinity Fund Administration, *Equalisation* v1.0 | 923.466 and 853.890 |
 
-Cross-checks in `tests/test_fund_accounting.py`, `test_fund_equalization.py`, `test_fund_administrator.py`: a 12-month HWM path against an independent `Fraction` recomputation (all three performance methods, GAV and NAV bases, monthly and quarterly crystallisation); the total performance fee against the partnership benchmark `phi * sum(max(0, GAV_end / GAV_entry - 1) * amount)`; the four invariants on seeded multi-investor years; and causality (later returns and orders do not change earlier NAVs). Run `uv run --locked --no-sync pytest -q tests/test_fund_accounting.py tests/test_fund_equalization.py tests/test_fund_administrator.py tests/test_fund_terms.py` to repeat them.
+Cross-checks in `tests/test_fund_accounting.py`, `test_fund_equalization.py`, `test_fund_administrator.py`: a 12-month HWM path against an independent `Fraction` recomputation (all three performance methods, GAV and NAV bases, monthly and quarterly crystallisation); the total performance fee against the partnership benchmark `phi * sum(max(0, GAV_end / GAV_entry - 1) * amount)`; the five invariants on seeded multi-investor years; and causality (later returns and orders do not change earlier NAVs).
+
+Statement checks (the reviewer's probe J and its extensions):
+
+| Case | Expected |
+|---|---|
+| 10,000 of gross P&L posted to the wrong investor on one date | `statements` = 10,000, that investor's `reconciliation_delta` = -10,000, performance fee unchanged |
+| Opening capital of a window corrupted by 10,000 | `reconciliation_delta` = -10,000, fee and net P&L unchanged; breaks on that date and the next one |
+| Closing capital corrupted by 10,000 | `reconciliation_delta` = +10,000, fee unchanged |
+| 10,000 of booked fee moved between two investors | `fee_postings` still dust, `statements` = 10,000 for both |
+| Quarterly HWM path with a loss before the fee date | accrual of 31,000 is hypothetical and reverses; booked fee only at crystallisation (`Fraction` oracle) |
+| Entrants at, below and above the HWM (all methods and conventions) | each investor's booked fee is `phi` times its own gain to within one share quantum |
+| Entrant above the HWM, a year below its entry, then recovery (reviewer case A4c) | that investor books nothing in year one (up to one share quantum of equalisation rounding) and `phi` times its gain over its own entry in year two |
+| Partial exits by fraction and by amount | the fee is booked on the redeemed shares only, the rest at the fee date, within one share quantum |
+
+Run `uv run --locked --no-sync pytest -q tests/test_fund_accounting.py tests/test_fund_equalization.py tests/test_fund_administrator.py tests/test_fund_terms.py` to repeat them.
 
 ## References
 

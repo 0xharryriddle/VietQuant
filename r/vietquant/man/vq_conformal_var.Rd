@@ -48,7 +48,8 @@ forecast enters the calibration set \code{h} steps later).}
 \code{exceed}) with attributes \code{exceed_rate}, \code{expected}, \code{n_scored},
 \code{kupiec_lr} and \code{kupiec_pvalue}. \code{vq_conformal_intervals()}: a data frame
 (\code{t}, \code{prediction}, \code{actual}, \code{lower}, \code{upper}, \code{alpha_t}, \code{covered})
-with attributes \code{coverage}, \code{target}, \code{n_scored} and \code{mean_width}.
+with attributes \code{coverage}, \code{target}, \code{n_scored} and \code{mean_width}. \code{t}
+counts from 0: the row with \code{t = k} is observation \code{k + 1} of the input.
 }
 \description{
 Adaptive conformal inference (Gibbs and Candes 2021) adjusts the

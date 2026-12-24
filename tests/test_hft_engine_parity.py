@@ -238,13 +238,24 @@ def both(events, tmp_path, params=PARAMS, latency=LATENCY):
 # -- a seeded tape ----------------------------------------------------------------------------
 
 
-def market_tape(seed: int, *, steps: int = 900, lag_ns: int = 0, tail_ns: int = 1_500 * MS) -> list:
+def market_tape(
+    seed: int,
+    *,
+    steps: int = 900,
+    lag_ns: int = 0,
+    tail_ns: int = 1_500 * MS,
+    blocks: bool = False,
+) -> list:
     """A traded book that follows a reference one tick at a time, with prints at the touch,
     its own spread-narrowing quotes and some refills; every touch move is one quote that changes
     one side.  ``lag_ns`` delays the traded feed's ``ts_init``.  A tail of ``tail_ns`` of deep
     size changes follows: the node stops at its last event, so responses still in flight (up to
     entry plus response latency) would never be delivered to the runtime strategy, while the
-    tick simulator always plays them out."""
+    tick simulator always plays them out.
+
+    ``blocks``: the prints at the touch come as an exchange block, as Hyperliquid stamps them: the
+    lots in one to three prints, the depth change and the best bid/offer all carry the print's
+    exchange stamp and arrive in any order."""
     rng = random.Random(seed)
     out: list = []
     book = {
@@ -255,9 +266,11 @@ def market_tape(seed: int, *, steps: int = 900, lag_ns: int = 0, tail_ns: int = 
     def best(side: int) -> int:
         return max(book[side]) if side > 0 else min(book[side])
 
-    def touch_quote(ts: int) -> None:
+    def touch_quote(ts: int, init: int | None = None) -> None:
         b, a = best(1), best(-1)
-        out.append(quote(ts, T, b, a, book[1][b], book[-1][a], ts + lag_ns))
+        out.append(
+            quote(ts, T, b, a, book[1][b], book[-1][a], (ts if init is None else init) + lag_ns)
+        )
 
     out.append(snapshot(0, sorted(book[1].items(), reverse=True), sorted(book[-1].items()), lag_ns))
     touch_quote(0)
@@ -294,16 +307,35 @@ def market_tape(seed: int, *, steps: int = 900, lag_ns: int = 0, tail_ns: int = 
             resting = -aggressor
             level = best(resting)
             lots = rng.randint(1, 25)
-            out.append(trade(ts, level, lots, aggressor, ts + lag_ns))
+            if not blocks:
+                out.append(trade(ts, level, lots, aggressor, ts + lag_ns))
             left = book[resting][level] - lots
+            change = None
             if left > 0:
                 book[resting][level] = left
-                out.append(delta(ts + US, resting, level, left, ts + US + lag_ns))
+                change = delta(ts + US, resting, level, left, ts + US + lag_ns)
             else:
                 del book[resting][level]
                 if not book[resting]:
                     book[resting][level + (-1 if resting > 0 else 1)] = 10
-            touch_quote(ts + 2 * US)
+            if not blocks:
+                if change is not None:
+                    out.append(change)
+                touch_quote(ts + 2 * US)
+                continue
+            k = rng.randint(1, min(3, lots))
+            cuts = sorted(rng.sample(range(1, lots), k - 1))
+            arrivals = [
+                (trade, (ts, level, b - a, aggressor))
+                for a, b in zip([0, *cuts], [*cuts, lots], strict=True)
+            ]
+            if change is not None:
+                arrivals.insert(rng.randint(0, k), (delta, (ts, resting, level, left)))
+            b, a = best(1), best(-1)
+            top = (quote, (ts, T, b, a, book[1][b], book[-1][a]))
+            arrivals.insert(rng.randint(0, len(arrivals)), top)
+            for i, (make, args) in enumerate(arrivals):
+                out.append(make(*args, init=ts + i * US + lag_ns))
         elif u < 0.82:  # the traded spread narrows on its own
             b, a = best(1), best(-1)
             if a - b < 3:
@@ -389,6 +421,19 @@ def test_plain_quoting_agrees_on_every_seed_and_latency(tmp_path, latency, seed)
     (rt_fills, rt_expired), (tick_fills, tick_expired) = both(
         market_tape(seed), tmp_path, PARAMS, latency
     )
+    assert tick_fills  # not vacuous
+    assert rt_fills == tick_fills
+    assert same_expiries(rt_expired, tick_expired), (rt_expired, tick_expired)
+
+
+@pytest.mark.parametrize("latency", [LATENCY, (210_300_000, 300_000_000)])
+@pytest.mark.parametrize("seed", range(1, 9))
+def test_block_stamped_tapes_with_several_prints_per_block_agree(tmp_path, latency, seed):
+    """Prints, their depth change and the best bid/offer share one exchange stamp and arrive in
+    any order: the venue holds the change back until the block ends, the tick simulator runs
+    every print of the block first, so both see the same queues."""
+    tape = market_tape(seed, blocks=True)
+    (rt_fills, rt_expired), (tick_fills, tick_expired) = both(tape, tmp_path, PARAMS, latency)
     assert tick_fills  # not vacuous
     assert rt_fills == tick_fills
     assert same_expiries(rt_expired, tick_expired), (rt_expired, tick_expired)
@@ -516,19 +561,22 @@ def test_a_print_runs_before_a_book_change_of_its_block_whichever_arrives_first(
     assert rt == tick == fills
 
 
-def test_a_block_with_two_prints_pairs_the_first_with_the_depth_change(tmp_path):
-    """Two 5-lot prints and one change of the level to 10: the tick simulator runs print, change,
-    print (20 -> 15 -> 10 -> 5 lots ahead); the runtime venue must reach the same queue from the
-    change arriving first or between the prints, so a later 6-lot print fills one lot in both."""
-    follow_up = trade(210 * MS, 10000, 6, -1)
+def test_a_block_with_two_prints_runs_both_before_the_depth_change(tmp_path):
+    """Two 5-lot prints and one change of the level to 10, the size the two prints leave: both
+    prints run first (20 -> 15 -> 10 lots ahead) and the change clamps nothing, wherever it
+    arrives.  A later 6-lot print leaves 4 ahead and a 5-lot print after it fills one lot.  Had
+    the second print run after the change it would count twice (20 -> 15 -> 10 -> 5), and the
+    6-lot print would fill."""
+    follow_ups = (trade(210 * MS, 10000, 6, -1), trade(220 * MS, 10000, 5, -1))
     first = trade(200 * MS, 10000, 5, -1, 200 * MS + 100 * US)
     second = trade(200 * MS, 10000, 5, -1, 200 * MS + 300 * US)
     for name, change in (
         ("first", delta(200 * MS, 1, 10000, 10, 200 * MS)),
         ("between", delta(200 * MS, 1, 10000, 10, 200 * MS + 200 * US)),
+        ("last", delta(200 * MS, 1, 10000, 10, 200 * MS + 400 * US)),
     ):
-        (rt, _), (tick, _) = both(block(change, first, second, follow_up), tmp_path / name)
-        assert rt == tick == [(210 * MS, 1, 10000, 1)], name
+        (rt, _), (tick, _) = both(block(change, first, second, *follow_ups), tmp_path / name)
+        assert rt == tick == [(220 * MS, 1, 10000, 1)], name
 
 
 def test_a_delta_older_than_the_last_quote_cannot_open_a_phantom_touch(tmp_path):

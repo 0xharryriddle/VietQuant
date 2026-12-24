@@ -213,16 +213,24 @@ class Mismatch:
 @dataclass(frozen=True, slots=True)
 class Outcome:
     """Result of one check: ``mismatches`` are confirmed, ``pending`` were seen for the first
-    (or not yet enough) times, ``checked_*`` tell what the snapshot covered."""
+    (or not yet enough) times, ``checked_*`` tell what the snapshot covered. ``unresolved``
+    lists sends for which a missing open order is not evidence of cancellation; ``held`` lists
+    instruments on hold (an execution the runtime could not book, or a refusal the venue
+    contradicted) that this snapshot did not release.  ``failed`` says why the broker's
+    snapshot could not be read (empty when it was): nothing was compared, so such an outcome is
+    never clean."""
 
     mismatches: tuple[Mismatch, ...] = ()
     pending: tuple[Mismatch, ...] = ()
     checked_orders: bool = False
     checked_positions: bool = False
+    unresolved: tuple[str, ...] = ()
+    held: tuple[str, ...] = ()
+    failed: str = ""
 
     @property
     def clean(self) -> bool:
-        return not (self.mismatches or self.pending)
+        return not (self.failed or self.mismatches or self.pending or self.unresolved or self.held)
 
 
 class Reconciler:

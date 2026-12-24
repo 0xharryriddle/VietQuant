@@ -30,10 +30,16 @@ Studio panel rows have a trading *date* and no time: each becomes a bar closing 
 time (08:00 UTC) that day, and the index series join as symbols named after the index.  Lake
 packs describe and verify but are read through :class:`vietquant.lake.Lake`, not ``load_pack``.
 
-Licence handling: every file carries ``licence`` text and ``redistribution`` (``allowed``,
-``not allowed`` or ``check terms``, the vocabulary of :mod:`vietquant.data.catalog`).  The default
-is ``check terms``; only ``allowed`` files are copied by :func:`export_pack`.  The values are what
-the builder asserted: VietQuant cannot verify a licence.
+Licence handling: every file carries ``licence`` text, ``redistribution`` (``allowed``,
+``not allowed`` or ``check terms``, the vocabulary of :mod:`vietquant.data.catalog`) and the
+``basis`` of that verdict: ``default`` (nothing known: ``check terms``), ``catalog`` (the verdict
+of the catalog entry named by ``source``), ``asserted`` (the builder stated it) or ``derived``
+(inherited from the files listed in ``derived_from``).  Asserting a verdict looser than the
+evidence (the catalog's, the default, or a derived file's inputs) needs licence text that the
+builder supplies; a lake file's ``source`` comes from the provider recorded in its rows.  Only
+``allowed`` files with a licence text are copied by :func:`export_pack`.  The values are what
+the builder asserted: VietQuant cannot verify a licence.  ``vietquant.pack/1`` manifests (no
+``basis``) are still read and verified unchanged.
 
 Parquet needs the ``vietquant[data]`` extra; CSV is standard library only.
 """
@@ -47,16 +53,24 @@ import os
 import posixpath
 import shutil
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from vietquant.data.bars import MarketData
-from vietquant.data.catalog import REDISTRIBUTION, CatalogError, build_catalog, find_entries
+from vietquant.data.catalog import (
+    REDISTRIBUTION,
+    CatalogEntry,
+    CatalogError,
+    build_catalog,
+    find_entries,
+)
 
 __all__ = [
+    "BASES",
+    "LEGACY_SCHEMAS",
     "SCHEMA",
     "FileCheck",
     "Pack",
@@ -65,6 +79,7 @@ __all__ = [
     "PackReport",
     "build_pack",
     "export_pack",
+    "export_refusals",
     "load_pack",
     "pack_provenance",
     "pack_sha256",
@@ -74,7 +89,12 @@ __all__ = [
     "write_pack",
 ]
 
-SCHEMA = "vietquant.pack/1"
+SCHEMA = "vietquant.pack/2"
+#: Older manifest schemas that are still read, hashed and verified exactly as written.
+LEGACY_SCHEMAS = ("vietquant.pack/1",)
+#: Where a file's ``redistribution`` verdict comes from (see the module docstring).
+BASES = ("default", "catalog", "asserted", "derived")
+_STRICTNESS = {"allowed": 0, "check terms": 1, "not allowed": 2}
 ROLES = ("bars", "panel", "indices", "lake", "table")
 PANEL_CLOSE_UTC = time(8, 0)  # 15:00 Vietnam time
 _TIME_COLUMNS = ("ts", "timestamp", "date", "time", "datetime")
@@ -110,11 +130,13 @@ class PackFile:
     symbols: tuple[str, ...]
     licence: str
     redistribution: str
-    source: str = ""  # catalog key when the file came from a catalogued source
+    source: str = ""  # catalog key(s), comma-separated, when the data came from catalogued sources
     partition: Mapping[str, str] | None = None  # lake files only
+    basis: str = ""  # how ``redistribution`` was decided (BASES); "" in vietquant.pack/1
+    derived_from: tuple[str, ...] = ()  # pack paths this file was computed from
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
+    def to_dict(self, *, schema: str = SCHEMA) -> dict[str, Any]:
+        doc: dict[str, Any] = {
             "path": self.path,
             "sha256": self.sha256,
             "bytes": self.bytes,
@@ -131,6 +153,10 @@ class PackFile:
             "source": self.source,
             "partition": None if self.partition is None else dict(sorted(self.partition.items())),
         }
+        if schema not in LEGACY_SCHEMAS:
+            doc["basis"] = self.basis
+            doc["derived_from"] = list(self.derived_from)
+        return doc
 
     @property
     def redistributable(self) -> bool:
@@ -144,13 +170,14 @@ class Pack:
     description: str = ""
     point_in_time: tuple[str, ...] = ()
     created_from: tuple[Mapping[str, Any], ...] = ()  # volatile: not hashed
+    schema: str = SCHEMA  # a LEGACY_SCHEMAS value only for a manifest read from disk
 
     def _body(self) -> dict[str, Any]:
         return {
-            "schema": SCHEMA,
+            "schema": self.schema,
             "name": self.name,
             "description": self.description,
-            "files": [f.to_dict() for f in self.files],
+            "files": [f.to_dict(schema=self.schema) for f in self.files],
             "point_in_time": list(self.point_in_time),
         }
 
@@ -333,6 +360,7 @@ def _facts_lake(path: Path, time_column: str) -> dict[str, Any]:
     names = tuple(parquet.schema_arrow.names)
     rows = int(parquet.metadata.num_rows)
     period = None
+    lineage: tuple[str, ...] = ()
     if rows:
         if time_column not in names:
             raise PackError(f"{path.name}: lake file has no {time_column!r} column")
@@ -343,7 +371,10 @@ def _facts_lake(path: Path, time_column: str) -> dict[str, Any]:
             )
         else:
             period = (_iso(bounds["min"]), _iso(bounds["max"]))
-    return {"rows": rows, "columns": names, "period": period}
+        if "source" in names:  # the provider each row was ingested from
+            values = pc.unique(pq.read_table(path, columns=["source"])["source"]).to_pylist()
+            lineage = tuple(sorted({str(v) for v in values if v}))
+    return {"rows": rows, "columns": names, "period": period, "lineage": lineage}
 
 
 def _role_of(columns: Iterable[str]) -> str:
@@ -425,18 +456,20 @@ def _common_root(inputs: Sequence[Path]) -> Path:
     return Path(os.path.commonpath([str(b) for b in bases]))
 
 
-def _licence_for(
-    path: str,
-    default: tuple[str, str, str],
-    overrides: Mapping[str, Mapping[str, str]],
-) -> tuple[str, str, str]:
-    licence, redistribution, source = default
-    over = overrides.get(path)
-    if over:
-        licence = over.get("licence", licence)
-        redistribution = over.get("redistribution", redistribution)
-        _check_redistribution(redistribution, path)
-    return licence, redistribution, source
+@dataclass(frozen=True)
+class _Evidence:
+    """What is known about a file's terms before the builder asserts anything."""
+
+    licence: str
+    redistribution: str
+    source: str  # catalog key(s), comma-separated
+    basis: str  # "catalog" or "default"
+    where: str  # names the evidence in error messages
+
+
+_NO_EVIDENCE = _Evidence(
+    _DEFAULT_LICENCE, "check terms", "", "default", "nothing records its terms ('check terms')"
+)
 
 
 def _check_redistribution(value: str, where: str) -> None:
@@ -444,6 +477,164 @@ def _check_redistribution(value: str, where: str) -> None:
         raise PackError(
             f"{where}: redistribution {value!r} is not one of {', '.join(REDISTRIBUTION)}"
         )
+
+
+def _looser(value: str, than: str) -> bool:
+    return _STRICTNESS[value] < _STRICTNESS[than]
+
+
+def _strictest(values: Iterable[str]) -> str:
+    return max(values, key=_STRICTNESS.__getitem__)
+
+
+class _Terms:
+    """Catalog entries by key or name, built once per pack."""
+
+    def __init__(self) -> None:
+        self._entries: list[CatalogEntry] | None = None
+
+    def entry(self, name: str) -> CatalogEntry | None:
+        if self._entries is None:
+            self._entries = build_catalog()
+        try:
+            return find_entries(self._entries, source=name)[0]
+        except CatalogError:
+            return None
+
+    def evidence(self, name: str) -> _Evidence:
+        entry = self.entry(name)
+        if entry is None:
+            raise PackError(
+                f"source: no catalog entry named {name!r}; run `vietquant data catalog`"
+            )
+        text = f"{entry.licence} ({entry.terms_url})" if entry.terms_url else entry.licence
+        where = f"the catalog says {entry.redistribution!r} for {entry.key}"
+        return _Evidence(text, entry.redistribution, entry.key, "catalog", where)
+
+    def lineage(self, providers: Sequence[str]) -> _Evidence:
+        """Evidence for lake rows ingested from ``providers`` (registry names or catalog keys)."""
+        found: list[CatalogEntry] = []
+        unlisted: list[str] = []
+        for name in providers:
+            entry = self.entry(name if ":" in name else f"adapter:{name}")
+            if entry is None:
+                unlisted.append(name)
+            else:
+                found.append(entry)
+        verdicts = [e.redistribution for e in found] + (["check terms"] if unlisted else [])
+        texts = [
+            f"{e.key}: {e.licence}" + (f" ({e.terms_url})" if e.terms_url else "") for e in found
+        ]
+        if unlisted:
+            texts.append(
+                f"rows from {', '.join(unlisted)}, not in the data catalog: record their licence "
+                "with --licence"
+            )
+        keys = ",".join(sorted({e.key for e in found}))
+        verdict = _strictest(verdicts)
+        where = f"the lake rows come from {', '.join(providers)} ({verdict!r})"
+        return _Evidence(
+            "; ".join(texts), verdict, keys, "default" if unlisted else "catalog", where
+        )
+
+
+def _rights(
+    path: str,
+    evidence: _Evidence,
+    licence: str | None,
+    redistribution: str | None,
+    override: Mapping[str, str],
+) -> tuple[str, str, str]:
+    """``(licence, redistribution, basis)`` of one file before derivation.
+
+    A verdict looser than the evidence needs licence text supplied by the builder: ``licence``
+    for every file, or the file's own ``override["licence"]``.  Tightening needs none.
+    """
+    text, verdict, basis = evidence.licence, evidence.redistribution, evidence.basis
+    if licence is not None:
+        text = licence
+    if redistribution is not None:
+        if _looser(redistribution, evidence.redistribution) and licence is None:
+            raise PackError(
+                f"{path}: {evidence.where}; to assert {redistribution!r} pass --licence with "
+                "the terms that allow it"
+            )
+        if redistribution != verdict:
+            verdict, basis = redistribution, "asserted"
+    unknown = sorted(set(override) - {"licence", "redistribution"})
+    if unknown:
+        raise PackError(f"overrides[{path!r}]: unknown key(s) {', '.join(unknown)}")
+    own_text = override.get("licence")
+    if own_text is not None:
+        if not isinstance(own_text, str) or not own_text.strip():
+            raise PackError(f"overrides[{path!r}].licence: must not be empty")
+        text = own_text
+    own = override.get("redistribution")
+    if own is not None:
+        _check_redistribution(own, path)
+        if _looser(own, evidence.redistribution) and own_text is None and licence is None:
+            raise PackError(
+                f"{path}: {evidence.where}; a per-file redistribution {own!r} needs the licence "
+                f"text that allows it (--file-licence {path}=TEXT, or --licence)"
+            )
+        verdict, basis = own, ("asserted" if own != evidence.redistribution else evidence.basis)
+    return text, verdict, basis
+
+
+def _derive(
+    files: list[PackFile],
+    derived_from: Mapping[str, Sequence[str]],
+    overrides: Mapping[str, Mapping[str, str]],
+    licence: str | None,
+) -> list[PackFile]:
+    """Give each derived file the strictest verdict of its inputs (transitively).
+
+    A per-file ``redistribution`` override keeps its value only when it carries licence text
+    (its own or ``licence``) or is no looser than what the inputs allow: that text is the stated
+    basis for redistributing a derived output.
+    """
+    by_path = {f.path: f for f in files}
+    inputs: dict[str, tuple[str, ...]] = {}
+    for path, sources in derived_from.items():
+        if path not in by_path:
+            raise PackError(f"derived_from: {path} is not a packed file")
+        if isinstance(sources, str):
+            sources = [sources]
+        listed = tuple(sorted(set(sources)))
+        if not listed:
+            raise PackError(f"derived_from[{path!r}]: name at least one packed input")
+        for item in listed:
+            if item not in by_path:
+                raise PackError(f"derived_from[{path!r}]: {item} is not a packed file")
+            if item == path:
+                raise PackError(f"derived_from[{path!r}]: a file is not derived from itself")
+        inputs[path] = listed
+        by_path[path] = replace(by_path[path], derived_from=listed)
+    pinned = {p for p in inputs if "redistribution" in overrides.get(p, {})}
+    changed = True
+    while changed:
+        changed = False
+        for path, listed in inputs.items():
+            if path in pinned:
+                continue
+            current = by_path[path]
+            worst = _strictest(by_path[i].redistribution for i in listed)
+            if _looser(current.redistribution, worst):
+                by_path[path] = replace(current, redistribution=worst, basis="derived")
+                changed = True
+    for path in pinned:
+        current = by_path[path]
+        worst = _strictest(by_path[i].redistribution for i in inputs[path])
+        if not _looser(current.redistribution, worst):
+            continue
+        if "licence" not in overrides[path] and licence is None:
+            raise PackError(
+                f"{path}: derived from {', '.join(inputs[path])} ({worst!r}); a per-file "
+                f"redistribution {current.redistribution!r} needs the licence text that allows "
+                f"it (--file-licence {path}=TEXT, or --licence)"
+            )
+        by_path[path] = replace(current, basis="asserted")  # looser than its inputs, on text
+    return [by_path[f.path] for f in files]
 
 
 def build_pack(
@@ -458,17 +649,24 @@ def build_pack(
     overrides: Mapping[str, Mapping[str, str]] | None = None,
     point_in_time: Sequence[str] = (),
     command: str | None = None,
+    derived_from: Mapping[str, Sequence[str]] | None = None,
 ) -> Pack:
     """Describe local files as a pack.
 
     ``inputs`` are bar files (CSV or Parquet), a studio panel directory, a lake directory or a
     directory of files.  ``root`` is the directory pack paths are relative to (default: the
-    common parent of the inputs).  ``source`` names a catalog entry (``fred``, ``adapter:ssi``)
-    whose licence summary and redistribution verdict become the default; an explicit
-    ``redistribution`` that differs from the catalog's needs an explicit ``licence`` text that
-    justifies it.  Without ``source`` the default is ``check terms``.  ``overrides`` maps a pack
-    path to ``{"licence": ..., "redistribution": ...}``.  ``command`` is recorded in
-    ``created_from`` (not hashed).
+    common parent of the inputs).
+
+    Rights (see the module docstring): ``source`` names a catalog entry (``fred``,
+    ``adapter:ssi``) whose licence summary and redistribution verdict become the default;
+    without it the default is ``check terms``, and a lake file takes them from the providers
+    recorded in its rows (a ``source`` that contradicts those rows raises).  ``redistribution``
+    and ``licence`` apply to every file, ``overrides`` maps a pack path to ``{"licence": ...,
+    "redistribution": ...}``.  A verdict looser than the evidence needs licence text from the
+    builder (``licence`` or the override's own), so a per-file ``allowed`` cannot launder a
+    vendor's terms.  ``derived_from`` maps a pack path to the pack paths it was computed from:
+    the file inherits the strictest verdict of its inputs unless its own override states the
+    licence that allows otherwise.  ``command`` is recorded in ``created_from`` (not hashed).
     """
     if not isinstance(name, str) or not name.strip() or len(name) > 120:
         raise PackError("name: a non-empty text of at most 120 characters")
@@ -479,31 +677,12 @@ def build_pack(
     if not base.is_dir():
         raise PackError(f"{base}: the pack root is not a directory")
 
-    default_licence, default_redistribution, source_key = _DEFAULT_LICENCE, "check terms", ""
-    entry = None
-    if source is not None:
-        try:
-            entry = find_entries(build_catalog(), source=source)[0]
-        except CatalogError as exc:
-            raise PackError(f"source: {exc}") from None
-        source_key = entry.key
-        default_licence = (
-            f"{entry.licence} ({entry.terms_url})" if entry.terms_url else entry.licence
-        )
-        default_redistribution = entry.redistribution
+    terms = _Terms()
+    evidence = _NO_EVIDENCE if source is None else terms.evidence(source)
     if redistribution is not None:
         _check_redistribution(redistribution, "redistribution")
-        if source is not None and redistribution != default_redistribution and not licence:
-            raise PackError(
-                f"redistribution: the catalog says {default_redistribution!r} for {source_key}; "
-                "to assert another value pass --licence with the terms that allow it"
-            )
-        default_redistribution = redistribution
-    if licence is not None:
-        if not licence.strip():
-            raise PackError("licence: must not be empty")
-        default_licence = licence
-    default = (default_licence, default_redistribution, source_key)
+    if licence is not None and not licence.strip():
+        raise PackError("licence: must not be empty")
     overrides = overrides or {}
 
     files: list[PackFile] = []
@@ -518,18 +697,28 @@ def build_pack(
         label = rel
         fmt = _SUFFIXES[file.suffix.lower()]
         digest, size = _sha256_file(file)
+        own = evidence
         if kind == "lake":
             facts = _facts_lake(file, extra["time"])
             role = "lake"
             partition = dict(extra["partition"])
             facts["symbols"] = (partition["symbol"],)
+            if facts["lineage"]:
+                from_rows = terms.lineage(facts["lineage"])
+                if source is None:
+                    own = from_rows
+                elif from_rows.source != evidence.source:
+                    raise PackError(
+                        f"{rel}: the lake rows come from {', '.join(facts['lineage'])}, not "
+                        f"{evidence.source}; drop --source or pack them separately"
+                    )
         else:
             facts = _facts_csv(file, label) if fmt == "csv" else _facts_table(file, label)
             role = extra.get("role") or _role_of(facts["columns"])
             partition = None
         if kind == "panel" and extra.get("meta"):
             created_from.append({"kind": "studio_panel", "file": rel, "meta": extra["meta"]})
-        lic, redist, src = _licence_for(rel, default, overrides)
+        lic, redist, basis = _rights(rel, own, licence, redistribution, overrides.get(rel, {}))
         files.append(
             PackFile(
                 path=rel,
@@ -543,8 +732,9 @@ def build_pack(
                 symbols=tuple(facts["symbols"]),
                 licence=lic,
                 redistribution=redist,
-                source=src,
+                source=own.source,
                 partition=partition,
+                basis=basis,
             )
         )
         note = _ROLE_NOTES.get(role)
@@ -553,9 +743,13 @@ def build_pack(
     unknown = sorted(set(overrides) - seen)
     if unknown:
         raise PackError(f"overrides: {', '.join(unknown)} is not a packed file")
-    if entry is not None and entry.point_in_time_note:
-        notes.append(f"{entry.key}: {entry.point_in_time_note}")
+    if source is not None:
+        entry = terms.entry(source)
+        if entry is not None and entry.point_in_time_note:
+            notes.append(f"{entry.key}: {entry.point_in_time_note}")
     files.sort(key=lambda f: f.path)
+    if derived_from:
+        files = _derive(files, derived_from, overrides, licence)
     created_from.append({"kind": "command", "command": command or "vietquant.data.pack.build_pack"})
     created_from.extend({"kind": "input", "path": str(p)} for p in paths)
     return Pack(
@@ -604,6 +798,7 @@ _FILE_KEYS = {
     "source",
     "partition",
 }
+_FILE_KEYS_V2 = _FILE_KEYS | {"basis", "derived_from"}
 
 
 def _safe_relative(path: object, where: str) -> str:
@@ -615,12 +810,13 @@ def _safe_relative(path: object, where: str) -> str:
     return path
 
 
-def _parse_file(raw: Any, i: int) -> PackFile:
+def _parse_file(raw: Any, i: int, schema: str) -> PackFile:
     where = f"files[{i}]"
     if not isinstance(raw, Mapping):
         raise PackError(f"{where}: expected an object")
-    unknown = sorted(set(raw) - _FILE_KEYS)
-    missing = sorted(_FILE_KEYS - set(raw))
+    keys = _FILE_KEYS if schema in LEGACY_SCHEMAS else _FILE_KEYS_V2
+    unknown = sorted(set(raw) - keys)
+    missing = sorted(keys - set(raw))
     if unknown:
         raise PackError(f"{where}: unknown field(s) {', '.join(unknown)}")
     if missing:
@@ -652,6 +848,16 @@ def _parse_file(raw: Any, i: int) -> PackFile:
     for key in ("format", "licence", "source"):
         if not isinstance(raw[key], str):
             raise PackError(f"{where}.{key}: expected text")
+    basis, derived = "", ()
+    if keys is _FILE_KEYS_V2:
+        basis = raw["basis"]
+        if basis not in BASES:
+            raise PackError(f"{where}.basis: one of {', '.join(BASES)}")
+        derived = raw["derived_from"]
+        if not isinstance(derived, list) or not all(isinstance(x, str) for x in derived):
+            raise PackError(f"{where}.derived_from: a list of pack paths")
+        if basis == "derived" and not derived:
+            raise PackError(f"{where}.basis: 'derived' needs derived_from")
     return PackFile(
         path=path,
         sha256=sha,
@@ -666,6 +872,8 @@ def _parse_file(raw: Any, i: int) -> PackFile:
         redistribution=raw["redistribution"],
         source=raw["source"],
         partition=None if part is None else dict(part),
+        basis=basis,
+        derived_from=tuple(derived),
     )
 
 
@@ -685,8 +893,10 @@ def read_pack(path: str | Path) -> Pack:
         raise PackError(f"{target}: not valid JSON") from None
     if not isinstance(raw, Mapping):
         raise PackError(f"{target}: expected a JSON object")
-    if raw.get("schema") != SCHEMA:
-        raise PackError(f"{target}: schema must be {SCHEMA!r}")
+    schema = raw.get("schema")
+    if schema != SCHEMA and schema not in LEGACY_SCHEMAS:
+        known = ", ".join(repr(s) for s in (SCHEMA, *LEGACY_SCHEMAS))
+        raise PackError(f"{target}: schema must be one of {known}")
     unknown = sorted(set(raw) - _TOP)
     if unknown:
         raise PackError(f"{target}: unknown field(s) {', '.join(unknown)}")
@@ -704,16 +914,22 @@ def read_pack(path: str | Path) -> Pack:
     created = raw.get("created_from", [])
     if not isinstance(created, list) or not all(isinstance(c, Mapping) for c in created):
         raise PackError(f"{target}: created_from must be a list of objects")
-    files = tuple(_parse_file(f, i) for i, f in enumerate(raw["files"]))
+    files = tuple(_parse_file(f, i, schema) for i, f in enumerate(raw["files"]))
     paths = [f.path for f in files]
     if len(set(paths)) != len(paths):
         raise PackError(f"{target}: a path is listed twice")
+    listed = set(paths)
+    for f in files:
+        stray = [p for p in f.derived_from if p not in listed or p == f.path]
+        if stray:
+            raise PackError(f"{target}: {f.path} is derived from unlisted path(s) {stray}")
     pack = Pack(
         name=raw["name"],
         files=files,
         description=str(raw.get("description", "")),
         point_in_time=tuple(raw["point_in_time"]),
         created_from=tuple(dict(c) for c in created),
+        schema=str(schema),
     )
     if pack.sha256 != raw["pack_sha256"]:
         raise PackError(
@@ -743,6 +959,46 @@ def _root_of(path: str | Path, root: str | Path | None) -> Path:
     return target if target.is_dir() else target.parent
 
 
+def _catalog_verdict(source: str, terms: _Terms) -> str:
+    verdicts = [
+        "check terms" if (e := terms.entry(key)) is None else e.redistribution
+        for key in source.split(",")
+        if key
+    ]
+    return _strictest(verdicts) if verdicts else "check terms"
+
+
+def _refusal(f: PackFile, legacy: bool, terms: _Terms) -> str:
+    if f.redistribution != "allowed":
+        derived = f", derived from {', '.join(f.derived_from)}" if f.basis == "derived" else ""
+        return f"{f.redistribution}{derived}; licence: {f.licence}"
+    if not f.licence.strip() or f.licence == _DEFAULT_LICENCE:
+        return "marked 'allowed' without a licence text"
+    if legacy and f.source:
+        verdict = _catalog_verdict(f.source, terms)
+        if verdict != "allowed":
+            return (
+                f"marked 'allowed' over {f.source}, which the catalog lists as {verdict!r}, in a "
+                f"{LEGACY_SCHEMAS[0]} manifest that does not record who asserted it; rebuild "
+                "the pack with --licence"
+            )
+    return ""
+
+
+def export_refusals(pack: Pack) -> dict[str, str]:
+    """Why each file of ``pack`` may not be copied by :func:`export_pack`: ``{path: reason}``.
+
+    A file is copied only when it is ``allowed`` and carries a licence text.  A
+    ``vietquant.pack/1`` manifest does not record whether ``allowed`` came from the catalog or
+    from a per-file override, so a file it marks ``allowed`` over a catalog source that the
+    catalog does not allow is refused as well (unknown is denied): rebuild such a pack.
+    """
+    legacy = pack.schema in LEGACY_SCHEMAS
+    terms = _Terms()
+    reasons = {f.path: _refusal(f, legacy, terms) for f in pack.files}
+    return {path: reason for path, reason in reasons.items() if reason}
+
+
 def verify_pack(
     path: str | Path, *, root: str | Path | None = None, allow_missing: bool = False
 ) -> PackReport:
@@ -755,15 +1011,17 @@ def verify_pack(
     """
     pack = read_pack(path)
     base = _root_of(path, root)
+    refused = export_refusals(pack)
     checks = []
     for f in pack.files:
+        exportable = f.path not in refused
         local = base / PurePosixPath(f.path)
         if not local.is_file():
-            checks.append(FileCheck(f.path, "missing", f.sha256, "", f.redistributable))
+            checks.append(FileCheck(f.path, "missing", f.sha256, "", exportable))
             continue
         digest, _ = _sha256_file(local)
         status = "ok" if digest == f.sha256 else "mismatch"
-        checks.append(FileCheck(f.path, status, f.sha256, digest, f.redistributable))
+        checks.append(FileCheck(f.path, status, f.sha256, digest, exportable))
     return PackReport(pack.name, pack.sha256, tuple(checks), allow_missing)
 
 
@@ -773,29 +1031,34 @@ def export_pack(
     *,
     root: str | Path | None = None,
     skip_restricted: bool = False,
+    dry_run: bool = False,
 ) -> list[str]:
     """Copy the files whose licence allows redistribution, plus ``pack.json``; returns the
     copied pack paths.
 
-    Any file that is not ``allowed`` makes the export refuse with a message naming it, unless
-    ``skip_restricted`` is set (then it is left out and the exported manifest still lists it, so
-    the receiver can fetch it from its own source and verify it).  Every copied file is re-hashed
-    while copying; existing files in ``dest`` are never overwritten.
+    A file is copied only when it is ``allowed`` and carries a licence text (see
+    :func:`export_refusals`).  Any other file makes the export refuse with a message naming it
+    and why, unless ``skip_restricted`` is set (then it is left out and the exported manifest
+    still lists it, so the receiver can fetch it from its own source and verify it).  Every
+    copied file is re-hashed while copying; existing files in ``dest`` are never overwritten.
+    ``dry_run=True`` makes every check, including refusals and existing targets, and returns
+    the paths that would be copied without writing anything.
     """
     pack = read_pack(path)
     base = _root_of(path, root)
     target = Path(dest)
-    restricted = [f for f in pack.files if not f.redistributable]
-    if restricted and not skip_restricted:
-        lines = [f"{f.path} ({f.redistribution}; licence: {f.licence})" for f in restricted]
+    refused = export_refusals(pack)
+    if refused and not skip_restricted:
+        lines = [f"{p} ({reason})" for p, reason in refused.items()]
         raise PackError(
-            "export refused: these files are not marked 'allowed' for redistribution: "
+            "export refused: these files may not be redistributed: "
             + "; ".join(lines)
-            + ". Share pack.json alone, or pass --skip-restricted to copy only the allowed files"
+            + ". Share pack.json alone, or pass --skip-restricted to copy only the files that "
+            "may be"
         )
     plan = []
     for f in pack.files:
-        if not f.redistributable:
+        if f.path in refused:
             continue
         src = base / PurePosixPath(f.path)
         if not src.is_file():
@@ -807,6 +1070,8 @@ def export_pack(
     manifest_out = target / "pack.json"
     if manifest_out.exists():
         raise PackError(f"{manifest_out}: already exists; export never overwrites")
+    if dry_run:
+        return [f.path for f, _, _ in plan]
     copied: list[str] = []
     for f, src, out in plan:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -946,7 +1211,12 @@ def render_pack(pack: Pack) -> str:
             f"  {f.path}  [{f.role}, {f.format}]  rows={f.rows}  symbols={syms}  period={period}"
         )
         lines.append(f"    sha256 {f.sha256}")
-        lines.append(f"    redistribution: {f.redistribution}; licence: {f.licence}")
+        basis = f" ({f.basis})" if f.basis else ""
+        lines.append(f"    redistribution: {f.redistribution}{basis}; licence: {f.licence}")
+        if f.source:
+            lines.append(f"    source: {f.source}")
+        if f.derived_from:
+            lines.append(f"    derived from: {', '.join(f.derived_from)}")
     if pack.point_in_time:
         lines.append("point-in-time notes:")
         lines.extend(f"  - {n}" for n in pack.point_in_time)

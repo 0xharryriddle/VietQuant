@@ -330,9 +330,35 @@ def test_risky_bond_price_identities():
     # recovery raises the price, default risk lowers it
     assert risky_bond_price(curve, t, c, r, recovery=0.0) < got / 100.0
     assert got / 100.0 < risky_bond_price(HazardCurve.flat(0.0), t, c, r)
-    # short first coupon period: maturity 2.25 years, semi-annual -> first coupon at 0.25
-    stub = risky_bond_price(HazardCurve.flat(0.0), 2.25, c, 0.0)
-    assert stub == pytest.approx(1.0 + c * 2.25, abs=1e-15)
+    # between coupon dates: maturity 2.25 years, semi-annual -> five full coupons, the first at
+    # 0.25 (the dirty price of the promised flows; it used to pay a 0.25-year stub)
+    full = risky_bond_price(HazardCurve.flat(0.0), 2.25, c, 0.0)
+    assert full == pytest.approx(1.0 + 5 * c / 2, abs=1e-15)
+
+
+def test_risky_bond_between_coupon_dates_is_the_dirty_price():
+    # 6% semi-annual bond with 4.75 years left: full coupons of 3 at 0.25, 0.75, ..., 4.75.
+    # Closed forms for a flat hazard h and rate r: each promised flow is discounted at r + h,
+    # and the recovery leg is R * h / (r + h) * (1 - exp(-(r + h) T)).
+    r, t, c, face = 0.05, 4.75, 0.06, 100.0
+    times = [0.25 + 0.5 * i for i in range(10)]
+
+    def closed_form(h: float, rec: float) -> float:
+        k = r + h
+        return face * (
+            math.fsum(c / 2 * math.exp(-k * ti) for ti in times)
+            + math.exp(-k * t)
+            + (rec * h / k * -math.expm1(-k * t))
+        )
+
+    for h, rec in [(0.0, 0.4), (0.03, 0.0), (0.03, 0.4)]:
+        got = risky_bond_price(HazardCurve.flat(h), t, c, r, recovery=rec, face=face)
+        assert got == pytest.approx(closed_form(h, rec), rel=1e-14)
+    # the market dirty price of the default-free bond has zero spread (the stub convention gave
+    # -33.6 bp), and a dirty price at hazard 3% gives back 3%
+    assert bond_z_spread(closed_form(0.0, 0.0), t, c, r, face=face) == pytest.approx(0.0, abs=1e-12)
+    implied = bond_implied_hazard(closed_form(0.03, 0.4), t, c, r, face=face)
+    assert implied == pytest.approx(0.03, abs=1e-12)
 
 
 def test_implied_hazard_and_z_spread_round_trips():

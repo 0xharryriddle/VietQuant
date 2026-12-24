@@ -9,6 +9,9 @@ the two engines to the same fills on a whole tape; these tests pin the venue's o
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
 from test_runtime_sim import A, D, market_rules
 from test_simvenue_exchange_clock import MS, Probe, S, feed, q, send_buy, t
 
@@ -122,6 +125,76 @@ def test_a_print_is_matched_before_the_held_change_with_other_changes_in_between
     assert not probe.fills
     feed(rt, t(170, 170, "10", "1"))
     assert [f.quantity for f in probe.fills] == [D(1)]
+
+
+@pytest.mark.parametrize("side", [Side.BUY, Side.SELL])
+def test_a_quote_whose_best_price_moved_past_our_level_waits_for_the_prints_of_its_block(side):
+    """A block empties the level where 5 lots rest ahead of our order, so the best price in the
+    block's quote is already the next one, which drops our level from the depth.  The block's
+    print of 5 only brings us to the front; applied before it, the quote would empty the queue and
+    the print would fill us."""
+    price, past = ("10", {"bid": "9.9"}) if side is Side.BUY else ("10.1", {"ask": "10.2"})
+    rt, probe = build()
+    feed(rt, snapshot(0, 0, [("10", 5)], [("10.1", 5)]))
+    rt.submit_order("probe", A, side, D(1), "limit", D(price), "gtc")
+    feed(rt, q(50, 50, bid_size=5, ask_size=5))
+    feed(rt, q(100, 100, bid_size=5, **past), t(100, 101, price, "5"))
+    assert not probe.fills
+    feed(rt, t(160, 160, price, "1"))
+    assert [f.quantity for f in probe.fills] == [D(1)]
+
+
+@pytest.mark.parametrize("change_at", [0, 1, 2, 3])
+def test_every_print_of_a_block_runs_before_its_change_wherever_the_change_arrives(change_at):
+    """Prints of 2, 2 and 1 lots exactly empty the 5 ahead of us and the level shows 0.  Counting
+    a print after the clamp would fill the order; whichever message comes first, it waits."""
+    rt, probe = build()
+    resting_behind_five(rt, probe)
+    block = [t(100, 0, "10", "2"), t(100, 0, "10", "2"), t(100, 0, "10", "1")]
+    block.insert(change_at, delta(100, 0, "10", 0))
+    feed(rt, *(replace(e, ts_init=(100 + i) * MS) for i, e in enumerate(block)))
+    feed(rt, q(150, 150, bid="9.9", bid_size=5))
+    assert not probe.fills
+    feed(rt, t(160, 160, "10", "1"))
+    assert [f.quantity for f in probe.fills] == [D(1)]
+
+
+def test_blocks_of_two_instruments_open_at_once_are_held_apart():
+    """Both instruments: our 1-lot bid behind 5, a change of the level to 0 first, then prints of
+    3 and 2, the two blocks interleaved.  Neither order fills before a later print reaches it."""
+    rt, probe = build()
+    feed(rt, snapshot(0, 0, [("10", 5)], [("10.1", 5)]))
+    feed(rt, snapshot(0, 0, [("10", 5)], [("10.1", 5)], instrument=OTHER))
+    send_buy(rt, qty=1, price="10")
+    rt.submit_order("probe", OTHER, Side.BUY, D(1), "limit", D(10), "gtc")
+    feed(rt, q(50, 50, bid="10", bid_size=5), q(50, 50, bid="10", bid_size=5, instrument=OTHER))
+    feed(
+        rt,
+        delta(100, 100, "10", 0),
+        delta(100, 101, "10", 0, instrument=OTHER),
+        t(100, 102, "10", "3", instrument=OTHER),
+        t(100, 103, "10", "3"),
+        t(100, 104, "10", "2"),
+        t(100, 105, "10", "2", instrument=OTHER),
+    )
+    feed(
+        rt, q(150, 150, bid="9.9", bid_size=5), q(150, 150, bid="9.9", bid_size=5, instrument=OTHER)
+    )
+    assert not probe.fills
+    feed(rt, t(160, 160, "10", "1"), t(160, 160, "10", "1", instrument=OTHER))
+    assert sorted(f.instrument for f in probe.fills) == [A, OTHER]
+
+
+def test_a_cancel_sent_between_two_prints_of_a_block_leaves_nothing_to_fill():
+    """The level goes to 0 with prints of 3 and 2 (exactly the 5 ahead); we cancel after the
+    first print.  The second print empties the queue, it does not fill the order."""
+    rt, probe = build()
+    cid = resting_behind_five(rt, probe)
+    feed(rt, delta(100, 100, "10", 0), t(100, 101, "10", "3"))
+    rt.cancel_order(cid, "probe")  # reaches the exchange at 111 ms
+    feed(rt, t(100, 102, "10", "2"), q(150, 150, bid="9.9", bid_size=5), t(160, 160, "10", "1"))
+    assert not probe.fills
+    assert probe.states(cid)[-1] is S.CANCELED
 
 
 def test_a_request_reaching_the_exchange_sees_the_book_with_the_held_change_applied():

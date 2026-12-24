@@ -2,8 +2,8 @@
 
 Both are non-convex ("at most ``k`` non-zero weights, each at least ``m`` in absolute value"), so
 they wrap a *convex relaxation solver* ``solve(lower, upper) -> (value, weights, payload)`` that
-minimises the underlying objective for given per-asset bounds and raises ``ValueError`` when the
-bounds are infeasible.
+minimises the underlying objective for given per-asset bounds and raises
+:class:`~vietquant.portfolio._qp.InfeasibleError` when the bounds admit no portfolio.
 
 * **Exact branch-and-bound** (best-first).  A node fixes each asset to *free*, *zero*
   (``[0, 0]``), *positive* (``w ≥ m``) or *negative* (``w ≤ −m``).  The relaxation value is a
@@ -26,6 +26,8 @@ import itertools
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from vietquant.portfolio._qp import InfeasibleError
 
 _ZERO = 1e-9
 _FREE, _ZEROED, _POS, _NEG = 0, 1, 2, 3
@@ -79,7 +81,7 @@ class _Search:
         self.relaxations += 1
         try:
             out: tuple[float, Sequence[float], Any] | None = self.solve(lo, up)
-        except ValueError:
+        except InfeasibleError:  # any other failure is not evidence that the node is empty
             out = None
         self.cache[key] = out
         return out
@@ -173,12 +175,12 @@ def solve_cardinality(
             elif s.can_neg[i] and not s.can_pos[i]:
                 state0[i] = _NEG
             elif not (s.can_pos[i] or s.can_neg[i]):
-                raise ValueError(f"asset {i} cannot satisfy min_weight within its bounds")
+                raise InfeasibleError(f"asset {i} cannot satisfy min_weight within its bounds")
     if sum(1 for i in range(n) if not s.can_zero[i]) > k:
-        raise ValueError("max_assets is below the number of assets whose bounds exclude zero")
+        raise InfeasibleError("max_assets is below the number of assets whose bounds exclude zero")
     root = s.evaluate(state0)
     if root is None:
-        raise ValueError("infeasible: the constraints admit no portfolio")
+        raise InfeasibleError("infeasible: the constraints admit no portfolio")
     value, w, payload = root
     if s.feasible(w, state0):
         return CardinalityResult(
@@ -192,7 +194,7 @@ def solve_cardinality(
     best: tuple[float, Sequence[float], Any] | None = None if inc is None else inc[:3]
     if mode == "heuristic":
         if best is None:
-            raise ValueError("no feasible cardinality-constrained portfolio found")
+            raise InfeasibleError("no feasible cardinality-constrained portfolio found")
         return CardinalityResult(
             best[0], tuple(best[1]), best[2], False, s.relaxations,
             (f"cardinality: heuristic (top-{k} support + swap search, {s.relaxations} "
@@ -243,7 +245,7 @@ def solve_cardinality(
             else:
                 heapq.heappush(heap, (cv, next(counter), child, cw))
     if best is None:
-        raise ValueError("no feasible cardinality-constrained portfolio found")
+        raise InfeasibleError("no feasible cardinality-constrained portfolio found")
     if exhausted:
         note = f"cardinality: exact branch-and-bound, proven optimal ({s.relaxations} relaxations)"
     else:

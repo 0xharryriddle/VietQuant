@@ -54,11 +54,12 @@ A. stop touched on the first day after the entry (T+1)
   triggered trigger 23750: level touched, 23750
   released  released as market
   filled
+…
 ```
 
 (The script prints the output of all sections; the rest is below.) Read the life of the stop:
 - **emulated:** HOSE does not list `STOP` in its order types, so the engine keeps the stop on its own side. That is what a broker's conditional order does for you. Switch it off with `BacktestConfig(emulate_conditional=False)` and the stop of this bracket is rejected with `order type 'STOP' is not supported by vn.hose` (checked on this script).
-- **triggered on T+1, filled on T+2:** the low of Wednesday crossed 23,750, but the shares bought on Tuesday are not sellable until Thursday afternoon. The sell stays pending (it is not rejected) and fills as a market order at Thursday's open, 24,000: 250 VND below the stop. The warning counts the exits that met unsettled shares.
+- **triggered on T+1, filled on T+2:** the low of Wednesday crossed 23,750, but the shares bought on Tuesday are not sellable until Thursday afternoon. The sell stays pending (it is not rejected) and fills as a market order at Thursday's open, 24,000: 250 VND below the stop. Daily bars only carry the date, so the whole of Thursday counts as sellable; on intraday bars the sell would wait for the afternoon session, which opens at 13:00. The warning counts the exits that met unsettled shares.
 - The target (order 3) is cancelled because its sibling filled: the exits are an OUO group.
 
 ## 3. A gap through the stop
@@ -135,7 +136,12 @@ Selected numbers from the two summaries:
 
 On this series the exits cut winners short and add trades (and fees) without reducing drawdown much. That is a finding about this synthetic path, not about stops in general; the point is that it is now a measured number. Now read the `warnings` of `exits.json`:
 
+```bash
+python -c "import json; print(*json.load(open('exits.json'))['warnings'], sep='\n')"
+```
+
 ```text
+Simulated results on caller-supplied or synthetic data; not evidence of tradable performance, venue rules or execution quality.
 1 order(s) rejected: price 17000 is outside the daily band [14300, 16400]
 1 order(s) rejected: price 21800 is outside the daily band [18850, 21650]
 1 order(s) rejected: price 26350 is outside the daily band [22700, 26100]
@@ -143,9 +149,13 @@ On this series the exits cut winners short and add trades (and fees) without red
 1 order(s) rejected: trigger price 16150 is outside the daily band [16450, 18850]
 1 order(s) rejected: trigger price 7190 is outside the daily band [7290, 8370]
 10 exit/conditional order(s) waited for settlement before they could sell
+No dated universe supplied. Check membership and delistings for survivorship bias.
+No slippage model. Fill prices do not include a slippage adjustment.
 ```
 
-- **`price ... outside the daily band`:** a take-profit limit is checked against the band of the first day it can trade. In the first line the target (17,000) is above the ceiling (16,400) of the first day it could trade, because the stock fell after the entry. The order is rejected and the position keeps only its other exits.
+The first line and the last two are general: the results are simulated, there is no dated universe and there is no slippage model. The others are about the exits:
+
+- **`price ... outside the daily band`:** a take-profit limit is checked against the band of the first day it can trade. In the first rejection the target (17,000) is above the ceiling (16,400) of the first day it could trade, because the stock fell after the entry. The order is rejected and the position keeps only its other exits.
 - **`trigger price 16150 is outside the daily band [16450, 18850]`:** the stock gapped down so far that the stop is below the day's floor. The stop is rejected and **the position has no protection**. Real brokers behave the same way: a stop below the floor can never trigger. Check these lines on every run.
 - **short selling not allowed:** the strategy's own signal sold 20,000 shares that an exit had already sold. The signal and the exits both try to close the position, and the second sell would go short, which HOSE forbids. `exits` wraps the strategy; it does not tell the strategy that the position is gone.
 - **waited for settlement:** ten exits met shares that were not yet sellable.

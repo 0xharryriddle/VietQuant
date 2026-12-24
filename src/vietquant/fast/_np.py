@@ -7,8 +7,10 @@ try:
 except ModuleNotFoundError as exc:  # pragma: no cover - exercised only without numpy
     if exc.name != "numpy":
         raise
+    from vietquant.distribution import extra_install_command
+
     raise ModuleNotFoundError(
-        "vietquant.fast needs numpy; install vietquant[fast]", name="numpy"
+        f"vietquant.fast needs numpy; {extra_install_command('fast')}", name="numpy"
     ) from None
 
 __all__ = ["np"]

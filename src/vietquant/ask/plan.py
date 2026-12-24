@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from vietquant.ask.intents import (
+    DEFAULT_DAYS,
     INTENTS,
+    MAX_DAYS,
     build_draft,
     detect_lang,
     fold,
@@ -36,8 +38,6 @@ __all__ = [
 ]
 
 DEFAULT_SEED = 7
-DEFAULT_DAYS = 756
-MAX_DAYS = 3000
 MAX_SYMBOLS = 16
 MAX_BUDGET = 200
 ALLOWED_STEPS = (
@@ -304,8 +304,6 @@ def expected_trials(steps: tuple[Step, ...] | list[Step]) -> int:
                 total += 12
             else:
                 total += 1
-        elif tool == "stat_limit_hits":
-            total += 1
     return total
 
 
@@ -369,11 +367,16 @@ def finish_plan(
     recipe: str | None = None,
     options: dict[str, Any] | None = None,
     max_trials: int | None = None,
+    unused: Sequence[str] = (),
 ) -> ResearchPlan:
-    """Assemble a plan from an intent, its parameters and data hints (shared with recipes)."""
+    """Assemble a plan from an intent, its parameters and data hints (shared with recipes).
+
+    ``unused`` is wording of the question that no part of the plan took; the card says so."""
     options = dict(options or {})
     market = hints.get("market")
     draft = build_draft(intent, params, lang, market)
+    if unused:
+        draft.meta["unused"] = list(unused)
     spec: dict[str, Any] = {**draft.data}
     n_sym = hints.get("symbols_n")
     if n_sym and not hints.get("symbols"):
@@ -395,6 +398,15 @@ def finish_plan(
         spec.pop("symbols", None)
         spec["symbols"] = ["CSV"]  # replaced by the file's own symbols when it is loaded
     data = DataSpec.from_dict({**{"kind": "synthetic"}, **spec})
+    if data.kind == "synthetic" and draft.meta["test"] not in {"refused", "rules"}:
+        # No security master or sector universe is resolved from a free-text question.
+        # State the boundary even for a plausible ticker or a recognised exchange profile.
+        note = (
+            "Chỉ kiểm tra trên dữ liệu mô phỏng. Kết quả không trả lời cho cổ phiếu, ngành hay thị trường thật được nêu trong câu hỏi."
+            if lang == "vi"
+            else "Synthetic data only. This does not answer the question for any real security, sector or market named in it."
+        )
+        draft.meta["scope_limit"] = note
     steps = tuple(_check_step(i, t, a) for i, (t, a) in enumerate(draft.steps))
     budget = expected_trials(steps)
     if max_trials is not None:
@@ -404,11 +416,12 @@ def finish_plan(
         options["max_trials"] = max_trials
     if hints.get("days") is not None and not recipe:
         options.setdefault("days", hints["days"])
+    notes = (draft.meta.get("scope_limit"), unused_note(lang, unused))
     return ResearchPlan(
         question=question,
         lang=lang,
         intent=intent,
-        hypothesis=draft.hypothesis,
+        hypothesis=" ".join(filter(None, (draft.hypothesis, *notes))),
         rejection_rule=draft.rejection_rule,
         data=data,
         steps=steps,
@@ -418,6 +431,25 @@ def finish_plan(
         meta=draft.meta,
         options=options,
     )
+
+
+def unused_note(lang: str, unused: Sequence[str]) -> str:
+    """What to say about the lengths and rates of a question that its test has no use for."""
+    if not unused:
+        return ""
+    quoted = ", ".join(f"“{text}”" for text in unused)
+    if lang == "vi":
+        return f"Phần sau của câu hỏi không được dùng trong phép thử: {quoted}."
+    return f"This part of the question was not used in the test: {quoted}."
+
+
+def _check_market(market: str) -> None:
+    """Refuse a market id that no profile registers; the message lists the known ids."""
+    from vietquant.markets import list_markets
+
+    known = list_markets()
+    if market not in known:
+        raise AskError(f"market: unknown market {market!r}; choose from {known}")
 
 
 def plan_question(
@@ -443,6 +475,8 @@ def plan_question(
         raise AskError("question: longer than 500 characters")
     if lang is not None and lang not in ("vi", "en"):
         raise AskError("lang: vi or en")
+    if market is not None:
+        _check_market(market)
     lang = lang or detect_lang(question)
     options: dict[str, Any] = {}
     for key, value in (("days", days), ("market", market), ("csv", csv), ("pack", pack)):
@@ -475,6 +509,8 @@ def plan_question(
     )
     if parsed.intent == "advice":
         hints = {}
+    # a CSV or a pack is used whole, whatever length of data the question names
+    whole = (parsed.sample,) if parsed.sample and (hints.get("csv") or hints.get("pack")) else ()
     plan_seed = seed if seed is not None else hints.pop("seed", DEFAULT_SEED)
     hints.pop("seed", None)
     return finish_plan(
@@ -486,6 +522,7 @@ def plan_question(
         seed=plan_seed,
         options=options,
         max_trials=max_trials,
+        unused=(*whole, *parsed.unused),
     )
 
 

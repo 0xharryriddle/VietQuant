@@ -9,7 +9,9 @@ Security model
 --------------
 * binds ``127.0.0.1`` by default; any other host requires configured bearer tokens;
 * ``Authorization: Bearer <token>`` checked against sha256 digests in constant time
-  (:mod:`vietquant.server.auth`); roles ``read`` / ``trader`` per route;
+  (:mod:`vietquant.server.auth`); roles ``read`` / ``trader`` / ``risk`` and a permission per
+  route (re-arming a node's kill switch needs a ``risk`` token, so a server without tokens
+  cannot re-arm over HTTP);
 * head (16 KiB) and body (``max_body_bytes``) limits, connection and WebSocket caps, per-token
   token-bucket rate limits and a per-IP limiter for failed authentication;
 * CORS is off unless origins are configured; browsers' cross-site WebSocket upgrades are refused
@@ -162,7 +164,10 @@ class ServerConfig:
                 "(a reverse proxy) in front before exposing it beyond a trusted network"
             )
         if not len(self.tokens):
-            out.append("no tokens configured: every local client has the 'trader' role")
+            out.append(
+                "no tokens configured: every local client has the 'trader' role; re-arming a "
+                "node's kill switch needs a 'risk' token"
+            )
         if "*" in self.cors_origins:
             out.append("CORS allows any origin")
         return out

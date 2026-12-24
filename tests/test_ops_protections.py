@@ -143,6 +143,20 @@ def test_cooldown_in_sessions_uses_the_calendar():
         assert m.allows("AAA", free)[0]
 
 
+def test_cooldown_sessions_skip_the_cme_sunday_evening():
+    """CME trades on Sunday evening but books it on Monday: "2 sessions" after a Friday stop-out
+    lock through Monday, as on a weekday calendar."""
+    from vietquant.markets import get_market
+
+    cal = get_market("futures.cme").calendar
+    friday = to_ns(datetime(2025, 3, 7, 21, tzinfo=UTC))  # 15:00 Chicago
+    m = manager(CooldownPeriod("2 sessions"), calendar=cal, tz=cal.tz)
+    m.record_trade(ClosedTrade("AAA", "long", friday - HOUR, friday, 0.0, 0.0, "roi"))
+    tuesday = to_ns(datetime(2025, 3, 11, tzinfo=cal.tz))
+    assert not m.allows("AAA", tuesday - 1)[0]
+    assert m.allows("AAA", tuesday)[0]
+
+
 # ------------------------------------------------------------------ MaxDrawdown
 
 

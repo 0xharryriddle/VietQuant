@@ -14,6 +14,11 @@ from vietquant.core.identity import Observation, ResourceRef, latest_observation
 from vietquant.data.provenance import Citation
 from vietquant.macro.lags import default_lag, lag_for, validate_lag
 from vietquant.macro.model import FetchResult, MacroError, MacroPoint, SeriesMeta
+from vietquant.macro.providers.bea import BeaProvider
+from vietquant.macro.providers.bis import BisProvider
+from vietquant.macro.providers.bls import BlsProvider
+from vietquant.macro.providers.eurostat import EurostatProvider
+from vietquant.macro.providers.fed import FedProvider
 from vietquant.macro.store import MacroStore
 
 
@@ -341,6 +346,51 @@ def test_lags() -> None:
     with pytest.raises(MacroError):
         validate_lag({"M": True})  # type: ignore[dict-item]
     assert validate_lag({"M": 3}) == {"M": 3}
+
+
+# Regular first releases, read 2026-12-23 from each agency's release list (cited next to the
+# provider's publication_lag).  A date without a stated time counts as the end of that day.
+_PROVIDERS = {
+    "fed": FedProvider,
+    "eurostat": EurostatProvider,
+    "bis": BisProvider,
+    "bls": BlsProvider,
+    "bea": BeaProvider,
+}
+_RELEASES = [
+    # H.10, week of 2010-02-01, released Friday 2010-02-12 at 4:15 p.m. EST
+    ("fed", "D", "2010-02-01", utc(2010, 2, 12, 21, 15)),
+    # H.10, week of 2026-08-03, released Wednesday 2026-08-12 at 4:15 p.m. EDT
+    ("fed", "D", "2026-08-03", utc(2026, 8, 12, 20, 15)),
+    # H.8, week ending Wednesday 2025-12-17, released Monday 2025-12-29 at 4:15 p.m. EST
+    ("fed", "W", "2025-12-17", utc(2025, 12, 29, 21, 15)),
+    # Eurostat industrial production, releases 4-15042025-AP and 4-15102025-AP at 11:00 CEST
+    ("eurostat", "M", "2025-02", utc(2025, 4, 15, 9)),
+    ("eurostat", "M", "2025-08", utc(2025, 10, 15, 9)),
+    # Eurostat quarterly government debt: 2-21102025-BP at 11:00 CEST, then 2026-01-22
+    ("eurostat", "Q", "2025-Q2", utc(2025, 10, 21, 9)),
+    ("eurostat", "Q", "2025-Q3", utc(2026, 1, 23)),
+    # BIS release calendar: total credit for 2023-Q1, property prices for May 2026
+    ("bis", "Q", "2023-Q1", utc(2023, 9, 19)),
+    ("bis", "M", "2026-05", utc(2026, 8, 1)),
+    # BLS ECI for 2025-Q4 (moved by the 2026 lapse, still inside the lag), 8:30 a.m. EST
+    ("bls", "Q", "2025-Q4", utc(2026, 2, 10, 13, 30)),
+    # BEA advance GDP for 2026-Q3 and personal income for October 2026 at 8:30 a.m. EDT / EST
+    ("bea", "Q", "2026-Q3", utc(2026, 10, 29, 12, 30)),
+    ("bea", "M", "2026-10", utc(2026, 11, 25, 13, 30)),
+]
+
+
+@pytest.mark.parametrize(("name", "frequency", "period", "released"), _RELEASES)
+def test_estimated_dates_are_not_before_the_first_release(
+    store: MacroStore, name: str, frequency: str, period: str, released: datetime
+) -> None:
+    lag = _PROVIDERS[name].publication_lag
+    store.ingest(
+        result([pt(period, "1")], frequency=frequency), lag=lag, fetched_at=utc(2027, 1, 1)
+    )
+    [row] = store.revisions("fake:X", period)
+    assert row.pit == "estimated" and row.available_at >= released
 
 
 def test_open_readonly_reads_but_never_writes_or_creates(tmp_path: Path) -> None:

@@ -76,3 +76,29 @@ def test_a_resting_post_only_order_fills_as_a_maker_when_the_market_reaches_it()
     assert probe.last(cid).state is S.ACCEPTED and probe.fills == []
     rt.process([quote(3, bid="10.05", ask="10.1")])
     assert [(f.price, f.liquidity) for f in probe.fills] == [(D("10.05"), "maker")]
+
+
+def test_crossing_post_only_quotes_are_their_own_answer_not_venue_failures() -> None:
+    from test_runtime_risk import Probe, rules
+
+    from vietquant.runtime.events import WOULD_TAKE
+    from vietquant.runtime.kernel import Runtime
+    from vietquant.runtime.killswitch import KillConfig
+    from vietquant.runtime.venues.sim import SimulatedVenue
+
+    market = rules()
+    rt = Runtime(
+        rules=lambda _i: market,
+        venue=SimulatedVenue(lambda _i: market),
+        initial_cash=D(1_000_000),
+        killswitch=KillConfig(reject_rate=0.5, reject_min_orders=4),
+    )
+    probe = Probe()
+    rt.add_strategy(probe)
+    rt.start(0)
+    rt.process([quote(1, bid="9.9", ask="10.0")])
+    cids = [post_only(rt, Side.BUY, "10.0") for _ in range(5)]  # each would take the 10.0 ask
+    assert [(probe.last(c).state, probe.last(c).reason_code) for c in cids] == [
+        (S.REJECTED, WOULD_TAKE)
+    ] * 5
+    assert not rt.risk.killed  # 5 of 5 refused, none of them a venue failure

@@ -18,7 +18,9 @@ minus the permuted score, averaged over repeats and then folds; ``std_err`` is t
 error across folds.  Models come from a zero-argument factory (see
 :func:`vietquant.ml.model_factory`); fitting needs the ``[ml]`` extra, everything else is
 standard library.  ``mdi`` works on any fitted tree ensemble that exposes ``estimators_`` or
-``feature_importances_``.
+``feature_importances_``: a bagged ensemble is the mean over its members (AFML), each member
+resolved by the same rules; a boosted model weights each stage by its impurity decrease
+(scikit-learn's rule; LightGBM and XGBoost models, found by class ancestry, by total gain).
 """
 
 from __future__ import annotations
@@ -294,37 +296,62 @@ def _as_clusters(
 # --------------------------------------------------------------------------- MDI
 
 
-def _tree_vectors(model: Any, n_features: int) -> list[list[float]]:
+def _library(model: Any) -> str:
+    """``lightgbm``, ``xgboost`` or ``catboost`` when ``model`` derives from that library's
+    scikit-learn model class (a raw ``Booster`` does not), else ``""``."""
+    for cls in type(model).__mro__:
+        module = cls.__module__
+        if module in ("lightgbm.sklearn", "xgboost.sklearn") or module.startswith("catboost."):
+            return module.partition(".")[0]
+    return ""
+
+
+def _impurity_vectors(model: Any) -> list[list[float]]:
+    """Normalised impurity-decrease vectors of a fitted tree model; trees without a split are
+    left out (a stump never splits: it says nothing).
+
+    A bagged ensemble (a flat ``estimators_`` list of equally weighted members: random forest,
+    extra trees, bagging, voting) gives one vector per member, each member resolved by this same
+    rule and averaged over its own members.  Any other model gives one vector summed over its
+    trees or stages: a LightGBM or XGBoost model (found by class ancestry) its total split gain,
+    otherwise its ``feature_importances_`` (scikit-learn weights each gradient-boosting stage or
+    AdaBoost tree by its decrease; :class:`~vietquant.ml.ensemble.DoubleEnsemble` resolves its
+    sub-models by this rule).
+    """
+    library = _library(model)
     estimators = getattr(model, "estimators_", None)
-    vectors: list[list[float]] = []
-    if estimators is not None:
-        flat = estimators.ravel() if hasattr(estimators, "ravel") else list(estimators)
-        for tree in flat:
-            imp = getattr(tree, "feature_importances_", None)
-            if imp is None:
-                continue
-            vec = [float(v) for v in imp]
-            if sum(vec) > 0.0:  # a stump never splits: it says nothing
-                vectors.append(vec)
+    if library == "catboost":
+        raise ValueError("CatBoost exposes no impurity decrease; use mda or sfi")
+    if library == "lightgbm":
+        rows = [model.booster_.feature_importance(importance_type="gain")]
+    elif library == "xgboost":
+        booster = model.get_booster()
+        gains = booster.get_score(importance_type="total_gain")
+        names = booster.feature_names or [f"f{i}" for i in range(booster.num_features())]
+        rows = [[gains.get(name, 0.0) for name in names]]
+    elif isinstance(estimators, list) and not hasattr(model, "estimator_weights_"):
+        rows = []
+        for member in estimators:
+            if hasattr(member, "feature_importances_") and (inner := _impurity_vectors(member)):
+                rows.append([math.fsum(col) / len(inner) for col in zip(*inner, strict=True)])
     elif hasattr(model, "feature_importances_"):
-        vec = [float(v) for v in model.feature_importances_]
-        if sum(vec) > 0.0:
-            vectors.append(vec)
+        rows = [model.feature_importances_]
     else:
         raise ValueError(
             f"{type(model).__name__} is not a tree ensemble (no estimators_ or "
             "feature_importances_); use mda or sfi"
         )
+    vectors = [[float(v) for v in row] for row in rows]
+    return [[v / total for v in row] for row in vectors if (total := sum(row)) > 0.0]
+
+
+def _tree_vectors(model: Any, n_features: int) -> list[list[float]]:
+    vectors = _impurity_vectors(model)
     if not vectors:
         raise ValueError("the model has no splits; MDI is undefined")
     if any(len(v) != n_features for v in vectors):
         raise ValueError(f"model importances do not match {n_features} features")
     return vectors
-
-
-def _normalise(row: Sequence[float]) -> list[float]:
-    total = sum(row)
-    return [v / total for v in row] if total > 0.0 else list(row)
 
 
 def _mean_and_se(columns: list[list[float]]) -> tuple[list[float], list[float | None]]:
@@ -339,11 +366,17 @@ def _mean_and_se(columns: list[list[float]]) -> tuple[list[float], list[float | 
 def mdi(model: Any, features: Sequence[str]) -> Table:
     """Mean decrease in impurity of a fitted tree ensemble: ``feature, importance, std_err``.
 
-    Per-tree importances (trees without any split are ignored) are averaged and the result is
-    normalised to sum to 1; ``std_err`` is the standard error across trees (``None`` for a
-    single tree or LightGBM, which exposes only the ensemble vector).  In-sample and biased
-    towards correlated features: prefer :func:`mda` or :func:`clustered_mdi`.  Rows keep the
-    order of ``features``.
+    A bagged ensemble (random forest, extra trees, bagging, voting) averages each member's
+    normalised importances, trees without any split ignored (AFML), and ``std_err`` is the
+    standard error across its independent members; a member that is itself an ensemble is
+    resolved by these same rules.  A boosted model (gradient boosting, AdaBoost, LightGBM,
+    XGBoost, :class:`~vietquant.ml.ensemble.DoubleEnsemble`) sums each stage's impurity decrease,
+    so a late stage that fits little residual counts little; LightGBM and XGBoost models (and
+    their subclasses) use total split gain.  Its stages are fitted one on the other, not drawn
+    independently, so ``std_err`` is ``None``, as for a single tree.  CatBoost exposes no
+    impurity decrease and raises, as does a raw ``Booster``.  The result is normalised to sum
+    to 1.  In-sample and biased towards correlated features: prefer :func:`mda` or
+    :func:`clustered_mdi`.  Rows keep the order of ``features``.
     """
     vectors = _tree_vectors(model, len(features))
     cols = [[v[j] for v in vectors] for j in range(len(features))]
@@ -367,10 +400,11 @@ def clustered_mdi(
     """MDI summed within clusters: ``cluster, features, importance, std_err``.
 
     Each tree's importances are summed over the cluster's features before averaging, so the
-    cluster total does not depend on how many near-duplicate features share the credit.
+    cluster total does not depend on how many near-duplicate features share the credit.  Trees,
+    weights and ``std_err`` follow :func:`mdi` (``None`` for a boosted model).
     """
     groups = _as_clusters(clusters, features)
-    vectors = [_normalise(v) for v in _tree_vectors(model, len(features))]
+    vectors = _tree_vectors(model, len(features))
     pos = {f: i for i, f in enumerate(features)}
     cols = [[sum(v[pos[m]] for m in members) for v in vectors] for members in groups.values()]
     means, se = _mean_and_se(cols)

@@ -399,6 +399,35 @@ def test_numpy_engine_handles_missing_and_infinite_values():
     assert got[3] == pytest.approx((1 + 3) / 2) and got[1] == 1.0
 
 
+@pytest.mark.parametrize("engine", ["python", "numpy"])
+def test_regressions_keep_the_position_of_a_missing_bar(engine):
+    if engine == "numpy":
+        pytest.importorskip("numpy")
+    # Golden values from Qlib's own algorithm (qlib/data/_libs/rolling.pyx and expanding.pyx,
+    # ported line by line): a missing value keeps its slot in the window.  On 1, 3, NaN, 2, 6 the
+    # finite points sit at x = 0, 1, 3, 4: slope 9 / 10, R^2 = 81 / 140, the last residual
+    # 6 - (3 + 0.9 * 2) = 1.2.  Renumbering the four values 0..3 would give 1.4, 0.7, 0.9.
+    vals = [1.0, 3.0, None, 2.0, 6.0]
+    t = Table(
+        {
+            "symbol": ["X"] * 5,
+            "ts": [datetime(2024, 1, 1 + i, tzinfo=UTC) for i in range(5)],
+            "close": vals,
+        }
+    )
+
+    def values(text: str) -> list[float]:
+        return list(compile_expr(text).evaluate_panel(t, engine=engine).values[0])
+
+    for n in (5, 0):
+        assert values(f"Slope($close, {n})")[-1] == pytest.approx(0.9, rel=1e-12)
+        assert values(f"Rsquare($close, {n})")[-1] == pytest.approx(81 / 140, rel=1e-12)
+        assert values(f"Resi($close, {n})")[-1] == pytest.approx(1.2, rel=1e-12)
+    # window 3 on bars 1..3 = (3, NaN, 2): x = 0, 2, slope -0.5, residual 0 (Qlib's values)
+    assert values("Slope($close, 3)")[3] == pytest.approx(-0.5, rel=1e-12)
+    assert values("Resi($close, 3)")[3] == pytest.approx(0.0, abs=1e-12)
+
+
 def test_numpy_missing_raises_named_extra(monkeypatch):
     import builtins
 

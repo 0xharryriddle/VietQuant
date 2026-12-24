@@ -195,6 +195,74 @@ def test_audit_flags_lookahead_row():
     assert audit_lookahead([]) == []
 
 
+def test_audit_flags_superseded_value():
+    # EPS Q1 2024 announced 1.50, restated to 1.10, then 1.30 (the review's case 4)
+    q1 = date(2024, 3, 31)
+    store = FundamentalStore(
+        [
+            rec(q1, 1.50, utc(2024, 5, 1), "orig"),
+            rec(q1, 1.10, utc(2024, 8, 2), "r1"),
+            rec(q1, 1.30, utc(2025, 3, 16), "r2"),
+            rec(date(2024, 6, 30), 0.90, utc(2024, 8, 2), "orig"),
+            rec(q1, 2.0, utc(2024, 5, 1), "orig", symbol="BBB"),
+            rec(q1, 2.0, utc(2024, 8, 2), "r1", symbol="BBB"),  # restated, value unchanged
+        ]
+    )
+    rows = [
+        ("AAA", utc(2024, 7, 1), "eps", 1.50, utc(2024, 5, 1)),  # still the newest Q1 number
+        ("AAA", utc(2024, 9, 1), "eps", 1.50, utc(2024, 5, 1)),  # withdrawn on 2024-08-02
+        ("AAA", utc(2024, 9, 1), "eps", 1.10, utc(2024, 8, 2), q1),  # the restated number
+        ("AAA", utc(2025, 4, 1), "eps", 1.10, utc(2024, 8, 2)),  # withdrawn on 2025-03-16
+        ("BBB", utc(2024, 9, 1), "eps", 2.0, utc(2024, 5, 1)),  # the number did not change
+    ]
+    flagged = audit_lookahead(rows, store=store)
+    assert [(v.row, v.kind, v.period) for v in flagged] == [
+        (1, "superseded", q1),
+        (3, "superseded", q1),
+    ]
+    assert "restated to 1.1 (revision 'r1'" in flagged[0].detail
+    assert "restated to 1.3 (revision 'r2'" in str(flagged[1])
+    assert flagged[0].lead == timedelta(0)
+    assert audit_lookahead(rows) == []  # without the store only look-ahead is visible
+
+
+def test_audit_unsourced_checks_period():
+    q1, q2 = date(2024, 3, 31), date(2024, 6, 30)
+    filing = utc(2024, 7, 20)  # one filing reports both quarters
+    store = FundamentalStore([rec(q1, 1.5, filing), rec(q2, 2.0, filing)])
+    at = utc(2024, 8, 1)
+    as_q2 = {"symbol": "AAA", "ts": at, "field": "eps", "value": 1.5, "available_at": filing}
+    rows = [
+        ("AAA", at, "eps", 1.5, filing, q1),
+        {**as_q2, "period": q2},  # the Q1 number passed off as Q2
+        ("AAA", at, "eps", 1.5, filing),  # no period named: the value and instant exist
+    ]
+    flagged = audit_lookahead(rows, store=store)
+    assert [(v.row, v.kind, v.period) for v in flagged] == [(1, "unsourced", q2)]
+    with pytest.raises(ValueError, match="period must be a date"):
+        audit_lookahead([("AAA", at, "eps", 1.5, filing, "2024-03-31")], store=store)
+
+
+def test_revision_order_refuses_a_restatement_announced_first():
+    q1 = date(2024, 3, 31)
+    swapped = [rec(q1, 1.10, utc(2024, 5, 1), "r1"), rec(q1, 1.50, utc(2024, 8, 2), "orig")]
+    assert FundamentalStore(swapped).asof("AAA", "eps", utc(2024, 9, 1)).revision == "orig"
+    order = ("orig", "r1", "r2")
+    with pytest.raises(ValueError, match=r"revision 'orig' announced .*, after 'r1'"):
+        FundamentalStore(swapped, revision_order=order)
+    ordered = [rec(q1, 1.50, utc(2024, 5, 1), "orig"), rec(q1, 1.30, utc(2025, 3, 16), "r2")]
+    assert len(FundamentalStore(ordered, revision_order=order)) == 2  # a skipped label is fine
+    with pytest.raises(ValueError, match="'restated' is not in revision_order"):
+        FundamentalStore([rec(q1, 1.3, utc(2025, 3, 16), "restated")], revision_order=order)
+    with pytest.raises(ValueError, match="fundamentals csv: .*contradicts revision_order"):
+        load_fundamentals_csv(io.StringIO(CSV), revision_order=("r1", "orig"))
+    assert len(load_fundamentals_csv(io.StringIO(CSV), revision_order=("orig", "r1"))) == 2
+    with pytest.raises(ValueError, match="twice"):
+        FundamentalStore([], revision_order=("orig", "orig"))
+    with pytest.raises(ValueError, match="sequence of revision labels"):
+        FundamentalStore([], revision_order="orig")
+
+
 def test_join_never_leaks_random_lags():
     rng = random.Random(2024)
     for _ in range(25):

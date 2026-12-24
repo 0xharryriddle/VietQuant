@@ -1695,10 +1695,12 @@ _VN = (
         "HNX",
         "Sở Giao dịch Chứng khoán Hà Nội (HNX)",
         "The Hanoi Stock Exchange. Its stocks trade with a ±10% daily band and a 100 VND "
-        "tick; the VN30 futures also trade on its derivatives market.",
+        "tick up to the last HNX share session on 2026-12-23, and on HOSE from 2026-12-28. "
+        "The VN30 futures trade on its derivatives market.",
         "Sở Giao dịch Chứng khoán Hà Nội. Cổ phiếu trên HNX giao dịch với biên độ ±10% mỗi "
-        "ngày và bước giá 100 đồng; hợp đồng tương lai VN30 cũng giao dịch trên thị trường "
-        "phái sinh của sở này.",
+        "ngày và bước giá 100 đồng đến phiên giao dịch cổ phiếu cuối cùng của HNX ngày "
+        "2026-12-23; từ ngày 2026-12-28 chúng giao dịch trên HOSE. Hợp đồng tương lai VN30 "
+        "giao dịch trên thị trường phái sinh của sở này.",
         "",
         "hose upcom vn30f price_band",
     ),
@@ -1743,9 +1745,12 @@ _VN = (
         "First-day price band",
         "Biên độ ngày giao dịch đầu tiên",
         "A wider band for a stock's first listing day and for its first day back after a "
-        "suspension of 25 or more trading days: ±20% on HOSE, ±30% on HNX, ±40% on UPCoM.",
+        "suspension of 25 or more trading days on HOSE and HNX, or more than 25 trading days "
+        "without a trade on UPCoM (26 or more): ±20% on HOSE, ±30% on HNX, ±40% on UPCoM.",
         "Biên độ rộng hơn cho ngày giao dịch đầu tiên của cổ phiếu và ngày giao dịch trở lại sau "
-        "khi bị tạm ngừng từ 25 phiên trở lên: ±20% trên HOSE, ±30% trên HNX, ±40% trên UPCoM.",
+        "khi bị tạm ngừng từ 25 phiên trở lên trên HOSE và HNX, hoặc sau hơn 25 phiên liên tiếp "
+        "không có giao dịch trên UPCoM (từ 26 phiên trở lên): ±20% trên HOSE, ±30% trên HNX, "
+        "±40% trên UPCoM.",
         "",
         "price_band",
     ),

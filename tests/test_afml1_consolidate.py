@@ -25,7 +25,7 @@ from vietquant.data.consolidate import (
     information_bars,
 )
 from vietquant.data.io import resample_bars
-from vietquant.markets import get_market
+from vietquant.markets import futures, get_market
 from vietquant.tables import Table
 
 D = Decimal
@@ -188,6 +188,29 @@ def test_time_bars_auction_policies_and_break_prints():
     assert len(day) == 1 and day[0].volume == D(650) and day[0].ts_ns == at(14, 45)
     with pytest.raises(ValueError):
         TimeBars("1w", calendar=HOSE)
+
+
+def test_daily_time_bars_on_globex_are_trade_dates():
+    """CME books the Sunday evening, each 17:00 reopening and a holiday on the next business
+    day: two weeks of trades every 15 minutes make one daily bar per trade date, Thanksgiving Day
+    goes into Friday's bar and Friday closes early at 12:15."""
+    cal = futures.calendar()
+    ticks, day = [], date(2024, 11, 17)
+    while day <= date(2024, 11, 30):
+        t = datetime.combine(day, time(0), tzinfo=cal.tz)
+        while t.date() == day:
+            if any(s.start <= t.time() < s.end for s in cal.sessions(day)):
+                ticks.append((to_ns(t), "100", "1"))
+            t += timedelta(minutes=15)
+        day += timedelta(days=1)
+    bars = TimeBars("1d", symbol="ES", calendar=cal).feed(ticks)
+    closes = [datetime.fromtimestamp(b.ts_ns / 1e9, cal.tz) for b in bars]
+    days = [date(2024, 11, d) for d in (18, 19, 20, 21, 22, 25, 26, 27, 29)]
+    assert [c.date() for c in closes] == days
+    assert {c.time() for c in closes[:-1]} == {time(16)} and closes[-1].time() == time(12, 15)
+    assert bars[0].volume == 23 * 4  # Sunday 17:00 to Monday 16:00
+    # Wednesday evening, Thanksgiving to 12:00 and from 17:00, Friday to 12:15
+    assert bars[-1].volume == (7 + 12 + 7) * 4 + 49
 
 
 # ------------------------------------------------------------------------ count/volume/dollar

@@ -86,7 +86,7 @@ def _periods(frequency: str, start: str | None, end: str | None, today: date) ->
     return out
 
 
-def _canonical(frequency: str, period: str) -> str:
+def _canonical(frequency: str, period: object) -> str:
     text = str(period)
     if frequency == "A" and re.fullmatch(r"\d{4}", text):
         return text

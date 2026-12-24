@@ -16,13 +16,15 @@ which guarantees ``|mean(err) − α| <= (max(α_1, 1 − α_1) + γ) / (γ T)``
 empty one (``lower = upper = ŷ``), as in the paper.
 
 Causality: the interval for row ``t`` uses only scores and errors of rows whose outcome was
-known ``delay`` steps earlier (``delay = h`` for an ``h``-step-ahead forecast), so nothing
-here looks ahead.  The guarantee is on the long-run average miss rate; it says nothing
-about conditional coverage or interval width.
+known ``delay`` steps earlier (``delay = h`` for an ``h``-step-ahead forecast), or, when each
+row has its own release time, of rows released by then, so nothing here looks ahead.  The
+guarantee is on the long-run average miss rate; it says nothing about conditional coverage or
+interval width.
 """
 
 from __future__ import annotations
 
+import heapq
 import math
 from collections import deque
 from collections.abc import Sequence
@@ -97,12 +99,17 @@ def aci_run(
     window: int | None,
     warmup: int,
     one_sided: bool,
+    release: Sequence[int] | None = None,
 ) -> tuple[list[float | None], list[float | None], list[float], list[bool | None]]:
     """The ACI engine on rows grouped by non-decreasing integer ``times`` (internal API).
 
     Rows sharing a time get intervals from the same state; the rows of time ``τ`` are released
     into the calibration set (scores, and one ``α`` update with their mean error) once the
-    current time reaches ``τ + delay``.  A ``None`` actual (not realised yet) still gets an
+    current time reaches ``τ + delay``.  With ``release`` (one time per row, for outcomes that
+    are known at different lags), row ``r`` is released once the current time reaches
+    ``release[r]`` instead and ``delay`` is not used; the rows of one time released together
+    give one ``α`` update, in order of their time.  ``release[r] = times[r] + delay`` for every
+    row gives the same result as ``delay``.  A ``None`` actual (not realised yet) still gets an
     interval but is never scored.  ``one_sided`` scores ``y − ŷ`` and returns
     ``(−inf, ŷ + q]``; otherwise ``|y − ŷ|`` and ``[ŷ − q, ŷ + q]``.
     """
@@ -113,23 +120,36 @@ def aci_run(
     covered: list[bool | None] = [None] * n
     scores: deque[float] = deque(maxlen=window)
     pending: deque[tuple[int, list[int]]] = deque()
+    waiting: list[tuple[int, int, int]] = []  # (release time, row time, row) with ``release``
     a_t = alpha
+
+    def absorb(rows: Sequence[int]) -> None:
+        nonlocal a_t
+        errors = [covered[r] is False for r in rows if covered[r] is not None]
+        for r in rows:
+            y = actuals[r]
+            if y is not None:
+                diff = y - predictions[r]
+                scores.append(diff if one_sided else abs(diff))
+        if errors:
+            a_t += gamma * (alpha - sum(errors) / len(errors))
+
     i = 0
     while i < n:
         tau = times[i]
         j = i
         while j < n and times[j] == tau:
             j += 1
-        while pending and pending[0][0] + delay <= tau:
-            _, rows = pending.popleft()
-            errors = [covered[r] is False for r in rows if covered[r] is not None]
-            for r in rows:
-                y = actuals[r]
-                if y is not None:
-                    diff = y - predictions[r]
-                    scores.append(diff if one_sided else abs(diff))
-            if errors:
-                a_t += gamma * (alpha - sum(errors) / len(errors))
+        if release is None:
+            while pending and pending[0][0] + delay <= tau:
+                absorb(pending.popleft()[1])
+        else:
+            due: dict[int, list[int]] = {}
+            while waiting and waiting[0][0] <= tau:
+                _, origin, r = heapq.heappop(waiting)
+                due.setdefault(origin, []).append(r)
+            for origin in sorted(due):
+                absorb(due[origin])
         ready = len(scores) >= warmup
         if a_t >= 1.0:
             q = -math.inf if one_sided else 0.0
@@ -148,7 +168,11 @@ def aci_run(
                 lower[r], upper[r] = p - q, p + q
             if y is not None:
                 covered[r] = (y <= p + q) if one_sided else (p - q <= y <= p + q)
-        pending.append((tau, list(range(i, j))))
+        if release is None:
+            pending.append((tau, list(range(i, j))))
+        else:
+            for r in range(i, j):
+                heapq.heappush(waiting, (release[r], tau, r))
         i = j
     return lower, upper, alphas, covered
 

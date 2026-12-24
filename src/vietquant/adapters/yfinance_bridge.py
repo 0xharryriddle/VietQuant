@@ -6,8 +6,12 @@ convenience, not a production feed; prefer a licensed provider for anything you 
 
 ``bars`` asks for unadjusted prices (``auto_adjust=False``) so history does not change when a
 dividend is paid later (adjusted series leak future information into past bars).  Yahoo stamps a
-bar with its *start* in the exchange time zone; ``ts`` is start + interval in UTC (daily bars:
-start + 24 h).  Yahoo's depth limits apply: 1m about 7 days, other intraday 60 days, 1h 730 days.
+bar with its *start* in the exchange time zone; ``ts`` is start + interval in UTC.  A daily bar of
+a New York-zone symbol (US stocks, ETFs and indices) is stamped at 16:00 New York time of its
+date instead, the US daily close of :mod:`vietquant.data.sessions`, so the bar engine keeps its
+trading date; other daily bars keep start + 24 h (the ``"end"`` label of that module: normalize
+them with ``normalize_daily(bars, "end", market)``).  Yahoo's depth limits apply: 1m about 7
+days, other intraday 60 days, 1h 730 days.
 There is no streaming here (Yahoo's WebSocket is undocumented); ``stream`` raises.
 """
 
@@ -21,6 +25,8 @@ from typing import Any
 
 from vietquant.adapters import _global as g
 from vietquant.adapters.base import AdapterError, ProviderInfo
+from vietquant.data.sessions import daily_close
+from vietquant.distribution import extra_install_command
 from vietquant.runtime.events import Event
 from vietquant.tables import Table
 
@@ -32,7 +38,7 @@ def _yfinance() -> Any:
         import yfinance
     except ImportError:
         raise AdapterError(
-            "the yfinance adapter needs the providers extra: pip install 'vietquant[providers]'"
+            f"the yfinance adapter needs the providers extra: {extra_install_command('providers')}"
         ) from None
     return yfinance
 
@@ -52,7 +58,11 @@ def frame_rows(
         values = (o, h, low, c)
         if any(x != x for x in values):  # NaN: Yahoo's placeholder for a missing bar
             continue
-        close = stamp.to_pydatetime() + timedelta(seconds=seconds)
+        opened = stamp.to_pydatetime()
+        if seconds == 86400 and str(opened.tzinfo) == "America/New_York":
+            close = daily_close(opened.date(), "us")  # the session's close, not next midnight
+        else:
+            close = opened + timedelta(seconds=seconds)
         rows.append(
             (
                 close,
@@ -102,7 +112,7 @@ class YFinanceData:
         ),
         notes=(
             "Yahoo terms: personal use only; no redistribution; no SLA",
-            "unadjusted prices; ts = bar start + interval",
+            "unadjusted prices; ts = bar start + interval (New York daily bars: 16:00 ET close)",
         ),
     )
 

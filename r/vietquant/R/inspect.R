@@ -31,11 +31,11 @@ vq_inspect <- function(df, frequency = NULL) {
   report <- vq_try(bridge$inspect(data, frequency))
   structure(
     list(
-      summary = reticulate::py_to_r(report$summary),
+      summary = py_r(report$summary),
       symbols = table_to_df(report$symbols),
       issues = table_to_df(report$issues),
       coverage = table_to_df(report$coverage),
-      ok = isTRUE(reticulate::py_to_r(report$ok))
+      ok = isTRUE(py_r(report$ok))
     ),
     class = "vq_quality", py = list(report = report, data = data)
   )

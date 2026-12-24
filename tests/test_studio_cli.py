@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import csv
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
 from vietquant.cli.main import main
+from vietquant.studio.llm import LLMError
 
 
 def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
@@ -43,6 +45,32 @@ def test_market_report_round_trips_through_verify(
     code, stdout, _ = run(capsys, "verify", str(bundle))
     assert code == 1
     assert "FAIL" in stdout
+
+
+@pytest.mark.parametrize(
+    "report", [("market",), ("history",), ("myth", "ceiling_follow_through", "--n-random", "40")]
+)
+def test_a_report_says_that_the_model_did_not_rewrite_it(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    data: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    report: tuple[str, ...],
+) -> None:
+    def refuse(self, *args, **kwargs):
+        raise LLMError("LLM endpoint answered HTTP 404: no such model")
+
+    monkeypatch.setattr("vietquant.studio.llm.rewrite_thread", refuse)
+    monkeypatch.setenv("VIETQUANT_LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("VIETQUANT_LLM_MODEL", "m")
+    argv = (report[0], str(data), *report[1:], "--lang", "vi", "--out")
+    polished = tmp_path / "polished"
+    code, _, err = run(capsys, *argv, str(polished), "--llm")
+    assert code == 0 and "kept template draft: LLM endpoint answered HTTP 404: no such model" in err
+    # the words of the server are for the publisher, not for the readers of the article
+    assert "no such model" in (polished / "facts.json").read_text(encoding="utf-8")
+    assert "LLM" not in (polished / "article.vi.md").read_text(encoding="utf-8")
+    assert "LLM" not in run(capsys, *argv, str(tmp_path / "plain"))[2]
 
 
 def test_market_report_is_causal_in_the_as_of_day(
@@ -89,19 +117,23 @@ def test_history_report_verifies(
     assert run(capsys, "verify", str(bundle))[0] == 0
 
 
-def test_audit_report_from_returns(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+def test_audit_report_from_returns(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     returns = tmp_path / "returns.csv"
     rows = ["date,return"] + [
         f"2024-{1 + i // 20:02d}-{1 + i % 20:02d},{0.001 * ((i * 7) % 5 - 2)}" for i in range(200)
     ]
     returns.write_text("\n".join(rows) + "\n", encoding="utf-8")
     bundle = tmp_path / "audit"
-    code, _, err = run(
-        capsys, "audit", "--returns", str(returns), "--n-trials", "5", "--out", str(bundle)
-    )
-    assert code == 0, err
-    assert (bundle / "article.vi.md").is_file()
+    monkeypatch.setitem(sys.modules, "matplotlib", None)  # as if it were not installed
+    argv = ("audit", "--returns", str(returns), "--n-trials", "5", "--out", str(bundle))
+    code, _, err = run(capsys, *argv)
+    assert code == 0 and "warning: Images skipped: matplotlib is not installed" in err
+    assert "skipped" not in (bundle / "article.vi.md").read_text(encoding="utf-8")
     assert run(capsys, "verify", str(bundle))[0] == 0
+    with pytest.raises(SystemExit):  # an audit has no thread that a model could rewrite
+        run(capsys, *argv, "--llm")
 
 
 @pytest.mark.parametrize(

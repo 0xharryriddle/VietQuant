@@ -32,14 +32,22 @@ import threading
 import urllib.parse
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from vietquant.adapters import _global as g
 from vietquant.adapters._http import USER_AGENT, RateLimiter, request
 from vietquant.adapters._ws import RECONNECTED
-from vietquant.adapters.base import AdapterError, OrderRequest, ProviderInfo, credential
+from vietquant.adapters.base import (
+    AdapterError,
+    OrderRequest,
+    ProviderInfo,
+    RestoredOrder,
+    UnknownOutcome,
+    credential,
+)
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
     AccountEvent,
@@ -60,6 +68,7 @@ from vietquant.tables import Table
 TOKEN_ENV = "OANDA_PRACTICE_TOKEN"
 ACCOUNT_ENV = "OANDA_PRACTICE_ACCOUNT_ID"
 VENUE = "OANDA"
+_NEW_YORK = ZoneInfo("America/New_York")
 REST_URL = "https://api-fxpractice.oanda.com"
 STREAM_URL = "https://stream-fxpractice.oanda.com"
 _GRANULARITY = {
@@ -126,9 +135,10 @@ def parse_candles(
 
 
 def pricing_events(
-    message: dict[str, Any], ts_init: int, tradeable: dict[str, bool]
+    message: dict[str, Any], ts_init: int, tradeable: dict[str, tuple[bool, date]]
 ) -> list[Event]:
-    """Map a pricing-stream line to ``QuoteTick`` and, when tradeability flips, ``StatusEvent``.
+    """Map a pricing-stream line to ``QuoteTick`` and, when tradeability flips or a new day
+    starts (in New York, OANDA's day), ``StatusEvent``: a status holds for its day only.
 
     ``tradeable`` is the per-instrument state carried between calls.
     """
@@ -140,8 +150,9 @@ def pricing_events(
     bids, asks = message.get("bids") or [], message.get("asks") or []
     out: list[Event] = []
     flag = bool(message.get("tradeable"))
-    if tradeable.get(symbol) != flag:
-        tradeable[symbol] = flag
+    day = g.ns_to_datetime(ts_event).astimezone(_NEW_YORK).date()
+    if tradeable.get(symbol) != (flag, day):
+        tradeable[symbol] = (flag, day)
         out.append(
             StatusEvent(
                 ts_event=ts_event,
@@ -348,7 +359,7 @@ class OandaData:
             f"{self._stream}/v3/accounts/{_account_id()}/pricing/stream?"
             + urllib.parse.urlencode({"instruments": instruments})
         )
-        tradeable: dict[str, bool] = {}
+        tradeable: dict[str, tuple[bool, date]] = {}
         async for message in reconnecting_lines(
             url, auth_headers(), max_reconnects=self._max_reconnects
         ):
@@ -423,7 +434,12 @@ class _Tracked:
 
 
 class OandaPracticeBroker:
-    """OANDA practice broker: REST orders, transactions-stream events."""
+    """OANDA practice broker: REST orders, transactions-stream events.
+
+    A fill transaction carries no order size, so the broker remembers the size and filled
+    quantity of every order it sent; ``restore_orders`` does the same for the orders an earlier
+    run left working, so their later fills complete them instead of redefining their size.
+    """
 
     info = ProviderInfo(
         name="oanda-practice",
@@ -435,6 +451,7 @@ class OandaPracticeBroker:
         free_tier="free practice account with simulated money",
         extras=(),
         verified="",
+        time_in_force=("gtc", "day", "ioc", "fok"),
         notes=(
             "practice hosts only; the constructor rejects any other URL",
             "netting accounts only; hedged long+short positions raise",
@@ -481,9 +498,11 @@ class OandaPracticeBroker:
             price=order.price,
         )
         try:
-            await asyncio.to_thread(self._call, "POST", "/orders", body)
+            placed = await asyncio.to_thread(self._call, "POST", "/orders", body)
         except AdapterError as exc:
             status, detail = g.http_failure(exc)
+            if g.ambiguous_submit(exc, status):
+                raise UnknownOutcome(str(exc)) from None
             self._orders.pop(order.client_order_id, None)
             if status not in _REJECTIONS:
                 raise
@@ -502,10 +521,26 @@ class OandaPracticeBroker:
                     reason=g.json_message(detail),
                 )
             )
+        else:
+            if not isinstance(placed, dict) or "orderCreateTransaction" not in placed:
+                raise UnknownOutcome("OANDA submit reply lacks an order transaction")
 
     async def cancel(self, client_order_id: str) -> None:
         specifier = urllib.parse.quote("@" + client_order_id, safe="@")
         await asyncio.to_thread(self._call, "PUT", f"/orders/{specifier}/cancel")
+
+    def restore_orders(self, orders: Sequence[RestoredOrder]) -> None:
+        """Remember the size and filled quantity of the orders an earlier run left working."""
+        for order in orders:
+            _, symbol = split_instrument(order.instrument)
+            self._orders[order.client_order_id] = _Tracked(
+                instrument=instrument_id(VENUE, _instrument(symbol)),
+                side=order.side,
+                quantity=order.quantity,
+                order_type=order.order_type,
+                price=order.price,
+                filled=order.filled,
+            )
 
     async def account(self) -> AccountEvent:
         raw = (await asyncio.to_thread(self._call, "GET", "/summary"))["account"]
@@ -583,7 +618,7 @@ class OandaPracticeBroker:
         if kind == "ORDER_CANCEL":
             client = tx.get("clientOrderID")
             order = self._orders.get(client) if client else None
-            if order is None:  # the cancel transaction carries no instrument or size
+            if not client or order is None:  # the cancel carries no instrument or size
                 return [_gap_log(f"cancel of untracked order {tx.get('orderID')} ignored")]
             return [self._event(client, order, OrderState.CANCELED, ts_event, ts_init, tx)]
         if kind in ("MARKET_ORDER_REJECT", "LIMIT_ORDER_REJECT"):

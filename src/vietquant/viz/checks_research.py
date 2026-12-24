@@ -22,6 +22,7 @@ from vietquant.viz.dashboard import (
 
 KINDS = ("optimization", "factor", "hft", "event_study", "portfolio_opt")
 _VERDICTS = ("insufficient", "not_significant", "significant")
+_ELIGIBILITY = ("blocked", "limited", "eligible_within_record")
 _SIDES = ("buy", "sell")
 
 
@@ -195,6 +196,10 @@ def _check_optimization(p: Mapping[str, Any]) -> None:
         )  # fmt: skip
         if s["verdict"] not in _VERDICTS:
             raise _fail(f"study.verdict must be one of {', '.join(_VERDICTS)}")
+        # optional: payloads written before eligibility labels existed still render
+        if s.get("eligibility") is not None and s["eligibility"] not in _ELIGIBILITY:
+            raise _fail(f"study.eligibility must be one of {', '.join(_ELIGIBILITY)}")
+        _strings(s.get("eligibility_reasons", []), "study.eligibility_reasons")
         _strings(s.get("notes", []), "study.notes")
     if p["walk_forward"] is not None:
         _check_walk_forward(p["walk_forward"])

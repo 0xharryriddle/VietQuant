@@ -294,7 +294,7 @@ def evaluate_temporal_quality_policy(
         "policy": {
             "reject_on": list(checks),
             **({"minimum": policy["minimum"], "maximum": policy["maximum"]} if has_range else {}),
-            **({"expected_periods": list(expected)} if needs_periods else {}),
+            **({"expected_periods": list(expected)} if isinstance(expected, list) else {}),
             **({"max_ingestion_delay_us": max_delay} if needs_delay else {}),
         },
         "quality": quality,

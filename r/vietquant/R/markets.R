@@ -10,8 +10,11 @@
 #' @return A data frame with `id`, `name`, `currency`, `timezone`, `min_tick`,
 #'   `lot_size`, `odd_lot_allowed`, `band_pct` (fractional daily limit, `NA`
 #'   without one), `settlement_days`, `allow_short`, `commission_bps`,
-#'   `sell_tax_bps`, `multiplier`, `margin` (`NA` when not margined) and
-#'   `order_types` (comma separated). Decimal quantities arrive as doubles.
+#'   `sell_tax_bps`, `multiplier`, `margin` (`NA` when not margined),
+#'   `order_types` (comma separated), `suspended`, `suspended_from` and
+#'   `halt_reason` (`NA` while the market trades; `vn.hnx` reads suspended from
+#'   2026-12-24, when its shares moved to HOSE). Decimal quantities arrive as
+#'   doubles.
 #' @examples
 #' \dontrun{
 #' vq_markets()[, c("id", "lot_size", "band_pct", "settlement_days")]
@@ -19,7 +22,7 @@
 #' @export
 vq_markets <- function() {
   require_feature("vietquant.markets", "get_market", "vq_markets()")
-  columns_to_df(reticulate::py_to_r(vq_try(bridge$markets_table())))
+  columns_to_df(py_r(vq_try(bridge$markets_table())))
 }
 
 #' Describe one venue profile
@@ -28,8 +31,9 @@ vq_markets <- function() {
 #' @return A named list from the profile's `describe()`: `id`, `name`,
 #'   `currency`, `timezone`, `sessions`, the tick ladder `ticks` (pairs of
 #'   lower bound and tick), `lot_size`, `band_pct`, `settlement_days`, `fees`,
-#'   `order_types`, `multiplier`, `margin` and `notes`. Decimal values are
-#'   character strings, so they stay exact.
+#'   `order_types`, `multiplier`, `margin`, `notes`, `suspended`,
+#'   `suspended_from` and `halt_reason`. Decimal values are character strings,
+#'   so they stay exact.
 #' @examples
 #' \dontrun{
 #' vq_market("vn.hose")$lot_size
@@ -37,7 +41,7 @@ vq_markets <- function() {
 #' @export
 vq_market <- function(id) {
   require_feature("vietquant.markets", "get_market", "vq_market()")
-  reticulate::py_to_r(vq_try(bridge$market_describe(check_string(id, "id"))))
+  py_r(vq_try(bridge$market_describe(check_string(id, "id"))))
 }
 
 #' Daily price limits of a market
@@ -59,7 +63,7 @@ vq_price_limits <- function(id, reference) {
         (is.numeric(reference) && is.finite(reference))))) {
     stop("`reference` must be one price (a number or a decimal string)", call. = FALSE)
   }
-  out <- reticulate::py_to_r(vq_try(
+  out <- py_r(vq_try(
     bridge$price_limits(check_string(id, "id"), as.character(reference))
   ))
   c(floor = out$floor, ceiling = out$ceiling)
@@ -71,8 +75,8 @@ vq_price_limits <- function(id, reference) {
 #' holidays and, where modelled, special rules).
 #'
 #' @param id Profile id.
-#' @param start,end `Date` objects or ISO dates (`"2025-01-01"`); both bounds
-#'   are included.
+#' @param start,end `Date` objects, ISO dates (`"2025-01-01"`) or `POSIXct` (the
+#'   calendar day in the object's own time zone); both bounds are included.
 #' @return A `Date` vector.
 #' @examples
 #' \dontrun{
@@ -84,7 +88,7 @@ vq_trading_days <- function(id, start, end) {
   days <- vq_try(bridge$trading_days(
     check_string(id, "id"), check_date(start, "start"), check_date(end, "end")
   ))
-  days <- unlist(reticulate::py_to_r(days))
+  days <- unlist(py_r(days))
   if (is.null(days)) as.Date(character()) else as.Date(days)
 }
 
@@ -96,7 +100,7 @@ check_string <- function(x, what) {
 }
 
 check_date <- function(x, what) {
-  d <- tryCatch(as.Date(x), error = function(e) NA)
+  d <- tryCatch(local_date(x), error = function(e) NA)
   if (length(d) != 1L || is.na(d)) {
     stop("`", what, "` must be a Date or an ISO date string", call. = FALSE)
   }

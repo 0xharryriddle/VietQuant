@@ -68,8 +68,9 @@ def test_other_groups() -> None:
     assert len(regions.members("OED", date(2026, 1, 1))) == 38
     assert len(regions.members("APEC", date(2026, 1, 1))) == 21
     assert "PER" not in regions.members("APEC", date(1997, 1, 1))
-    assert "GBR" not in regions.members("CPTPP", date(2025, 2, 21))
-    assert "GBR" in regions.members("CPTPP", date(2025, 2, 22))
+    # MFAT: the UK accession protocol entered into force on 15 December 2024
+    assert "GBR" not in regions.members("CPTPP", date(2024, 12, 14))
+    assert "GBR" in regions.members("CPTPP", date(2024, 12, 15))
     assert len(regions.members("CPTPP", date(2026, 1, 1))) == 12
     assert "PHL" not in regions.members("RCEP", date(2023, 6, 1))
     assert len(regions.members("RCEP", date(2023, 6, 2))) == 15

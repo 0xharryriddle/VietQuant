@@ -73,6 +73,18 @@ def srv(tmp_path_factory):
 
     asset, events = synthetic_events(seed=3, duration_s=2)
     save_csv(events, workspace / "tape.csv", asset)
+    from datetime import UTC, datetime
+
+    from vietquant.data.bars import synthetic_universe
+
+    _, bars = synthetic_universe(
+        SYMS[:3], start=datetime(2020, 1, 1, tzinfo=UTC), periods=150, seed=3
+    )
+    rows = ["symbol,timestamp,open,high,low,close,volume"]
+    for b in bars:
+        stamp = datetime.fromtimestamp(b.ts_ns // 10**9, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows.append(f"{b.symbol},{stamp},{b.open},{b.high},{b.low},{b.close},{b.volume}")
+    (workspace / "bars.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     config = ServerConfig(
         port=0,
         tokens=TokenStore.parse(TOKENS),
@@ -297,6 +309,16 @@ def test_data_is_restricted(srv, path):
     assert call(srv, "POST", "/backtest", corp)[0] == 400
     params = {"name": "sma_crossover", "params": {"signals_file": "/etc/passwd"}}
     assert call(srv, "POST", "/audit/lookahead", {"config": dict(LAB, strategy=params)})[0] == 400
+
+
+@pytest.mark.parametrize("path", ["/optimize", "/walk-forward", "/audit/lookahead"])
+def test_searches_read_a_workspace_csv_and_refuse_one_outside(srv, path, tmp_path):
+    inside = call(srv, "POST", path, with_(path, config=dict(LAB, data={"csv": "bars.csv"})))
+    assert inside[0] == 200, inside[1]
+    (tmp_path / "bars.csv").write_text("symbol,timestamp,open,high,low,close,volume\n")
+    for name in (str(tmp_path / "bars.csv"), "../bars.csv", "missing.csv"):
+        refused = call(srv, "POST", path, with_(path, config=dict(LAB, data={"csv": name})))
+        assert refused[0] == 400, (name, refused[1])
 
 
 # ------------------------------------------------------------------------------ limits

@@ -24,8 +24,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from vietquant.backtest.orders import stop_level
 from vietquant.backtest.strategy import Context, Strategy
-from vietquant.core.domain import Fill, Trail, TrailKind
+from vietquant.core.domain import Fill, Side, Trail, TrailKind
 
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
@@ -118,7 +119,7 @@ class ExitStrategy(Strategy):
 
     def __init__(self, inner: Strategy, rules: ExitRules) -> None:
         super().__init__(**inner.params, exits=rules.as_dict())
-        self.name = inner.name  # type: ignore[misc]
+        self.name = inner.name
         self._inner = inner
         self._rules = rules
         self._entries: list[_Entry] = []
@@ -164,9 +165,11 @@ class ExitStrategy(Strategy):
         ids: list[int] = []
         stop_id = None
         if rules.stop_loss_pct is not None:
-            level = price * (_ONE - sign * rules.stop_loss_pct)
-            stop_id = ctx.stop(symbol, exit_qty, level, reduce_only=True, tag="exit:stop")
-            ids.append(stop_id)
+            raw = price * (_ONE - sign * rules.stop_loss_pct)
+            level = stop_level(Side.SELL if long else Side.BUY, raw, ctx.priced(symbol), price)
+            if level > 0:  # a share at one tick has no price below it to stop at
+                stop_id = ctx.stop(symbol, exit_qty, level, reduce_only=True, tag="exit:stop")
+                ids.append(stop_id)
         if rules.take_profit_pct is not None:
             limit = price * (_ONE + sign * rules.take_profit_pct)
             ids.append(ctx.order(symbol, exit_qty, limit=limit, reduce_only=True, tag="exit:tp"))

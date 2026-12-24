@@ -12,14 +12,17 @@ from vietquant.training.tasks import Draft, register
 
 @register("kelly_discrete", "sizing", 2, "Discrete Kelly fraction from trade returns")
 def _kelly(rng) -> Draft:
-    rs = returns(rng, 10, 0.004, 0.03)
-    while analytics.kelly_criterion(rs) is None:
+    # a 0.00% trade is neither a win nor a loss: the question would have to say how p counts it
+    while True:
         rs = returns(rng, 10, 0.004, 0.03)
-    k = analytics.kelly_criterion(rs)
+        k = analytics.kelly_criterion(rs)
+        if k is not None and 0.0 not in rs:
+            break
     wins = [r for r in rs if r > 0]
     losses = [r for r in rs if r < 0]
-    p = len(wins) / (len(wins) + len(losses))
+    p = len(wins) / len(rs)
     b = analytics.payoff_ratio(rs)
+    assert b is not None  # a defined Kelly fraction needs a win and a loss
     return Draft(
         {"returns": rs},
         "vietquant.analytics.kelly_criterion",
@@ -28,16 +31,20 @@ def _kelly(rng) -> Draft:
             t(
                 L,
                 f"Trade returns: {pct_list(rs, L)}. Compute the discrete Kelly fraction "
-                "p − (1 − p) / b, with b the average win over the absolute average loss.",
+                "p − (1 − p) / b, with p the share of winning trades and b the average win over "
+                "the absolute average loss.",
                 f"Lợi suất các lệnh: {pct_list(rs, L)}. Tính tỷ lệ Kelly rời rạc p − (1 − p) / b, "
-                "với b là lãi trung bình chia cho trị tuyệt đối lỗ trung bình.",
+                "với p là tỷ lệ lệnh lãi và b là lãi trung bình chia cho trị tuyệt đối lỗ trung "
+                "bình.",
             ),
             t(
                 L,
-                f"What Kelly fraction (discrete form) do these trade outcomes imply: "
-                f"{pct_list(rs, L)}?",
-                f"Các kết quả giao dịch sau hàm ý tỷ lệ Kelly (dạng rời rạc) bao nhiêu: "
-                f"{pct_list(rs, L)}?",
+                f"What Kelly fraction (discrete form p − (1 − p) / b: p the share of winning "
+                f"trades, b the average win over the absolute average loss) do these trade "
+                f"outcomes imply: {pct_list(rs, L)}?",
+                f"Các kết quả giao dịch sau hàm ý tỷ lệ Kelly (dạng rời rạc p − (1 − p) / b: p là "
+                f"tỷ lệ lệnh lãi, b là lãi trung bình chia cho trị tuyệt đối lỗ trung bình) bao "
+                f"nhiêu: {pct_list(rs, L)}?",
             ),
         ],
         lambda L: [

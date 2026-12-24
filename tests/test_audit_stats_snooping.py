@@ -261,3 +261,9 @@ def test_study_report_surfaces_the_new_statistics(tmp_path: Path) -> None:
     assert report.verdict == "not_significant"
     assert any("SPA" in note for note in report.notes)
     assert "SPA p" in report.format()
+    selection = study.report(include_snooping=False)
+    assert selection.snooping is None and selection.snooping_reason == "not requested"
+    assert selection.deflated_sharpe == report.deflated_sharpe
+    assert selection.pbo == report.pbo and selection.pbo_detail == report.pbo_detail
+    assert selection.verdict == report.verdict and selection.eligibility == report.eligibility
+    assert selection.eligibility_reasons == report.eligibility_reasons

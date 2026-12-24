@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -315,6 +317,229 @@ def test_the_runs_of_other_stamps_and_the_order_inside_a_run_are_kept() -> None:
         (ev.DEPTH, 20, 102),
         (ev.TRADE, 30, 99),
     ]
+
+
+def test_a_print_with_no_change_at_its_price_is_kept_once() -> None:
+    """A print at 101 and a change of the bid at 99 in one block: two events, not three."""
+    stream = [
+        _snap(0, [(99, 5)], [(101, 5)]),
+        _delta(20, Side.BUY, 99, 3, init=21),
+        _print(20, 101, 2, Side.BUY, init=22),
+    ]
+    tape = events_from_runtime(stream, UNIT, instrument=INST)
+    assert [(e.kind, e.price, e.qty) for e in tape if e.exch_ts == 20] == [
+        (ev.TRADE, 101, 2),
+        (ev.DEPTH, 99, 3),
+    ]
+
+
+def _arrived(block: list) -> list:
+    """``block`` stamped with local times in the order given (the order it arrived in)."""
+    return [replace(e, ts_init=e.ts_event + 10 + i) for i, e in enumerate(block)]
+
+
+def _bid_fills(stream, queue="risk_averse", qty=1) -> list[tuple[int, int]]:
+    """``(exch_ts, lots)`` of the fills of a ``qty``-lot bid at 99 that joins at local time 100."""
+    from vietquant.hft import HftBacktest, TimeInForce
+
+    tape = events_from_runtime(stream, UNIT, instrument=INST)
+    bt = HftBacktest(tape, UNIT, queue=queue, exchange="partial")
+    bt.elapse(100)
+    bt.submit_buy_ticks(1, 99, qty, TimeInForce.GTX)
+    while bt.elapse(1_000):
+        pass
+    return [(f.exch_ts, f.qty) for f in bt.finish().fills]
+
+
+def _stamp(tape, ts) -> list[tuple[int, int]]:
+    return [(e.kind, e.qty) for e in tape if e.exch_ts == ts]
+
+
+T, DEP = ev.TRADE, ev.DEPTH
+
+
+@pytest.mark.parametrize("change_at", [0, 1, 2, 3])
+def test_every_print_of_a_block_runs_before_its_change_and_empties_the_queue_once(
+    change_at,
+) -> None:
+    """Prints of 4, 4 and 2 lots sell the 10 lots ahead of our bid and the level shows 0: the
+    order is exactly at the front, so it fills only from a later print, wherever the change of
+    the level arrived in the block."""
+    block = [_print(1_000, 99, q, Side.SELL) for q in (4, 4, 2)]
+    block.insert(change_at, _delta(1_000, Side.BUY, 99, 0))
+    stream = [
+        _snap(0, [(99, 10)], [(101, 5)]),
+        *_arrived(block),
+        _delta(2_000, Side.BUY, 98, 1),
+        _print(3_000, 99, 1, Side.SELL),
+    ]
+    tape = events_from_runtime(stream, UNIT, instrument=INST)
+    assert _stamp(tape, 1_000) == [(T, 4), (T, 4), (T, 2), (DEP, 0)]
+    assert _bid_fills(stream) == [(3_000, 1)]
+
+
+@pytest.mark.parametrize("changes_at", [0, 1, 3])
+def test_the_end_state_sent_twice_takes_every_print_of_the_block(changes_at) -> None:
+    """Level 10, three 1-lot prints and the state at the end of the block twice (7 lots, as a
+    snapshot and the best bid and offer of one block show it): 7 lots stay ahead of our bid, so
+    a 7-lot print does not fill it and the next lot does."""
+    block = [_print(1_000, 99, 1, Side.SELL) for _ in range(3)]
+    block[changes_at:changes_at] = [_delta(1_000, Side.BUY, 99, 7), _delta(1_000, Side.BUY, 99, 7)]
+    stream = [
+        _snap(0, [(99, 10)], [(101, 5)]),
+        *_arrived(block),
+        _print(2_000, 99, 7, Side.SELL),
+        _print(3_000, 99, 1, Side.SELL),
+    ]
+    tape = events_from_runtime(stream, UNIT, instrument=INST)
+    assert _stamp(tape, 1_000) == [(T, 1), (T, 1), (T, 1), (DEP, 7), (DEP, 7)]
+    assert _bid_fills(stream) == [(3_000, 1)]
+
+
+@pytest.mark.parametrize("prints", [(4,), (1, 1, 1, 1)])
+def test_a_level_refilled_in_its_block_still_counts_every_print_once(prints) -> None:
+    """Level 11, 4 lots traded and 2 lots added in one block, whose end state (9) comes twice
+    and first: 7 of the 11 lots ahead of our bid are left, not 9 less the prints."""
+    block = [_delta(1_000, Side.BUY, 99, 9), _delta(1_000, Side.BUY, 99, 9)]
+    block += [_print(1_000, 99, q, Side.SELL) for q in prints]
+    stream = [
+        _snap(0, [(99, 11)], [(101, 5)]),
+        *_arrived(block),
+        _print(2_000, 99, 7, Side.SELL),
+        _print(3_000, 99, 1, Side.SELL),
+    ]
+    assert _bid_fills(stream) == [(3_000, 1)]
+
+
+def test_a_change_after_each_match_keeps_the_print_it_shows_in_front_of_it() -> None:
+    """A book built from orders sends the level after each match: 11 -> 10 -> 9 -> 8 for three
+    1-lot prints.  Whichever arrives first, each print goes right before its change."""
+    changes = [_delta(1_000, Side.BUY, 99, q) for q in (10, 9, 8)]
+    prints = [_print(1_000, 99, 1, Side.SELL) for _ in range(3)]
+    for block in (changes + prints, prints + changes):
+        stream = [_snap(0, [(99, 11)], [(101, 5)]), *_arrived(block)]
+        tape = events_from_runtime(stream, UNIT, instrument=INST)
+        assert _stamp(tape, 1_000) == [(T, 1), (DEP, 10), (T, 1), (DEP, 9), (T, 1), (DEP, 8)]
+
+
+def test_a_level_that_moves_and_comes_back_keeps_each_print_at_its_own_change() -> None:
+    """Level 10: 3 lots traded (7), 3 added (10), 3 traded (7), a change after each.  The first
+    change shows the size the last one will, yet only the first print is behind it."""
+    changes = [_delta(1_000, Side.BUY, 99, q) for q in (7, 10, 7)]
+    prints = [_print(1_000, 99, 3, Side.SELL) for _ in range(2)]
+    for block in (changes + prints, prints + changes):
+        stream = [_snap(0, [(99, 10)], [(101, 5)]), *_arrived(block)]
+        tape = events_from_runtime(stream, UNIT, instrument=INST)
+        assert _stamp(tape, 1_000) == [(T, 3), (DEP, 7), (DEP, 10), (T, 3), (DEP, 7)]
+
+
+def test_an_iceberg_refill_reported_with_its_match_leaves_the_print_in_front() -> None:
+    """Level 10: 3 lots traded and 1 shown again in one message (8), then 1 added (9).  No
+    change falls by the print, and the last one is a rise: the print belongs before the fall, so
+    7 lots are left ahead of our bid and it fills after 8 more lots."""
+    block = [_delta(1_000, Side.BUY, 99, 8), _delta(1_000, Side.BUY, 99, 9)]
+    stream = [
+        _snap(0, [(99, 10)], [(101, 5)]),
+        *_arrived([*block, _print(1_000, 99, 3, Side.SELL)]),
+        _print(2_000, 99, 6, Side.SELL),
+        _print(3_000, 99, 1, Side.SELL),
+        _print(4_000, 99, 1, Side.SELL),
+    ]
+    assert _bid_fills(stream) == [(4_000, 1)]
+
+
+def test_a_print_that_arrives_after_the_next_blocks_change_is_counted_once() -> None:
+    """The print that empties the 10 lots ahead of our bid is delivered after a change of the
+    next block: it still runs before its own block's change, and only a later print fills us."""
+    late = [
+        _delta(1_000, Side.BUY, 99, 0, init=1_010),
+        _delta(1_100, Side.BUY, 98, 1, init=1_110),
+        _print(1_000, 99, 10, Side.SELL, init=1_120),
+    ]
+    stream = [_snap(0, [(99, 10)], [(101, 5)]), *late, _print(2_000, 99, 1, Side.SELL)]
+    assert _bid_fills(stream) == [(2_000, 1)]
+
+
+def test_without_a_known_level_all_prints_of_the_stamp_go_first() -> None:
+    """Prints of 4 and 2 lots and the level going to 6, then 0.  At a known level of 10, 6 is
+    what the 4-lot print leaves, so the 2-lot print waits for the 0.  When the level was never
+    seen, or a quote without a bid dropped it, both prints go first."""
+    block = _arrived(
+        [
+            _delta(1_000, Side.BUY, 99, 6),
+            _delta(1_000, Side.BUY, 99, 0),
+            _print(1_000, 99, 4, Side.SELL),
+            _print(1_000, 99, 2, Side.SELL),
+        ]
+    )
+    known = [_snap(0, [(99, 10)], [(101, 5)]), *block]
+    unseen = [_snap(0, [(98, 10)], [(101, 5)]), *block]
+    dropped = [*known[:1], _quote(500, None, (101, 5)), *block]
+    order = [
+        _stamp(events_from_runtime(s, UNIT, instrument=INST), 1_000)
+        for s in (known, unseen, dropped)
+    ]
+    assert order[0] == [(T, 4), (DEP, 6), (T, 2), (DEP, 0)]
+    assert order[1] == order[2] == [(T, 4), (T, 2), (DEP, 6), (DEP, 0)]
+
+
+def _queue_stream(seed: int, cancels: bool) -> tuple[list, list[tuple[int, int]]]:
+    """A bid level at 99 built from orders, and the exact fills of a 5-lot bid that joins behind
+    its 20 lots at the start.  Each exchange stamp has one to four actions: orders added at the
+    back, sells executed from the front and, with ``cancels``, orders behind ours cancelled.  The
+    level is sent after each action (a book built from orders) or once or twice at the end of
+    the stamp (a snapshot, a best bid and offer), and the prints and the changes arrive in a
+    random interleaving.  Our bid is not on the feed: it fills by the volume that trades past
+    the 20 lots ahead of it."""
+    rng = random.Random(seed)
+    ahead, behind, volume, filled = 20, 0, 0, 0
+    stream: list = [_snap(0, [(99, 20)], [(101, 50)])]
+    fills: list[tuple[int, int]] = []
+    for b in range(1, 301):
+        ts = b * 1_000
+        prints: list = []
+        changes: list = []
+        each, start = rng.random() < 0.5, ahead + behind
+        for _ in range(rng.randint(1, 4)):
+            level, u = ahead + behind, rng.random()
+            if u < 0.5 and level > 1:
+                qty = rng.randint(1, min(level - 1, 6))
+                prints.append(_print(ts, 99, qty, Side.SELL))
+                eaten = min(ahead, qty)
+                ahead, behind, volume = ahead - eaten, behind - (qty - eaten), volume + qty
+                now = min(5, max(0, volume - 20))
+                if now > filled:
+                    fills.append((ts, now - filled))
+                    filled = now
+            elif u < 0.8 or not cancels or not behind:
+                behind += rng.randint(1, 5)
+            else:
+                behind -= rng.randint(1, behind)
+            if each:
+                changes.append(_delta(ts, Side.BUY, 99, ahead + behind))
+        if not each and ahead + behind != start:
+            changes += [_delta(ts, Side.BUY, 99, ahead + behind)] * rng.randint(1, 2)
+        merged = []
+        while prints or changes:
+            source = prints if prints and (not changes or rng.random() < 0.5) else changes
+            merged.append(source.pop(0))
+        stream += _arrived(merged)
+    return stream, fills
+
+
+@pytest.mark.parametrize(
+    ("queue", "cancels"),
+    [("risk_averse", True), ({"model": "prob", "fn": "power", "n": 2.0}, False)],
+)
+@pytest.mark.parametrize("seed", range(1, 31))
+def test_an_order_at_a_known_place_in_a_true_queue_gets_exactly_its_fills(seed, queue, cancels):
+    """Risk-averse treats every decrease that is not a print as a cancellation behind us, the
+    probability queue splits it; with cancellations only behind us (risk-averse) or none (the
+    probability queue) either knows the queue exactly, so the fills are exact, whatever shape
+    the changes come in and whichever message arrives first."""
+    stream, fills = _queue_stream(seed, cancels)
+    assert fills  # not vacuous
+    assert _bid_fills(stream, queue, qty=5) == fills
 
 
 def test_a_real_local_inversion_between_exchange_stamps_is_still_disorder() -> None:

@@ -16,14 +16,16 @@ subclass by overriding :meth:`OptimizedPortfolio.expected_returns`).
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
 from vietquant.backtest.strategy import Context, Strategy
+from vietquant.portfolio._qp import InfeasibleError
 from vietquant.portfolio.discrete import discrete_allocation
 from vietquant.portfolio.estimators import covariance_estimators, estimate_covariance_ext
-from vietquant.portfolio.meanrisk import OBJECTIVES, SCENARIO_OPTIMIZERS
+from vietquant.portfolio.meanrisk import OBJECTIVES, SCENARIO_OPTIMIZERS, _highest_return
 from vietquant.portfolio.optimize import OPTIMIZERS, Constraints, optimize, optimizers
 from vietquant.portfolio.riskmeasures import MEASURES, _builtin_measure, risk_measures
 
@@ -254,8 +256,7 @@ class OptimizedPortfolio(Strategy):
         self._since = None
         self._last = {}
         if (
-            self._long_only
-            and self._max_weight is not None
+            self._max_weight is not None
             and self._max_weight * len(self._universe) < self._gross - 1e-12
         ):
             raise ValueError("max_weight times the number of symbols is below gross")
@@ -264,6 +265,13 @@ class OptimizedPortfolio(Strategy):
                 missing = sorted(set(members) - set(self._universe))
                 if missing:
                     raise ValueError(f"group {gname!r} names unknown symbols: {', '.join(missing)}")
+        groups, group_bounds = self._present_groups(self._universe)
+        allowed = self._placeable(self._universe, groups, group_bounds)
+        if allowed < self._gross:
+            raise ValueError(
+                f"the position caps allow {allowed:.4g} of the gross target {self._gross:g} "
+                "even with every symbol"
+            )
 
     def on_bar(self, ctx: Context) -> None:
         if self._since is not None:
@@ -309,21 +317,38 @@ class OptimizedPortfolio(Strategy):
                 **({"lam": self._lambda} if self._covariance == "ewma" else {}),
             )
         )
-        extra = self._extra_constraints(names)
         current = [self._last.get(s, 0.0) for s in names]
+        groups, group_bounds = self._present_groups(names)
+        # fewer eligible symbols than the universe (late listing, a halt): the caps may not
+        # reach the gross target; the rest stays in cash and the run records how much
+        budget = self._placeable(names, groups, group_bounds)
+        if budget < self._gross:
+            ctx.record(cash_from_caps=self._gross - budget)
+        # weight of a symbol that left (it is sold) must be bought elsewhere, so the hard
+        # turnover limit bounds the trading on top of that shortfall
+        max_turnover = (
+            self._max_turnover + abs(budget - math.fsum(current))
+            if self._max_turnover is not None and self._last
+            else None
+        )
         if self._long_only:
             upper = self._max_weight if self._max_weight is not None else max(1.0, self._gross)
             constraints = (
                 Constraints(
                     long_only=True,
                     upper=upper,
-                    budget=self._gross,
+                    budget=budget,
                     current=current,
                     turnover_penalty=self._tau,
-                    **extra,
+                    max_assets=self._max_assets,
+                    min_weight=self._min_weight,
+                    max_turnover=max_turnover,
+                    l2=self._l2,
+                    groups=groups,
+                    group_bounds=group_bounds,
                 )
                 if self._optimizer in _SOLVER_BASED or scenario
-                else Constraints(long_only=True, upper=upper, budget=self._gross)
+                else Constraints(long_only=True, upper=upper, budget=budget)
             )
         else:
             cap = self._max_weight if self._max_weight is not None else 1.0
@@ -331,11 +356,16 @@ class OptimizedPortfolio(Strategy):
                 long_only=False,
                 lower=-cap,
                 upper=cap,
-                budget=self._gross,
+                budget=budget,
                 max_gross=self._max_gross,
                 current=current,
                 turnover_penalty=self._tau,
-                **extra,
+                max_assets=self._max_assets,
+                min_weight=self._min_weight,
+                max_turnover=max_turnover,
+                l2=self._l2,
+                groups=groups,
+                group_bounds=group_bounds,
             )
         options: dict[str, object] = {}
         mu = None
@@ -344,52 +374,79 @@ class OptimizedPortfolio(Strategy):
         if scenario:
             window = rows[-self._window :] if self._window else rows
             measure = self._measure
-            if self._optimizer == "mean_risk":
+            if self._optimizer in ("mean_risk", "risk_budget"):
                 options["measure"] = measure
+            if self._optimizer == "mean_risk":
                 options["objective"] = self._objective
                 options["risk_aversion"] = self._gamma
             options["level"] = self._confidence
             if self._optimizer == "mean_risk" and self._objective != "min_risk":
                 mu = self.expected_returns(window)
-            alloc = optimize(
-                self._optimizer, None, mu=mu, constraints=constraints, names=names,
-                returns=window, **options,
-            )  # fmt: skip
-            return alloc.as_dict()
-        if self._optimizer in ("mean_variance", "max_sharpe") or self._optimizer not in OPTIMIZERS:
+            rows = window
+        elif (
+            self._optimizer in ("mean_variance", "max_sharpe") or self._optimizer not in OPTIMIZERS
+        ):
             mu = self.expected_returns(rows)
-        alloc = optimize(
-            self._optimizer, cov, mu=mu, constraints=constraints, names=names, returns=rows,
-            **options,
-        )  # fmt: skip
+        try:
+            alloc = optimize(
+                self._optimizer, cov, mu=mu, constraints=constraints, names=names, returns=rows,
+                **options,
+            )  # fmt: skip
+        except ValueError as exc:
+            raise ValueError(
+                f"optimized_portfolio: no target weights at {ctx.now:%Y-%m-%d %H:%M} UTC: {exc}"
+            ) from exc
         return alloc.as_dict()
 
-    def _extra_constraints(self, names: Sequence[str]) -> dict[str, object]:
-        """Cardinality, minimum position, hard turnover, L2 and group constraints restricted to
-        the symbols that have enough history at this rebalance."""
-        out: dict[str, object] = {}
-        if self._max_assets is not None:
-            out["max_assets"] = self._max_assets
-        if self._min_weight is not None:
-            out["min_weight"] = self._min_weight
-        if self._max_turnover is not None and self._last:
-            out["max_turnover"] = self._max_turnover
-        if self._l2:
-            out["l2"] = self._l2
-        if self._groups is not None and self._group_bounds is not None:
-            present = set(names)
-            groups: dict[str, list[str]] = {}
-            bounds: dict[str, tuple[float | None, float | None]] = {}
-            for gname, members in self._groups.items():
-                kept = [s for s in members if s in present]
-                if kept:
-                    groups[gname] = kept
-                    lo, hi = self._group_bounds[gname]
-                    bounds[gname] = (lo, hi)
-            if groups:
-                out["groups"] = groups
-                out["group_bounds"] = bounds
-        return out
+    def _placeable(
+        self,
+        names: Sequence[str],
+        groups: dict[str, Sequence[str | int]] | None,
+        group_bounds: dict[str, tuple[float | None, float | None]] | None,
+    ) -> float:
+        """``gross``, or what the position caps (``max_weight``, ``max_assets``, group upper
+        bounds) allow over ``names`` when that is less."""
+        cap = self._max_weight
+        if cap is None:
+            cap = max(1.0, self._gross) if self._long_only else 1.0
+        held = len(names) if self._max_assets is None else min(len(names), self._max_assets)
+        total = min(self._gross, cap * held)
+        if groups is not None:
+            limits = Constraints(
+                long_only=self._long_only,
+                lower=0.0 if self._long_only else -cap,
+                upper=cap,
+                budget=total,
+                cash=True,
+                groups=groups,
+                group_bounds=group_bounds,
+            )
+            # without group floors that cannot be met (the optimiser reports those)
+            with contextlib.suppress(InfeasibleError):
+                reached = _highest_return([1.0] * len(names), limits, (), names).objective
+                assert reached is not None
+                total = reached
+        return total if total < self._gross - 1e-12 else self._gross
+
+    def _present_groups(
+        self, names: Sequence[str]
+    ) -> tuple[
+        dict[str, Sequence[str | int]] | None, dict[str, tuple[float | None, float | None]] | None
+    ]:
+        """The groups and their bounds restricted to the symbols that have enough history at
+        this rebalance; ``(None, None)`` when no group keeps a member."""
+        if self._groups is None or self._group_bounds is None:
+            return None, None
+        present = set(names)
+        groups: dict[str, Sequence[str | int]] = {}
+        bounds: dict[str, tuple[float | None, float | None]] = {}
+        for gname, members in self._groups.items():
+            kept = [s for s in members if s in present]
+            if kept:
+                groups[gname] = kept
+                lo, hi = self._group_bounds[gname]
+                bounds[gname] = (lo, hi)
+        return (groups, bounds) if groups else (None, None)
 
     def _rebalance_discrete(self, ctx: Context, weights: dict[str, float]) -> None:
         """Whole-lot targets: allocate current equity over ``weights`` with the instruments'

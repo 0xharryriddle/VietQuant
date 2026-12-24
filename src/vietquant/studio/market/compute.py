@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 
 from vietquant.analytics import annualized_volatility
 from vietquant.studio.facts import FactSheet, format_value
-from vietquant.studio.panel import MarketDataset, adjusted_closes, daily_returns
+from vietquant.studio.panel import MarketDataset, above, adjusted_closes, daily_returns
 
 VENUES = ("HOSE", "HNX", "UPCOM")
 MA_WINDOWS = (20, 50, 200)
@@ -154,7 +154,7 @@ def _ma_above(
                 mean = (prefix[i + 1] - prefix[i + 1 - w]) / w
                 slot = out[w][day]
                 slot[1] += 1
-                if level > mean:
+                if above(level, mean):
                     slot[0] += 1
     return out
 
@@ -176,10 +176,8 @@ def _vol_percentile(returns: Sequence[float]) -> tuple[float | None, float | Non
     return current, sum(1 for v in vols if v <= current + 1e-15) / len(vols)
 
 
-def _regime(
-    index_rows: list[tuple[date, float]], as_of: date
-) -> tuple[dict[date, int], str | None]:
-    """Online jump-model state per index date (fit on history <= ``as_of``) or a skip note."""
+def _regime(index_rows: list[tuple[date, float]], as_of: date) -> tuple[dict[date, int], list[str]]:
+    """Online jump-model state per index date (fit on history <= ``as_of``), or skip notes."""
     from vietquant.core.domain import Bar, to_ns
     from vietquant.data.bars import MarketData
     from vietquant.regimes import jump_regimes
@@ -193,11 +191,14 @@ def _regime(
     try:
         result = jump_regimes(MarketData.from_bars(bars), "IDX", train_end=train_end, online=True)
     except ValueError as exc:
-        return {}, f"index regime skipped: {exc}"
+        return {}, _note(
+            f"Index regime skipped: {exc}",
+            "Bỏ qua chế độ của chỉ số: không ước lượng được mô hình trên dữ liệu này.",
+        )
     states = {
         ts.date(): int(s) for ts, s in zip(result.table["ts"], result.table["state"], strict=True)
     }
-    return states, None
+    return states, []
 
 
 def _decimal(value: float):
@@ -295,10 +296,10 @@ def market_facts(
     history_days = sessions[-HISTORY_DAYS:]
     ma = _ma_above(adjusted, set(history_days), history_days[0])
     for w in MA_WINDOWS:
-        above, eligible = ma[w].get(day, [0, 0])
+        n_above, eligible = ma[w].get(day, [0, 0])
         add(
             f"pct_above_ma{w}",
-            above / eligible if eligible else None,
+            n_above / eligible if eligible else None,
             "pct",
             f"Mã trên MA{w}",
             f"Above MA{w}",
@@ -310,8 +311,10 @@ def market_facts(
             continue
         window = [level for _, level in series[-WINDOW_52W:]]
         eligible_52 += 1
-        highs += window[-1] >= max(window)
-        lows += window[-1] <= min(window)
+        top, bottom = max(window), min(window)
+        if above(top, bottom):  # a flat year has neither a high nor a low
+            highs += not above(top, window[-1])
+            lows += not above(window[-1], bottom)
     add("n_52w_eligible", eligible_52, "int", "Mã đủ dữ liệu 52 tuần", "Stocks with 52w history")
     add(
         "new_highs_52w",
@@ -441,7 +444,7 @@ def market_facts(
         "Median stock return",
     )
 
-    states, skip_note = _regime(index_rows, day)
+    states, regime_notes = _regime(index_rows, day)
     state = states.get(day)
     spell = None
     if state is not None:
@@ -452,8 +455,7 @@ def market_facts(
                 break
             spell += 1
     recent = [states[d] for d, _ in index_rows[-60:] if d in states]
-    if skip_note:
-        notes.append(skip_note)
+    notes.extend(regime_notes)
     add("regime_state", state, "int", "Trạng thái chế độ", "Regime state")
     add(
         "regime_vi",
@@ -539,7 +541,7 @@ def market_facts(
     )
 
     # Estimated index points contributed per member stock.
-    contrib, contrib_note = _contributions(panel, index, day, index_rows)
+    contrib, contrib_notes = _contributions(panel, index, day, index_rows)
     points_1d = closes[-1] - closes[-2] if len(closes) >= 2 else None
     add(
         "index_points_1d",
@@ -577,8 +579,7 @@ def market_facts(
         "Số mã dùng để ước tính điểm đóng góp",
         "Stocks used for the points estimate",
     )
-    if contrib_note:
-        notes.append(contrib_note)
+    notes.extend(contrib_notes)
 
     # Tables.
     breadth_days = sessions[-BREADTH_DAYS:]
@@ -641,24 +642,26 @@ def market_facts(
         list(contrib or ()), ("symbol", "points", "ret"), "contributions"
     )
 
-    notes.extend(
-        [
-            "Breadth, limit hits and sectors use only symbols in the dataset; "
-            "Độ rộng, trần/sàn và ngành chỉ tính trên các mã có trong dữ liệu.",
-            "Moving averages and 52-week extremes use reference-price-adjusted closes; "
-            "MA và đỉnh/đáy 52 tuần dùng giá đóng cửa đã điều chỉnh theo giá tham chiếu.",
-            "Regime: two-state statistical jump model fitted on index history up to the "
-            "session only; "
-            "Chế độ: mô hình jump hai trạng thái, chỉ huấn luyện trên lịch sử chỉ số "
-            "đến phiên này.",
-            "Every fact uses data up to and including the session date; "
-            "Mọi số liệu chỉ dùng dữ liệu đến hết ngày của phiên.",
-        ]
+    notes += _note(
+        "Breadth, limit hits and sectors use only symbols in the dataset.",
+        "Độ rộng, trần/sàn và ngành chỉ tính trên các mã có trong dữ liệu.",
+    )
+    notes += _note(
+        "Moving averages and 52-week extremes use reference-price-adjusted closes.",
+        "MA và đỉnh/đáy 52 tuần dùng giá đóng cửa đã điều chỉnh theo giá tham chiếu.",
+    )
+    notes += _note(
+        "Regime: two-state statistical jump model fitted on index history up to the session only.",
+        "Chế độ: mô hình jump hai trạng thái, chỉ huấn luyện trên lịch sử chỉ số đến phiên này.",
+    )
+    notes += _note(
+        "Every fact uses data up to and including the session date.",
+        "Mọi số liệu chỉ dùng dữ liệu đến hết ngày của phiên.",
     )
     if view.meta.get("source") == "synthetic":
-        notes.append(
-            "SYNTHETIC demo data, not real market data / "
-            "Dữ liệu mô phỏng, không phải dữ liệu thị trường thật."
+        notes += _note(
+            "SYNTHETIC demo data, not real market data.",
+            "Dữ liệu mô phỏng, không phải dữ liệu thị trường thật.",
         )
     sheet.notes = notes
     sheet.provenance = {
@@ -669,6 +672,12 @@ def market_facts(
         "sessions": len(sessions),
     }
     return sheet
+
+
+def _note(en: str, vi: str) -> list[str]:
+    """One method note as two entries, ``en: …`` and ``vi: …``; each article shows the notes
+    of its own language."""
+    return [f"en: {en}", f"vi: {vi}"]
 
 
 def _table(rows, columns, name):
@@ -737,22 +746,24 @@ def _streak(values: Sequence[float], positive: bool) -> int:
 
 def _contributions(
     panel, index: str, day: date, index_rows: list[tuple[date, float]]
-) -> tuple[list[tuple[str, float, float]] | None, str | None]:
-    """Estimated index points per member: ``([(symbol, points, ret)] best first, note)``.
+) -> tuple[list[tuple[str, float, float]] | None, list[str]]:
+    """Estimated index points per member: ``([(symbol, points, ret)] best first, notes)``.
 
     Weights are the previous-day capitalisation (reference price x listed shares) of the
     venue's stocks; ``points = prev_level * weight * ret * k`` with ``k`` chosen so the points
-    sum to the actual index change.  Returns ``(None, note)`` when it cannot be estimated.
+    sum to the actual index change.  Returns ``(None, notes)`` when it cannot be estimated.
     """
     skip = "Index points contributions skipped"
     venue = INDEX_VENUE.get(index)
     if venue is None:
-        return None, (
-            f"{skip}: members of {index} are not defined; "
-            f"Bỏ qua điểm đóng góp: chưa xác định mã thành phần của {index}."
+        return None, _note(
+            f"{skip}: members of {index} are not defined.",
+            f"Bỏ qua điểm đóng góp: chưa xác định mã thành phần của {index}.",
         )
     if len(index_rows) < 2:
-        return None, f"{skip}: one index row; Bỏ qua điểm đóng góp: chỉ có một phiên chỉ số."
+        return None, _note(
+            f"{skip}: one index row.", "Bỏ qua điểm đóng góp: chỉ có một phiên chỉ số."
+        )
     today: dict[str, tuple[float, float | None, float | None]] = {}
     prev: dict[str, float] = {}
     for d, symbol, v, close, ref, shares in zip(
@@ -781,32 +792,32 @@ def _contributions(
             continue
         members.append((symbol, base * shares, close / base - 1.0))
     if not members:
-        return None, (
-            f"{skip}: listed_shares missing; Bỏ qua điểm đóng góp: thiếu số cổ phiếu niêm yết."
+        return None, _note(
+            f"{skip}: listed_shares missing.", "Bỏ qua điểm đóng góp: thiếu số cổ phiếu niêm yết."
         )
     total = sum(cap for _, cap, _ in members)
     weighted = sum(cap * r for _, cap, r in members) / total
     level = index_rows[-2][1]
     index_ret = index_rows[-1][1] / level - 1.0
     if weighted == 0 or index_ret == 0 or weighted * index_ret < 0:
-        return None, (
-            f"{skip}: cap-weighted move and index move disagree; "
-            "Bỏ qua điểm đóng góp: biến động theo vốn hóa và chỉ số không khớp."
+        return None, _note(
+            f"{skip}: cap-weighted move and index move disagree.",
+            "Bỏ qua điểm đóng góp: biến động theo vốn hóa và chỉ số không khớp.",
         )
     ratio = index_ret / weighted
     if not CONTRIB_RATIO[0] <= ratio <= CONTRIB_RATIO[1]:
-        return None, (
-            f"{skip}: estimate is {ratio:.2f}x the index move; "
-            "Bỏ qua điểm đóng góp: ước tính lệch quá xa biến động chỉ số."
+        return None, _note(
+            f"{skip}: estimate is {ratio:.2f}x the index move.",
+            "Bỏ qua điểm đóng góp: ước tính lệch quá xa biến động chỉ số.",
         )
     rows = [(s, level * cap / total * r * ratio, r) for s, cap, r in members]
     rows.sort(key=lambda t: (-t[1], t[0]))
     if missing:
-        return rows, (
-            f"Points estimate excludes {missing} {venue} stocks without listed_shares; "
-            f"Ước tính điểm đóng góp bỏ qua {missing} mã {venue} thiếu số cổ phiếu niêm yết."
+        return rows, _note(
+            f"Points estimate excludes {missing} {venue} stocks without listed_shares.",
+            f"Ước tính điểm đóng góp bỏ qua {missing} mã {venue} thiếu số cổ phiếu niêm yết.",
         )
-    return rows, None
+    return rows, []
 
 
 def _map_rows(panel, day: date) -> list[tuple[str, str, float, float, str]]:

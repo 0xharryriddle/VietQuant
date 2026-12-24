@@ -8,6 +8,12 @@ pub mod book;
 pub mod hft;
 pub mod quote;
 
+/// Version of the Python-facing interface (classes, signatures, record layouts, code tables) and
+/// of the results behind it. `vietquant._native.PROTOCOL` must equal it, or the Python package
+/// refuses this build; raise both together whenever a binding changes or the core computes a
+/// different result for the same input.
+pub const PROTOCOL: u32 = 2;
+
 #[cfg(feature = "python")]
 mod hft_py;
 #[cfg(feature = "python")]
@@ -30,12 +36,26 @@ mod py {
         PyValueError::new_err(msg)
     }
 
-    fn to_orders(rows: Vec<(i64, i64, Option<i64>)>) -> Vec<AuctionOrder> {
+    /// Refuse a price or quantity above `book::MAX_UNITS` (the Python book refuses the same).
+    fn check_units(price: Option<i64>, quantity: i64) -> PyResult<()> {
+        if price.is_some_and(|p| p > book::MAX_UNITS) {
+            return Err(PyValueError::new_err("price must be at most 2^40 ticks"));
+        }
+        if quantity > book::MAX_UNITS {
+            return Err(PyValueError::new_err("quantity must be at most 2^40 lots"));
+        }
+        Ok(())
+    }
+
+    fn to_orders(rows: Vec<(i64, i64, Option<i64>)>) -> PyResult<Vec<AuctionOrder>> {
         rows.into_iter()
-            .map(|(id, quantity, price)| AuctionOrder {
-                id,
-                quantity,
-                price,
+            .map(|(id, quantity, price)| {
+                check_units(price, quantity)?;
+                Ok(AuctionOrder {
+                    id,
+                    quantity,
+                    price,
+                })
             })
             .collect()
     }
@@ -142,6 +162,7 @@ mod py {
             if tif > book::FOK {
                 return Err(PyValueError::new_err("unknown time-in-force code"));
             }
+            check_units(price, quantity)?;
             self.fills.clear();
             let out = self.inner.submit(
                 order_id,
@@ -165,9 +186,10 @@ mod py {
         }
 
         /// Returns `(accepted, reason)`.
-        fn modify(&mut self, order_id: i64, quantity: i64) -> (bool, &'static str) {
+        fn modify(&mut self, order_id: i64, quantity: i64) -> PyResult<(bool, &'static str)> {
+            check_units(None, quantity)?;
             let (ok, reason) = self.inner.modify(order_id, quantity);
-            (ok, book::REASONS[reason as usize])
+            Ok((ok, book::REASONS[reason as usize]))
         }
 
         /// Projected `(price, volume, imbalance)`; the book is unchanged.
@@ -244,6 +266,7 @@ mod py {
                             return Err(PyValueError::new_err("unknown time-in-force code"));
                         }
                         let post_only = n > 6 && int(6)? != 0;
+                        check_units(price, qty)?;
                         self.fills.clear();
                         let out = self.inner.submit(
                             id,
@@ -274,7 +297,9 @@ mod py {
                         if n != 3 {
                             return Err(bad());
                         }
-                        let (ok, reason) = self.inner.modify(int(1)?, int(2)?);
+                        let (id, qty) = (int(1)?, int(2)?);
+                        check_units(None, qty)?;
+                        let (ok, reason) = self.inner.modify(id, qty);
                         let status = if ok { book::ACCEPTED } else { book::REJECTED };
                         codes.push(u32::from(reason) * 8 + u32::from(status));
                     }
@@ -307,7 +332,7 @@ mod py {
             ceiling,
             market_only_shift,
         };
-        let r = auction::uncross(&to_orders(bids), &to_orders(asks), reference, params)
+        let r = auction::uncross(&to_orders(bids)?, &to_orders(asks)?, reference, params)
             .map_err(value_err)?;
         let fills = r
             .fills
@@ -335,7 +360,7 @@ mod py {
             ceiling,
             market_only_shift,
         };
-        let r = auction::indicative(&to_orders(bids), &to_orders(asks), reference, params)
+        let r = auction::indicative(&to_orders(bids)?, &to_orders(asks)?, reference, params)
             .map_err(value_err)?;
         Ok((r.price, r.volume, r.imbalance))
     }
@@ -349,6 +374,7 @@ mod py {
         m.add_function(wrap_pyfunction!(indicative, m)?)?;
         m.add("REASONS", PyTuple::new(m.py(), book::REASONS)?)?;
         m.add("VERSION", env!("CARGO_PKG_VERSION"))?;
+        m.add("PROTOCOL", crate::PROTOCOL)?;
         Ok(())
     }
 }

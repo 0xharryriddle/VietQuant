@@ -6,7 +6,9 @@ against a zero forecast for each model, and a Diebold–Mariano test on the per-
 *cross-sectional mean* loss differential (so cross-sectional correlation of errors does not
 overstate the evidence).  :func:`conformal_prediction_intervals` wraps each prediction in an
 adaptive conformal interval (Gibbs and Candès, NeurIPS 2021) whose calibration only uses
-labels already realised at the prediction time.  Stdlib only.
+labels already realised at the prediction time: each label is released at its own end (a
+halted symbol's label later than ``h`` timestamps), and a table whose reveal times it cannot
+tell is refused.  Stdlib only.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import Any
 
+from vietquant.ml.cv import _end_column, _horizon_windows
 from vietquant.ml.models import _finite, label_horizon
 from vietquant.stats._validate import int_at_least, open_unit
 from vietquant.stats.conformal import ConformalResult, _check_gamma, aci_run
@@ -142,15 +145,24 @@ def conformal_prediction_intervals(
     horizon: int | None = None,
     window: int | None = None,
     warmup: int = 100,
+    label_end: str | None = None,
 ) -> ConformalResult:
     """Adaptive conformal intervals around every walk-forward prediction.
 
     Rows are processed by timestamp.  The prediction at timestamp index ``i`` is calibrated on
-    absolute residuals of rows at indices ``<= i − horizon`` (their ``h``-bar label is
-    realised by then) and ``α`` takes one ACI step per released timestamp with that
-    timestamp's mean miss rate.  ``window`` keeps the latest residuals (``None``: all);
-    ``warmup`` residuals are needed before the first interval.  The result's ``table`` adds
-    ``symbol`` and ``ts`` to the usual conformal columns; ``covered`` is ``None`` where the
+    absolute residuals of rows whose label is realised by then, and ``α`` takes one ACI step
+    per released timestamp with that timestamp's mean miss rate.  A row's ``h``-bar label
+    (``horizon``, default parsed from a ``fwd_ret_<h>`` label, else 1) is released at the first
+    timestamp at or after its end, and never before ``h`` timestamps after the row.  The end
+    comes from the column ``label_end`` names, else from the table's ``label_end_<h>`` (of the
+    ``fwd_ret_<h>`` label, else of ``horizon``).  Without one, ``h`` timestamps of the table
+    are counted, which is exact only when every symbol has a row at each timestamp between its
+    first and last rows.  When one does not (a halted symbol, or a skipped prediction), a
+    generic ``label_end`` column is read instead, and without it the call raises
+    ``ValueError``, as it does for a realised label without an end on such a table (see
+    :func:`vietquant.ml.cv.sample_windows`).  ``window`` keeps the latest residuals (``None``:
+    all); ``warmup`` residuals are needed before the first interval.  The result's ``table``
+    adds ``symbol`` and ``ts`` to the usual conformal columns; ``covered`` is ``None`` where the
     label is not realised.
     """
     for column in ("symbol", "ts", "prediction", label):
@@ -163,9 +175,14 @@ def conformal_prediction_intervals(
     warmup = int_at_least(warmup, "warmup", 1)
     if window is not None:
         window = int_at_least(window, "window", warmup)
-    order = sorted(range(len(predictions)), key=lambda i: predictions["ts"][i])
-    stamps = sorted(set(predictions["ts"]))
-    index = {t: k for k, t in enumerate(stamps)}
+    windows = _horizon_windows(
+        predictions,
+        h,
+        column=label_end or _end_column(predictions, label_horizon(label)),
+        labels=predictions[label],
+        label=label,
+    )
+    order = sorted(range(len(predictions)), key=lambda i: windows.start[i])
     pred: list[float] = []
     act: list[float | None] = []
     for i in order:
@@ -178,13 +195,14 @@ def conformal_prediction_intervals(
     lower, upper, alphas, covered = aci_run(
         pred,
         act,
-        [index[predictions["ts"][i]] for i in order],
+        [windows.start[i] for i in order],
         alpha=alpha,
         gamma=gamma,
         delay=h,
         window=window,
         warmup=warmup,
         one_sided=False,
+        release=[windows.end[i] for i in order],
     )
     scored = [c for c in covered if c is not None]
     widths = [

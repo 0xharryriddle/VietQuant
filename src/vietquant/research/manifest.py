@@ -47,6 +47,8 @@ def research_from_manifest(manifest: object, raw: bytes | list[bytes]) -> dict[s
     if not isinstance(source, dict):
         raise ValueError("manifest input must be an object")
     kind = source.get("kind")
+    payload = b""  # the supplied bytes of a single input, set once validated
+    payloads: list[bytes] = []  # those of a snapshot group
     if kind == "temporal_snapshot_group":
         _validate_json_unicode(manifest)
         if set(source) != {"kind", "sha256s"}:
@@ -61,15 +63,17 @@ def research_from_manifest(manifest: object, raw: bytes | list[bytes]) -> dict[s
             raise ValueError("snapshot group digests must be unique")
         if not isinstance(raw, list):
             raise ValueError("snapshot group requires an ordered list of envelopes")
-        raw = list(raw)
-        if len(raw) != len(digests) or any(
-            not isinstance(item, bytes) or not item or len(item) > 16 * 1024 * 1024 for item in raw
+        payloads = list(raw)
+        if len(payloads) != len(digests) or any(
+            not isinstance(item, bytes) or not item or len(item) > 16 * 1024 * 1024
+            for item in payloads
         ):
             raise ValueError("snapshot group requires one bounded envelope per digest")
-        if sum(map(len, raw)) > 32 * 1024 * 1024:
+        if sum(map(len, payloads)) > 32 * 1024 * 1024:
             raise ValueError("snapshot group exceeds the 32 MiB limit")
         if any(
-            sha256(item).hexdigest() != digest for item, digest in zip(raw, digests, strict=True)
+            sha256(item).hexdigest() != digest
+            for item, digest in zip(payloads, digests, strict=True)
         ):
             raise ValueError("snapshot group digest mismatch")
         input_descriptor = {"kind": kind, "sha256s": digests}
@@ -88,6 +92,7 @@ def research_from_manifest(manifest: object, raw: bytes | list[bytes]) -> dict[s
             raise ValueError("manifest input is empty or exceeds its byte limit")
         if sha256(raw).hexdigest() != digest:
             raise ValueError("manifest input digest mismatch")
+        payload = raw
         input_descriptor = {"kind": kind, "sha256": digest}
     series = ResourceRef.from_dict(manifest["series"])
     requested_mapping = manifest.get("columns", {})
@@ -107,10 +112,10 @@ def research_from_manifest(manifest: object, raw: bytes | list[bytes]) -> dict[s
         raise ValueError("manifest label_ends must contain one timestamp per decision")
     if kind == "temporal_csv":
         mapping = requested_mapping
-        text = raw.decode("utf-8-sig")
+        text = payload.decode("utf-8-sig")
         rows = load_temporal_csv(io.StringIO(text, newline=""), series, columns=mapping)
     elif kind == "temporal_snapshot":
-        snapshot_series, mapping, _, rows = decode_temporal_snapshot(raw)
+        snapshot_series, mapping, _, rows = decode_temporal_snapshot(payload)
         if series != snapshot_series:
             raise ValueError("manifest series does not match snapshot")
         if "columns" in manifest:
@@ -122,7 +127,7 @@ def research_from_manifest(manifest: object, raw: bytes | list[bytes]) -> dict[s
             if declared_mapping != mapping:
                 raise ValueError("manifest columns do not match snapshot mapping")
     else:
-        group_series, mapping, rows = _decode_temporal_snapshot_group(raw)
+        group_series, mapping, rows = _decode_temporal_snapshot_group(payloads)
         if series != group_series:
             raise ValueError("snapshot group series mismatch")
         if "columns" in manifest:

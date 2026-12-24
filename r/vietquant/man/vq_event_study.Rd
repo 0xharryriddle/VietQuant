@@ -56,7 +56,9 @@ Average abnormal return (AR) and cumulative abnormal return (CAR) around
 events (\code{vietquant.research.event_study.event_study}). Offset 0 is the first
 bar at or after the event time; stamp an after-close announcement with the
 next session. Events that cannot be measured are returned in \code{skipped}, never
-dropped silently.
+dropped silently; when none can be measured the error names the first five
+reasons. Prices and benchmark may come in any row order: each series is sorted
+by time first.
 }
 \examples{
 \dontrun{

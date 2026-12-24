@@ -7,7 +7,7 @@ compatibility: Needs the vietquant command. No network and no GPU; fine-tuning i
 
 # VietQuant training data
 
-`vietquant training` builds datasets whose answers are computed by VietQuant functions on seeded synthetic inputs. Nothing is written by hand at generation time, equal recipes give byte-identical files, and the data holds no real market history. It teaches methods and conventions, not market facts.
+`vietquant training` builds datasets whose answers are computed by VietQuant functions on seeded synthetic inputs. Nothing is written by hand at generation time, equal recipes give byte-identical files on the same Python minor version, and the data holds no real market history. It teaches methods and conventions, not market facts.
 
 ## Quick start
 
@@ -24,9 +24,9 @@ vietquant training verify quant-data                      # re-hash every file a
 ## Rules
 
 1. **Split by group.** Splits are assigned per problem group, so both languages of a problem and its preference pairs stay in one split. Never re-split by row.
-2. **Hold out generators, not only rows.** Evaluate on generators the model did not train on, and on `vietquant evalbench` items, which use a held-out seed range and a fixed generator list.
-3. **Decontaminate.** Add `"decontaminate": {"reference": ["my-eval.jsonl"], "n": 13}` to the recipe so no training row shares a 13-word n-gram with an evaluation file.
-4. **Grade by answer, not by style.** The grader reads the last `Final answer:` or `Đáp án:` line (or `<answer>...</answer>`). Numbers are accepted in either language's separators, with `%`, `tỷ`/`bn`, `triệu`/`m`; dates ISO, day-first or `5 Jan 2027`.
+2. **Hold out problems and say what is shared.** Training data never contains a problem of the held-out input partition, which `vietquant evalbench` (set `v2`) and `vietquant-bank-heldout-v2` draw from; they still share the bank's generators (families), so a model tuned on the bank is in-domain there. Check a recipe with `vietquant training overlap recipe.json`: it counts benchmark items that pose a training problem (`exact`, 0 for the v2 sets) and items of a training family. Evalbench `v1` and `vietquant-bank-heldout` held out seeds only and repeat training problems.
+3. **Decontaminate.** `"decontaminate": {"benchmarks": ["vietquant-evalbench-v1"]}` drops training problems a benchmark poses (generator and inputs, whatever the wording or language); `"reference": ["my-eval.jsonl"], "n": 13` drops rows sharing a 13-word n-gram with other evaluation text.
+4. **Grade by answer, not by style.** The grader (scorer policy `answer/2`) reads the last `Final answer:` or `Đáp án:` line, `<answer>...</answer>` or `\boxed{}` outside any `<think>` block; a bare line, an unclosed `<think>` or a hedge between two values scores 0. Numbers are accepted in either language's separators, with `%`, `tỷ`/`bn`, `triệu`/`m`; dates ISO, day-first or `5 Jan 2027`. A fraction key read as a percent (100 times off) is wrong.
 5. **Licence every corpus source.** `vietquant training corpus docs --license Apache-2.0 --source my-docs --out corpus` requires an SPDX id or `proprietary`, scrubs emails, phone numbers, ID and card numbers, and removes near duplicates. Do not ingest text you may not redistribute.
 6. **No advice in training text.** The preference data teaches the model to refuse buy/sell calls (`advice` defect); never add data that does the opposite.
 
@@ -44,4 +44,4 @@ vietquant training score quant-data/rlvr/test.rlvr.jsonl completions.jsonl --jso
 
 ## Limits to state
 
-Inputs are simulated; questions come from two phrasings per language per generator; rules follow the installed VietQuant version and change over time; the grader reads the final line, not the reasoning.
+Inputs are simulated; questions come from one or two phrasings per language per generator; rules follow the installed VietQuant version and change over time; the grader reads the final line, not the reasoning.

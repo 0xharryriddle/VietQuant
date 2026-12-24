@@ -40,6 +40,7 @@ import random
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
+from vietquant.distribution import extra_install_command
 from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.rl.core import Env
 from vietquant.rl.spaces import Box, Discrete
@@ -588,7 +589,7 @@ class QLearningAgent(_ValueAgent):
     ) -> None:
         super().__init__(observation_space, action_space, **params)
         size = observation_space.shape[0]
-        if isinstance(bins, int) and not isinstance(bins, bool):
+        if isinstance(bins, int):  # a bool too: _int rejects it by name
             self._bins = [_int("bins", bins)] * size
         else:
             self._bins = [_int("bins", b) for b in bins]
@@ -1118,8 +1119,6 @@ TORCH_AGENTS: dict[str, str] = {
     **{f"torch:{n}": "vietquant.rl.offline_torch" for n in ("fqi", "cql", "bc", "bcq", "iql")},
 }  # fmt: skip
 
-_DRL_HINT = "pip install 'vietquant[drl]'"
-
 
 def _is_agent(value: object) -> bool:
     return isinstance(value, type) and issubclass(value, Agent)
@@ -1183,7 +1182,8 @@ def agent_class(name: str) -> type[Agent]:
         if not _sb3_available(name):
             packages = "stable-baselines3, sb3-contrib, torch"
             raise ValueError(
-                f"agent {name!r} needs the optional [drl] extra ({packages}): {_DRL_HINT}"
+                f"agent {name!r} needs the optional [drl] extra ({packages}): "
+                f"{extra_install_command('drl')}"
             )
         from vietquant.rl import sb3
 
@@ -1195,7 +1195,10 @@ def agent_class(name: str) -> type[Agent]:
     if name in TORCH_AGENTS:
         agents.require_enabled(name)
         if not _torch_available(name):
-            raise ValueError(f"agent {name!r} needs the optional [drl] extra (torch): {_DRL_HINT}")
+            raise ValueError(
+                f"agent {name!r} needs the optional [drl] extra (torch): "
+                f"{extra_install_command('drl')}"
+            )
         cls = importlib.import_module(TORCH_AGENTS[name]).AGENT_CLASSES[name]
         assert isinstance(cls, type) and issubclass(cls, Agent)
         return cls

@@ -157,6 +157,20 @@ def test_spec_from_dict_rejects_naming_the_field(bad: dict, field: str) -> None:
         RegimeSpec.from_dict(bad)
 
 
+@pytest.mark.parametrize(
+    ("direction", "smallest"),
+    [("hurst", 32), ("variance_ratio", 4), ("regression_r2", 3), ("efficiency_ratio", 2)],
+)
+def test_spec_rejects_a_dir_window_the_indicator_cannot_use(direction: str, smallest: int) -> None:
+    # rolling_hurst needs 32 returns, variance_ratio a window of 2q with q >= 2, a rolling
+    # regression three points; the spec says so instead of classify_regimes failing later
+    with pytest.raises(ValueError, match=f"dir_window must be an integer >= {smallest}"):
+        RegimeSpec(direction=direction, dir_window=smallest - 1)
+    data = switching_market(SEGMENTS[:2])
+    spec = RegimeSpec(direction=direction, dir_window=smallest, percentile_window=50)
+    assert any(v is not None for v in classify_regimes(data, "IDX", spec).table["direction"])
+
+
 def test_spec_from_dict_rejects_non_mapping() -> None:
     with pytest.raises(ValueError, match="object"):
         RegimeSpec.from_dict([1, 2])  # type: ignore[arg-type]
@@ -233,6 +247,17 @@ def test_indicator_choices_produce_regimes(volatility: str, direction: str) -> N
     )
     result = classify_regimes(data, "IDX", spec)
     assert len({r for r in result.table["regime"] if r is not None}) >= 2
+
+
+def test_adx_direction_survives_a_flat_start() -> None:
+    # 50 bars with high = low = close, then a moving market.  TA-Lib 0.8.4
+    # talib.ADX(high, low, close, timeperiod=20) on these bars: 361 values from index 39,
+    # ADX[60] = 36.850719210081785, ADX[399] = 37.63681754012862
+    data = switching_market([(50, 0.0, 0.0), (350, 0.0, 0.01)])
+    direction = classify_regimes(data, "IDX", RegimeSpec(direction="adx")).table["direction"]
+    assert [i for i, v in enumerate(direction) if v is not None] == list(range(39, 400))
+    assert direction[60] == pytest.approx(36.850719210081785, abs=1e-9)
+    assert direction[399] == pytest.approx(37.63681754012862, abs=1e-9)
 
 
 def test_garch_volatility_is_causal_and_responds() -> None:

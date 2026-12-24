@@ -8,11 +8,15 @@ inserted as ``running`` when :func:`track` is entered and finalised as ``ok`` or
 
 Identity and reproducibility:
 
-* ``config_hash`` is the SHA-256 of the canonical JSON of the config (sorted keys, no NaN).
-* ``code_version`` is the package version plus the git commit of the source tree when one is
-  available (``+g<sha12>``, suffixed ``.dirty`` for uncommitted changes).
+* ``config_hash`` is the SHA-256 of the canonical JSON of the config (sorted keys, no NaN), so
+  equal numbers written differently differ: ``1`` and ``1.0``, or ``0.1`` and ``Decimal("0.1")``
+  (written as the text ``"0.1"``).
+* ``code_version`` is the package version plus the git commit when the package is
+  ``src/vietquant`` of a git checkout (``+g<sha12>``, suffixed ``.dirty`` for uncommitted
+  changes); an installed wheel reports the version alone.
 * ``data_fingerprint`` is a SHA-256 over the inputs you pass (``MarketData``, ``Table``,
-  files, JSON-able values); it is empty when none are given.
+  files, JSON-able values); it is empty when none are given.  :func:`log_backtest` hashes the
+  run's bars; :func:`log_regime` and :func:`log_rl` hash the bars and files their config reads.
 * :func:`~vietquant.experiments.reproduction.reproduce` re-runs a logged backtest, RL or regime
   config and reports every metric that differs.  A match proves the code and data still produce
   the same numbers on this machine; it says nothing about other platforms.
@@ -39,7 +43,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from vietquant.tables import Table
 
@@ -119,30 +123,83 @@ def file_sha256(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _frame(digest: Any, payload: bytes | bytearray) -> None:
+    digest.update(len(payload).to_bytes(8, "big"))
+    digest.update(payload)
+
+
+def _table_date(value: date) -> dict[str, str]:
+    return {"date": value.isoformat()}
+
+
+def _number_text(value: Decimal) -> str:
+    """Plain decimal text of ``value`` without trailing fractional zeros, ``0`` for zero.
+
+    Equal numbers give equal text whatever their written form: ``1000``, ``1000.0`` and
+    ``1E+3`` all give ``1000``.  Exact: the digits are never rounded or passed through float.
+    """
+    text = str(value)
+    if "E" in text:
+        text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
+def _table_cell(value: object) -> object:
+    """A float that is a whole number hashes as that integer, as a Decimal or int would."""
+    if type(value) is float and value.is_integer():
+        return int(value)
+    return value
+
+
 def _feed(digest: Any, obj: object) -> None:
     from vietquant.data.bars import MarketData
 
+    # Each tag has a fixed grammar. Never use a sentinel to terminate arbitrary bytes.
     if isinstance(obj, MarketData):
-        digest.update(b"marketdata")
+        digest.update(b"M")
+        digest.update(len(obj.symbols).to_bytes(8, "big"))
+        num = _number_text
         for symbol in obj.symbols:
-            ts, close = obj.series(symbol, "close")
-            digest.update(f"|{symbol}|{len(ts)}".encode())
-            digest.update(",".join(map(str, ts)).encode())
-            for field_name in ("open", "high", "low", "close", "volume"):
-                digest.update(",".join(map(str, obj.series(symbol, field_name)[1])).encode())
+            _frame(digest, symbol.encode())
+            rows = obj.rows(symbol)
+            digest.update(len(rows).to_bytes(8, "big"))
+            # Integer and finite Decimal text cannot contain commas or newlines.
+            text = "".join(
+                f"{b.ts_ns},{num(b.open)},{num(b.high)},{num(b.low)},{num(b.close)},"
+                f"{num(b.volume)}\n"
+                for b in rows
+            )
+            digest.update(text.encode("ascii"))
     elif isinstance(obj, Table):
-        digest.update(b"table")
-        for column in obj.columns:
-            digest.update(f"|{column}|".encode())
-            digest.update(canonical_json(list(obj[column])).encode())
+        digest.update(b"T")
+        columns = obj.columns
+        digest.update(len(columns).to_bytes(8, "big"))
+        for column in columns:
+            _frame(digest, column.encode())
+            # Table cells are scalars, so an ISO date tagged as an object cannot alias text.
+            try:
+                payload = json.dumps(
+                    [_table_cell(v) for v in obj[column]],
+                    separators=(",", ":"),
+                    allow_nan=False,
+                    default=_table_date,
+                )
+            except ValueError as exc:
+                raise ExperimentError(f"value is not JSON-serialisable: {exc}") from None
+            _frame(digest, payload.encode())
     elif isinstance(obj, Path):
         if not obj.is_file():
             raise ExperimentError(f"data fingerprint input {str(obj)!r} is not a file")
-        digest.update(b"file" + file_sha256(obj).encode())
+        digest.update(b"F")
+        digest.update(file_sha256(obj).encode("ascii"))
     elif isinstance(obj, bytes | bytearray):
-        digest.update(b"bytes" + bytes(obj))
+        digest.update(b"B")
+        _frame(digest, obj)
     else:
-        digest.update(b"json" + canonical_json(obj).encode())
+        digest.update(b"J")
+        _frame(digest, canonical_json(obj).encode())
 
 
 def fingerprint(*inputs: object) -> str:
@@ -150,10 +207,9 @@ def fingerprint(*inputs: object) -> str:
     JSON-able value.  Order matters; no inputs gives ``""``."""
     if not inputs:
         return ""
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(b"vietquant.fingerprint/2\x00")
     for obj in inputs:
         _feed(digest, obj)
-        digest.update(b"\x00")
     return digest.hexdigest()
 
 
@@ -161,26 +217,30 @@ _VERSION: str | None = None
 
 
 def code_version() -> str:
-    """Package version plus ``+g<sha12>[.dirty]`` when the source tree is a git checkout."""
+    """Package version (``0+source`` for a source tree that was never installed) plus
+    ``+g<sha12>[.dirty]`` when the package is ``src/vietquant`` of a git checkout."""
     global _VERSION
-    if _VERSION is None:
-        from importlib.metadata import PackageNotFoundError, version
+    version = _VERSION
+    if version is None:
+        import vietquant
 
-        try:
-            base = version("vietquant")
-        except PackageNotFoundError:
-            base = "unknown"
-        _VERSION = base + _git_suffix()
-    return _VERSION
+        version = vietquant.__version__ + _git_suffix(Path(__file__).resolve().parent.parent)
+        _VERSION = version
+    return version
 
 
-def _git_suffix() -> str:
-    here = Path(__file__).resolve().parent
+def _git_suffix(package: Path) -> str:
+    """``+g<sha12>[.dirty]`` when the package directory ``package`` is ``src/vietquant`` of its
+    git work tree, else ``""``.
+
+    A wheel installed in a virtual environment inside another repository sits in a work tree
+    too, but that commit is not the package's.
+    """
 
     def git(*args: str) -> str | None:
         try:
             done = subprocess.run(
-                ["git", "-C", str(here), *args],
+                ["git", "-C", str(package), *args],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -190,10 +250,13 @@ def _git_suffix() -> str:
             return None
         return done.stdout.strip() if done.returncode == 0 else None
 
+    top = git("rev-parse", "--show-toplevel")
+    if not top or (Path(top) / "src" / "vietquant").resolve() != package:
+        return ""
     commit = git("rev-parse", "--short=12", "HEAD")
     if not commit:
         return ""
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", str(here.parent))
+    dirty = git("status", "--porcelain", "--untracked-files=no", "--", str(package))
     return f"+g{commit}" + (".dirty" if dirty else "")
 
 
@@ -295,10 +358,14 @@ def default_path() -> Path:
 
 
 class ExperimentStore:
-    """SQLite-backed run store; safe to share between threads and processes."""
+    """SQLite-backed run store; safe to share between threads and processes.
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    ``create=False`` opens an existing registry only: a missing file raises
+    :class:`ExperimentError` instead of being created."""
+
+    def __init__(self, path: str | Path | None = None, *, create: bool = True) -> None:
         self.path = Path(path).expanduser() if path is not None else default_path()
+        self._create = create
         self._ready = False
         self._lock = threading.Lock()
 
@@ -307,6 +374,11 @@ class ExperimentStore:
         if not self._ready:
             with self._lock:
                 if not self._ready:
+                    if not self._create and not self.path.is_file():
+                        raise ExperimentError(
+                            f"no experiment registry at {self.path}; runs are logged from "
+                            "Python with log_backtest, log_rl, log_regime or track"
+                        )
                     self.path.parent.mkdir(parents=True, exist_ok=True)
                     boot = sqlite3.connect(self.path, timeout=60)
                     try:
@@ -388,31 +460,54 @@ class ExperimentStore:
         if status is not None and status not in STATUSES:
             raise ExperimentError(f"status must be one of {', '.join(STATUSES)}")
         clean = {k: _check_metric(k, v) for k, v in (metrics or {}).items()}
+        with self._write(run_id) as (row, sets):
+            if params is not None:
+                sets["params"] = canonical_json({**json.loads(row["params"]), **params})
+            if metrics is not None:
+                sets["metrics"] = canonical_json({**json.loads(row["metrics"]), **clean})
+            if tags is not None:
+                sets["tags"] = json.dumps(list(_check_tags(tags)))
+            if artifacts is not None:
+                sets["artifacts"] = canonical_json(list(artifacts))
+            if data_fingerprint is not None:
+                sets["data_fingerprint"] = data_fingerprint
+            if status is not None:
+                sets["status"] = status
+            if duration_s is not None:
+                sets["duration_s"] = float(duration_s)
+            if error is not None:
+                sets["error"] = error
+
+    def _append(
+        self,
+        run_id: str,
+        *,
+        tags: Iterable[str] = (),
+        artifacts: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
+        """Append to the stored tags and artifacts within one write transaction, so concurrent
+        appends to the same run never drop each other's entries."""
+        new_tags = _check_tags(tags)
+        with self._write(run_id) as (row, sets):
+            if new_tags:
+                sets["tags"] = json.dumps(list(_check_tags([*json.loads(row["tags"]), *new_tags])))
+            if artifacts:
+                sets["artifacts"] = canonical_json([*json.loads(row["artifacts"]), *artifacts])
+
+    @contextmanager
+    def _write(self, run_id: str) -> Iterator[tuple[sqlite3.Row, dict[str, Any]]]:
+        """Yield the run's stored lists and a dict of column assignments, applied on exit in the
+        same ``BEGIN IMMEDIATE`` transaction as the read."""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
-                    "SELECT params, metrics FROM runs WHERE id = ?", (run_id,)
+                    "SELECT params, metrics, tags, artifacts FROM runs WHERE id = ?", (run_id,)
                 ).fetchone()
                 if row is None:
                     raise ExperimentError(f"unknown run id {run_id!r}")
                 sets: dict[str, Any] = {}
-                if params is not None:
-                    sets["params"] = canonical_json({**json.loads(row["params"]), **params})
-                if metrics is not None:
-                    sets["metrics"] = canonical_json({**json.loads(row["metrics"]), **clean})
-                if tags is not None:
-                    sets["tags"] = json.dumps(list(_check_tags(tags)))
-                if artifacts is not None:
-                    sets["artifacts"] = canonical_json(list(artifacts))
-                if data_fingerprint is not None:
-                    sets["data_fingerprint"] = data_fingerprint
-                if status is not None:
-                    sets["status"] = status
-                if duration_s is not None:
-                    sets["duration_s"] = float(duration_s)
-                if error is not None:
-                    sets["error"] = error
+                yield row, sets
                 if sets:
                     assignments = ", ".join(f"{k} = ?" for k in sets)
                     conn.execute(
@@ -527,8 +622,7 @@ class Tracker:
         self.store.update(self.id, metrics=metrics)
 
     def add_tags(self, *tags: str) -> None:
-        current = self.store.get(self.id).tags
-        self.store.update(self.id, tags=[*current, *tags])
+        self.store._append(self.id, tags=tags)
 
     def set_data(self, *inputs: object) -> str:
         """Record the data fingerprint of ``inputs`` (see :func:`fingerprint`)."""
@@ -547,8 +641,7 @@ class Tracker:
             "sha256": file_sha256(target),
             "bytes": target.stat().st_size,
         }
-        current = list(self.store.get(self.id).artifacts)
-        self.store.update(self.id, artifacts=[*current, entry])
+        self.store._append(self.id, artifacts=[entry])
         return entry
 
     def run(self) -> Run:
@@ -599,7 +692,7 @@ def track(
 # --------------------------------------------------------------------------- extractors
 
 
-def _numeric(value: object) -> bool:
+def _numeric(value: object) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -613,7 +706,7 @@ def _flatten(
 ) -> None:
     """Collect finite numeric leaves (booleans excluded) of nested dicts as dotted names."""
     if _numeric(node):
-        out[prefix] = float(node)  # type: ignore[arg-type]
+        out[prefix] = float(node)
     elif isinstance(node, Mapping) and depth > 0:
         for key, value in node.items():
             if str(key) in skip:
@@ -684,16 +777,15 @@ def _log(
     name: str,
     tags: Iterable[str],
     params: Mapping[str, Any],
-    data: Iterable[object],
+    data_fingerprint: str,
     artifacts: Iterable[str | Path],
     store: ExperimentStore | None,
     duration_s: float | None,
 ) -> Run:
     """Insert a finished run; ``duration_s`` is the caller-measured run time (NULL if unknown)."""
     store = store or default_store()
-    inputs = tuple(data)
     run_id = store.create(
-        kind, config, name=name, tags=tags, params=params, data_fingerprint=fingerprint(*inputs)
+        kind, config, name=name, tags=tags, params=params, data_fingerprint=data_fingerprint
     )
     tracker = Tracker(store, run_id)
     try:
@@ -735,7 +827,7 @@ def log_backtest(
         name=name or str(config.get("title") or strategy["name"]),
         tags=tags,
         params=params,
-        data=[run.data],
+        data_fingerprint=fingerprint(run.data),
         artifacts=artifacts,
         store=store,
         duration_s=duration_s,
@@ -753,7 +845,12 @@ def log_rl(
     duration_s: float | None = None,
     store: ExperimentStore | None = None,
 ) -> Run:
-    """Log a finished :class:`~vietquant.rl.experiment.RLExperiment` with its config."""
+    """Log a finished :class:`~vietquant.rl.experiment.RLExperiment` with its config.
+
+    The data fingerprint is the experiment's ``data_fingerprint``: the ``env`` config and the
+    bars and files its environments read during the run.  Pass ``base_dir`` when the config
+    reads relative files, so :func:`~vietquant.experiments.reproduction.reproduce` can find them
+    again."""
     summary = experiment.summary
     params: dict[str, Any] = {
         "env": summary["env"]["id"],
@@ -770,7 +867,7 @@ def log_rl(
         name=name or str(summary.get("title") or params["agent"]),
         tags=tags,
         params=params,
-        data=[config.get("env", {})],
+        data_fingerprint=experiment.data_fingerprint,
         artifacts=artifacts,
         store=store,
         duration_s=duration_s,
@@ -788,7 +885,11 @@ def log_regime(
     duration_s: float | None = None,
     store: ExperimentStore | None = None,
 ) -> Run:
-    """Log a finished :class:`~vietquant.regimes.study.RegimeStudy` with its config."""
+    """Log a finished :class:`~vietquant.regimes.study.RegimeStudy` with its config.
+
+    The data fingerprint hashes the bars the study ran on (``study.data``).  Pass ``base_dir``
+    when the config reads relative files, so
+    :func:`~vietquant.experiments.reproduction.reproduce` can find them again."""
     summary = study.summary
     params: dict[str, Any] = {"symbol": summary.get("symbol"), "seed": summary.get("seed")}
     params.update({f"spec.{k}": v for k, v in (summary.get("spec") or {}).items()})
@@ -801,7 +902,7 @@ def log_regime(
         name=name or str(summary.get("title") or "regime study"),
         tags=tags,
         params=params,
-        data=[config.get("data", {})],
+        data_fingerprint=fingerprint(study.data),
         artifacts=artifacts,
         store=store,
         duration_s=duration_s,
@@ -811,7 +912,9 @@ def log_regime(
 # --------------------------------------------------------------------------- query
 
 
-_FILTER = re.compile(r"\s*([A-Za-z_][\w.]*)\s*(>=|<=|==|!=|>|<)\s*(-?[\d.eE+-]+)\s*")
+_FILTER = re.compile(
+    r"\s*([A-Za-z_][\w.]*)\s*(>=|<=|==|!=|>|<)\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
+)
 _OPS: dict[str, Callable[[float, float], bool]] = {
     ">": lambda a, b: a > b,
     ">=": lambda a, b: a >= b,

@@ -9,10 +9,10 @@ the windows made entirely of allowed rows, which is how a training set drawn fro
 split is kept free of rows outside it.
 
 :meth:`TSDataset.to_flat_panel` returns a normal panel (one row per window, ``step_len *
-n_features`` time-major columns named ``<feature>@<lag>``, lag 0 = the sample's own bar), so the
-walk-forward, purging and embargo machinery and the deep models in
-:mod:`vietquant.ml.torch_models` work on windows unchanged.  Stdlib for the index; NumPy only
-for :attr:`TSDataset.X` / :attr:`TSDataset.y`.
+n_features`` time-major columns named ``<feature>@<lag>``, lag 0 = the sample's own bar, plus
+the ``label_end_<h>`` of a ``fwd_ret_<h>`` label), so the walk-forward, purging and embargo
+machinery and the deep models in :mod:`vietquant.ml.torch_models` work on windows unchanged.
+Stdlib for the index; NumPy only for :attr:`TSDataset.X` / :attr:`TSDataset.y`.
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
-from vietquant.ml.cv import sample_windows
+from vietquant.features.panel import _GENERIC_LABEL_END
+from vietquant.ml.cv import _end_column, sample_windows
+from vietquant.ml.models import label_horizon
 from vietquant.tables import Table
 
 
@@ -147,11 +149,15 @@ class TSDataset:
         return [f"{f}@{self.step_len - 1 - j}" for j in range(self.step_len) for f in self.features]
 
     def to_flat_panel(self, keep: Sequence[str] = ()) -> Table:
-        """One row per window: ``symbol, ts, <flat features>, [label], [keep columns]``.
+        """One row per window: ``symbol, ts, <flat features>, [label], [label end], [keep]``.
 
-        ``keep`` names extra panel columns copied from each window's end row (e.g. ``available_at``
-        or a second label).  The flat matrix reshapes back to ``(N, step_len, n_features)`` with
-        ``reshape(N, step_len, n_features)``.
+        A label brings the panel's end column along: the ``label_end_<h>`` of a ``fwd_ret_<h>``
+        label, else a generic ``label_end``.  The walk-forward then purges each window's label
+        to its real end; windows skip a halted symbol's missing bars, so counting the flat
+        panel's timestamps would cut those labels short.  ``keep`` names extra panel columns
+        copied from each window's end row (e.g. ``available_at`` or a second label).  The flat
+        matrix reshapes back to ``(N, step_len, n_features)`` with ``reshape(N, step_len,
+        n_features)``.
         """
         missing = [c for c in keep if c not in self.panel]
         if missing:
@@ -165,6 +171,11 @@ class TSDataset:
             data[name] = flat[:, j].tolist()
         if self.label is not None:
             data[self.label] = self.y.tolist()
+            end = _end_column(self.panel, label_horizon(self.label))
+            if end is None and _GENERIC_LABEL_END in self.panel:
+                end = _GENERIC_LABEL_END
+            if end is not None:
+                data[end] = [self.panel[end][w[-1]] for w in self._windows]
         for name in keep:
             if name not in data:
                 data[name] = [self.panel[name][w[-1]] for w in self._windows]

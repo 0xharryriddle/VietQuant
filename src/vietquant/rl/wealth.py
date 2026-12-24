@@ -167,17 +167,17 @@ def goal_probability(
 ) -> float:
     """Browne's (1999) maximal probability of reaching ``target`` by the horizon.
 
-    ``Phi(Phi^{-1}(W / b) + theta sqrt(tau))`` with ``b = target e^{-r tau}`` the discounted
+    ``Phi(Phi^{-1}(W / b) + |theta| sqrt(tau))`` with ``b = target e^{-r tau}`` the discounted
     target, ``theta = (mu - r) / sigma``, ``tau`` the time left; 1 once ``W >= b``.
-    Requires unlimited leverage; ``mu > r`` is not needed (``theta`` enters squared in the
-    amount, with its sign in the probability).
+    Requires unlimited leverage and, when ``mu < r``, short selling: the optimal bet is then
+    short (:func:`goal_fraction`), so only the size of ``theta`` matters.
     """
     b = target * math.exp(-r * time_left)
     if wealth >= b:
         return 1.0
     if wealth <= 0.0:
         return 0.0
-    theta = (mu - r) / sigma
+    theta = abs(mu - r) / sigma
     return _normal_cdf(_normal_ppf(wealth / b) + theta * math.sqrt(time_left))
 
 
@@ -186,14 +186,16 @@ def goal_fraction(
 ) -> float:
     """Browne's optimal risky *fraction* of wealth for the goal-reaching problem.
 
-    The optimal risky amount is ``b phi(z) / (sigma sqrt(tau))`` with ``z = Phi^{-1}(W / b)``
-    (Browne 1999, Thm 1 with constant coefficients); 0 once the discounted target is covered.
+    The optimal risky amount is ``sign(mu - r) b phi(z) / (sigma sqrt(tau))`` with
+    ``z = Phi^{-1}(W / b)`` (Browne 1999, Thm 1 with constant coefficients): long when the
+    asset drifts above the rate, short below it; 0 once the discounted target is covered.
     """
     b = target * math.exp(-r * time_left)
     if wealth >= b or wealth <= 0.0 or time_left <= 0.0:
         return 0.0
     z = _normal_ppf(wealth / b)
-    return b * _normal_pdf(z) / (sigma * math.sqrt(time_left) * wealth)
+    side = math.copysign(1.0, mu - r)
+    return side * b * _normal_pdf(z) / (sigma * math.sqrt(time_left) * wealth)
 
 
 def _stationary(transition: Sequence[Sequence[float]]) -> list[float]:

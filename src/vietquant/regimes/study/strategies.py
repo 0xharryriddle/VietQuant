@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -66,9 +66,11 @@ def _uses_section(
     n = len(ts)
     shift = spec.shift
     series: list[dict[str, Any]] = []
-    columns: dict[str, list[object]] = {"ts": ts}
+    columns: dict[str, Sequence[object]] = {"ts": ts}
 
-    def add(key: str, strategy: str, use: str, returns: list[float | None], exposure: list[float]):
+    def add(
+        key: str, strategy: str, use: str, returns: Sequence[float | None], exposure: list[float]
+    ) -> None:
         columns[key] = [0.0 if x is None else x for x in returns]
         p = _perf(returns, exposure, ppy)
         series.append({"key": key, "strategy": strategy, "use": use, **p})
@@ -117,9 +119,7 @@ def _uses_section(
     portfolio: dict[str, Any] | None = None
     if len(subjects) >= 2:
         static = [
-            math.fsum(0.0 if s.returns[t] is None else s.returns[t] for s in subjects)
-            / len(subjects)
-            for t in range(n)
+            math.fsum(s.returns[t] or 0.0 for s in subjects) / len(subjects) for t in range(n)
         ]
         static_exp = [math.fsum(s.exposure[t] for s in subjects) / len(subjects) for t in range(n)]
         add("portfolio_static", "portfolio", "allocation_static", static, static_exp)
@@ -172,7 +172,7 @@ def _lookahead_section(
     )
     shift = spec.shift
     rows: list[dict[str, Any]] = []
-    index = {t: i for i, t in enumerate(ts)}
+    index: dict[object, int] = {t: i for i, t in enumerate(ts)}
 
     def hmm_mask(table: Table) -> list[bool | None]:
         mask: list[bool | None] = [None] * len(ts)

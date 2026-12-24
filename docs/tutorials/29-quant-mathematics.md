@@ -203,7 +203,7 @@ for bid_size, ask_size in ((45, 5), (25, 25), (5, 45)):
 ```
 
 ```text
-adjustment per imbalance bucket (points): [-0.047, -0.026, 0.0, 0.026, 0.047]
+adjustment per imbalance bucket (points): [-0.047, -0.027, -0.0, 0.027, 0.047]
 sizes 45/5: micro-price 1500.097 (mid 1500.050)
 sizes 25/25: micro-price 1500.050 (mid 1500.050)
 sizes 5/45: micro-price 1500.003 (mid 1500.050)

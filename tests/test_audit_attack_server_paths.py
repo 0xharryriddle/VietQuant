@@ -204,6 +204,14 @@ def test_h4_regime_study_strategy_params_are_contained(world):
     assert "workspace" in reply["error"]["message"]
 
 
+@pytest.mark.parametrize("name", ["a" * 300 + ".csv", "\ud800.csv"], ids=["too-long", "surrogate"])
+def test_a_name_no_file_can_have_is_a_bad_request(world, name):
+    srv, _, _, _ = world
+    status, reply = call(srv, "POST", "/backtest", {**LAB, "data": {"csv": name}})
+    assert status == 400, reply
+    assert "not found in the workspace" in _text(reply)
+
+
 def test_h4_symlink_file_param_escape_rejected(world):
     srv, workspace, secret, _ = world
     link = workspace / "link.csv"

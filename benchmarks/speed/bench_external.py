@@ -489,7 +489,11 @@ def to_markdown(report: dict[str, Any]) -> str:
         f"{m['cpu']}, {m['cores']} cores, {m['os']}, Python {report['python']}. "
         f"Load average at start {', '.join(f'{x:.1f}' for x in m['load_average_start'])}.",
         "",
-        "Versions: " + ", ".join(f"{k} {v}" for k, v in report["versions"].items()) + ".",
+        "VietQuant environment: "
+        + ", ".join(f"{k} {v}" for k, v in report["versions"].items())
+        + f". External environment (Python {report['python_external_env']}): "
+        + ", ".join(f"{k} {v}" for k, v in report["external_versions"].items())
+        + ".",
         "",
         "Wall time covers the run only (data loading and conversion are in the JSON). Best of the "
         "first 3 timed runs and median of 5, after one warm-up. `x VietQuant` is the row's best "
@@ -554,15 +558,15 @@ def main() -> None:
         if name in chosen:
             ext.append(fn(*fn_args))
             print(f"done {name} {fn_args}", file=sys.stderr)
-    versions = dict(vq["versions"])
-    for package in ("backtrader", "backtesting", "nautilus_trader", "vectorbt", "numpy", "pandas"):
-        versions[package] = metadata.version(package.replace("_", "-"))
+    packages = ("backtrader", "backtesting", "nautilus_trader", "vectorbt", "numpy", "pandas")
+    external = {package: metadata.version(package.replace("_", "-")) for package in packages}
     report = {
         "date": args.date,
-        "machine": {**vq["machine"], "load_average_end": __import__("os").getloadavg()},
+        "machine": {**vq["machine"], "load_average_end_external": __import__("os").getloadavg()},
         "python": vq["python"],
         "python_external_env": platform.python_version(),
-        "versions": versions,
+        "versions": vq["versions"],
+        "external_versions": external,
         "protocol": {
             "warmups": 1,
             "timed_runs": 5,

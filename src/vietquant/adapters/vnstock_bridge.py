@@ -18,10 +18,12 @@ the documented unified one, ``Market(source).equity(symbol).ohlcv(start, end, in
 
 **Units and time.**  vnstock's default (``compat="v5"``) profile reports candle prices in
 thousands of VND for stocks and in points for indices and futures; stock prices are multiplied
-by 1000 here (VND), the others are unchanged.  Daily candles carry a 07:00+07:00 stamp and are
-dated by their calendar day; intraday candles are taken to be stamped with their *open*, so the
-emitted ``ts`` (bar close) is ``open + interval`` (a day for daily bars).  vnstock does not state
-the intraday stamp convention in the pages read: verify it against your source before use.
+by 1000 here (VND), the others are unchanged.  Daily and weekly candles carry a 07:00+07:00
+stamp and are dated by their calendar day.  A daily bar's ``ts`` is 15:00 Vietnam time (08:00
+UTC) of that day, the Vietnamese daily close of :mod:`vietquant.data.sessions`; a weekly bar's is
+the Monday that opens it plus 7 days.  Intraday candles are taken to be stamped with their
+*open*, so the emitted ``ts`` (bar close) is ``open + interval``.  vnstock does not state the
+intraday stamp convention in the pages read: verify it against your source before use.
 
 Nothing here was run against a real vnstock installation: ``verified`` is empty.  ``VnstockData``
 has no streaming (``stream`` raises).
@@ -36,6 +38,7 @@ from typing import Any
 
 from vietquant.adapters import _global as g
 from vietquant.adapters.base import AdapterError, ProviderInfo
+from vietquant.data.sessions import daily_close
 from vietquant.runtime.events import Event, split_instrument
 from vietquant.tables import Table
 
@@ -76,8 +79,9 @@ def _vnstock() -> Any:
 
 def _moment(value: object) -> datetime:
     """Aware datetime of a candle ``time`` (pandas Timestamp, datetime or ISO string)."""
-    if hasattr(value, "to_pydatetime"):
-        value = value.to_pydatetime()
+    to_py = getattr(value, "to_pydatetime", None)
+    if to_py is not None:
+        value = to_py()
     if isinstance(value, str):
         try:
             value = datetime.fromisoformat(value.strip())
@@ -91,7 +95,8 @@ def _moment(value: object) -> datetime:
 def rows_to_bars(
     records: Sequence[dict[str, Any]], scale: int, seconds: int, daily: bool
 ) -> list[tuple[Any, ...]]:
-    """``(close, o, h, l, c, v)`` rows from vnstock OHLCV records (close = open + interval)."""
+    """``(close, o, h, l, c, v)`` rows from vnstock OHLCV records: close = open + interval, or
+    the Vietnamese daily close (15:00 ICT) of a daily candle's date."""
     rows = []
     for record in records:
         try:
@@ -103,7 +108,10 @@ def rows_to_bars(
         if daily:  # daily candles carry a 07:00 stamp: date them by their calendar day
             local = opened.astimezone(_ICT)
             opened = local.replace(hour=0, minute=0, second=0, microsecond=0)
-        close = opened.astimezone(UTC) + timedelta(seconds=seconds)
+        if seconds == 86400:
+            close = daily_close(opened.astimezone(_ICT).date(), "vn")
+        else:
+            close = opened.astimezone(UTC) + timedelta(seconds=seconds)
         o, h, low, c = (
             _scaled(v, scale, n)
             for v, n in zip(values, ("open", "high", "low", "close"), strict=True)

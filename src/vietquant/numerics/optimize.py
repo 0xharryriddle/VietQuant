@@ -3,7 +3,9 @@
 Marquardt's diagonal scaling with Nielsen's damping update (Nielsen 1999, IMM-REP-1999-05;
 Madsen–Nielsen–Tingleff, *Methods for Non-Linear Least Squares Problems*, 2004).  Box bounds
 are enforced by projection.  The Jacobian is analytic when given, otherwise forward
-differences.
+differences.  The gradient test is MINPACK's (Moré, Garbow and Hillstrom 1980, ANL-80-74): the
+cosine of the angle between the residual vector and each free Jacobian column, which does not
+depend on the scale of the residuals or of the parameters.
 """
 
 from __future__ import annotations
@@ -68,7 +70,18 @@ def levenberg_marquardt(
     gtol: float = 1e-12,
     max_iter: int = 200,
 ) -> LeastSquaresResult:
-    """Minimise ``0.5 * ||fun(x)||^2`` subject to ``lower <= x <= upper``."""
+    """Minimise ``0.5 * ||fun(x)||^2`` subject to ``lower <= x <= upper``.
+
+    Stops with ``converged=True`` when the residuals are zero, when the largest cosine between
+    the residual vector and a free Jacobian column is at most ``gtol``, when an accepted step
+    lowers the cost by at most ``ftol`` relative, or when a step is shorter than ``xtol``
+    relative.  It also stops when the cost is below ``1e-30`` of the starting cost and the
+    largest cosine is at most ``sqrt(gtol)``: zero residuals with a Jacobian that is singular
+    at the solution (Powell's singular function) converge only linearly and the normal
+    equations lose precision there, so the ``gtol`` test is not reached.  The cosine condition
+    keeps a very bad start from ending the fit as soon as the cost has fallen by ``1e30``.
+    None of these tests depends on the scale of the residuals.
+    """
     n = len(x0)
     lo = list(lower) if lower is not None else [-math.inf] * n
     hi = list(upper) if upper is not None else [math.inf] * n
@@ -80,6 +93,8 @@ def levenberg_marquardt(
     if not all(math.isfinite(v) for v in r):
         raise ValueError("levenberg_marquardt: residuals are not finite at x0")
     cost = 0.5 * math.fsum(v * v for v in r)
+    small_cost = 1e-30 * cost
+    loose_gtol = math.sqrt(max(gtol, 0.0))
     mu = -1.0
     nu = 2.0
     message = "maximum iterations reached"
@@ -105,8 +120,20 @@ def levenberg_marquardt(
             for i in range(n)
             if not ((x[i] >= hi[i] and g[i] < 0.0) or (x[i] <= lo[i] and g[i] > 0.0))
         ]
-        if max((abs(g[i]) for i in free), default=0.0) <= gtol:
+        if cost == 0.0:
+            converged, message = True, "zero residual"
+            break
+        # MINPACK's gtol test: |J_i' r| / (||J_i|| ||r||) for every free column with ||J_i|| > 0
+        rnorm = math.sqrt(2.0 * cost)
+        cosine = max(
+            (abs(g[i]) / (math.sqrt(jtj[i][i]) * rnorm) for i in free if jtj[i][i] > 0.0),
+            default=0.0,
+        )
+        if cosine <= gtol:
             converged, message = True, "projected gradient below gtol"
+            break
+        if cost <= small_cost and cosine <= loose_gtol:
+            converged, message = True, "cost below 1e-30 of the start"
             break
         diag = [max(jtj[i][i], 1e-300) for i in range(n)]
         if mu < 0.0:

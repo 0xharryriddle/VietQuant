@@ -14,7 +14,8 @@ vq_random_filter_benchmark(
 )
 }
 \arguments{
-\item{returns}{Numeric vector of per-bar returns (\code{NA} skipped).}
+\item{returns}{Numeric vector of the \strong{unfiltered} per-bar returns of what
+the mask gates (\code{NA} skipped); each mask, real or random, is applied to them.}
 
 \item{mask}{Logical vector, the \strong{position} held during each bar (already
 lagged); \code{NA} counts as out of the market.}
@@ -31,7 +32,7 @@ persistence matches; \code{"exposure"} is a plain permutation.}
 \value{
 A list of class \code{vq_random_filter} with \code{real_sharpe},
 \code{percentile} (0-100), \code{p_value} (one-sided), \code{real_exposure} and \code{random}
-(data frame \code{i}, \code{sharpe}, \code{exposure}).
+(data frame \code{i} (numbered from 0), \code{sharpe}, \code{exposure}).
 }
 \description{
 Draws \code{n} random masks that are in the market exactly as many bars as the
@@ -41,6 +42,7 @@ skill.
 }
 \examples{
 \dontrun{
+r <- vq_regimes(vq_synthetic_bars("AAA", 600, 1), "AAA")
 vq_random_filter_benchmark(r$table$ret, !is.na(r$table$regime), n = 200)
 }
 }

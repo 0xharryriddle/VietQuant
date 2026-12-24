@@ -289,11 +289,30 @@ def test_every_pod_backtest_is_a_counted_trial(tmp_path: Path) -> None:
     first = run_fund(small_spec(), study=study)
     assert study.n_trials == 3 and len(first.trial_ids) == 3 and first.n_trials == 3
     assert {t.source for t in study.trials()} == {"user"}
+    for pod, trial in zip(first.pods, study.trials(), strict=True):
+        assert pod.summary["periods_per_year"] == trial.periods_per_year
+        assert trial.risk_free == 0.02
+        assert trial.annualized_sharpe == pytest.approx(pod.summary["sharpe"])
     run_fund(small_spec(), study=study, study_source="agent")
     assert study.n_trials == 6
     data = first.report().to_dict()
     assert data["research"]["trials_this_run"] == 3 and data["research"]["study"] == "fundtrials"
     assert all(p["trial_id"] for p in data["pods"])
+
+
+def test_pod_trials_carry_the_fingerprint_of_the_whole_universe(tmp_path: Path) -> None:
+    from vietquant.experiments import fingerprint
+    from vietquant.fund.runner import sources
+
+    study = Study.open("prints", path=tmp_path / "s.db")
+    run_fund(small_spec(), study=study)
+    run_fund(small_spec(), study=study, seed=12)
+    prints = [t.data_fingerprint for t in study.trials(with_returns=False)]
+    fs = parse_fund_spec(small_spec())
+    universe = sources.get(fs.source).build(fs.universe, 11).data
+    # every pod of a run shares the universe's hash, not one of its own symbol subset
+    assert prints[:3] == [fingerprint(universe)] * 3
+    assert len(set(prints[3:])) == 1 and prints[3] != prints[0]
 
 
 def test_study_block_and_argument_are_exclusive(tmp_path: Path) -> None:
@@ -321,6 +340,12 @@ def test_errors_name_the_field_path() -> None:
     _bad(lambda s: s["pods"][0].update(extra=1), r"pods\[0\] has unknown keys")
     _bad(lambda s: s["pods"][1].update(name="tsmom"), "distinct names")
     _bad(lambda s: s["pods"][1]["costs"].update(commission_bps="x"), r"pods\[1\]\.costs")
+    _bad(lambda s: s["pods"][0].update(financing={"rollover": 0.01}),
+         r"pods\[0\]\.financing has unknown keys \['rollover'\]")  # fmt: skip
+    _bad(lambda s: s["pods"][0].update(financing={"cash_apr": -0.01}),
+         r"pods\[0\]\.financing\.cash_apr")  # fmt: skip
+    _bad(lambda s: s["pods"][0].update(financing={"borrow_apr": 3}),
+         r"pods\[0\]\.financing\.borrow_apr must be an annual rate")  # fmt: skip
     _bad(lambda s: s["fund"]["terms"].update(management_rate="2"), r"fund\.terms")
     _bad(lambda s: s["fund"]["terms"].update(day_count="30/360"), r"fund\.terms\.day_count")
     _bad(lambda s: s["fund"].update(method="magic"), r"fund\.method")
@@ -469,6 +494,164 @@ def test_pod_table_reconciles_gross_costs_payout_and_net(run) -> None:
     assert sum(p["net_pnl"] for p in pods) == pytest.approx(
         sum(run.platform.firm_net_pnl), abs=1e-6
     )
+
+
+def test_investor_rows_split_booked_and_hypothetical_fees_and_reconcile(run) -> None:
+    rep = run.report().to_dict()
+    for row in rep["investors"]:
+        booked, accrual = Decimal(row["performance_fee_booked"]), row["performance_fee_accrual"]
+        total = booked + Decimal(accrual)
+        assert abs(total - Decimal(row["performance_fee"])) <= Decimal("0.02"), row["investor"]
+        assert abs(Decimal(row["reconciliation_delta"])) < TOL, row["investor"]
+    assert "Perf accrual (hypothetical)" in run.report().to_markdown()
+
+
+# ------------------------------------------------------------------ carry scope
+
+
+def _carry(sim, pod: str) -> dict:
+    return {c.component: c for c in next(p for p in sim.pods if p.name == pod).carry}
+
+
+def test_carry_scope_discloses_unbooked_carry_without_adding_it(run) -> None:
+    tsmom, crypto = _carry(run, "tsmom"), _carry(run, "crypto")
+    assert tsmom["futures_carry"].status == "in_price"
+    assert tsmom["futures_roll"].status == "not_modelled"
+    assert crypto["perp_funding"].status == "booked" and crypto["perp_funding"].amount != 0
+    unbooked = tsmom["collateral_interest"]
+    assert unbooked.status == "not_booked" and unbooked.amount is None
+    assert unbooked.hypothetical is not None and unbooked.hypothetical > 0
+    assert any("book no collateral interest" in w for w in run.warnings)
+    # the hypothetical interest is a disclosure: without a cash rate no booked number moves
+    flat = run_fund(small_spec(analysis={"benchmark": "ES", "risk_free": 0.0}))
+    assert flat.firm_returns == run.firm_returns
+    assert flat.admin.points[-1].nav == run.admin.points[-1].nav
+    assert _carry(flat, "tsmom")["collateral_interest"].hypothetical is None
+    assert not any("collateral interest" in w for w in flat.warnings)
+    md = run.report().to_markdown()
+    assert "### Carry scope" in md and "Hypothetical, not in NAV" in md
+
+
+def test_booked_collateral_interest_agrees_with_the_first_order_hypothetical() -> None:
+    # booking 3 % on each pod's cash moves that interest from the disclosure into the pod P&L;
+    # the engine's accrual and the first-order estimate differ only by compounding and sizing
+    base = small_spec(analysis={"benchmark": "ES", "risk_free": 0.03})
+    booked = copy.deepcopy(base)
+    for pod in booked["pods"]:
+        pod["financing"] = {"cash_apr": "0.03"}
+    a, b = run_fund(base), run_fund(booked)
+    for name in ("tsmom", "carry", "crypto"):
+        estimate = _carry(a, name)["collateral_interest"]
+        posted = _carry(b, name)["collateral_interest"]
+        assert estimate.status == "not_booked" and posted.status == "booked"
+        assert posted.hypothetical is None and posted.amount > 0
+        assert float(posted.amount) == pytest.approx(float(estimate.hypothetical), rel=0.05), name
+    assert not any("collateral interest" in w for w in b.warnings)
+    assert b.admin.points[-1].nav > a.admin.points[-1].nav
+
+
+def test_fx_spot_rollover_and_short_borrow_are_disclosed_until_booked() -> None:
+    spec = small_spec(analysis={"benchmark": "ES", "risk_free": 0.0})
+    spec["universe"]["synthetic_global"]["symbols"] = ["ES", "EURUSD", "SPY", "QQQ", "IWM"]
+    parity = {"window": 30, "target_vol": 0.1, "max_leverage": 1, "periods_per_year": 252,
+              "rebalance_every": 10}  # fmt: skip
+    momentum = {"lookback": 60, "skip": 5, "gross": 1.0, "rebalance_every": 10}
+    spec["pods"] = [
+        {"name": "macro", "symbols": ["EURUSD", "SPY"], "capital": 10_000_000,
+         "strategy": {"name": "risk_parity_vol_target", "params": parity}},
+        {"name": "etf_ls", "symbols": ["SPY", "QQQ", "IWM"], "capital": 10_000_000,
+         "strategy": {"name": "xs_momentum_ls", "params": momentum}},
+    ]  # fmt: skip
+    first = run_fund(spec)
+    macro, etf = _carry(first, "macro"), _carry(first, "etf_ls")
+    fx = macro["fx_rollover"]
+    assert (fx.status, fx.symbols) == ("not_booked", ("EURUSD",))
+    assert (etf["short_borrow"].status, etf["short_borrow"].amount) == ("not_booked", None)
+    assert macro["collateral_interest"].hypothetical is None  # no cash rate to size it with
+    # the long-short pod holds short sale proceeds in cash: it pays borrow and earns interest
+    spec["pods"][1]["financing"] = {"borrow_apr": "0.01", "cash_apr": "0.02"}
+    second = run_fund(spec)
+    macro, etf = _carry(second, "macro"), _carry(second, "etf_ls")
+    assert etf["short_borrow"].status == "booked" and etf["short_borrow"].amount < 0
+    interest = etf["collateral_interest"]
+    assert interest.status == "booked" and interest.amount > 0
+    assert macro["collateral_interest"].status == "not_booked"
+    assert macro["fx_rollover"].status == "not_booked"  # the engine has no spot rollover posting
+    # the pod that trades EURUSD is named in a run warning; the ETF pod holds no FX
+    fx_warnings = [w for w in second.warnings if "FX spot" in w]
+    assert len(fx_warnings) == 1 and fx_warnings[0].startswith("macro: trades FX spot (EURUSD)")
+    md = second.report().to_markdown()
+    assert md.index("- macro: trades FX spot") < md.index("## Letter to investors")
+
+
+def _levered_spec() -> dict:
+    """One 10m SPY/QQQ risk-parity pod sized to three times its equity: it runs negative cash."""
+    spec = small_spec(analysis={"benchmark": "SPY", "risk_free": 0.0})
+    spec["universe"]["synthetic_global"]["symbols"] = ["ES", "SPY", "QQQ"]
+    parity = {"window": 30, "method": "inverse_vol", "target_vol": 0.5, "max_leverage": 3,
+              "periods_per_year": 252, "rebalance_every": 10}  # fmt: skip
+    spec["pods"] = [{"name": "levered", "symbols": ["SPY", "QQQ"], "capital": 10_000_000,
+                     "strategy": {"name": "risk_parity_vol_target", "params": parity}}]  # fmt: skip
+    return spec
+
+
+def _loan_interest(result, apr: Decimal) -> Decimal:
+    """Simple ACT/365 interest on each bar's closing loan (negative cash) until the next bar."""
+    from vietquant.core.domain import from_ns
+
+    days = [from_ns(t).date() for t in result.timestamps]
+    cash = result.cash
+    return sum(
+        (
+            -cash[k - 1] * apr * (days[k] - days[k - 1]).days / 365
+            for k in range(1, len(days))
+            if cash[k - 1] < 0
+        ),
+        Decimal(0),
+    )
+
+
+def test_margin_loan_is_charged_at_margin_apr_and_warned_when_unpriced() -> None:
+    free = run_fund(_levered_spec())
+    pod = free.pods[0]
+    loan = _carry(free, "levered")["margin_loan"]
+    assert min(pod.result.cash) < -1_000_000  # the pod borrows
+    assert (loan.status, loan.amount) == ("not_booked", None)
+    assert not any(e.kind == "margin_interest" for e in pod.result.ledger)
+    warning = next(w for w in free.warnings if "margin loan not charged" in w)
+    assert warning.startswith("levered: ") and "financing.margin_apr" in warning
+    md = free.report().to_markdown()
+    assert md.index("- levered: margin loan") < md.index("## Letter to investors")
+    priced_spec = _levered_spec()
+    priced_spec["pods"][0]["financing"] = {"margin_apr": "0.05"}
+    priced = run_fund(priced_spec)
+    loan = _carry(priced, "levered")["margin_loan"]
+    assert loan.status == "booked" and loan.amount < 0
+    # the posted interest is 5% ACT/365 on the loan the pod actually carried, bar by bar
+    owed = _loan_interest(priced.pods[0].result, Decimal("0.05"))
+    assert owed > 100_000 and abs(-loan.amount - owed) < Decimal("1e-6")
+    assert not any("margin loan" in w for w in priced.warnings)
+    assert priced.admin.points[-1].nav < free.admin.points[-1].nav
+
+
+def test_report_lists_each_warning_once_under_the_disclaimer_with_its_pods_first() -> None:
+    spec = _levered_spec()
+    twin = copy.deepcopy(spec["pods"][0])
+    twin["name"] = "twin"
+    spec["pods"].append(twin)  # the same book twice: the same unpriced loan in both pods
+    sim = run_fund(spec)
+    loans = [w for w in sim.warnings if "margin loan not charged" in w]
+    assert len(loans) == 1 and loans[0].startswith("levered, twin: margin loan not charged: ")
+    md = sim.report().to_markdown()
+    head = md[: md.index("## Letter to investors")]
+    assert head.index("> SIMULATION") < head.index("**Warnings**")
+    assert [line[2:] for line in head.splitlines() if line.startswith("- ")] == list(sim.warnings)
+    assert md.count("margin loan not charged") == 1
+    html = sim.report().to_html()
+    start = html.index('<div class="warnings"')
+    block = html[start : html.index("</div>", start)]
+    assert start < html.index("<h2>") and block.count("<ul>") == 1
+    assert block.count("<li>") == len(sim.warnings) and html.count('class="warnings"') == 1
 
 
 def test_sharpe_bases_are_stated_and_consistent(run) -> None:

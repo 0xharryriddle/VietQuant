@@ -16,6 +16,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from vietquant.cli.common import _file_error
+
 _LANGS = ("vi", "en")
 
 
@@ -48,15 +50,16 @@ def add_studio_parser(commands: argparse._SubParsersAction) -> None:
     imp.add_argument("--map", help='column mapping as JSON, e.g. \'{"Ticker": "symbol"}\'')
     imp.add_argument("--out", type=Path, required=True)
 
-    def report_options(parser: argparse.ArgumentParser) -> None:
+    def report_options(parser: argparse.ArgumentParser, *, llm: bool = True) -> None:
         parser.add_argument("--out", type=Path, required=True, help="bundle directory to write")
         parser.add_argument("--lang", default="vi,en", help="languages: vi, en or vi,en")
         parser.add_argument("--brand", default="VietQuant", help="brand text on the images")
-        parser.add_argument(
-            "--llm",
-            action="store_true",
-            help="polish threads with the LLM in VIETQUANT_LLM_* (numbers are re-checked)",
-        )
+        if llm:
+            parser.add_argument(
+                "--llm",
+                action="store_true",
+                help="polish threads with the LLM in VIETQUANT_LLM_* (numbers are re-checked)",
+            )
 
     market = actions.add_parser("market", help="daily market report from a dataset directory")
     market.add_argument("data", type=Path)
@@ -92,7 +95,7 @@ def add_studio_parser(commands: argparse._SubParsersAction) -> None:
     audit.add_argument("--data", type=Path, help="dataset directory for VN rule checks and regimes")
     audit.add_argument("--n-trials", type=int, default=1, help="strategies tried before this one")
     audit.add_argument("--client", default="", help="client name for the report title")
-    report_options(audit)
+    report_options(audit, llm=False)
 
     verify = actions.add_parser("verify", help="re-check a bundle's hashes, numbers and wording")
     verify.add_argument("bundle", type=Path)
@@ -112,15 +115,17 @@ def run_studio(args: argparse.Namespace) -> int:
         return _HANDLERS[args.studio_command](args)
     except ImportError as exc:
         return _fail(str(exc))
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
     except (AdapterError, DataError, ValueError, TypeError, KeyError) as exc:
         return _fail(str(exc) or "invalid studio input")
 
 
 def _day(text: str | None, name: str) -> date | None:
-    if text is None:
-        return None
+    return None if text is None else _required_day(text, name)
+
+
+def _required_day(text: str, name: str) -> date:
     try:
         return date.fromisoformat(text)
     except ValueError:
@@ -154,11 +159,16 @@ def _load(directory: Path) -> Any:
 
 
 def _report(path: Path) -> int:
+    from vietquant.studio.writer import PUBLISHER_NOTES
+
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     files = sorted(manifest.get("files", {}))
     print(f"wrote {path} ({len(files)} files)")
     for name in files:
         print(f"  {name}")
+    for note in json.loads((path / "facts.json").read_text(encoding="utf-8"))["notes"]:
+        if note.startswith(PUBLISHER_NOTES):
+            print(f"vietquant: warning: {note}", file=sys.stderr)
     return 0
 
 
@@ -168,7 +178,7 @@ def _data(args: argparse.Namespace) -> int:
     if args.data_command == "demo":
         dataset = panel.demo_dataset(seed=args.seed, symbols=args.symbols, days=args.days)
     elif args.data_command == "fetch":
-        start, end = _day(args.start, "--start"), _day(args.end, "--end")
+        start, end = _required_day(args.start, "--start"), _required_day(args.end, "--end")
         symbols = [s.strip().upper() for s in (args.symbols or "").split(",") if s.strip()]
         indices = [s.strip().upper() for s in args.indices.split(",") if s.strip()]
         if args.source == "ssi":

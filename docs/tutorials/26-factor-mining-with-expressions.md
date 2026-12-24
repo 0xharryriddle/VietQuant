@@ -69,7 +69,7 @@ vietquant factor mine --data /tmp/vq26/noise.csv --study noise-cli --store minin
 ```
 
 ```text
-study noise-cli: 74 candidates recorded (0 invalid, 6 duplicate), 74 trials in total, verdict not_significant
+study noise-cli: 74 candidates recorded (0 invalid, 6 duplicate), 74 trials in total, limited, DSR diagnostic not_significant
   1  rank_ic=0.0144  dsr=0.267  Corr($low,$volume,3)
   2  rank_ic=0.0123  dsr=0.321  Sub(IdxMin(Div(Sub($open,Mean($open,20)),Std($open,20)),5),Cov(CSZScore($low),Div($volume,Ref($volume,10)),10))
   3  rank_ic=0.0100  dsr=0.177  Mean(Corr($high,Mul($volume,$high),3),2)
@@ -85,19 +85,28 @@ vietquant study --db mining.db report noise-cli
 ```
 
 ```text
-study noise-cli: NOT_SIGNIFICANT
+study noise-cli: LIMITED
+  reasons: unsealed, high_pbo
+  DSR diagnostic only: NOT_SIGNIFICANT
   trials: 74 (mining=74); distinct configs 74
-  best: Sub(IdxMin(Div(Sub($open,Mean($open,20)),Std($open,20)),5),Cov(CSZScore($low),Div($volume,Ref($volume,10)),10))  sharpe 1.131 annualised over 374 obs
+  best: Sub(IdxMin(Div(Sub($open,Mean($open,20)),Std($open,20)),5),Cov(CSZScore($low),Div($volume,Ref($volume,10)),10))  sharpe 1.131 annualised over 374 obs (raw, 252/year)
   deflated Sharpe probability: 0.3214  (expected max per-period SR of 74 unskilled trials: 0.0952)
-  PBO: 0.808
+  PBO: 0.812 ± 0.035 (2 s.e., 496 of 12870 combinations); P(out-of-sample loss) 0.835
+  SPA p 0.954, Reality Check p 0.956, StepM superior 0 of 74 (against zero)
+  haircut Sharpe (BHY): 0.000 annualised (100% haircut)
   lockbox: not sealed
-  - Only trials recorded in this study are counted, so n_trials is a lower bound and the deflation a floor.
+  - Only recorded trials count. Completeness and independence are not verified.
+  - Raw returns use a zero hurdle; cash carry is not evidence of skill.
   - The best per-period Sharpe 0.0712 does not clear the expected maximum 0.0952 of 74 unskilled trials with confidence 0.95 (deflated probability 0.3214).
   - PBO 0.81 > 0.5: the in-sample winner usually ranks below the median out of sample.
+  - MinTRL: the best trial has 374 observations but needs 534 for 95% confidence that its Sharpe is above zero (before deflating).
+  - MinBTL: 74 trials need 4.6 years of data before an annualised Sharpe of 1.13 stops being expected from noise; the best trial has 1.5.
+  - Haircut Sharpe (Harvey-Liu, BHY, 74 tests): annualised 1.131 becomes 0.000 (100% haircut).
+  - SPA (Hansen) p = 0.954: the best of 74 aligned trials is not significantly better than zero after the search (Reality Check p = 0.956).
   - No lockbox is sealed: nothing separates tuning data from the final test.
 ```
 
-On data with no structure the best of 74 candidates has an annualised Sharpe of **1.13**. A backtest-only workflow would stop there and call it a result. The deflated Sharpe probability is 0.32: far below the 0.95 bar.
+On data with no structure the best of 74 candidates has an annualised Sharpe of **1.13**. A backtest-only workflow would stop there and call it a result. The study's verdict is `LIMITED` (no lockbox and a high PBO), and its deflated Sharpe probability is 0.32: far below the 0.95 bar.
 
 ## 4. One hypothesis versus a search
 

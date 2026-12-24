@@ -5,15 +5,15 @@ The JSON below is synthetic and only mimics the documented SSI FastConnect reply
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
 import pytest
 
+from vietquant.adapters.dnse import DnseData
 from vietquant.markets import vn
 from vietquant.studio.sources import fetch_dnse, fetch_ssi, from_csv, parse_date
-from vietquant.tables import Table
 
 INFO = [
     {"symbol": "AAA", "board": "HOSE", "icbName": "Banks", "listedShare": 1_000_000},
@@ -240,57 +240,70 @@ def test_parse_date_rejects_garbage() -> None:
 # --------------------------------------------------------------------------- DNSE
 
 
-class FakeDnse:
+ICT = timezone(timedelta(hours=7))
+DNSE_DAYS = [date(2024, 3, 1), date(2024, 3, 4), date(2024, 3, 5), date(2024, 3, 6)]
+
+
+class FakeDnseRest:
+    """``GET /price/ohlc`` pages as DNSE sends them: bar time ``t`` is the bar open (00:00
+    Vietnam time for a daily bar), stock prices in thousands of VND."""
+
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def bars(self, symbol: str, interval: str, start: datetime, end: datetime) -> Table:
-        assert interval == "1d" and start.tzinfo is not None
-        self.calls.append(symbol)
-        days = [date(2024, 3, 1), date(2024, 3, 4), date(2024, 3, 5)]
-        base = 1200.0 if symbol.startswith("INDEX") else 20_000.0
-        stamps = [
-            datetime(d.year, d.month, d.day, tzinfo=UTC) - timedelta(hours=7) + timedelta(days=1)
-            for d in days
-        ]
-        n = len(days)
-        return Table(
-            {
-                "symbol": [symbol] * n,
-                "ts": stamps,
-                "open": [Decimal(base + i * 100) for i in range(n)],
-                "high": [Decimal(base + i * 100 + 50) for i in range(n)],
-                "low": [Decimal(base + i * 100 - 50) for i in range(n)],
-                "close": [Decimal(base + i * 100 + 10) for i in range(n)],
-                "volume": [Decimal(1000 * (i + 1)) for i in range(n)],
-            }
-        )
+    def call(self, method: str, path: str, *, query: dict[str, Any], **_: Any) -> dict[str, Any]:
+        assert (method, path, query["resolution"]) == ("GET", "/price/ohlc", "1D")
+        index = query["type"] == "INDEX"
+        self.calls.append(f"{query['type']}:{query['symbol']}")
+        base = 1200.0 if index else 20.0
+        step = 100.0 if index else 0.1
+        n = len(DNSE_DAYS)
+        return {
+            "t": [int(datetime(d.year, d.month, d.day, tzinfo=ICT).timestamp()) for d in DNSE_DAYS],
+            "o": [round(base + i * step, 3) for i in range(n)],
+            "h": [round(base + i * step + step / 2, 3) for i in range(n)],
+            "l": [round(base + i * step - step / 2, 3) for i in range(n)],
+            "c": [round(base + i * step + step / 10, 3) for i in range(n)],
+            "v": [1000 * (i + 1) for i in range(n)],
+            "nextTime": 0,
+        }
+
+
+def fake_dnse() -> tuple[DnseData, FakeDnseRest]:
+    """The real :class:`DnseData` (its daily stamps) over a fake REST transport."""
+    rest = FakeDnseRest()
+    data = DnseData()
+    data._rest = rest  # type: ignore[assignment]
+    return data, rest
 
 
 def test_fetch_dnse_derives_reference_and_bands() -> None:
-    api = FakeDnse()
+    api, rest = fake_dnse()
     ds = fetch_dnse(
         start=date(2024, 3, 4), end=date(2024, 3, 5), symbols=["HPG", "HNX:SHS"], data=api
     )
-    assert api.calls == ["HOSE:HPG", "HNX:SHS", "INDEX:VNINDEX"]
+    assert rest.calls == ["STOCK:HPG", "STOCK:SHS", "INDEX:VNINDEX"]
     rows = list(ds.panel.rows())
-    assert [(r["symbol"], r["date"]) for r in rows] == [
-        ("HPG", date(2024, 3, 4)),
-        ("SHS", date(2024, 3, 4)),
-        ("HPG", date(2024, 3, 5)),
-        ("SHS", date(2024, 3, 5)),
+    # DnseData stamps each daily bar at 15:00 Vietnam time of its own trading date: the 4 March
+    # row holds the bar that opened on 4 March (close 20.11 thousand VND), and the 6 March bar
+    # (after ``end``) is not in the dataset.
+    assert [(r["symbol"], r["date"], r["close"]) for r in rows] == [
+        ("HPG", date(2024, 3, 4), 20_110.0),
+        ("SHS", date(2024, 3, 4), 20_110.0),
+        ("HPG", date(2024, 3, 5), 20_210.0),
+        ("SHS", date(2024, 3, 5), 20_210.0),
     ]
     hpg = rows[0]
-    assert hpg["ref"] == 20_010.0  # previous close, from the look-back day
+    assert hpg["ref"] == 20_010.0  # previous close (1 March), from the look-back day
     floor, ceiling = vn.hose().limits(Decimal(20_010)) or (0, 0)
     assert (hpg["floor"], hpg["ceiling"]) == (float(floor), float(ceiling))
-    assert rows[1]["venue"] == "HNX" and rows[1]["ceiling"] == 22_000.0  # +10%, 100 tick
+    assert rows[1]["venue"] == "HNX" and rows[1]["ceiling"] == 22_000.0  # 22,011 down to 100s
     assert hpg["foreign_buy_value"] is None and hpg["value"] is None and hpg["sector"] is None
     assert hpg["volume"] == 2000.0
     index = list(ds.indices.rows())
-    assert [(r["index"], r["date"]) for r in index] == [
-        ("VNINDEX", date(2024, 3, 4)),
-        ("VNINDEX", date(2024, 3, 5)),
+    assert [(r["index"], r["date"], r["close"]) for r in index] == [
+        ("VNINDEX", date(2024, 3, 4), 1310.0),
+        ("VNINDEX", date(2024, 3, 5), 1410.0),
     ]
     assert index[0]["advances"] is None
 
@@ -298,7 +311,7 @@ def test_fetch_dnse_derives_reference_and_bands() -> None:
 def test_fetch_dnse_rejects_unknown_venue() -> None:
     with pytest.raises(ValueError, match="venue"):
         fetch_dnse(
-            start=date(2024, 3, 4), end=date(2024, 3, 5), symbols=["NYSE:IBM"], data=FakeDnse()
+            start=date(2024, 3, 4), end=date(2024, 3, 5), symbols=["NYSE:IBM"], data=fake_dnse()[0]
         )
 
 
@@ -369,3 +382,93 @@ def test_from_csv_errors(tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="close"):
         from_csv(bad)
+
+
+def test_from_csv_reads_thousands_commas_and_refuses_decimal_commas(tmp_path) -> None:
+    header = "date,symbol,venue,open,high,low,close,volume\n"
+    path = tmp_path / "p.csv"
+    path.write_text(header + '2024-03-04,AAA,HOSE,1,2,1,2,"1,234,500"\n', encoding="utf-8")
+    assert next(iter(from_csv(path).panel.rows()))["volume"] == 1_234_500.0
+    comma = tmp_path / "comma.csv"
+    comma.write_text(
+        header + "2024-03-04,AAA,HOSE,25.4,26,25.4,25.5,100\n"
+        '2024-03-05,AAA,HOSE,25.4,26,25.4,"25,5",100\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"panel row 3 'close'.*25\.5, not 25,5"):
+        from_csv(comma)  # a Vietnamese decimal comma is never read as 255
+
+
+@pytest.mark.parametrize(
+    ("cell", "unit", "message"),
+    [
+        ("0,012", "vnd", "decimals with a point"),  # a group never starts with 0: not 12
+        ("-0,005", "vnd", "decimals with a point"),  # not -5
+        ("25,500", "thousand_vnd", "ambiguous in thousands of VND"),  # 25.5 or 25,500?
+    ],
+)
+def test_from_csv_refuses_commas_that_may_be_decimals(tmp_path, cell, unit, message) -> None:
+    path = tmp_path / "p.csv"
+    path.write_text(
+        "date,symbol,venue,open,high,low,close,volume\n"
+        f'2024-03-04,AAA,HOSE,25.4,26,25.4,"{cell}","1,000"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=f"panel row 2 'close'.*{message}"):
+        from_csv(path, price_unit=unit)
+
+
+@pytest.mark.parametrize(
+    ("close", "volume", "message"),
+    [
+        ("25500.0", "25.000", "whole number of shares"),  # dot grouping: not 25 shares
+        ("25.500", "1000", "too small for prices in VND.*thousand_vnd"),
+    ],
+)
+def test_from_csv_refuses_dot_grouping(tmp_path, close, volume, message) -> None:
+    path = tmp_path / "p.csv"
+    path.write_text(
+        "date,symbol,venue,open,high,low,close,volume\n"
+        f"2024-03-04,AAA,HOSE,25499.75,26000,25000,{close},{volume}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=message):
+        from_csv(path)
+
+
+def test_from_csv_reads_the_demo_panel_back(tmp_path) -> None:
+    from vietquant.studio.panel import demo_dataset
+
+    demo = demo_dataset(seed=1, symbols=5, days=60)
+    path = tmp_path / "p.csv"
+    demo.panel.to_csv(path)
+    assert from_csv(path).panel["close"] == demo.panel["close"]
+
+
+@pytest.mark.parametrize(
+    ("closes", "volumes"),
+    [
+        (("900.0", "800.0"), ("120000", "50000")),  # a penny stock written by pandas
+        (("25500.0", "25600.0"), ("1234567.000", "500.000")),  # the point is decimal here
+        (("25500.0", "25600.0"), ("123456.67", "0.000")),  # adjusted volume
+    ],
+)
+def test_from_csv_keeps_valid_small_prices_and_decimal_volumes(tmp_path, closes, volumes) -> None:
+    path = tmp_path / "p.csv"
+    rows = [
+        f"2024-03-0{4 + i},AAA,UPCOM,{c},{c},{c},{c},{v}"
+        for i, (c, v) in enumerate(zip(closes, volumes, strict=True))
+    ]
+    path.write_text("date,symbol,venue,open,high,low,close,volume\n" + "\n".join(rows) + "\n")
+    panel = from_csv(path).panel
+    assert panel["close"] == tuple(float(c) for c in closes)
+    assert panel["volume"] == tuple(float(v) for v in volumes)
+
+
+def test_from_csv_names_the_row_of_a_nan_volume(tmp_path) -> None:
+    path = tmp_path / "p.csv"
+    path.write_text(
+        "date,symbol,venue,open,high,low,close,volume\n2024-03-04,AAA,HOSE,1,1,1,1,nan\n"
+    )
+    with pytest.raises(ValueError, match="row.*volume must be a non-negative number"):
+        from_csv(path)

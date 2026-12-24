@@ -17,9 +17,11 @@ START = datetime(2025, 3, 3, 8, tzinfo=UTC)
 
 
 def make_bars(rows):
+    days = (START + timedelta(days=i) for i in range(2 * len(rows)))
+    weekdays = [day for day in days if day.weekday() < 5]  # no bars on Saturday or Sunday
     return [
-        Bar("AAA", to_ns(START + timedelta(days=i)), *(D(x) for x in row), D(1_000_000))
-        for i, row in enumerate(rows)
+        Bar("AAA", to_ns(day), *(D(x) for x in row), D(1_000_000))
+        for day, row in zip(weekdays, rows, strict=False)
     ]
 
 

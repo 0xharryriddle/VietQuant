@@ -16,9 +16,11 @@ import math
 from dataclasses import replace
 from html import escape
 
+from vietquant.card.command import replay_problem
 from vietquant.card.findings import translate_finding
 from vietquant.card.model import Metric, ResearchCard
 from vietquant.card.page import NAV_CSS, cut, docs_links, head_tags, runner_label, tokens_css
+from vietquant.viz.svg import decimate
 
 __all__ = ["format_metric", "to_html", "to_markdown"]
 
@@ -38,6 +40,7 @@ _WORDS = {
         "cost": "Cost",
         "provenance": "Provenance",
         "reproduce": "Rerun command",
+        "command": "Recorded command (not rerun by vietquant card reproduce)",
         "rule": "Decision rule",
         "equity": "Equity curve",
         "trials": "Trials counted",
@@ -73,6 +76,7 @@ _WORDS = {
         "cost": "Chi phí",
         "provenance": "Nguồn gốc",
         "reproduce": "Lệnh chạy lại",
+        "command": "Lệnh đã ghi (vietquant card reproduce không chạy lại lệnh này)",
         "rule": "Quy tắc kết luận",
         "equity": "Đường vốn",
         "trials": "Số lần thử được đếm",
@@ -119,10 +123,24 @@ def _words(card: ResearchCard) -> dict[str, str]:
     return _WORDS[card.lang]
 
 
+def _command_heading(card: ResearchCard, command: object) -> str:
+    """The rerun heading for a command ``vietquant card reproduce`` replays, else a plain one."""
+    w = _words(card)
+    return w["reproduce"] if replay_problem(command) is None else w["command"]
+
+
 _EVIDENCE_LABELS = {
     "en": {
         "n_obs": "Observations",
+        "eligibility": "Eligibility",
+        "eligibility_reasons": "Reasons",
+        "periods_per_year": "Periods per year",
+        "return_basis": "Return basis",
         "psr": "Probabilistic Sharpe ratio",
+        "deflated_sharpe_iid": "Deflated Sharpe probability if returns were independent",
+        "autocorrelation": "Return autocorrelation the Sharpe tests allow for",
+        "pbo_se": "Standard error of the overfitting probability",
+        "prob_oos_loss": "Probability of an out-of-sample loss",
         "answered": "Items answered",
         "missing": "Items missing",
         "runner": "Runner",
@@ -133,7 +151,15 @@ _EVIDENCE_LABELS = {
     },
     "vi": {
         "n_obs": "Số quan sát",
+        "eligibility": "Mức đủ điều kiện",
+        "eligibility_reasons": "Lý do",
+        "periods_per_year": "Số kỳ mỗi năm",
+        "return_basis": "Cơ sở lợi suất",
         "psr": "Xác suất Sharpe (PSR)",
+        "deflated_sharpe_iid": "Xác suất Sharpe giảm phát nếu lợi suất độc lập",
+        "autocorrelation": "Tự tương quan lợi suất được tính trong kiểm định Sharpe",
+        "pbo_se": "Sai số chuẩn của xác suất quá khớp",
+        "prob_oos_loss": "Xác suất lỗ ngoài mẫu",
         "answered": "Số câu đã trả lời",
         "missing": "Số câu thiếu",
         "runner": "Cách chạy",
@@ -145,6 +171,10 @@ _EVIDENCE_LABELS = {
 }
 _EVIDENCE_UNITS = {
     "psr": ("pct", 0),
+    "deflated_sharpe_iid": ("pct", 0),
+    "autocorrelation": ("number", 2),
+    "pbo_se": ("pct", 0),
+    "prob_oos_loss": ("pct", 0),
     "n_obs": ("int", 0),
     "answered": ("int", 0),
     "missing": ("int", 0),
@@ -153,18 +183,92 @@ _EVIDENCE_UNITS = {
 _STATE_WORDS = {
     "en": {
         "pass": "Passed",
+        "limited": "Limited",
+        "blocked": "Blocked",
+        "eligible_within_record": "Eligible within the recorded study",
+        "raw": "Raw (zero hurdle)",
+        "excess_annual": "Excess over annual rate",
+        "excess_series": "Excess over rate series",
         "fail": "Failed",
+        "inconclusive": "Inconclusive",
         "not_run": "Not run",
         "not_used": "Not used",
         "opened": "Opened",
     },
     "vi": {
         "pass": "Đạt",
+        "limited": "Hạn chế",
+        "blocked": "Bị chặn",
+        "eligible_within_record": "Đủ điều kiện trong nghiên cứu đã ghi",
+        "raw": "Gốc (lãi suất đối chiếu bằng 0)",
+        "excess_annual": "Vượt lãi suất năm",
+        "excess_series": "Vượt chuỗi lãi suất",
         "fail": "Không đạt",
+        "inconclusive": "Chưa đủ bằng chứng",
         "not_run": "Chưa chạy",
         "not_used": "Chưa dùng",
         "opened": "Đã mở",
     },
+}
+_STUDY_REASONS = {
+    "contaminated": ("The holdout was contaminated.", "Tập giữ lại đã bị nhiễm."),
+    "touching_lockbox": ("Trials used holdout data.", "Có lần thử dùng dữ liệu giữ lại."),
+    "after_open": (
+        "Trials were added after the holdout was opened.",
+        "Có lần thử được thêm sau khi mở tập giữ lại.",
+    ),
+    "lockbox_data_changed": ("The holdout data changed.", "Dữ liệu giữ lại đã thay đổi."),
+    "lockbox_reused": (
+        "Another study opened this holdout, or one it cannot be told apart from.",
+        "Nghiên cứu khác đã mở tập giữ lại này, hoặc một tập không phân biệt được với nó.",
+    ),
+    "lockbox_incomplete": (
+        "A holdout run did not finish successfully.",
+        "Có lần kiểm tra trên tập giữ lại không hoàn tất.",
+    ),
+    "late_seal": (
+        "The holdout was sealed after trials began.",
+        "Tập giữ lại được niêm phong sau khi bắt đầu thử.",
+    ),
+    "ledger_gap": (
+        "Trial records are missing or out of sequence.",
+        "Nhật ký thử nghiệm thiếu bản ghi hoặc sai thứ tự.",
+    ),
+    "mixed_clocks_or_bases": (
+        "Return frequencies or risk-free assumptions differ.",
+        "Tần suất lợi suất hoặc giả định lãi suất phi rủi ro khác nhau.",
+    ),
+    "unsealed": ("No holdout was sealed.", "Chưa niêm phong tập giữ lại."),
+    "unknown_seal_order": (
+        "The seal time relative to the trials is unknown.",
+        "Không rõ tập giữ lại được niêm phong trước hay sau các lần thử.",
+    ),
+    "lockbox_reuse_unknown": (
+        "An older record of another study's holdout overlaps these dates without naming its "
+        "symbols.",
+        "Bản ghi cũ về tập giữ lại của một nghiên cứu khác trùng khoảng thời gian này nhưng "
+        "không ghi mã.",
+    ),
+    "unstamped": ("Some trials have no timestamps.", "Có lần thử thiếu mốc thời gian."),
+    "unknown_basis": ("The return convention is unknown.", "Chưa rõ quy ước tính lợi suất."),
+    "incomplete_cohort": (
+        "Not all trials share a time grid.",
+        "Các lần thử không cùng trục thời gian.",
+    ),
+    "insufficient": ("Not enough comparable observations.", "Không đủ quan sát có thể so sánh."),
+    "repeated_configs": ("Some configurations were repeated.", "Có cấu hình được thử nhiều lần."),
+    "high_pbo": ("PBO exceeds 50%.", "PBO vượt 50%."),
+    "pbo_unavailable": ("PBO could not be estimated.", "Không ước tính được PBO."),
+    "low_trial_dispersion": (
+        "The trials' Sharpe ratios vary less than unskilled trials with the same correlations "
+        "would; they look like a selected subset.",
+        "Sharpe của các lần thử dao động ít hơn mức của các lần thử không có kỹ năng với cùng "
+        "tương quan; chúng giống một tập con đã được chọn lọc.",
+    ),
+    "seen_in_other_study": (
+        "Some trials were already recorded in another study, so too few trials are counted here.",
+        "Có lần thử đã được ghi trong nghiên cứu khác, nên số lần thử ở đây bị đếm thiếu.",
+    ),
 }
 _HASH_KEYS = ("task_set_sha256", "subset_sha256")
 
@@ -173,6 +277,14 @@ def _state(value: object, lang: str) -> str:
     if value is None:
         return "—"
     return _STATE_WORDS[lang].get(str(value), str(value))
+
+
+def _eligibility_suffix(card: ResearchCard) -> str:
+    value = card.evidence.get("eligibility")
+    if not value:
+        return ""
+    label = _EVIDENCE_LABELS[card.lang]["eligibility"]
+    return f" · {label}: {_state(value, card.lang)}"
 
 
 def _evidence_rows(card: ResearchCard) -> list[tuple[str, str]]:
@@ -198,15 +310,30 @@ def _evidence_rows(card: ResearchCard) -> list[tuple[str, str]]:
         else:
             rows.append((w[label], w["not_computed"] if value is None else str(value)))
     if "lookahead_audit" in ev:
-        rows.append((w["audit"], _state(ev["lookahead_audit"], lang)))
+        state = _state(ev["lookahead_audit"], lang)
+        if "lookahead_checked" in ev and "lookahead_candidates" in ev:
+            state += f" ({ev['lookahead_checked']}/{ev['lookahead_candidates']})"
+        rows.append((w["audit"], state))
     if "lockbox" in ev:
         rows.append((w["lockbox"], _state(ev["lockbox"], lang)))
     labels = _EVIDENCE_LABELS[lang]
     for key, label in labels.items():
-        if key not in ev or key in shown:
+        if key == "eligibility" or key not in ev or key in shown:
+            continue
+        if key == "pbo_se" and "pbo" in shown:  # that figure's context already gives its error
             continue
         value = ev[key]
-        if key == "runner":
+        if key == "return_basis":
+            text = _state(value, lang)
+        elif key == "eligibility_reasons" and isinstance(value, list | tuple):
+            if not value:
+                continue
+            index = 1 if lang == "vi" else 0
+            text = " ".join(
+                _STUDY_REASONS[code][index] if code in _STUDY_REASONS else code
+                for code in map(str, value)
+            )
+        elif key == "runner":
             text = runner_label(str(value), lang)
         elif key in _HASH_KEYS:
             text = str(value)[:12]
@@ -315,7 +442,9 @@ def _prov_items(card: ResearchCard) -> list[str]:
 
 def _cost_rows(card: ResearchCard) -> list[tuple[str, str]]:
     w, c, lang = _words(card), card.cost, card.lang
-    sec = Metric("s", "s", 0.0, "number", 2)
+    # Display the same millisecond precision as the embedded JSON, including at
+    # half-centisecond boundaries where a second rounding can change the text.
+    sec = Metric("s", "s", 0.0, "number", 3)
     return [
         (w["wall"], f"{format_metric(replace(sec, value=c.wall_s), lang)} {w['seconds']}"),
         (w["cpu"], f"{format_metric(replace(sec, value=c.cpu_s), lang)} {w['seconds']}"),
@@ -333,7 +462,10 @@ def to_markdown(card: ResearchCard) -> str:
     card = card if card.card_sha256 else card.sealed()
     w = _words(card)
     lines = [f"# {card.title}", "", f"**{card.claim}**", ""]
-    lines.append(f"{w['verdict']}: {w[card.verdict]} · " + " · ".join(_prov_items(card)))
+    lines.append(
+        f"{w['verdict']}: {w[card.verdict]}{_eligibility_suffix(card)} · "
+        + " · ".join(_prov_items(card))
+    )
     rule = _decision_rule(card)
     if rule:
         lines += ["", f"**{w['rule']}**: {rule}"]
@@ -367,7 +499,7 @@ def to_markdown(card: ResearchCard) -> str:
     lines += [f"- {label}: {value}" for label, value in _cost_rows(card)]
     command = card.provenance.get("command")
     if command:
-        lines += ["", f"## {w['reproduce']}", "", "```bash", str(command), "```"]
+        lines += ["", f"## {_command_heading(card, command)}", "", "```bash", str(command), "```"]
     lines += ["", f"_{w['disclaimer']}_", ""]
     payload = _embed(card).replace("-->", "--\\>")
     lines += ["<!-- vietquant-card", payload, "-->", ""]
@@ -393,6 +525,7 @@ h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 60
   padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
   background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
 .verdict b { font-weight: 600; color: var(--text); }
+.eligibility { font-size: var(--fs-sm); color: var(--text-2); }
 .rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
   text-wrap: pretty; }
 .rule b { font-weight: 600; color: var(--text); }
@@ -437,7 +570,8 @@ h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 60
 ul.plain { margin: 0; padding-left: var(--sp-5); }
 ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
 pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
-  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+  border-radius: var(--r-2); white-space: pre-wrap; overflow-wrap: anywhere;
+  font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
 a { color: var(--accent); }
 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
@@ -480,8 +614,7 @@ def _equity_html(card: ResearchCard) -> str:
         return ""
     w, lang, e = _words(card), card.lang, escape
     n = len(values)
-    step = max(1, math.ceil((n - 1) / _EQUITY_POINTS))
-    picked = sorted({*range(0, n, step), n - 1})
+    picked = decimate([values], _EQUITY_POINTS)  # the low and high in the label are drawn
     lo, hi = min(values), max(values)
     span = (hi - lo) or 1.0
     width, height, pad = 600, 160, 4
@@ -568,17 +701,11 @@ def to_html(
         '<ul class="prov">' + "".join(f"<li>{e(i)}</li>" for i in _prov_items(card)) + "</ul>",
         f'<div class="verdict v-{card.verdict}"><span class="dot" aria-hidden="true"></span>'
         f"{e(w['verdict'])}: <b>{e(w[card.verdict])}</b></div>",
+        f'<span class="eligibility">{e(_eligibility_suffix(card))}</span>'
+        if card.evidence.get("eligibility")
+        else "",
     ]
-    rule = _decision_rule(card)
-    if rule:
-        parts.append(f'<p class="rule"><b>{e(w["rule"])}:</b> {e(rule)}</p>')
-    parts += [
-        '<dl class="qa">',
-        f"<dt>{e(w['question'])}</dt><dd>{e(card.question)}</dd>",
-    ]
-    if card.hypothesis:
-        parts.append(f"<dt>{e(w['hypothesis'])}</dt><dd>{e(card.hypothesis)}</dd>")
-    parts.append("</dl>")
+
     heads = card.headline
     if heads:
         parts.append('<section class="heads">')
@@ -590,6 +717,16 @@ def to_html(
             )
         parts.append("</section>")
     parts.append(_equity_html(card))
+    rule = _decision_rule(card)
+    if rule:
+        parts.append(f'<p class="rule"><b>{e(w["rule"])}:</b> {e(rule)}</p>')
+    parts += [
+        '<dl class="qa">',
+        f"<dt>{e(w['question'])}</dt><dd>{e(card.question)}</dd>",
+    ]
+    if card.hypothesis:
+        parts.append(f"<dt>{e(w['hypothesis'])}</dt><dd>{e(card.hypothesis)}</dd>")
+    parts.append("</dl>")
     rest = [m for m in card.metrics if m not in heads]
     if rest:
         parts.append(f'<h2>{e(w["metrics"])}</h2><dl class="list">')
@@ -631,7 +768,7 @@ def to_html(
     parts.append("</dl>")
     command = card.provenance.get("command")
     if command:
-        parts.append(f"<h2>{e(w['reproduce'])}</h2><pre>{e(str(command))}</pre>")
+        parts.append(f"<h2>{e(_command_heading(card, command))}</h2><pre>{e(str(command))}</pre>")
     parts.append(panel)
     parts.append(
         f'<p class="note">{e(w["disclaimer"])} {e(w["card"])} {e(card.card_sha256[:12])} · '

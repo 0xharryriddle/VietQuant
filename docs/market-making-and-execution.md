@@ -593,7 +593,7 @@ kernel = power_law_propagator(1.0, 2.0, 0.3)
 corr = [1.0] + [0.5 * j**-0.4 for j in range(1, 201)]
 response = propagator_response(kernel, corr, 30)
 pf = fit_propagator_from_moments(response, corr)
-print(round(pf.g0, 4), round(pf.l0, 4), round(pf.beta, 4), pf.converged, f"{pf.rss:.1e}")
+print(round(pf.g0, 4), round(pf.l0, 4), round(pf.beta, 4), pf.converged, pf.rss < 1e-20)
 print(propagator_exponent(0.4), sign_acf_exponent_from_propagator(0.3), diffusivity_residual(0.3, 0.4))
 
 # three buys of 100 shares, one time unit apart, with exponential decay
@@ -604,7 +604,7 @@ print([round(x, 4) for x in path.impact_before], [round(x, 4) for x in path.impa
 ```text
 0.856 0.509 0.014 0.875 200
 0.826 0.5 0.00165
-1.0 2.0 0.3 True 3.1e-26
+1.0 2.0 0.3 True True
 0.3 0.4 0.0
 [0.0, 0.0368, 0.0503] [0.1, 0.1368, 0.1503] 23.7109
 ```

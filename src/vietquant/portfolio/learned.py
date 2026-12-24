@@ -99,7 +99,7 @@ def _build(
 ) -> _Panel:
     """Ranked signal matrices; ``drop`` removes one signal from every column it feeds."""
     stamps = sorted(set(panel["ts"]))  # type: ignore[type-var]
-    symbols = sorted(set(panel["symbol"]), key=str)
+    symbols: list[Hashable] = sorted(set(panel["symbol"]), key=str)
     t_index = {t: i for i, t in enumerate(stamps)}
     s_index = {s: i for i, s in enumerate(symbols)}
     n = len(symbols)
