@@ -634,7 +634,12 @@ def evaluate(
         samples[item.id] = rows
     sha = items_sha256(items)
     used = {k: int(v) for k, v in (usage or {}).items()}
-    run_settings = {"temperature": None, "top_p": None, "max_tokens": None, "seed": None}
+    run_settings: dict[str, Any] = {
+        "temperature": None,
+        "top_p": None,
+        "max_tokens": None,
+        "seed": None,
+    }
     run_settings.update(settings or {})
     run_settings["n"] = n
     name = label or model_name(model)

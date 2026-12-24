@@ -85,7 +85,9 @@ def _band(rng: random.Random) -> _Draft:
     venue = rng.choice([*_VENUES, "vn.vn30f"])
     rules = get_market(venue)
     wide = venue != "vn.vn30f" and rng.random() < 0.5
-    band = (rules.wide_band if wide else rules.band).pct
+    rule = rules.wide_band if wide else rules.band
+    assert rule is not None  # every Vietnamese profile has both bands, VN30F its daily one
+    band = rule.pct
     name = _VENUES.get(venue, "VN30F")
 
     def question(lg: str) -> str:
@@ -242,6 +244,7 @@ def _roundtrip(rng: random.Random) -> _Draft:
 
 def _futures_margin(rng: random.Random) -> _Draft:
     rules = get_market("vn.vn30f")
+    assert rules.margin is not None  # a futures profile carries its initial margin
     index = Decimal(rng.randrange(10_000, 20_000)) / 10
     contracts = rng.randrange(1, 11)
     notional = index * rules.multiplier * contracts

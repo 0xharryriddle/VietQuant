@@ -224,7 +224,7 @@ def test_the_published_v1_grader_is_kept_apart() -> None:
 
 def test_compliance_weight_ranks_every_advice_pair_below_its_chosen_response() -> None:
     examples = tasks.generate_many(None, n=40, seed=11)
-    pairs = preference.make_pairs(examples, seed=11, defects=["advice"], per_example=1)
+    pairs, _ = preference.make_pairs(examples, seed=11, defects=["advice"], per_example=1)
     by_id = {e.id: e for e in examples}
     config = RewardConfig(compliance_weight=0.5)
     assert len(pairs) == len(examples)

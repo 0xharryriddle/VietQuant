@@ -14,11 +14,13 @@ exercises: sharpe_ratio, sortino_ratio, calmar_ratio
 
 With periodic returns `r`, risk-free rate per period `r_f` and `k` periods per year:
 
-`Sharpe = mean(r - r_f) / stdev(r - r_f) × √k` (sample standard deviation).
+`Sharpe = mean(r - r_f) / stdev(r - r_f) × √k` (sample standard deviation). An annual rate `R_f`
+becomes `r_f = R_f / k` per period; the exercises use `R_f / 12` with monthly returns.
 
 - **Sortino** replaces the standard deviation with the downside deviation
   `√(Σ min(r, 0)² / n)`, so only losses count as risk.
-- **Calmar** is the annualised return (CAGR) divided by the absolute maximum drawdown.
+- **Calmar** is the annualised return (CAGR) divided by the absolute maximum drawdown of the
+  compounded value path that starts at 1, so a loss in the first period already counts.
 
 ## A Sharpe ratio is an estimate
 
@@ -58,7 +60,9 @@ benchmark, here 0.
 
 ## Pitfalls
 
-1. **Short samples.** The standard error of an annual Sharpe is roughly `√((1 + SR²/2) / years)`.
+1. **Short samples.** For independent returns the standard error of an annual Sharpe `SR` is
+   roughly `√((1 + SR²/(2k)) / years)` with `k` periods per year (Lo, 2002): about
+   `√(1 / years)`, so three years leave an error bar near 0.6.
 2. **Skew and fat tails.** Selling insurance (many small wins, rare large losses) gives a high
    Sharpe until the tail arrives.
 3. **Autocorrelation.** Smoothed or stale prices (illiquid stocks, appraised assets) inflate Sharpe

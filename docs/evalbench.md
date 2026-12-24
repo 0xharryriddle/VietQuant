@@ -15,7 +15,7 @@ There are two versions. `v2` is the default of every command; `v1` is the set th
 | Family metadata | every item states its training-bank families | none |
 | Task-set hash | the same on every supported Python version | Python 3.12 and later compute another hash than the published one (the key of one trap problem differs in the 15th significant digit) |
 
-`v1` has 316 items: 158 problems, each in Vietnamese and English. `v2` has the same shape and the same methods, traps and Vietnamese-rule items; only the quant problems are redrawn, and the right option of the `lookahead_audit_method` question is reworded (the audit reruns the strategy at selected decision times, so a sample cannot rule out leakage at other times). `v1` keeps its published wording.
+`v1` has 316 items: 158 problems, each in Vietnamese and English. `v2` has the same shape and the same methods, traps and Vietnamese-rule items; only the quant problems are redrawn, and the right option of the `lookahead_audit_method` question is reworded (the audit reruns the strategy at selected decision times, so a sample cannot rule out leakage at other times), and the three HNX rule questions name the day they are asked, the last HNX share session (23 Dec 2026), after which HNX shares trade on HOSE. The quant prompts of `v2` state the conventions of their keys (CVaR as the mean of the worst losses, the Kelly and minimum-backtest-length formulas, the Sharpe, Sortino and Calmar conventions). `v1` keeps its published wording.
 
 | Category | Items | What it asks | Where the key comes from |
 |---|---:|---|---|
@@ -39,7 +39,7 @@ vietquant evalbench info
 ```
 
 ```text
-evalbench v2  sha256 e6db12a4ab38c79757505f5f99cf355ecd466a460fd191738d4befc80e7b8e36  scorer answer/2
+evalbench v2  sha256 f9f25f95fbca9b76cbbc484601c9d157cb8e1e2599648a917534d92553265eb1  scorer answer/2
 316 items: quant 136, methods 54, traps 60, vn_rules 66
 languages: vi 158, en 158
 quant: 34 generators, inputs from the held-out partition inputs-v1 (no training recipe draws them)
@@ -138,9 +138,9 @@ With `--html`, `--base-url URL` (the directory that holds the English `index.htm
 ```text
 | Rank | Model | Overall | 95% CI | Quant exercises | Research methods | Backtest traps | VN market rules | Vietnamese | English | Items | Run date | Config |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
-| 1 | baseline-oracle | 100.0% | 100.0% – 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 316 | 2026-12-22 | `7e810cacada0` |
-| 2 | baseline-first-option | 9.5% | 5.1% – 13.9% | 0.0% | 25.9% | 20.0% | 6.1% | 9.5% | 9.5% | 316 | 2026-12-22 | `76df35d317f2` |
-| 3 | baseline-blank | 0.0% | 0.0% – 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 316 | 2026-12-22 | `8d7c983f0457` |
+| 1 | baseline-oracle | 100.0% | 100.0% – 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 316 | 2026-12-22 | `5e738ad2779a` |
+| 2 | baseline-first-option | 9.5% | 5.1% – 13.9% | 0.0% | 25.9% | 20.0% | 6.1% | 9.5% | 9.5% | 316 | 2026-12-22 | `896653648e1f` |
+| 3 | baseline-blank | 0.0% | 0.0% – 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 316 | 2026-12-22 | `b21e40dcef49` |
 ```
 
 The HTML page is self-contained and follows [the design contract](design.md): the shared tokens in light and dark, a run statement, a mono provenance line, right-aligned tabular numbers, sortable headers with a visible direction (the only script), the interval drawn as a bar with the mean marked, and a horizontally scrolling table with a sticky model column on narrow screens. It was checked at 1440 and 390 px in both themes. Vietnamese (`--lang vi`) and English are supported.

@@ -22,6 +22,13 @@ def _list(values, lang: str, decimals: int = 2) -> str:
     return sep.join(num(v, lang, decimals) for v in values)
 
 
+def _matrix(cov, lang: str) -> str:
+    """A 2×2 matrix with 4 decimals; Vietnamese separates the entries with ``;`` because its
+    decimal mark is the comma."""
+    sep = "; " if lang == "vi" else ", "
+    return "[" + sep.join(f"[{_list(row, lang, 4)}]" for row in cov) + "]"
+
+
 # ------------------------------------------------------------------------------ stage 0
 
 
@@ -85,21 +92,17 @@ def _chol(rng) -> Draft:
         lambda L: [
             t(
                 L,
-                f"Two assets have the covariance matrix [[{num(a, L, 4)}, {num(c, L, 4)}], "
-                f"[{num(c, L, 4)}, {num(b, L, 4)}]]. Its Cholesky factor L (lower triangular, "
-                "L·Lᵀ = Σ) is used to turn independent normal draws into correlated returns. "
-                "What is the entry L22?",
-                f"Hai tài sản có ma trận hiệp phương sai [[{num(a, L, 4)}, {num(c, L, 4)}], "
-                f"[{num(c, L, 4)}, {num(b, L, 4)}]]. Thừa số Cholesky L (tam giác dưới, L·Lᵀ = Σ) "
-                "dùng để biến các số chuẩn độc lập thành lợi suất tương quan. Giá trị L22 là "
-                "bao nhiêu?",
+                f"Two assets have the covariance matrix {_matrix(cov, L)}. Its Cholesky factor L "
+                "(lower triangular, L·Lᵀ = Σ) is used to turn independent normal draws into "
+                "correlated returns. What is the entry L22?",
+                f"Hai tài sản có ma trận hiệp phương sai {_matrix(cov, L)}. Thừa số Cholesky L "
+                "(tam giác dưới, L·Lᵀ = Σ) dùng để biến các số chuẩn độc lập thành lợi suất "
+                "tương quan. Giá trị L22 là bao nhiêu?",
             ),
             t(
                 L,
-                f"Cholesky of Σ = [[{num(a, L, 4)}, {num(c, L, 4)}], [{num(c, L, 4)}, "
-                f"{num(b, L, 4)}]]: find L22 in Σ = L·Lᵀ.",
-                f"Phân rã Cholesky của Σ = [[{num(a, L, 4)}, {num(c, L, 4)}], [{num(c, L, 4)}, "
-                f"{num(b, L, 4)}]]: tìm L22 trong Σ = L·Lᵀ.",
+                f"Cholesky of Σ = {_matrix(cov, L)}: find L22 in Σ = L·Lᵀ.",
+                f"Phân rã Cholesky của Σ = {_matrix(cov, L)}: tìm L22 trong Σ = L·Lᵀ.",
             ),
         ],
         lambda L: [
@@ -125,23 +128,17 @@ def _pca(rng) -> Draft:
         lambda L: [
             t(
                 L,
-                f"The covariance matrix of two returns is [[{num(cov[0][0], L, 4)}, "
-                f"{num(cov[0][1], L, 4)}], [{num(cov[0][1], L, 4)}, {num(cov[1][1], L, 4)}]]. "
-                "What share of the total variance does the first principal component carry "
-                "(largest eigenvalue over the trace)?",
-                f"Ma trận hiệp phương sai của hai lợi suất là [[{num(cov[0][0], L, 4)}, "
-                f"{num(cov[0][1], L, 4)}], [{num(cov[0][1], L, 4)}, {num(cov[1][1], L, 4)}]]. "
-                "Thành phần chính thứ nhất chiếm bao nhiêu phần tổng phương sai (trị riêng lớn "
-                "nhất chia cho vết)?",
+                f"The covariance matrix of two returns is {_matrix(cov, L)}. What share of the "
+                "total variance does the first principal component carry (largest eigenvalue "
+                "over the trace)?",
+                f"Ma trận hiệp phương sai của hai lợi suất là {_matrix(cov, L)}. Thành phần chính "
+                "thứ nhất chiếm bao nhiêu phần tổng phương sai (trị riêng lớn nhất chia cho vết)?",
             ),
             t(
                 L,
-                f"PCA of Σ = [[{num(cov[0][0], L, 4)}, {num(cov[0][1], L, 4)}], "
-                f"[{num(cov[0][1], L, 4)}, {num(cov[1][1], L, 4)}]]: variance explained by the "
-                "first component?",
-                f"PCA của Σ = [[{num(cov[0][0], L, 4)}, {num(cov[0][1], L, 4)}], "
-                f"[{num(cov[0][1], L, 4)}, {num(cov[1][1], L, 4)}]]: phần phương sai được thành "
-                "phần thứ nhất giải thích?",
+                f"PCA of Σ = {_matrix(cov, L)}: variance explained by the first component?",
+                f"PCA của Σ = {_matrix(cov, L)}: phần phương sai được thành phần thứ nhất giải "
+                "thích?",
             ),
         ],
         lambda L: [

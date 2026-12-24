@@ -69,8 +69,10 @@ def _hcvar(rng) -> Draft:
             ),
             t(
                 L,
-                f"What is the 90% CVaR, as a positive loss, of {pct_list(rs, L)}?",
-                f"CVaR 90% (mức lỗ dương) của chuỗi {pct_list(rs, L)} là bao nhiêu?",
+                f"What is the 90% CVaR (the mean of the worst 10% of losses), as a positive loss, "
+                f"of {pct_list(rs, L)}?",
+                f"CVaR 90% (trung bình 10% mức lỗ tệ nhất), dưới dạng mức lỗ dương, của chuỗi "
+                f"{pct_list(rs, L)} là bao nhiêu?",
             ),
         ],
         lambda L: [
@@ -138,7 +140,9 @@ def _paired(rng, n):
 @register("beta", "risk", 2, "OLS beta of a stock on its benchmark")
 def _beta(rng) -> Draft:
     a, b = _paired(rng, 8)
-    beta, _ = analytics.beta_alpha(a, b)
+    fit = analytics.beta_alpha(a, b)
+    assert fit is not None  # eight drawn benchmark returns vary
+    beta = fit[0]
     mb, ma = sum(b) / 8, sum(a) / 8
     cov = sum((x - mb) * (y - ma) for x, y in zip(b, a, strict=True))
     var = sum((x - mb) ** 2 for x in b)
@@ -179,6 +183,7 @@ def _corr(rng) -> Draft:
     a, b = _paired(rng, 8)
     _, m = analytics.correlation_matrix({"a": a, "b": b})
     rho = m[0][1]
+    assert rho is not None  # both drawn series vary
     return Draft(
         {"a": a, "b": b},
         "vietquant.analytics.correlation_matrix",
@@ -210,6 +215,7 @@ def _ir(rng) -> Draft:
     b = returns(rng, 12, 0.007, 0.04)
     a = [round(x + rng.gauss(0.002, 0.01), 4) for x in b]
     ir = analytics.information_ratio(a, b, periods_per_year=12)
+    assert ir is not None  # the active returns carry independent noise, so they vary
     act = [x - y for x, y in zip(a, b, strict=True)]
     m = sum(act) / 12
     sd = math.sqrt(sum((x - m) ** 2 for x in act) / 11)
@@ -227,8 +233,10 @@ def _ir(rng) -> Draft:
             ),
             t(
                 L,
-                f"Information ratio of {pct_list(a, L)} versus {pct_list(b, L)} (monthly)?",
-                f"Tỷ số thông tin của {pct_list(a, L)} so với {pct_list(b, L)} (theo tháng)?",
+                f"Information ratio of {pct_list(a, L)} versus {pct_list(b, L)} (monthly "
+                "returns; annualised with √12, sample standard deviation of the active return)?",
+                f"Tỷ số thông tin của {pct_list(a, L)} so với {pct_list(b, L)} (theo tháng; năm "
+                "hóa bằng √12, độ lệch chuẩn mẫu của lợi suất chủ động)?",
             ),
         ],
         lambda L: [

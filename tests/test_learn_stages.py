@@ -370,14 +370,34 @@ def test_latency_quantile_is_the_type_7_interpolated_percentile():
         assert want == pytest.approx(statistics.quantiles(delays, n=10, method="inclusive")[8])
 
 
-def test_backlog_grows_linearly_once_the_strategy_is_over_capacity():
+def _queue_at(rate: int, service_us: int, seconds: int) -> tuple[float, float]:
+    """Discrete-event run of one FIFO server fed a message every 1/rate s from an empty queue,
+    nothing dropped: (wait of the message arriving at `seconds`, age of the message in service
+    then), in ms.  The clock counts integer units of 1/(rate·10⁶) s, so it is exact."""
+    gap, service, horizon = 10**6, service_us * rate, seconds * rate * 10**6
+    free, arrival, age = 0, 0, None
+    while arrival < horizon:
+        start = max(arrival, free)
+        free = start + service
+        if start <= horizon < free:
+            age = horizon - arrival
+        arrival += gap
+    ms = 1e3 / (rate * 10**6)
+    return (max(arrival, free) - arrival) * ms, age * ms
+
+
+def test_queue_backlog_key_is_the_wait_the_question_asks_for():
+    # an overloaded queue has two delays at time T: the wait of a message that arrives at T and
+    # the age of the message being processed at T; they differ, and the key must be the one asked
     for seed in SEEDS:
         i = inputs("queue_backlog", seed)
-        rho = i["rate"] * i["service_us"] * 1e-6
-        assert rho > 1.0  # otherwise nothing accumulates
-        assert key("queue_backlog", seed).value == pytest.approx(
-            (rho - 1) * i["seconds"] * 1e3, abs=0.5
-        )
+        wait, age = _queue_at(int(i["rate"]), i["service_us"], i["seconds"])
+        answer = key("queue_backlog", seed)
+        prompt = tasks.generate("queue_backlog", seed=seed, lang="en").prompt
+        arriving = f"a message that arrives {i['seconds']} seconds after the start wait"
+        asked = wait if arriving in prompt else age
+        assert verify.score(answer, f"Final answer: {asked:.1f} ms") == 1.0, seed
+        assert verify.score(answer, f"Final answer: {age:.1f} ms") == 0.0, seed
 
 
 def test_notional_is_price_times_size_in_exact_decimals():

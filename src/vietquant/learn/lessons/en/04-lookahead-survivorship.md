@@ -45,8 +45,10 @@ biased Sharpe 20.4, honest Sharpe -0.06
 
 The biased rule looks like a miracle. The cure is structural: a signal computed with data up to
 bar `t` may only fill on bar `t + 1` or later. To test a strategy rather than trust it,
-`vietquant audit lookahead CONFIG` re-runs a config on truncated data and checks that no
-decision depends on later bars (lesson 7 runs it).
+`vietquant audit lookahead CONFIG` re-runs a config with later bars removed at sampled decision
+times and checks that the decisions there do not change (lesson 7 runs it). A pass covers the
+checked times only; the report says how many were checked and how likely the sample is to miss
+a fault at a few times.
 
 ## Survivorship bias
 

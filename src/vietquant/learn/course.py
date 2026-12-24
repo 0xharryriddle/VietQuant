@@ -149,7 +149,8 @@ def _parse(name: str, lang: str, text: str) -> Lesson:
 def list_lessons(lang: str = "vi") -> tuple[Lesson, ...]:
     """The lessons in course order."""
     folder = resources.files("vietquant.learn").joinpath("lessons", _lang(lang))
-    items = sorted(p for p in folder.iterdir() if p.name.endswith(".md"))
+    # by name: the resources of a zipped install are not orderable paths
+    items = sorted((p for p in folder.iterdir() if p.name.endswith(".md")), key=lambda p: p.name)
     lessons = tuple(_parse(p.name, lang, p.read_text(encoding="utf-8")) for p in items)
     if [lesson.number for lesson in lessons] != list(range(1, len(lessons) + 1)):
         raise LearnError(f"lessons/{lang}: numbers must run 01, 02, … without gaps")

@@ -80,23 +80,30 @@ các con số tuyệt đối.
 
 Nếu nguồn dữ liệu gửi `rate` thông điệp mỗi giây và chiến lược cần `service` giây cho mỗi thông
 điệp trên một luồng, hệ số sử dụng là `rho = rate * service`. Với `rho > 1` không thông điệp nào
-bị bỏ nhưng hàng đợi tăng vô hạn, và độ trễ sau `T` giây là `(rho - 1) * T`. Phép thử của Yan là
-vẽ độ trễ cạnh tốc độ thông điệp: "If the blue line increases 1) accumulate for a bit instead of
-reverting and 2) line up with the red line spikes then you know you're too slow. Simplify or
+bị bỏ nhưng hàng đợi tăng vô hạn. Bắt đầu từ hàng đợi trống, sau `T` giây đã có `rate * T` thông
+điệp đến và `T / service` thông điệp được xử lý, nên một thông điệp đến lúc `T` phải chờ
+`(rho - 1) * T` trước khi chiến lược bắt đầu xử lý nó. Thông điệp đang được xử lý lúc `T` đến lúc
+`T / rho`: dữ liệu chiến lược dùng đã cũ `T * (1 - 1 / rho)`. Cả hai đều tăng theo `T`; hãy nói rõ
+bạn muốn nói đại lượng nào. Phép thử của Yan là vẽ độ trễ cạnh tốc độ thông điệp: "If the blue
+line increases 1) accumulate for a bit instead of reverting and 2) line up with the red line
+spikes then you know you're too slow. Simplify or
 parallelize" (nếu đường xanh tăng, tích lũy thay vì quay về và trùng với các đỉnh của đường đỏ
 thì bạn biết mình quá chậm; hãy đơn giản hóa hoặc song song hóa). Trong ví dụ của ông, thông
 điệp đến với tốc độ hơn mười lần bình thường lúc biến động mạnh, và hành động là "get a lot more
 boxes and split up the symbols" (thêm nhiều máy và chia nhỏ các mã).
 
 ```python
-rate, service = 8_000, 150e-6
-print(
-    f"hệ số sử dụng {rate * service:.2f}; độ trễ sau 10 giây {(rate * service - 1) * 10 * 1000:.0f} ms"
-)
+rate, service, t = 8_000, 150e-6, 10.0
+rho = rate * service
+print(f"hệ số sử dụng {rho:.2f}")
+print(f"thời gian chờ của thông điệp đến lúc {t:.0f} giây: {(rho - 1) * t * 1000:.0f} ms")
+print(f"tuổi của thông điệp được xử lý lúc {t:.0f} giây: {t * (1 - 1 / rho) * 1000:.0f} ms")
 ```
 
 ```output
-hệ số sử dụng 1.20; độ trễ sau 10 giây 2000 ms
+hệ số sử dụng 1.20
+thời gian chờ của thông điệp đến lúc 10 giây: 2000 ms
+tuổi của thông điệp được xử lý lúc 10 giây: 1667 ms
 ```
 
 ## Đơn vị

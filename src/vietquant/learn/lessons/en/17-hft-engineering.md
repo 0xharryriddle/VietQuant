@@ -74,22 +74,28 @@ absolute numbers.
 
 If the feed delivers `rate` messages per second and the strategy needs `service` seconds per
 message on one thread, the utilisation is `rho = rate * service`. For `rho > 1` nothing is
-dropped but the backlog grows without bound, and the delay after `T` seconds is
-`(rho - 1) * T`. Yan's test is to plot your delay next to the message rate: "If the blue line
-increases 1) accumulate for a bit instead of reverting and 2) line up with the red line spikes
-then you know you're too slow. Simplify or parallelize." In his example the messages came in at
+dropped but the backlog grows without bound. Starting from an empty queue, after `T` seconds
+`rate * T` messages have arrived and `T / service` have been processed, so a message arriving at
+`T` waits `(rho - 1) * T` before the strategy starts on it. The message being processed at `T`
+arrived at `T / rho`: the data the strategy acts on is `T * (1 - 1 / rho)` old. Both grow with
+`T`; say which one you mean. Yan's test is to plot your delay next to the message rate: "If the
+blue line increases 1) accumulate for a bit instead of reverting and 2) line up with the red line
+spikes then you know you're too slow. Simplify or parallelize." In his example the messages came in at
 more than ten times the usual rate in volatile periods, and the action was to "get a lot more boxes
 and split up the symbols".
 
 ```python
-rate, service = 8_000, 150e-6
-print(
-    f"utilisation {rate * service:.2f}; delay after 10 s {(rate * service - 1) * 10 * 1000:.0f} ms"
-)
+rate, service, t = 8_000, 150e-6, 10.0
+rho = rate * service
+print(f"utilisation {rho:.2f}")
+print(f"wait of a message arriving at {t:.0f} s: {(rho - 1) * t * 1000:.0f} ms")
+print(f"age of the message processed at {t:.0f} s: {t * (1 - 1 / rho) * 1000:.0f} ms")
 ```
 
 ```output
-utilisation 1.20; delay after 10 s 2000 ms
+utilisation 1.20
+wait of a message arriving at 10 s: 2000 ms
+age of the message processed at 10 s: 1667 ms
 ```
 
 ## Units

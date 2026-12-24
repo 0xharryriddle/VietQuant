@@ -137,7 +137,7 @@ _STATIC: tuple[dict[str, Any], ...] = (
             "Lệnh `vietquant audit lookahead` phát hiện lỗi nhìn trước của một chiến lược như "
             "thế nào?",
         ),
-        "right": (  # the published v1 text; v2 rewords it (evalbench.tasks._V2_OPTIONS)
+        "right": (  # the published v1 text; v2 rewords it (evalbench.tasks._V2_REWORDINGS)
             "It re-runs the strategy on data truncated at each date and checks that the "
             "decisions at that date do not change.",
             "Nó chạy lại chiến lược trên dữ liệu bị cắt tại từng ngày và kiểm tra rằng quyết "

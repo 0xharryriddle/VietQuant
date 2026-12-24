@@ -771,7 +771,7 @@ def decontaminate_dir(
         if skip_root is not None and path.resolve().is_relative_to(skip_root):
             continue
         rel = path.relative_to(dataset_dir).as_posix()
-        kept: list[dict[str, Any]] = []
+        kept: list[Any] = []  # the JSON values of the lines that pass, objects or not
         stats = {
             "rows": 0,
             "flagged": 0,
@@ -785,14 +785,15 @@ def decontaminate_dir(
             except json.JSONDecodeError:
                 raise TrainingDataError(f"{path}:{number}: invalid JSON line") from None
             stats["rows"] += 1
-            bench = by_benchmark.setdefault(_row_benchmark(row), {"rows": 0, "flagged": 0})
+            record = row if isinstance(row, Mapping) else {}  # a JSON list or scalar: unreadable
+            bench = by_benchmark.setdefault(_row_benchmark(record), {"rows": 0, "flagged": 0})
             bench["rows"] += 1
-            text = row_text(row) if isinstance(row, Mapping) else ""
+            text = row_text(record)
             if not text:
                 stats["unreadable"] += 1
                 kept.append(row)
                 continue
-            _, hits, exact = reference.check_row(text, row_question(row), threshold)
+            _, hits, exact = reference.check_row(text, row_question(record), threshold)
             stats["exact_duplicates"] += exact
             if hits:
                 stats["flagged"] += 1

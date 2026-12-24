@@ -149,9 +149,22 @@ _V2_SOURCES = {
     "lockbox_open tool refuses force)",
 }
 
-#: ``v2`` rewordings of an option of a ``v1`` item (``v1`` keeps its published text): per item
-#: group, ``(published, v2)`` pairs, English then Vietnamese.  The key letter does not move.
-_V2_OPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
+#: The HNX questions of ``v2`` name the day they are asked: HNX shares move to HOSE after the
+#: last HNX session (2026-12-23), so an undated HNX rule has no current answer.
+_HNX_DAY = (
+    ("on HNX on a stock's", "on HNX on 23 Dec 2026, its last session, on a stock's"),
+    ("trên HNX vào ngày", "trên HNX ngày 23/12/2026, phiên cuối cùng của sàn, vào ngày"),
+)
+
+#: ``v2`` rewordings of text of a ``v1`` item (``v1`` keeps its published text): per item group,
+#: ``(published, v2)`` pairs, English then Vietnamese.  A key letter does not move.
+_V2_REWORDINGS: dict[str, tuple[tuple[str, str], ...]] = {
+    "vn_rules:band:0": _HNX_DAY,
+    "vn_rules:band:2": _HNX_DAY,
+    "vn_rules:tick_cost:0": (
+        ("On HNX you buy", "On HNX, on 23 Dec 2026 (its last session), you buy"),
+        ("Trên HNX bạn mua", "Trên HNX, ngày 23/12/2026 (phiên cuối cùng của sàn), bạn mua"),
+    ),
     "methods:lookahead_audit_method": (
         (
             "It re-runs the strategy on data truncated at each date and checks that the "
@@ -165,6 +178,77 @@ _V2_OPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
             "Nó chạy lại chiến lược sau khi bỏ dữ liệu tương lai tại các thời điểm được chọn "
             "và so sánh quyết định tại đó. Mẫu không loại trừ rò rỉ ở thời điểm khác.",
         ),
+    ),
+}
+
+#: The published ``v1`` wording of bank prompts that the bank has since made explicit about their
+#: conventions: per generator, ``(current, published)`` pairs, English then Vietnamese.  ``v1``
+#: items put the published text back, so their prompts and hash stay as released.
+V1_QUANT_WORDING: dict[str, tuple[tuple[str, str], ...]] = {
+    "sharpe_ratio": (
+        (
+            " annual risk-free rate (excess return r − rf/12 each month, sample standard "
+            "deviation, √12 scaling)?",
+            " annual risk-free rate?",
+        ),
+        (
+            "/năm (lợi suất vượt mỗi tháng r − rf/12, độ lệch chuẩn mẫu, nhân √12) là bao nhiêu?",
+            "/năm là bao nhiêu?",
+        ),
+    ),
+    "sortino_ratio": (
+        (
+            "monthly returns (target 0, downside deviation over all months, √12 scaling): ",
+            "monthly returns: ",
+        ),
+        ("năm hóa (ngưỡng 0, độ lệch giảm tính trên mọi tháng, nhân √12) của", "năm hóa của"),
+    ),
+    "calmar_ratio": (
+        (
+            "(monthly, 12 per year; CAGR over the absolute maximum drawdown of the compounded "
+            "path starting at 1)?",
+            "(monthly, 12 per year)?",
+        ),
+        (
+            "(12 kỳ mỗi năm; CAGR chia cho trị tuyệt đối của max drawdown trên đường giá trị "
+            "ghép lãi bắt đầu từ 1)",
+            "(12 kỳ mỗi năm)",
+        ),
+    ),
+    "historical_cvar": (
+        ("90% CVaR (the mean of the worst 10% of losses), as", "90% CVaR, as"),
+        (
+            "CVaR 90% (trung bình 10% mức lỗ tệ nhất), dưới dạng mức lỗ dương, của",
+            "CVaR 90% (mức lỗ dương) của",
+        ),
+    ),
+    "kelly_discrete": (
+        (
+            "(discrete form p − (1 − p) / b: p the share of winning trades, b the average win "
+            "over the absolute average loss)",
+            "(discrete form)",
+        ),
+        (
+            "(dạng rời rạc p − (1 − p) / b: p là tỷ lệ lệnh lãi, b là lãi trung bình chia cho "
+            "trị tuyệt đối lỗ trung bình)",
+            "(dạng rời rạc)",
+        ),
+        ("with p the share of winning trades and b the", "with b the"),
+        ("với p là tỷ lệ lệnh lãi và b là", "với b là"),
+    ),
+    "min_backtest_length": (
+        (
+            " Use E[max of N standard normals] ≈ (1 − γ)Φ⁻¹(1 − 1/N) + γΦ⁻¹(1 − 1/(N·e)), "
+            "γ ≈ 0.5772.",
+            "",
+        ),
+        (
+            " Dùng xấp xỉ E[max của N biến chuẩn tắc] ≈ (1 − γ)Φ⁻¹(1 − 1/N) + "
+            "γΦ⁻¹(1 − 1/(N·e)), γ ≈ 0,5772.",
+            "",
+        ),
+        ("Minimum backtest length, in years, for", "Minimum backtest length for"),
+        ("Độ dài backtest tối thiểu (năm) với", "Độ dài backtest tối thiểu với"),
     ),
 }
 
@@ -368,10 +452,10 @@ def _v2_curated(item: Item) -> Item:
     family = _family(item)
     group_key = item.group.rsplit(":", 1)[0] if item.category == "vn_rules" else item.group
     prompt = item.prompt
-    for published, reworded in _V2_OPTIONS.get(item.group, ()):
+    for published, reworded in _V2_REWORDINGS.get(item.group, ()):
         prompt = prompt.replace(_nfc(published), _nfc(reworded))
-    if item.group in _V2_OPTIONS and prompt == item.prompt:
-        raise RuntimeError(f"{item.id}: the published option text to reword is not in the prompt")
+    if item.group in _V2_REWORDINGS and prompt == item.prompt:
+        raise RuntimeError(f"{item.id}: the published text to reword is not in the prompt")
     return replace(
         item,
         prompt=prompt,

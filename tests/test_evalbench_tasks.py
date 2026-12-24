@@ -337,13 +337,18 @@ def test_v2_keeps_the_v1_shape_and_v1_is_built_as_published(task_set: tasks.Task
     assert v2.counts() == task_set.counts() and len({i.id for i in v2.items}) == len(v2)
     assert (task_set.policy, v2.policy) == ("answer/1", "answer/2")
     assert not any("family" in i.meta for i in task_set.items)  # v1 items are unchanged
-    reworded = "methods:lookahead_audit_method"
+    reworded = {
+        "methods:lookahead_audit_method",
+        "vn_rules:band:0",
+        "vn_rules:band:2",
+        "vn_rules:tick_cost:0",
+    }
     curated_v1 = [(i.id, i.answer) for i in task_set.items if i.category != "quant"]
     curated_v2 = [(i.id, i.answer) for i in v2.items if i.category != "quant"]
     assert curated_v1 == curated_v2  # only quant problems are redrawn
     prompts_v1 = {i.id: i.prompt for i in task_set.items if i.category != "quant"}
     changed = [i for i in v2.items if i.category != "quant" and prompts_v1[i.id] != i.prompt]
-    assert {i.group for i in changed} == {reworded}  # and one option is reworded in v2
+    assert {i.group for i in changed} == reworded  # an option and the HNX items are reworded
     for item in v2.items:
         assert score(item.answer, format_answer(item.answer, item.lang), policy="answer/2") == 1.0
 
@@ -380,6 +385,18 @@ def test_v2_rewords_the_lookahead_audit_option_and_v1_keeps_the_published_text(
         assert rest in v2.prompt and first not in v2.prompt
         line = next(x for x in v2.prompt.splitlines() if rest in x)
         assert line.startswith(f"{v2.answer.value}. ")  # the reworded option is still the key
+
+
+def test_v2_hnx_questions_name_the_last_hnx_session(task_set: tasks.TaskSet) -> None:
+    # HNX shares stop trading after 2026-12-23 and move to HOSE (vietquant.markets.vn_history):
+    # an undated HNX rule has no current answer, so v2 asks it on that day; v1 stays as published
+    v2 = build("v2")
+    hnx_v1 = [i for i in task_set.items if i.category != "quant" and "HNX" in i.prompt]
+    hnx_v2 = [i for i in v2.items if i.category != "quant" and "HNX" in i.prompt]
+    assert hnx_v1 and [i.id for i in hnx_v1] == [i.id for i in hnx_v2]
+    for old, new in zip(hnx_v1, hnx_v2, strict=True):
+        day = "23 Dec 2026" if new.lang == "en" else "23/12/2026"
+        assert day not in old.prompt and day in new.prompt, new.id
 
 
 def test_v2_quant_problems_come_from_the_heldout_partition() -> None:

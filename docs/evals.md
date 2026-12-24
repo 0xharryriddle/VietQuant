@@ -55,7 +55,7 @@ The full catalog is at the end of this page.
 
 - **Pinned sources.** Each benchmark lists its sources pinned to a commit: a Hugging Face dataset revision, a GitHub commit or a fixed URL. `fetch` downloads them into `$VIETQUANT_EVALS_CACHE` (default `~/.cache/vietquant/evals`) and writes a `manifest.json` with the URL, size and SHA-256 of every file.
 - **Repeat runs.** A second `fetch` reads the cache; `--offline` never touches the network.
-- **Parquet-only datasets.** These are read through the Hugging Face datasets-server JSON API, so no parquet library is needed. That API serves its current revision, so the pinned commit is recorded rather than enforced for those few sets.
+- **Parquet-only datasets.** These are read through the Hugging Face datasets-server JSON API, so no parquet library is needed. That API serves only the current revision and names it in every answer; `fetch` stops when it is not the pinned one.
 - **Gated datasets.** Most of the FinBen (TheFinAI) sets ask you to accept their terms on Hugging Face. Accept them on each dataset page, then set `HF_TOKEN`. The token is sent only to huggingface.co. Their parquet files need the `data` extra, which brings pyarrow: `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@main"`, from the ref you installed (VietQuant is not on PyPI).
 - **Licences.** Every benchmark records its licence, and `commercial: false` marks non-commercial licences: CFLUE, FinEval, FinanceIQ, FinanceBench, BizFinBench.v2, FOMC and the Vietnamese sets. Where the dataset card and the README disagree, the stricter licence is recorded.
 - **Non-commercial training data.** Using non-commercial data for evaluation is a research use. Training on it is refused by default (see [post-training](post-training.md)).
@@ -253,7 +253,7 @@ Imported results use the same result format, with `runner: "external:<harness>"`
 ## A measured run
 
 <!-- live-run:start -->
-Measured on 2026-12-22 on an Apple silicon Mac: Qwen2.5-0.5B-Instruct served by `mlx_lm.server` (mlx-lm 0.32.2), greedy decoding, 512 new tokens, one sample per item, a seeded sample of 100 items from each eval split.
+Measured on 2026-12-22 (the two `vietquant-bank-heldout` sets on 2026-12-24) on an Apple silicon Mac: Qwen2.5-0.5B-Instruct served by `mlx_lm.server` (mlx-lm 0.32.2), greedy decoding, 512 new tokens, one sample per item, a seeded sample of 100 items from each eval split.
 
 ```bash
 vietquant evals run finqa --model Qwen/Qwen2.5-0.5B-Instruct --label qwen2.5-0.5b --sample 100 --max-tokens 512 --out base/
@@ -266,14 +266,14 @@ vietquant evals run finqa --model Qwen/Qwen2.5-0.5B-Instruct --label qwen2.5-0.5
 | `financemath` | 100 | 0.0% | 0.0% to 0.0% | 39 | 7.5% |
 | `mmlu-pro-business` | 100 | 15.0% | 9.0% to 22.0% | 0 | 25.0% |
 | `vmlu` | 92 | 41.3% | 31.5% to 51.1% | 0 | 42.5% |
-| `vietquant-bank-heldout-v2` | 100 | 1.0% | 0.0% to 3.0% | 41 | 0.0% |
-| `vietquant-bank-heldout` (v1) | 100 | 0.0% | 0.0% to 0.0% | 38 | 0.0% |
+| `vietquant-bank-heldout-v2` | 100 | 0.0% | 0.0% to 0.0% | 41 | 0.0% |
+| `vietquant-bank-heldout` (v1) | 100 | 1.0% | 0.0% to 3.0% | 45 | 0.0% |
 
 A sample keeps groups whole, so FinQA and TAT-QA come out slightly above 100 items; the VMLU split has 92 items in all.
 
-These numbers check the pipeline, not the model: 100 items still give intervals up to 20 points wide. The pattern is informative. A half-billion-parameter model does arithmetic over filings badly (FinQA, FinanceMath, the bank), while span extraction (TAT-QA) is within reach. Read the multiple-choice scores against chance: MMLU-Pro has up to 10 options (chance about 10%), VMLU has 4 (25%). FinanceMath had no correct answer in 100, so its bootstrap interval has no width; none right out of 100 still only bounds the true rate below about 3%.
+These numbers check the pipeline, not the model: 100 items still give intervals up to 20 points wide. The pattern is informative. A half-billion-parameter model does arithmetic over filings badly (FinQA, FinanceMath, the bank), while span extraction (TAT-QA) is within reach. Read the multiple-choice scores against chance: MMLU-Pro has up to 10 options (chance about 10%), VMLU has 4 (25%). FinanceMath and the bank (v2) had no correct answer in 100, so their bootstrap intervals have no width; none right out of 100 still only bounds the true rate below about 3%.
 
-Look at the unread replies before you explain a low score. In FinanceMath the model answered 38 of the 39 calculations it lost this way with `Yes` or `No`. In the bank (v2), 24 of the 41 unread replies were cut off at 512 tokens and 17 left out the `Final answer:` line that the prompt asks for, so part of that zero is format.
+Look at the unread replies before you explain a low score. In FinanceMath the model answered 38 of the 39 calculations it lost this way with `Yes` or `No`. In the bank (v2), 23 of the 41 unread replies were cut off at 512 tokens and 18 left out the `Final answer:` line that the prompt asks for, so part of that zero is format.
 
 The last column is the same model on the first 40 items of each file, and it shows why the subset matters: MMLU-Pro comes out at 25.0% instead of 15.0%, and TAT-QA, whose first 40 items ask about only 7 reports, at 39.0% instead of 28.1%. Use `--sample` for any number you intend to compare; keep `--limit` for smoke tests.
 <!-- live-run:end -->

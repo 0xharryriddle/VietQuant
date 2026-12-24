@@ -61,14 +61,23 @@ Four trades in 400 bars is too few to conclude anything. A real read looks at th
 trades, the benchmark, costs and the drawdown before the headline return. The file has a bar for
 every day of the week, so the Sharpe ratio counts 365 bars in a year; weekday bars count 252.
 
+The exercises compare a strategy's returns `r` with its benchmark's `b` over the same periods:
+
+- **Correlation** is the sample (Pearson) correlation of `r` and `b`.
+- **Beta** is `cov(r, b) / var(b)`, sample covariance over sample variance: how much the
+  strategy moves per unit move of the benchmark.
+- **Information ratio** is the mean active return `r - b` over its sample standard deviation,
+  annualised with `√12` for monthly returns.
+
 ## 3. Audit for look-ahead
 
 ```bash
 vietquant audit lookahead config.json
 ```
 
-The audit re-runs the config on truncated data and compares decisions: a decision that changes
-when later bars are removed used information it should not have had.
+The audit re-runs the config with later bars removed at sampled decision times and compares the
+decisions there: a decision that changes when later bars are removed used information it should
+not have had. A pass covers the checked times only.
 
 ## 4. The Research Card
 

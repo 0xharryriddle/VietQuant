@@ -55,19 +55,27 @@ two strategies are comparable only over the same window.
 
 Historical **VaR** at 95% is a loss that was exceeded on about 5% of days. With `T`
 observations, sort the losses and take the `ceil(0.95 T)`-th smallest. **Expected shortfall**
-(CVaR) is the average of the losses beyond it, so it sees how bad the bad days are.
+(CVaR) is the average loss over the worst 5% of days, so it sees how bad the bad days are. When
+`0.05 T` is a whole number it is the plain mean of the worst `0.05 T` losses; here
+`0.05 × 756 = 37.8`, so the 38th worst loss counts with weight 0.8. The formula
+`VaR + mean((L - VaR)+) / 0.05` (Rockafellar and Uryasev) does this in one line; it is the
+definition of `historical_cvar` and of the exercises.
 
 ```python
+from vietquant.portfolio.risk import historical_cvar
+
 losses = sorted(-r for r in returns)  # ascending losses
 t = len(losses)
 k = math.ceil(0.95 * t)
 var95 = losses[k - 1]
-cvar95 = sum(losses[k - 1 :]) / len(losses[k - 1 :])
+cvar95 = var95 + sum(max(loss - var95, 0.0) for loss in losses) / (0.05 * t)
 print(f"VaR 95%: {var95:.2%}   CVaR 95%: {cvar95:.2%}")
+print(f"historical_cvar: {historical_cvar(returns, 0.95):.2%}")
 ```
 
 ```output
 VaR 95%: 2.06%   CVaR 95%: 2.52%
+historical_cvar: 2.52%
 ```
 
 VaR says nothing about losses beyond the threshold and a quiet history gives a small VaR just

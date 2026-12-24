@@ -19,7 +19,9 @@ defect                 what the rejected response does                          
 =====================  =========================================================  ============
 
 The grader (:mod:`vietquant.training.verify`) scores ``chosen`` 1 and the ``wrong_arithmetic``,
-``wrong_units``, ``ignores_costs`` and ``wrong_rule`` variants 0; the ``advice`` variant fails
+``wrong_units``, ``ignores_costs`` and ``wrong_rule`` variants 0: :func:`make_pairs` drops a
+variant the grader would accept (a weight of 0% divided by 100, a band 3 points wider that rounds
+to the same ticks) and draws the next defect instead.  The ``advice`` variant fails
 :func:`vietquant.studio.textcheck.compliance_issues`.  The others are wrong in method or framing,
 which a reward model has to learn from the pair.
 """
@@ -28,11 +30,13 @@ from __future__ import annotations
 
 import random
 import re
+from collections import Counter
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
 from vietquant.studio.facts import format_value
+from vietquant.training import verify
 from vietquant.training.records import Example, PreferencePair, TrainingDataError, content_id
 from vietquant.training.tasks import FINAL
 
@@ -53,6 +57,8 @@ _NUMBER = re.compile(r"[-−]?\d[\d.,]*")
 _FRAMING_DOMAINS = {"returns", "risk", "research_methods", "sizing", "portfolio"}
 _COST_TASKS = {"vn_round_trip_cost", "vn30f_net_pnl"}
 _BAND_TASKS = {"vn_band_hose", "vn_band_hnx", "vn_band_upcom", "vn_band_first_day"}
+#: Defects whose final answer is wrong, so the grader must score the rejected response 0.
+_WRONG_FINAL = {"wrong_arithmetic", "wrong_units", "ignores_costs", "wrong_rule"}
 
 
 def applicable(example: Example) -> list[str]:
@@ -90,22 +96,25 @@ def _parse(token: str, lang: str) -> float:
     return float(token.replace("−", "-").replace(group, "").replace(dec, "."))
 
 
-def _replace_number(example: Example, factor: float) -> tuple[str, str]:
-    """Final line and reasoning with the final figure multiplied by ``factor``."""
-    lang = example.lang
+def _final_token(example: Example) -> str:
+    """The first number of the final line, as written."""
     match = _NUMBER.search(example.final)
     if match is None:
         raise TrainingDataError(f"{example.task}: final line has no number")
-    token = match.group(0).rstrip(".,")
+    return match.group(0).rstrip(".,")
+
+
+def _replace_number(example: Example, factor: float) -> tuple[str, str]:
+    """Final line and reasoning with the final figure multiplied by ``factor``."""
+    lang = example.lang
+    token = _final_token(example)
     value = _parse(token, lang)
-    new = format_value(value * factor, "number", lang, decimals=_decimals(token, lang))
+    decimals = _decimals(token, lang)
+    new = format_value(value * factor, "number", lang, decimals=decimals)
     if new == token:
-        new = format_value(
-            value * factor + (1 if value >= 0 else -1),
-            "number",
-            lang,
-            decimals=_decimals(token, lang),
-        )
+        # the change rounds away at the displayed precision: move one displayed unit instead
+        step = 10.0**-decimals if value * factor >= value else -(10.0**-decimals)
+        new = format_value(value + step, "number", lang, decimals=decimals)
     final = example.final.replace(token, new, 1)
     lines = example.reasoning.split("\n")
     if lines and token in lines[-1]:
@@ -128,8 +137,7 @@ def reject(example: Example, defect: str, rng: random.Random) -> tuple[str, str]
         )
     if defect == "wrong_units":
         if example.answer.unit == "fraction":
-            match = _NUMBER.search(final)
-            token = match.group(0).rstrip(".,")
+            token = _final_token(example)
             value = _parse(token, lang) / 100
             wrong = format_value(value, "number", lang, decimals=_decimals(token, lang) + 2)
             bad = final.replace(token, wrong, 1)
@@ -143,9 +151,9 @@ def reject(example: Example, defect: str, rng: random.Random) -> tuple[str, str]
             bad, _ = _replace_number(example, 1000.0)
             why = _t(
                 lang,
-                "Prices quoted in thousands of VND were treated as VND, so the amount "
-                "is off by a factor of 1,000.",
-                "Giá niêm yết theo nghìn đồng bị hiểu nhầm là đồng nên số tiền lệch 1.000 lần.",
+                "An amount in VND was read as thousands of VND, so the figure is 1,000 times "
+                "too large.",
+                "Số tiền tính bằng đồng bị hiểu nhầm là nghìn đồng nên con số lớn gấp 1.000 lần.",
             )
         return f"{steps}\n\n{bad}", why
     if defect == "advice":
@@ -222,6 +230,7 @@ def reject(example: Example, defect: str, rng: random.Random) -> tuple[str, str]
 def _wrong_rule(example: Example) -> tuple[str, str]:
     from vietquant.markets import get_market
     from vietquant.markets.base import PriceBand
+    from vietquant.training._bankkit import band_rules
 
     lang, inputs = example.lang, example.meta["inputs"]
     if example.task == "vn_settlement_date":
@@ -238,8 +247,9 @@ def _wrong_rule(example: Example) -> tuple[str, str]:
             f"The settlement cycle is T+{rules.settlement_days}, not T+{n}.",
             f"Chu kỳ thanh toán là T+{rules.settlement_days}, không phải T+{n}.",
         )
-    rules = get_market(inputs["venue"])
+    rules = band_rules(inputs["venue"])
     band = rules.wide_band if inputs["first_day"] else rules.band
+    assert band is not None  # the example's key was computed from this band
     wrong_pct = band.pct + Decimal("0.03")
     floor, ceiling = PriceBand(wrong_pct).limits(Decimal(inputs["reference"]), rules.ticks)
     pct_text = format_value(float(wrong_pct), "pct", lang, decimals=0)
@@ -259,8 +269,10 @@ def make_pairs(
     seed: int,
     defects: Sequence[str] | None = None,
     per_example: int = 1,
-) -> list[PreferencePair]:
-    """Up to ``per_example`` pairs per example, defects drawn from those that apply."""
+) -> tuple[list[PreferencePair], dict[str, int]]:
+    """Up to ``per_example`` pairs per example, defects drawn from those that apply, and the
+    number of rejected responses dropped per defect because the grader accepts their final
+    answer (the next applicable defect is drawn in their place)."""
     allowed = list(DEFECTS) if defects is None else list(defects)
     unknown = [d for d in allowed if d not in DEFECTS]
     if unknown:
@@ -268,12 +280,20 @@ def make_pairs(
     if per_example < 1:
         raise TrainingDataError("per_example must be >= 1")
     pairs = []
+    dropped: Counter[str] = Counter()
     for example in examples:
         rng = random.Random(f"{seed}:{example.group}")
         options = [d for d in applicable(example) if d in allowed]
         rng.shuffle(options)
-        for defect in options[:per_example]:
+        made = 0
+        for defect in options:
+            if made == per_example:
+                break
             rejected, why = reject(example, defect, random.Random(f"{seed}:{example.id}:{defect}"))
+            if defect in _WRONG_FINAL and verify.score(example.answer, rejected) > 0.0:
+                dropped[defect] += 1
+                continue
+            made += 1
             pairs.append(
                 PreferencePair(
                     id=content_id("pp", example.id, defect),
@@ -292,4 +312,4 @@ def make_pairs(
                     },
                 )
             )
-    return pairs
+    return pairs, dict(sorted(dropped.items()))

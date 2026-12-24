@@ -94,7 +94,7 @@ Twenty-six generators were added to the bank for these lessons, and five that no
 | `maker_markout`, `maker_net_edge` | 15 | `hft.markout.markouts`, `hft.markout.adverse_selection` on a small tape built from the question |
 | `sqrt_impact_cost` | 16 | `optimal.sqrt_impact` |
 | `feed_latency_quantile` | 17 | `hft.calibrate.LatencyStats` |
-| `queue_backlog`, `notional_ticks_lots` | 17 | `(rate × service − 1) × T`; exact `Decimal` arithmetic on ticks and lots |
+| `queue_backlog`, `notional_ticks_lots` | 17 | `(rate × service − 1) × T`, the wait of a message arriving `T` seconds after the start (the message processed at `T` is `T × (1 − 1/(rate × service))` old); exact `Decimal` arithmetic on ticks and lots |
 | `concept_strict_loose`, `concept_timestamp` | 17 | curated multiple-choice items |
 | `ab_welch_t`, `ab_blocks_needed` | 18 | `ask.analyses.welch`; `⌈2·(1.96 + 0.84)²·σ²/Δ²⌉` in exact arithmetic, with the z values the question states |
 | `concept_ab_vs_sim` | 18 | a curated multiple-choice item |

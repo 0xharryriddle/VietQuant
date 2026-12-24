@@ -536,6 +536,7 @@ def _build_one(trap_id: str) -> list[Item]:
         return items
 
     if trap_id in ("same_bar", "announcement_lag"):
+        assert trap.tolerance is not None  # both traps are graded on a number
         answer = Answer(
             "number", float(truth["sharpe"]), rel=0.0, abs_tol=float(trap.tolerance), unit="sharpe"
         )

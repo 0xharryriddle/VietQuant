@@ -80,7 +80,8 @@ significant is not a 5% test.
 
 ## What to take from it
 
-- Ask first whether a simulation can answer the question, and trust it for first-order effects.
+- Ask first whether a simulation can answer the question, and trust it for zeroth-order effects
+  such as volume.
 - Use a live test for effects that include your own footprint, and plan its size before you start.
 - Pre-register the metric, the arms and the stopping rule; otherwise a test is another way to
   overfit. Yan's rule for research ideas applies: "Your hypotheses should be based on simple

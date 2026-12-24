@@ -5,8 +5,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date
 
+from vietquant.markets import get_market, get_rulebook
+from vietquant.markets.base import MarketRules
 from vietquant.studio.facts import format_value
 from vietquant.training.records import Answer
+
+#: The last HNX share session: its shares are suspended from 2026-12-24 and trade on HOSE from
+#: 2026-12-28 (:mod:`vietquant.markets.vn_history`), so an HNX question is asked on this day.
+HNX_LAST_SESSION = date(2026, 12, 23)
+
+
+def band_rules(venue: str) -> MarketRules:
+    """The rules of a band question on ``venue``: an HNX one is asked on its last session."""
+    if venue == "vn.hnx":
+        return get_rulebook(venue).at(HNX_LAST_SESSION).rules
+    return get_market(venue)
 
 
 def t(lang: str, en: str, vi: str) -> str:

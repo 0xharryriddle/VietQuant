@@ -530,7 +530,7 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
         emit("rlvr", problems, ["rlvr"], lambda e, fmt: [format_example(e, fmt)])
         stats["rlvr"] = breakdown(problems, "lang", "domain", "task")
     if recipe.preference is not None:
-        pairs = preference.make_pairs(
+        pairs, graded_right = preference.make_pairs(
             bank["preference"],
             seed=recipe.seed,
             defects=recipe.preference.get("defects"),
@@ -539,6 +539,8 @@ def build(recipe: Recipe, out_dir: Path, *, force: bool = False, command: str = 
         pairs = keep("preference", pairs, lambda p: _flatten([dict(m) for m in p.prompt]))
         emit("preference", pairs, recipe.preference["formats"], format_pair)
         stats["preference"] = breakdown(pairs, "lang", "defect", "task")
+        if graded_right:
+            stats["preference"]["dropped_graded_right"] = graded_right
     if recipe.agentic is not None:
         trajs = trajectories.generate_trajectories(
             n=recipe.agentic["n"],

@@ -35,9 +35,9 @@ A real dry run on a built dataset (the middle of the file list is cut):
 $ vietquant training recipe --out recipe.json && vietquant training build recipe.json --out quant-data
 wrote recipe.json
 Built vietquant-quant-starter in quant-data
-  sft         train 318, validation 44, test 38
-  rlvr        train 156, validation 22, test 22
-  preference  train 180, validation 36, test 24
+  sft         train 314, validation 44, test 42
+  rlvr        train 156, validation 20, test 24
+  preference  train 176, validation 40, test 24
   agentic     train 9, validation 2, test 1
   pretrain    train 383
   files 22, card README.md, manifest.json
@@ -45,11 +45,11 @@ $ vietquant publish hf-dataset quant-data --repo your-name/vietquant-demo
 plan: publish dataset your-name/vietquant-demo (public, revision main)
 endpoint: https://huggingface.co
 token: $HF_TOKEN is not set (value never shown)
-files (26, 2221460 bytes):
-  README.md                                       13141 B  sha256 c1ddbd1a547cc46b…  regular
+files (26, 2248227 bytes):
+  README.md                                       13161 B  sha256 d5510c72688f91ee…  regular
   agentic/test.openai.jsonl                        3813 B  sha256 a31261d4db280352…  regular
   …
-  stats.json                                       9058 B  sha256 3861f7d153156f00…  regular
+  stats.json                                       9058 B  sha256 5ff54ce64200829b…  regular
 requests:
   POST https://huggingface.co/api/repos/create
   POST https://huggingface.co/api/datasets/your-name/vietquant-demo/preupload/main

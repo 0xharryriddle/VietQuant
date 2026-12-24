@@ -11,11 +11,13 @@ records, per file, its url, path, size, SHA-256 and revision.
 request, up to ``num_rows_total``).  To keep one benchmark slice of a bigger table, add a filter to
 ``Source.config`` after a ``|``: ``"default|where=\"category\"='business'"`` is fetched through the
 ``/filter`` endpoint and still lands in ``rows/default/<split>.jsonl``.  Rows are stored as bare
-JSON objects, one per line.  The datasets-server always serves the current converted revision, so
-``Source.revision`` is only recorded in the manifest for these sources.
+JSON objects, one per line.  The datasets-server cannot be asked for a revision: it serves the
+current one and names it in the ``X-Revision`` header of every answer, so a page whose header is not
+``Source.revision`` is refused.
 
 Only the standard library is used.  The transport is injectable: a callable
-``(url, headers) -> bytes | Iterable[bytes]`` that raises
+``(url, headers) -> bytes | Iterable[bytes]`` (an iterable with the response's ``headers`` for
+``hf_rows``) that raises
 :class:`~vietquant.evalbench.runners.TransportError` (with ``status``) on failure.  429 and 5xx
 answers and dropped connections are retried with exponential backoff; 401/403 become an
 :class:`~vietquant.evals.core.EvalError` that names the dataset page where the terms are accepted.
@@ -97,6 +99,17 @@ class _KeepAuthOnSameHost(urllib.request.HTTPRedirectHandler):
         return new
 
 
+class _Body:
+    """The chunks of one answer, with the ``headers`` it came with."""
+
+    def __init__(self, response: http.client.HTTPResponse) -> None:
+        self.headers = response.headers
+        self._chunks = _stream(response)
+
+    def __iter__(self) -> Iterator[bytes]:
+        return self._chunks
+
+
 def _stream(response: http.client.HTTPResponse) -> Iterator[bytes]:
     try:
         while chunk := response.read(_CHUNK):
@@ -113,7 +126,7 @@ def urllib_get(timeout: float = 60.0) -> Transport:
     """The default transport: a streaming ``GET`` with ``urllib``."""
     opener = urllib.request.build_opener(_KeepAuthOnSameHost)
 
-    def get(url: str, headers: Mapping[str, str]) -> Iterator[bytes]:
+    def get(url: str, headers: Mapping[str, str]) -> _Body:
         request = urllib.request.Request(url, headers=dict(headers), method="GET")
         try:
             response = opener.open(request, timeout=timeout)
@@ -121,7 +134,7 @@ def urllib_get(timeout: float = 60.0) -> Transport:
             raise TransportError(f"HTTP {exc.code}", status=exc.code) from None
         except (OSError, http.client.HTTPException) as exc:
             raise TransportError(f"request failed ({type(exc).__name__})") from None
-        return _stream(response)
+        return _Body(response)
 
     return get
 
@@ -338,11 +351,19 @@ def _fetch_rows(
 
         def consume(chunks: Iterable[bytes]) -> Any:
             try:
-                return json.loads(b"".join(chunks))
+                page = json.loads(b"".join(chunks))
             except json.JSONDecodeError:
                 raise EvalError(
                     f"{source.repo}: the datasets-server returned invalid JSON"
                 ) from None
+            served = getattr(chunks, "headers", {}).get("X-Revision")
+            if served != source.revision:
+                raise EvalError(
+                    f"{source.repo}: the datasets-server serves revision "
+                    f"{served or '(not named)'}, not the pinned {source.revision}; its rows would "
+                    "not be the benchmark's"
+                )
+            return page
 
         page = _request(
             source,

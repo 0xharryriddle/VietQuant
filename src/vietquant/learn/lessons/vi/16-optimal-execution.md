@@ -62,7 +62,11 @@ Thanh lý `X` cổ phiếu trên `[0, T]` trong `N` khoảng: giao dịch nhanh 
 động tạm thời `eta` trên mỗi đơn vị tốc độ giao dịch) và giao dịch chậm khiến bạn chịu rủi ro
 giá (`sigma`). Almgren và Chriss cực tiểu hóa `E[chi phí] + lambda * Var[chi phí]`; vị thế tối ưu
 là `x(t) = X sinh(kappa (T - t)) / sinh(kappa T)` với `kappa` xấp xỉ `sqrt(lambda sigma^2 / eta)`.
-Với `lambda = 0` kế hoạch là TWAP (các phần bằng nhau); người ngại rủi ro dồn về phía đầu.
+Trên lưới các khoảng dài `tau = T / N`, `almgren_chriss` và các bài tập dùng hệ thức rời rạc chính
+xác `cosh(kappa tau) = 1 + lambda sigma^2 tau^2 / (2 eta_tilde)`, với
+`eta_tilde = eta - gamma tau / 2` và `gamma` là tác động vĩnh viễn; căn bậc hai là giới hạn của nó
+khi `tau` nhỏ. Với `lambda = 0` kế hoạch là TWAP (các phần bằng nhau); người ngại rủi ro dồn về
+phía đầu.
 
 ```python
 from vietquant.optimal import almgren_chriss

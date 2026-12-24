@@ -15,7 +15,9 @@ question, options and right answer of a training row.
 
 The ``v1`` benchmarks are kept to rerun earlier results: ``vietquant-evalbench-v1`` (policy
 ``answer/1``, the published Evalbench grader) and ``vietquant-bank-heldout`` (seeds
-``BANK_SEED_BASE + k`` for ``k < BANK_SEEDS_PER_GENERATOR``).  Their seeds are held out, their
+``BANK_SEED_BASE + k`` for ``k < BANK_SEEDS_PER_GENERATOR``).  Evalbench v1 keeps its published
+wording; the bank-heldout questions follow the installed bank, so an earlier result is comparable
+only when its ``items_sha256`` is equal.  Their seeds are held out, their
 problems are not: generators with a small input space repeat training problems (80 of 596
 bank-heldout items and 4 of Evalbench v1's 136 quant items repeat a problem of the published
 fine-tuning recipe); ``vietquant training overlap`` counts them for any recipe.
@@ -238,7 +240,8 @@ SPECS: tuple[BenchmarkSpec, ...] = (
         metric=_METRIC,
         scorer="answer",
         description="Every generator of the exercise bank on four seeds each from a held-out "
-        "range, kept to rerun earlier results. The seeds are held out, the problems are not: "
+        "range. The questions follow the installed bank, so earlier results compare only when "
+        "their items_sha256 is equal. The seeds are held out, the problems are not: "
         "generators with a small input space repeat training problems (80 of 596 items for the "
         "published fine-tuning recipe). Use vietquant-bank-heldout-v2 for new comparisons.",
         homepage="https://github.com/0xharryriddle/VietQuant",

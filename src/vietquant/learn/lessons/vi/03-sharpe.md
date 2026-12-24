@@ -14,11 +14,13 @@ exercises: sharpe_ratio, sortino_ratio, calmar_ratio
 
 Với lợi suất theo kỳ `r`, lãi suất phi rủi ro mỗi kỳ `r_f` và `k` kỳ mỗi năm:
 
-`Sharpe = mean(r - r_f) / stdev(r - r_f) × √k` (độ lệch chuẩn mẫu).
+`Sharpe = mean(r - r_f) / stdev(r - r_f) × √k` (độ lệch chuẩn mẫu). Lãi suất năm `R_f` thành
+`r_f = R_f / k` mỗi kỳ; các bài tập dùng `R_f / 12` với lợi suất tháng.
 
 - **Sortino** thay độ lệch chuẩn bằng độ lệch xuống `√(Σ min(r, 0)² / n)`, nên chỉ các khoản lỗ
   được tính là rủi ro.
-- **Calmar** là lợi suất quy đổi theo năm (CAGR) chia cho trị tuyệt đối của mức sụt giảm tối đa.
+- **Calmar** là lợi suất quy đổi theo năm (CAGR) chia cho trị tuyệt đối của mức sụt giảm tối đa
+  trên đường giá trị ghép lãi bắt đầu từ 1, nên khoản lỗ ở kỳ đầu tiên cũng được tính.
 
 ## Hệ số Sharpe là một ước lượng
 
@@ -55,7 +57,9 @@ xác suất rằng Sharpe thật lớn hơn một mốc so sánh, ở đây là 
 
 ## Những cái bẫy
 
-1. **Mẫu ngắn.** Sai số chuẩn của Sharpe theo năm xấp xỉ `√((1 + SR²/2) / số năm)`.
+1. **Mẫu ngắn.** Với lợi suất độc lập, sai số chuẩn của Sharpe theo năm `SR` xấp xỉ
+   `√((1 + SR²/(2k)) / số năm)` với `k` kỳ mỗi năm (Lo, 2002): khoảng `√(1 / số năm)`, nên ba năm
+   dữ liệu vẫn để lại sai số gần 0,6.
 2. **Độ lệch và đuôi dày.** Bán bảo hiểm (nhiều khoản lãi nhỏ, hiếm khi lỗ lớn) cho Sharpe cao cho
    đến khi cái đuôi xuất hiện.
 3. **Tự tương quan.** Giá được làm mượt hoặc cũ (cổ phiếu kém thanh khoản, tài sản định giá theo

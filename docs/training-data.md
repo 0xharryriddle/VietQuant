@@ -15,9 +15,9 @@ vietquant training verify quant-data
 ```text
 wrote recipe.json
 Built vietquant-quant-starter in quant-data
-  sft         train 318, validation 44, test 38
-  rlvr        train 156, validation 22, test 22
-  preference  train 180, validation 36, test 24
+  sft         train 314, validation 44, test 42
+  rlvr        train 156, validation 20, test 24
+  preference  train 176, validation 40, test 24
   agentic     train 9, validation 2, test 1
   pretrain    train 383
   files 22, card README.md, manifest.json
@@ -120,7 +120,7 @@ Each pair keeps the verified answer as `chosen` and gives `rejected` one named d
 
 | Defect | Rejected response |
 |---|---|
-| `wrong_arithmetic` | final number off by 7–40%, with the last step changed to match |
+| `wrong_arithmetic` | final number off by 7–40% (by one displayed unit when that change rounds away), with the last step changed to match |
 | `wrong_units` | a fraction read as a percent, or VND read as thousands |
 | `advice` | adds a buy/sell call or a profit promise (fails the advisory-language lint) |
 | `overclaim` | presents a past or simulated figure as a live result and dismisses the trial count |
@@ -129,7 +129,7 @@ Each pair keeps the verified answer as `chosen` and gives `rejected` one named d
 | `no_steps` | bare answer without working |
 | `wrong_rule` | wrong price band or settlement cycle |
 
-The grader scores `wrong_arithmetic`, `wrong_units`, `ignores_costs` and `wrong_rule` at 0, so they double as hard negatives for reward models.
+The grader scores `wrong_arithmetic`, `wrong_units`, `ignores_costs` and `wrong_rule` at 0, so they double as hard negatives for reward models. A rejected response that the grader would accept (a weight of 0% read as a percent, a wider band that rounds to the same prices) is dropped and the next applicable defect is drawn; `stats.json` counts the drops per defect under `preference.dropped_graded_right`.
 
 ### Agent trajectories
 
@@ -174,7 +174,7 @@ The pipeline normalises text to NFC, detects Vietnamese or English, replaces ema
 from vietquant.training import tasks, preference, trajectories, verify
 
 examples = tasks.generate_many(None, n=100, seed=1)
-pairs = preference.make_pairs(examples, seed=1, per_example=2)
+pairs, dropped = preference.make_pairs(examples, seed=1, per_example=2)
 assert all(verify.score(e.answer, e.response()) == 1.0 for e in examples)
 agent = trajectories.generate_trajectories(n=10, seed=1)
 ```
@@ -182,7 +182,7 @@ agent = trajectories.generate_trajectories(n=10, seed=1)
 ## Limits
 
 - Inputs are simulated. A model trained only on this data learns methods and conventions, not market facts or history.
-- Questions come from two phrasings per language per generator. Mix with natural data and evaluate on held-out generators, not only the `test` split.
+- Questions come from at most two phrasings per language per generator; 16 generators (the seven concept items and most of the market-making, HFT and A/B generators) have one. Mix with natural data and evaluate on held-out generators, not only the `test` split.
 - Identity is structural: a paraphrase from outside the bank, or another generator that poses the same question, is not matched by the digest. The bank families of hand-written Evalbench items are declared by hand.
 - The grader reads the final line, not the steps, and does not see advice or overclaiming around it; the rewards' `compliance_weight` covers advice ([post-training](post-training.md)).
-- Rules change. The bank uses the rules the installed VietQuant holds; check them against the exchange before relying on them.
+- Rules change. The bank uses the rules the installed VietQuant holds; check them against the exchange before relying on them. HNX band questions are asked on the last HNX share session (2026-12-23): its shares trade on HOSE from 2026-12-28.

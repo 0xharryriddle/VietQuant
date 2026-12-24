@@ -39,7 +39,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple, TextIO, TypeVar
+from typing import Any, NamedTuple, Self, TextIO, TypeVar
 
 from vietquant.core.jsonio import _json_lines, _refusal_reason
 from vietquant.evalbench.tasks import FINAL_PREFIX, BenchError, Item, format_answer
@@ -240,7 +240,7 @@ class OpenAIConfig:
             raise BenchError("retries and backoff must be >= 0 and timeout > 0")
 
     @classmethod
-    def from_env(cls, model: str, *, base_url: str | None = None, **kwargs: Any) -> OpenAIConfig:
+    def from_env(cls, model: str, *, base_url: str | None = None, **kwargs: Any) -> Self:
         """Endpoint from ``base_url`` or ``VIETQUANT_LLM_BASE_URL``, key from
         ``VIETQUANT_LLM_API_KEY`` (may be empty for a local server)."""
         url = (base_url or os.environ.get("VIETQUANT_LLM_BASE_URL", "")).strip()

@@ -60,7 +60,11 @@ Liquidating `X` shares over `[0, T]` in `N` intervals, trading fast costs impact
 impact `eta` per unit of trading rate) and trading slowly leaves you exposed to price risk
 (`sigma`). Almgren and Chriss minimise `E[cost] + lambda * Var[cost]`; the optimal holdings are
 `x(t) = X sinh(kappa (T - t)) / sinh(kappa T)` with `kappa` about `sqrt(lambda sigma^2 / eta)`.
-With `lambda = 0` the plan is TWAP (equal slices); a risk-averse trader front-loads.
+On the grid of intervals of length `tau = T / N`, `almgren_chriss` and the exercises use the exact
+discrete relation `cosh(kappa tau) = 1 + lambda sigma^2 tau^2 / (2 eta_tilde)`, with
+`eta_tilde = eta - gamma tau / 2` and `gamma` the permanent impact; the square root is its limit
+for small `tau`. With `lambda = 0` the plan is TWAP (equal slices); a risk-averse trader
+front-loads.
 
 ```python
 from vietquant.optimal import almgren_chriss

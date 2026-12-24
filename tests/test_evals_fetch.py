@@ -259,6 +259,14 @@ def test_zip_path_traversal_is_refused(name, tmp_path) -> None:
 # ---------------------------------------------------------------------- hf_rows
 
 
+class Page(list):
+    """One answer as chunks, with response headers."""
+
+    def __init__(self, body: bytes, **headers: str) -> None:
+        super().__init__([body])
+        self.headers = {k.replace("_", "-"): v for k, v in headers.items()}
+
+
 def rows_server(total: int, *, endpoint: str = "rows", truncated: int | None = None):
     def route(url: str, headers):
         parsed = urllib.parse.urlsplit(url)
@@ -275,7 +283,8 @@ def rows_server(total: int, *, endpoint: str = "rows", truncated: int | None = N
             }
             for i in range(offset, min(offset + length, total))
         ]
-        return json.dumps({"rows": rows, "num_rows_total": total, "features": []}).encode()
+        body = json.dumps({"rows": rows, "num_rows_total": total, "features": []}).encode()
+        return Page(body, X_Revision=REV)
 
     return route
 
@@ -304,6 +313,15 @@ def test_hf_rows_pages_through_num_rows_total() -> None:
     assert offsets == ["0", "100", "200"]
     entry = json.loads((root / "manifest.json").read_text())["files"][0]
     assert entry["path"] == "rows/default/test.jsonl" and entry["rows"] == 250
+
+
+def test_hf_rows_refuses_rows_of_another_revision() -> None:
+    toy = spec(Source("hf_rows", "org/name", REV, config="default", split="test"))
+    body = json.dumps({"rows": [], "num_rows_total": 0}).encode()
+    for answer in (Page(body, X_Revision="b" * 40), Page(body)):
+        with pytest.raises(EvalError, match=f"not the pinned {REV}"):
+            F.fetch(toy, transport=Rows(lambda u, h, a=answer: a), split="test")
+        assert not (F.cache_root() / "toy/rows/default/test.jsonl").exists()
 
 
 def test_hf_rows_where_uses_the_filter_endpoint() -> None:

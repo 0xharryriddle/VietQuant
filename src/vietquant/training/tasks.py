@@ -18,7 +18,7 @@ never emits a problem of the held-out partition; :func:`generate_heldout` draws 
 the held-out benchmarks.  So training data and held-out benchmarks never pose the same problem,
 whatever the seeds; they do share generators (families).
 
-Honest limits: the inputs are simulated, the phrasings are templates (two per language per
+Honest limits: the inputs are simulated, the phrasings are templates (one or two per language per
 generator), and the worked solutions show one standard method, not every valid one.
 """
 

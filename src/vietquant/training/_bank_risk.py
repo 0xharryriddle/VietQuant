@@ -122,6 +122,7 @@ def _compound(rng) -> Draft:
 def _annualized(rng) -> Draft:
     rs = returns(rng, 12, 0.01, 0.04)
     ann = analytics.annualized_return(rs, periods_per_year=12)
+    assert ann is not None  # monthly returns above -100% keep the wealth positive
     growth = math.prod(1 + r for r in rs)
     return Draft(
         {"returns": rs},
@@ -179,6 +180,7 @@ def _std_steps(L, rs):
 def _vol(rng) -> Draft:
     rs = returns(rng, 10, 0.0005, 0.018)
     vol = analytics.annualized_volatility(rs, periods_per_year=252)
+    assert vol is not None  # ten returns have a sample standard deviation
 
     def steps(L):
         _, var, out = _std_steps(L, rs)
@@ -207,10 +209,10 @@ def _vol(rng) -> Draft:
             ),
             t(
                 L,
-                f"Using 252 trading days per year, what annualised volatility do these daily "
-                f"returns imply: {pct_list(rs, L)}?",
-                f"Với 252 ngày giao dịch mỗi năm, các lợi suất ngày sau hàm ý độ biến động năm "
-                f"hóa bao nhiêu: {pct_list(rs, L)}?",
+                f"Using 252 trading days per year and the sample standard deviation, what "
+                f"annualised volatility do these daily returns imply: {pct_list(rs, L)}?",
+                f"Với 252 ngày giao dịch mỗi năm và độ lệch chuẩn mẫu, các lợi suất ngày sau hàm "
+                f"ý độ biến động năm hóa bao nhiêu: {pct_list(rs, L)}?",
             ),
         ],
         steps,
@@ -223,6 +225,7 @@ def _sharpe(rng) -> Draft:
     rs = returns(rng, 12, 0.009, 0.035)
     rf = rng.choice([0.0, 0.02, 0.03, 0.045])
     sr = analytics.sharpe_ratio(rs, periods_per_year=12, risk_free=rf)
+    assert sr is not None  # twelve drawn returns are not all equal
     ex = [r - rf / 12 for r in rs]
 
     def steps(L):
@@ -248,16 +251,20 @@ def _sharpe(rng) -> Draft:
             t(
                 L,
                 f"Monthly returns: {pct_list(rs, L)}. Annual risk-free rate {pct(rf, L)}. "
-                "Compute the annualised Sharpe ratio (sample std, √12 scaling).",
+                "Compute the annualised Sharpe ratio (monthly excess return r − rf/12, sample "
+                "std, √12 scaling).",
                 f"Lợi suất tháng: {pct_list(rs, L)}. Lãi suất phi rủi ro {pct(rf, L)}/năm. Tính "
-                "hệ số Sharpe năm hóa (độ lệch chuẩn mẫu, nhân √12).",
+                "hệ số Sharpe năm hóa (lợi suất vượt mỗi tháng r − rf/12, độ lệch chuẩn mẫu, "
+                "nhân √12).",
             ),
             t(
                 L,
                 f"What is the annualised Sharpe ratio of {pct_list(rs, L)} (monthly) with a "
-                f"{pct(rf, L)} annual risk-free rate?",
+                f"{pct(rf, L)} annual risk-free rate (excess return r − rf/12 each month, sample "
+                "standard deviation, √12 scaling)?",
                 f"Hệ số Sharpe năm hóa của chuỗi lợi suất tháng {pct_list(rs, L)} với lãi suất "
-                f"phi rủi ro {pct(rf, L)}/năm là bao nhiêu?",
+                f"phi rủi ro {pct(rf, L)}/năm (lợi suất vượt mỗi tháng r − rf/12, độ lệch chuẩn "
+                "mẫu, nhân √12) là bao nhiêu?",
             ),
         ],
         steps,
@@ -271,6 +278,7 @@ def _sortino(rng) -> Draft:
     while not any(r < 0 for r in rs):
         rs = returns(rng, 12, 0.0, 0.04)
     so = analytics.sortino_ratio(rs, periods_per_year=12)
+    assert so is not None  # the loop above keeps a negative month, so the downside is not 0
     m = sum(rs) / len(rs)
     dd = math.sqrt(sum(min(r, 0.0) ** 2 for r in rs) / len(rs))
     return Draft(
@@ -287,8 +295,10 @@ def _sortino(rng) -> Draft:
             ),
             t(
                 L,
-                f"Sortino ratio, annualised, for these monthly returns: {pct_list(rs, L)}?",
-                f"Hệ số Sortino năm hóa của các lợi suất tháng sau: {pct_list(rs, L)}?",
+                "Sortino ratio, annualised, for these monthly returns (target 0, downside "
+                f"deviation over all months, √12 scaling): {pct_list(rs, L)}?",
+                "Hệ số Sortino năm hóa (ngưỡng 0, độ lệch giảm tính trên mọi tháng, nhân √12) "
+                f"của các lợi suất tháng sau: {pct_list(rs, L)}?",
             ),
         ],
         lambda L: [
@@ -351,11 +361,21 @@ def _mdd(rng) -> Draft:
     )
 
 
+def _two_readings(p, depth, peak, trough) -> bool:
+    """True when the deepest drawdown has more than one peak or trough: the peak value comes
+    back before the trough (the drawdown is 0 there), or the same depth is reached twice."""
+    high, depths = p[0], []
+    for v in p:
+        high = max(high, v)
+        depths.append(v / high - 1)
+    return p[: trough + 1].count(p[peak]) > 1 or sum(abs(d - depth) < 1e-12 for d in depths) > 1
+
+
 @register("drawdown_length", "risk", 1, "Periods from peak to trough of the deepest drawdown")
 def _mdd_len(rng) -> Draft:
     p = _path(rng, 10)
     depth, peak, trough, _ = analytics.max_drawdown(p)
-    while depth == 0.0:
+    while depth == 0.0 or _two_readings(p, depth, peak, trough):
         p = _path(rng, 10)
         depth, peak, trough, _ = analytics.max_drawdown(p)
     n = trough - peak
@@ -401,6 +421,7 @@ def _calmar(rng) -> Draft:
         rs = returns(rng, 12, 0.008, 0.045)
         cal = analytics.calmar_ratio(rs, periods_per_year=12)
     cagr = analytics.annualized_return(rs, 12)
+    assert cagr is not None  # a Calmar ratio was defined, so the CAGR is
     eq = analytics.equity_from_returns(rs)
     depth = analytics.max_drawdown(eq)[0]
     return Draft(
@@ -417,8 +438,11 @@ def _calmar(rng) -> Draft:
             ),
             t(
                 L,
-                f"What is the Calmar ratio of {pct_list(rs, L)} (monthly, 12 per year)?",
-                f"Hệ số Calmar của chuỗi tháng {pct_list(rs, L)} (12 kỳ mỗi năm) là bao nhiêu?",
+                f"What is the Calmar ratio of {pct_list(rs, L)} (monthly, 12 per year; CAGR "
+                "over the absolute maximum drawdown of the compounded path starting at 1)?",
+                f"Hệ số Calmar của chuỗi tháng {pct_list(rs, L)} (12 kỳ mỗi năm; CAGR chia cho "
+                "trị tuyệt đối của max drawdown trên đường giá trị ghép lãi bắt đầu từ 1) là bao "
+                "nhiêu?",
             ),
         ],
         lambda L: [

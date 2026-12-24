@@ -44,4 +44,4 @@ vietquant training score quant-data/rlvr/test.rlvr.jsonl completions.jsonl --jso
 
 ## Limits to state
 
-Inputs are simulated; questions come from two phrasings per language per generator; rules follow the installed VietQuant version and change over time; the grader reads the final line, not the reasoning.
+Inputs are simulated; questions come from one or two phrasings per language per generator; rules follow the installed VietQuant version and change over time; the grader reads the final line, not the reasoning.

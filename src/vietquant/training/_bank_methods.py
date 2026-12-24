@@ -40,7 +40,7 @@ def _d1d2(s, k, tm, r, sig):
     return d1, d1 - sig * math.sqrt(tm)
 
 
-def _bs(kind: str):
+def _bs(kind: pricing.Kind):
     def draft(rng) -> Draft:
         s, k, tm, r, sig = _option(rng)
         price = pricing.bs_price(s, k, tm, r, sig, kind=kind)
@@ -195,6 +195,7 @@ def _dsr(rng) -> Draft:
     trials = rng.choice([1, 5, 20, 100, 500])
     var = round(rng.uniform(0.0005, 0.004), 4)
     dsr = analytics.deflated_sharpe_ratio(sr, n_obs, 0.0, 3.0, trials, var)
+    assert dsr is not None  # normal moments and n_obs > 1 define the PSR
     bench = analytics.expected_max_sharpe(trials, var)
     return Draft(
         {"sr": sr, "n_obs": n_obs, "trials": trials, "sr_variance": var},
@@ -237,11 +238,22 @@ def _dsr(rng) -> Draft:
     )
 
 
+#: The approximation of the expected maximum that the minimum backtest length uses (Bailey,
+#: Borwein, López de Prado and Zhu 2014); the exact expectation gives other years.
+_EMAX = {
+    "en": " Use E[max of N standard normals] ≈ (1 − γ)Φ⁻¹(1 − 1/N) + γΦ⁻¹(1 − 1/(N·e)), "
+    "γ ≈ 0.5772.",
+    "vi": " Dùng xấp xỉ E[max của N biến chuẩn tắc] ≈ (1 − γ)Φ⁻¹(1 − 1/N) + "
+    "γΦ⁻¹(1 − 1/(N·e)), γ ≈ 0,5772.",
+}
+
+
 @register("min_backtest_length", "research_methods", 2, "Minimum backtest length in years")
 def _minbtl(rng) -> Draft:
     n = rng.choice([10, 45, 100, 250, 1000])
     target = rng.choice([0.5, 0.75, 1.0, 1.5])
     years = analytics.min_backtest_length(n, target)
+    assert years is not None  # every drawn target Sharpe is positive
     emax = analytics.expected_max_sharpe(n, 1.0)
     return Draft(
         {"trials": n, "target": target},
@@ -252,23 +264,24 @@ def _minbtl(rng) -> Draft:
                 L,
                 f"You tried {n} strategy variants. How many years of data are needed so that "
                 f"the best unskilled variant is not expected to reach an annual Sharpe of "
-                f"{num(target, L, 2)}?",
+                f"{num(target, L, 2)}?{_EMAX[L]}",
                 f"Bạn đã thử {n} biến thể chiến lược. Cần bao nhiêu năm dữ liệu để biến thể tốt "
-                f"nhất không có kỹ năng không được kỳ vọng đạt Sharpe năm {num(target, L, 2)}?",
+                f"nhất không có kỹ năng không được kỳ vọng đạt Sharpe năm {num(target, L, 2)}?"
+                f"{_EMAX[L]}",
             ),
             t(
                 L,
-                f"Minimum backtest length for N = {n} trials and target Sharpe "
-                f"{num(target, L, 2)}?",
-                f"Độ dài backtest tối thiểu với N = {n} lần thử và Sharpe mục tiêu "
-                f"{num(target, L, 2)}?",
+                f"Minimum backtest length, in years, for N = {n} trials and target Sharpe "
+                f"{num(target, L, 2)}?{_EMAX[L]}",
+                f"Độ dài backtest tối thiểu (năm) với N = {n} lần thử và Sharpe mục tiêu "
+                f"{num(target, L, 2)}?{_EMAX[L]}",
             ),
         ],
         lambda L: [
             t(
                 L,
-                f"E[max of {n} standard normals] = {num(emax, L, 4)}.",
-                f"E[max của {n} biến chuẩn tắc] = {num(emax, L, 4)}.",
+                f"E[max of {n} standard normals] ≈ {num(emax, L, 4)}.",
+                f"E[max của {n} biến chuẩn tắc] ≈ {num(emax, L, 4)}.",
             ),
             f"MinBTL = ({num(emax, L, 4)} / {num(target, L, 2)})² = {num(years, L, 4)}.",
         ],
@@ -384,10 +397,12 @@ def _wmid(rng) -> Draft:
             t(
                 L,
                 f"Best bid {whole(bid, L)} for {whole(bs, L)} shares, best ask {whole(ask, L)} "
-                f"for {whole(as_, L)} shares. What is the size-weighted mid price?",
+                f"for {whole(as_, L)} shares. What is the size-weighted mid price "
+                "I·ask + (1 − I)·bid, with I the bid size over the total size at the touch?",
                 f"Giá mua tốt nhất {whole(bid, L)} với {whole(bs, L)} cổ phiếu, giá bán tốt nhất "
-                f"{whole(ask, L)} với {whole(as_, L)} cổ phiếu. Giá giữa có trọng số khối lượng là "
-                "bao nhiêu?",
+                f"{whole(ask, L)} với {whole(as_, L)} cổ phiếu. Giá giữa có trọng số khối lượng "
+                "I·ask + (1 − I)·bid, với I là khối lượng bên mua chia cho tổng khối lượng ở hai "
+                "giá tốt nhất, là bao nhiêu?",
             ),
             t(
                 L,
