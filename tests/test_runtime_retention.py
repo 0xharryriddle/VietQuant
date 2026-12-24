@@ -116,9 +116,13 @@ def test_the_oms_forgets_the_oldest_finished_orders_and_keeps_every_open_one() -
         oms.get(finished[0])
 
 
-def run_maker(retain: int | None) -> tuple[Runtime, SimulatedVenue, list[FillEvent]]:
+def run_maker(
+    retain: int | None, response_latency_ns: int = 0
+) -> tuple[Runtime, SimulatedVenue, list[FillEvent]]:
     market = rules()
-    venue = SimulatedVenue(lambda _i: market, retain_orders=retain)
+    venue = SimulatedVenue(
+        lambda _i: market, retain_orders=retain, response_latency_ns=response_latency_ns
+    )
     rt = Runtime(rules=lambda _i: market, venue=venue, initial_cash=D(100000), retain_orders=retain)
     fills: list[FillEvent] = []
     rt.bus.subscribe(FillEvent, fills.append)
@@ -154,6 +158,14 @@ def test_retention_bounds_the_stores_and_does_not_change_the_trading() -> None:
     assert len(venue._orders) <= 4 + working  # the paper venue's own order records
     # and what it keeps to act on linked orders: four sessions filled 1 GiB in eight days with it
     assert len(venue._contingency._done) <= 4
+
+
+def test_a_finished_order_holds_no_empty_queue_of_reports() -> None:
+    # 40,000 of them, one for each order four paper sessions kept, took 30 MB
+    _, venue, fills = run_maker(50, response_latency_ns=5_000_000)
+    finished = [o for o in venue._orders.values() if o.state == "done"]
+    assert fills and len(finished) == 50
+    assert sum(o.in_flight is not None for o in finished) <= 4  # the reports still on their way
 
 
 def test_a_node_keeps_the_last_retained_events_and_counts_them_all() -> None:

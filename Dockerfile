@@ -59,8 +59,11 @@ WORKDIR /data
 # The bot reads its config from /config/bot.json (mount a directory there) and keeps its state,
 # recordings and research jobs under the config's state_dir (put it in /data). It opens no port.
 FROM runtime AS bot
-# glibc keeps one malloc arena per thread; the bot's few threads otherwise grow the resident set
-ENV MALLOC_ARENA_MAX=2
+# glibc keeps one malloc arena per thread; the bot's few threads otherwise grow the resident set.
+# It also raises the size from which a block is mapped on its own once such a block is freed; the
+# 64 KB buffers of the gzip recordings, made anew every few seconds, then leave holes in the heap.
+ENV MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=65536
 COPY --from=build-bot /opt/venv /opt/venv
 # example configs (their own mode, whatever the build machine's umask was)
 RUN mkdir -p /app/examples/live /app/examples/bot
