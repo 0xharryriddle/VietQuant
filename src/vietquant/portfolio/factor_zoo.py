@@ -23,7 +23,8 @@ Penalties: by default each LASSO picks its penalty by K-fold cross-validation ov
 
 * ``"asymptotic"`` (default) — the paper's Theorem 2.  With ``ẑ_t = g_t − η̃ h_t`` (the part
   of the demeaned candidate not spanned by the controls a *time-series* LASSO of ``g`` on
-  ``h`` selects, ``η̃`` refitted by OLS) and the SDF residual ``u_t = 1 − λ̂'v_t`` over the
+  ``h`` selects, its penalty cross-validated over contiguous blocks of periods, ``η̃``
+  refitted by OLS) and the SDF residual ``u_t = 1 − λ̂'v_t`` over the
   demeaned factors ``v_t = (g_t, h_t)``,
 
       Π̂ = Σ̂_z⁻² [ (1/T) Σ_t u_t² ẑ_t² + (2/T) Σ_{k=1..q} (1 − k/(q+1)) Σ_t u_t u_{t−k} ẑ_t ẑ_{t−k} ]
@@ -47,7 +48,7 @@ from typing import Any
 
 from vietquant.numerics.linalg import LinAlgError, solve
 from vietquant.portfolio.covariance import as_returns
-from vietquant.stats._validate import int_at_least
+from vietquant.stats._validate import int_at_least, is_flat
 from vietquant.stats.distributions import normal_ppf, normal_sf
 from vietquant.stats.lasso import lasso, lasso_cv
 from vietquant.tables import Table
@@ -141,7 +142,7 @@ def _asymptotic_se(
 ) -> tuple[float | None, list[int]]:
     """FGX Theorem 2 standard error of ``λ̂_g`` for one candidate (``g`` already demeaned)."""
     t = len(g)
-    series_sel = lasso(h_dev, g, pen_series).selected if h_dev and h_dev[0] else []
+    series_sel = list(lasso(h_dev, g, pen_series).selected) if h_dev and h_dev[0] else []
     z = list(g)
     if series_sel:
         xtx = [[math.fsum(r[a] * r[b] for r in h_dev) for b in series_sel] for a in series_sel]
@@ -193,12 +194,15 @@ def double_selection(
     :func:`~vietquant.portfolio.as_returns` accepts (Table, column mapping or ``T × K`` row
     matrix) with the same ``T`` periods in the same order; factors are return spreads per
     period.  ``penalty_returns`` / ``penalty_factor`` fix the step-1 / step-2 LASSO penalties
-    (on standardised covariances); ``None`` cross-validates them.
+    (on standardised covariances); ``None`` cross-validates them.  A control that is constant up
+    to rounding (a risk-free rate: its values span at most ``1e-9`` of their size) has no
+    covariance with anything and is never selected.
 
     ``inference="asymptotic"`` uses the FGX Theorem 2 variance with a Newey–West window of
     ``lags`` periods (``None``: :func:`default_lags`) and a time-series LASSO of each candidate
     on the controls whose penalty is ``penalty_series`` (``None``: cross-validated over
-    periods).  ``inference="bootstrap"`` draws ``n_boot`` moving-block resamples of ``block``
+    ``folds`` contiguous blocks of periods, so serial dependence does not favour a small
+    penalty).  ``inference="bootstrap"`` draws ``n_boot`` moving-block resamples of ``block``
     periods instead.  ``inference="none"`` skips standard errors.
     """
     a_names, assets = as_returns(test_assets)  # type: ignore[arg-type]
@@ -227,6 +231,9 @@ def double_selection(
     q = default_lags(t) if lags is None else lags
     if inference != "bootstrap":
         n_boot = 0
+    flat = {k for k in range(len(h_names)) if is_flat([r[k] for r in ctrls])}
+    if flat:  # constant up to rounding (a risk-free rate): no deviations, so no covariance
+        ctrls = [[0.0 if k in flat else v for k, v in enumerate(r)] for r in ctrls]
     factors = [g + h for g, h in zip(cands, ctrls, strict=True)]
     d = len(g_names)
     everything = list(range(t))
@@ -296,7 +303,7 @@ def double_selection(
             if penalty_series is not None:
                 pen_s = penalty_series
             elif h_names and t >= 2 * folds:
-                pen_s = lasso_cv(h_dev, g_dev, folds=folds, seed=seed).penalty
+                pen_s = lasso_cv(h_dev, g_dev, folds=folds, shuffle=False).penalty
             else:
                 pen_s = 0.0
             coefs = _ols(r_bar, [cov_g, *(_column(cov_h, k) for k in chosen)])

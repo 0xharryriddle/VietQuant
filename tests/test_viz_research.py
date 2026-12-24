@@ -42,7 +42,7 @@ from vietquant.viz import (
     validate_payload,
     write_dashboard,
 )
-from vietquant.viz.builders_research import _bins, _effects
+from vietquant.viz.builders_research import _bins, _effects, _scenario_frontier
 
 
 def _strict(payload: dict[str, Any]) -> dict[str, Any]:
@@ -653,3 +653,19 @@ def test_every_kind_renders_and_writes(
     html = render_dashboard(hostile)
     assert "</script><script>alert" not in html
     assert not math.isnan(len(html))
+
+
+def test_scenario_frontier_solves_the_last_point_at_the_tracking_error_limit() -> None:
+    rng = random.Random(505)
+    n = rng.randint(3, 8)
+    rows = [[rng.gauss(0.0004 * (i % 3), 0.008 + 0.002 * i) for i in range(n)] for _ in range(80)]
+    mu = [sum(col) / 80 for col in zip(*rows, strict=True)]
+    constraints = Constraints(
+        long_only=False, lower=-0.3, upper=0.6, benchmark=[1 / n] * n,
+        tracking_error=rng.choice([0.001, 0.002, 0.004]),
+    )  # fmt: skip
+    names = [f"a{i}" for i in range(n)]
+    frontier, warnings = _scenario_frontier(rows, mu, "semi_variance", constraints, 8, 1.0, names)
+    assert not [w for w in warnings if "could not" in w]
+    assert len(frontier["return"]) == len(frontier["risk"]) == 8
+    assert all(b >= a - 1e-12 for a, b in zip(frontier["risk"], frontier["risk"][1:], strict=False))

@@ -15,6 +15,7 @@ import pytest
 
 from vietquant.market.multiagent import simulate_agents
 from vietquant.markets import get_market
+from vietquant.portfolio import Constraints, estimate_covariance_ext
 from vietquant.runtime.events import BarEvent
 from vietquant.runtime.node import TradingNode
 from vietquant.runtime.noderesult import NodeResult
@@ -109,6 +110,152 @@ def test_frontier_is_efficient_and_dominates_the_portfolios(returns: Any) -> Non
     for p in payload["portfolios"]:
         i = max(k for k, r in enumerate(ret) if r <= p["expected_return"] + 1e-12)
         assert p["volatility"] >= vol[i] - 1e-9
+
+
+def _ranked_universe(means: list[float]) -> dict[str, list[float]]:
+    """Assets ``S0..`` with exactly these sample means."""
+    rng = random.Random(7)
+    market = [rng.gauss(0.0, 0.008) for _ in range(250)]
+    data = {}
+    for i, mean in enumerate(means):
+        series = [m + rng.gauss(0.0, 0.006 + 0.001 * i) for m in market]
+        shift = mean - math.fsum(series) / len(series)
+        data[f"S{i}"] = [x + shift for x in series]
+    return data
+
+
+_MEANS = [0.0001, 0.0002, 0.0003, 0.0004, 0.0005, 0.0006, 0.0007, 0.003]
+
+
+@pytest.mark.parametrize(
+    ("means", "constraints", "top"),
+    [
+        # filling the best assets first: 0.3 of S7, S6 and S5, 0.1 of S4
+        (_MEANS, Constraints(upper=0.3), 0.00134),
+        # S6 and S7 together at most 0.4: 0.3 of S7, 0.1 of S6, 0.3 of S5 and S4
+        (
+            _MEANS,
+            Constraints(upper=0.3, groups={"g": ["S6", "S7"]}, group_bounds={"g": (None, 0.4)}),
+            0.0013,
+        ),
+        # three names at most, of five: 0.6 of the best (S4) and 0.4 of the next
+        (_MEANS[3:], Constraints(upper=0.6, max_assets=3), 0.00208),
+    ],
+    ids=["capped", "group-capped", "cardinality"],
+)
+def test_frontier_ends_at_the_highest_return_the_constraints_allow(
+    means: list[float], constraints: Constraints, top: float
+) -> None:
+    payload = portfolio_payload(
+        _ranked_universe(means),
+        optimizers=("min_variance",),
+        constraints=constraints,
+        frontier_points=5,
+    )
+    vol, ret = payload["frontier"]["volatility"], payload["frontier"]["return"]
+    assert len(vol) == len(ret) == 5
+    assert ret[0] == pytest.approx(payload["portfolios"][0]["expected_return"], rel=1e-6)
+    assert ret[-1] == pytest.approx(top * 252, rel=1e-6)
+    steps = [b - a for a, b in zip(ret, ret[1:], strict=False)]
+    assert steps == pytest.approx([(ret[-1] - ret[0]) / 4] * 4, rel=1e-4)
+    assert all(b >= a - 1e-9 for a, b in zip(vol, vol[1:], strict=False))
+    assert [w for w in payload["warnings"] if "frontier" in w] == [
+        f"Efficient frontier ends at {top * 252:.1%} expected return, the highest the "
+        "constraints allow."
+    ]
+
+
+def test_frontier_ends_where_the_tracking_error_limit_does() -> None:
+    """Long-short with a slack box, the highest return within a tracking error ``t`` of the
+    benchmark ``b`` is ``mu'b + t * sqrt((mu - g)' S^-1 (mu - g))``, where
+    ``g = 1'S^-1 mu / 1'S^-1 1``."""
+    data = _ranked_universe(_MEANS)
+    cov = estimate_covariance_ext(
+        [list(r) for r in zip(*data.values(), strict=True)], "ledoit_wolf"
+    )
+    inverse_mu, inverse_one = _solve(cov, _MEANS), _solve(cov, [1.0] * 8)
+    g = sum(inverse_mu) / sum(inverse_one)
+    spread = sum((m - g) * (a - g * b) for m, a, b in zip(_MEANS, inverse_mu, inverse_one,
+                                                          strict=True))  # fmt: skip
+    limit = 0.001
+    top = sum(_MEANS) / 8 + limit * math.sqrt(spread)
+    constraints = Constraints(
+        long_only=False, lower=-1.0, upper=1.0, benchmark=[1 / 8] * 8, tracking_error=limit
+    )
+    frontier = portfolio_payload(
+        data, optimizers=("min_variance",), constraints=constraints, frontier_points=4
+    )["frontier"]
+    assert len(frontier["return"]) == 4
+    assert frontier["return"][-1] == pytest.approx(top * 252, rel=1e-6)
+
+
+def test_frontier_with_two_of_four_assets_is_efficient_at_every_point() -> None:
+    rng = random.Random(37)
+    rows = [[rng.gauss(0.0004 * (i % 3), 0.008 + 0.002 * i) for i in range(4)] for _ in range(80)]
+    data = {f"a{i}": [row[i] for row in rows] for i in range(4)}
+    frontier = portfolio_payload(
+        data,
+        optimizers=("min_variance",),
+        constraints=Constraints(upper=0.8, max_assets=2),
+        covariance="sample",
+        frontier_points=8,
+    )["frontier"]
+    mu = [sum(col) / 80 for col in data.values()]
+    cov = estimate_covariance_ext(rows, "sample")
+
+    def least_variance(floor: float) -> float:
+        """Every pair of assets in closed form: x in the first, 1 − x in the second."""
+        found = []
+        for i in range(4):
+            for j in range(i + 1, 4):
+                low, high = 0.2, 0.8
+                edge = (floor - mu[j]) / (mu[i] - mu[j])
+                low, high = (max(low, edge), high) if mu[i] > mu[j] else (low, min(high, edge))
+                if low > high:
+                    continue
+                best = (cov[j][j] - cov[i][j]) / (cov[i][i] + cov[j][j] - 2 * cov[i][j])
+                x = min(max(best, low), high)
+                found.append(
+                    x * x * cov[i][i] + (1 - x) ** 2 * cov[j][j] + 2 * x * (1 - x) * cov[i][j]
+                )
+        return min(found)
+
+    vol, ret = frontier["volatility"], frontier["return"]
+    assert len(vol) == len(ret) == 8
+    assert all(b >= a - 1e-12 for a, b in zip(vol, vol[1:], strict=False))
+    for v, r in zip(vol, ret, strict=True):
+        assert v**2 / 252 == pytest.approx(least_variance(r / 252 - 1e-12), rel=1e-6)
+
+
+def test_frontier_from_the_cardinality_heuristic_never_loses_risk_as_return_rises() -> None:
+    rng = random.Random(327)
+    data = {f"a{i}": [] for i in range(5)}
+    for _ in range(80):
+        for i, column in enumerate(data.values()):
+            column.append(rng.gauss(0.0004 * (i % 3), 0.008 + 0.002 * i))
+    frontier = portfolio_payload(
+        data,
+        optimizers=("min_variance",),
+        constraints=Constraints(upper=0.8, max_assets=2, cardinality_exact_max=1),
+        covariance="sample",
+        frontier_points=8,
+    )["frontier"]
+    vol = frontier["volatility"]
+    assert len(vol) == 8
+    assert all(b >= a - 1e-12 for a, b in zip(vol, vol[1:], strict=False))
+
+
+def _solve(matrix: list[list[float]], rhs: list[float]) -> list[float]:
+    """Gaussian elimination for a positive definite system."""
+    rows = [[*row, value] for row, value in zip(matrix, rhs, strict=True)]
+    n = len(rows)
+    for i in range(n):
+        rows[i] = [v / rows[i][i] for v in rows[i]]
+        for k in range(n):
+            if k != i:
+                factor = rows[k][i]
+                rows[k] = [a - factor * b for a, b in zip(rows[k], rows[i], strict=True)]
+    return [row[n] for row in rows]
 
 
 def test_correlation_matrix_is_clustered_valid_and_symmetric(returns: Any) -> None:
@@ -363,6 +510,27 @@ def test_venues_without_bands_or_sessions_still_render() -> None:
     assert crypto["prices"]["band"] is None
     for market in ("fx.spot", "futures.cme", "vn.vn30f", "vn.hnx", "vn.upcom", "crypto.perp"):
         validate_payload(_json_safe(market_payload(market, 2026)))
+
+
+def test_globex_payload_counts_trade_dates_and_true_early_closes() -> None:
+    """CME books each 17:00 reopening on the next trade date: Sundays are not trading days,
+    a holiday that only trades for the next trade date is a closure, and the halt before New
+    Year's Day (Globex closes at 16:00 as on any weekday) is not an early close."""
+    payload = _json_safe(market_payload("futures.cme", 2026))
+    kinds = {e["date"]: e["kind"] for e in payload["calendar"]["exceptions"]}
+    holidays = {d for d, k in kinds.items() if k == "holiday"}
+    assert holidays == {
+        "2026-01-01", "2026-01-19", "2026-02-16", "2026-05-25", "2026-06-19", "2026-07-03",
+        "2026-09-07", "2026-11-26", "2026-12-25",
+    }  # fmt: skip
+    early = {d for d, k in kinds.items() if k == "early"}
+    assert early == {"2026-04-03", "2026-11-27", "2026-12-24"}
+    assert kinds["2026-12-31"] == "special"
+    trading = {m["key"]: m["value"] for m in payload["metrics"]}["trading_days"]
+    cal = get_market("futures.cme").calendar
+    assert trading == len(cal.trade_dates(date(2026, 1, 1), date(2026, 12, 31))) == 252
+    fx = _json_safe(market_payload("fx.spot", 2026))
+    assert {m["key"]: m["value"] for m in fx["metrics"]}["trading_days"] == 261
 
 
 def test_market_payload_rejects_bad_calls_and_schema_breaks() -> None:

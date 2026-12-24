@@ -84,8 +84,12 @@ No views returns the prior. Infeasible views raise `ValueError`. Result fields: 
 views), `iterations`.
 
 `black_litterman_idzorek(cov, market_weights, views_p, views_q, confidences, *, risk_aversion=2.5,
-tau=0.05)` sets the view variance to `Ω = (1-c)/c · τ pΣp'`. For one view the posterior weights are
-exactly `w_mkt + c (w_100% - w_mkt)`; `c = 1` reproduces the view (`Pμ = Q`). This is the closed form
+tau=0.05)` sets the view variance to `Ω = (1-c)/c · τ pΣp'`. For one view the unconstrained
+mean-variance weights `(risk_aversion·Σ)⁻¹ μ_post`, computed with the prior covariance `Σ`, are
+exactly `w_mkt + c (w_100% - w_mkt)`; with the predictive `result.cov` they move slightly off that
+line (`c = 0.7` in the two-asset example below, with `risk_aversion=2.5`: `[0.77377, 0.22623]`
+instead of `[0.77628, 0.22372]`).
+`c = 1` reproduces the view (`Pμ = Q`). This is the closed form
 PyPortfolioOpt uses; Idzorek's iterative calibration is not implemented (not verified against the source) against the
 original paper. Returns the `BlackLittermanResult` of `portfolio.black_litterman`.
 

@@ -82,10 +82,12 @@ def limit_weights(weights: W, cap: float) -> W:
     (``cap × count < leg total``).
     """
     cap = _finite(cap, "cap")
-    names = list(weights) if isinstance(weights, Mapping) else None
-    values = (
-        [float(weights[k]) for k in names] if names is not None else [float(v) for v in weights]
-    )
+    if isinstance(weights, Mapping):
+        names: list[str] | None = list(weights)
+        values = [float(weights[k]) for k in weights]
+    else:
+        names = None
+        values = [float(v) for v in weights]
     if not all(math.isfinite(v) for v in values):
         raise ValueError("weights must be finite")
     longs = [i for i, v in enumerate(values) if v > 0]
@@ -136,10 +138,12 @@ def scale_to_vol(
     max_leverage: float | None = None,
 ) -> tuple[W, float]:
     """Scale ``weights`` so that the annualised volatility of the portfolio over ``returns``
-    (``T x N`` period returns, rows in the order of ``names`` or of the weights) equals
-    ``target``: returns ``(scaled, factor)``.  Volatility is the sample standard deviation
-    (``T - 1``) times ``√periods_per_year`` of the constant-weight portfolio return series, so
-    the in-sample volatility of the scaled series is exactly ``target``.
+    (``T x N`` period returns) equals ``target``: returns ``(scaled, factor)``.  The columns of
+    ``returns`` follow ``names`` when given (weights missing from a mapping count as 0), else the
+    order of the weights as given (a mapping's own order, never a sorted one); a mapping whose
+    length differs from the number of columns needs ``names``.  Volatility is the sample
+    standard deviation (``T - 1``) times ``√periods_per_year`` of the constant-weight portfolio
+    return series, so the in-sample volatility of the scaled series is exactly ``target``.
 
     ``max_leverage`` caps the factor so that ``Σ|w|`` stays at or below it (the volatility is then
     below the target).  Raises ``ValueError`` for a zero-volatility portfolio."""
@@ -147,7 +151,12 @@ def scale_to_vol(
     if isinstance(periods_per_year, bool) or periods_per_year < 1:
         raise ValueError("periods_per_year must be a positive integer")
     if isinstance(weights, Mapping):
-        order = list(names) if names is not None else sorted(weights)
+        if names is None and returns and len(weights) != len(returns[0]):
+            raise ValueError(
+                f"returns have {len(returns[0])} columns but the weights name {len(weights)} "
+                "symbols: pass names= in the column order"
+            )
+        order = list(names) if names is not None else list(weights)
         vec = [float(weights.get(s, 0.0)) for s in order]
     else:
         vec = [float(v) for v in weights]

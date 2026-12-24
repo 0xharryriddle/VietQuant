@@ -102,35 +102,71 @@ def _frontier(
     constraints: Constraints | None,
     points: int,
     periods: float,
+    names: Sequence[str],
 ) -> tuple[dict[str, list[float]], list[str]]:
-    """Efficient frontier: minimum-variance return up to the best single-asset return."""
-    from vietquant.portfolio.optimize import mean_variance, minimum_variance
+    """Efficient frontier: ``points`` minimum-variance portfolios from the minimum-variance return
+    up to the highest return the constraints allow, each with at least its target return."""
+    from vietquant.portfolio.optimize import Constraints, _variance_floor, minimum_variance
     from vietquant.portfolio.risk import portfolio_volatility
 
-    warnings: list[str] = []
-    base = minimum_variance(cov, constraints)
+    base = minimum_variance(cov, constraints, names=names)
     lo = sum(w * m for w, m in zip(base.weights, mu, strict=True))
-    hi = max(mu)
+    targets, top = _frontier_targets(cov, mu, constraints, lo, points, names)
+    warnings: list[str] = []
+    if top < max(mu) - 1e-9 * abs(max(mu)):
+        warnings.append(
+            f"Efficient frontier ends at {top * periods:.1%} expected return, the highest the "
+            "constraints allow."
+        )
     vols: list[float] = []
     rets: list[float] = []
-    if hi <= lo:
-        targets = [lo]
-    else:
-        targets = [lo + (hi - lo) * k / (points - 1) for k in range(points)]
+    failed = ""
     for target in targets:
         try:
-            alloc = mean_variance(cov, mu, target_return=target, constraints=constraints)
-        except ValueError:
-            warnings.append(
-                f"Efficient frontier stops at {rets[-1] * periods:.1%} expected return: "
-                "higher targets are not attainable under the constraints."
-                if rets
-                else "Efficient frontier could not be computed under the constraints."
-            )
-            break
+            alloc = _variance_floor(cov, mu, target, constraints or Constraints(), names)
+        except ValueError as exc:
+            failed = str(exc)
+            continue
         vols.append(portfolio_volatility(alloc.weights, cov) * math.sqrt(periods))
         rets.append(sum(w * m for w, m in zip(alloc.weights, mu, strict=True)))
+    if failed:
+        warnings.append(
+            f"Efficient frontier: {len(targets) - len(rets)} of {len(targets)} points could not "
+            f"be computed: {failed}"
+        )
+    _never_falling(vols, rets)
     return {"volatility": vols, "return": [r * periods for r in rets]}, warnings
+
+
+def _never_falling(risk: list[float], ret: list[float]) -> None:
+    """A portfolio that meets a higher return target meets every lower one: where a later point of a
+    frontier has less risk (a cardinality heuristic, or solver tolerance), it replaces the earlier
+    one."""
+    for i in range(len(risk) - 2, -1, -1):
+        if risk[i] > risk[i + 1]:
+            risk[i], ret[i] = risk[i + 1], ret[i + 1]
+
+
+def _frontier_targets(
+    cov: Sequence[Sequence[float]],
+    mu: Sequence[float],
+    constraints: Constraints | None,
+    lo: float,
+    points: int,
+    names: Sequence[str],
+) -> tuple[list[float], float]:
+    """Evenly spaced expected returns from ``lo`` (the minimum-risk portfolio's) to the highest
+    one the constraints allow, and that highest one; a single target when they coincide."""
+    from vietquant.portfolio.meanrisk import _highest_return
+
+    top = _highest_return(mu, constraints, cov, names).objective
+    assert top is not None
+    if top - lo <= 1e-9 * abs(top):
+        return [lo], top
+    # at exactly the maximum the feasible set is a point and the QP solver can fail or call the
+    # target unattainable, so the last target stays just inside
+    step = (top - lo) / (points - 1)
+    return [lo + step * k for k in range(points - 1)] + [top - 1e-9 * (top - lo)], top
 
 
 def portfolio_payload(
@@ -219,7 +255,7 @@ def portfolio_payload(
             }
         )
 
-    frontier, warnings = _frontier(cov, mean, constraints, frontier_points, ppy)
+    frontier, warnings = _frontier(cov, mean, constraints, frontier_points, ppy, names)
     corr, vols = cov_to_corr(cov)
     order = _leaf_order(cov)
     assets = [
@@ -651,11 +687,15 @@ def market_payload(
     Shows the year's holidays and early closes, the regular and special session schedule with
     its phases, the tick ladder and the daily price band around ``reference`` (default: a
     typical price for the built-in venues).  Everything comes from the
-    :class:`~vietquant.markets.base.MarketRules` of ``market_id``; nothing is fetched.
+    :class:`~vietquant.markets.base.MarketRules` of ``market_id``; nothing is fetched.  Trading
+    days are trade dates: an evening booked on the next trade date (a Globex Sunday) does not
+    count, and a day whose trading is all booked on the next one (a Globex holiday) is a closure.
     """
-    from vietquant.markets import get_market
+    from vietquant.markets import get_rulebook, resolve_market
+    from vietquant.markets.rulebook import halt_status
 
-    rules = get_market(market_id)
+    rules = resolve_market(market_id)
+    ended = halt_status(get_rulebook(market_id))["halt_reason"]  # vn.hnx after 2026-12-23
     if isinstance(year, bool) or not isinstance(year, int) or not 1900 <= year <= 2200:
         raise ValueError("year must be an integer between 1900 and 2200")
     if reference is None:
@@ -673,22 +713,26 @@ def market_payload(
 
     cal = rules.calendar
     names, early_names, source = _holiday_labels(market_id, year)
-    regular_end = max((s.end for s in cal.regular), default=None)
+    # the close of a day's own sessions: an evening booked on the next trade date does not count
+    regular_end = max((s.end for s in cal.regular if not s.next_day), default=None)
     exceptions: list[dict[str, Any]] = []
     special_days: dict[tuple[Any, ...], list[date]] = {}
     trading = 0
     day = date(year, 1, 1)
     while day.year == year:
         if day.weekday() in cal.weekmask:
-            if not cal.is_trading_day(day):
-                exceptions.append(
-                    {"date": day.isoformat(), "kind": "holiday", "label": names.get(day, "")}
-                )
+            if not cal.is_trade_date(day):
+                # a closed day, or a special day whose trading is all booked on the next trade
+                # date (a Globex holiday); a regular Sunday evening is neither
+                if not cal.is_trading_day(day) or day in cal.special:
+                    exceptions.append(
+                        {"date": day.isoformat(), "kind": "holiday", "label": names.get(day, "")}
+                    )
             else:
                 trading += 1
                 if day in cal.special:
                     sessions = cal.sessions(day)
-                    end = max((s.end for s in sessions), default=None)
+                    end = max((s.end for s in sessions if not s.next_day), default=None)
                     early = regular_end is not None and end is not None and end < regular_end
                     label = early_names.get(day, "early close" if early else "special schedule")
                     exceptions.append(
@@ -728,8 +772,9 @@ def market_payload(
         "subtitle": f"{rules.id} · {rules.currency} · {cal.tz} · calendar source: {source}",
         "generated_at": _stamp(),
         "warnings": [
+            *([f"Ended: {ended}."] if ended else []),
             "Venue rules are modelled from public exchange documents; broker commissions, "
-            "taxes and margins are defaults to override. Check the exchange before trading."
+            "taxes and margins are defaults to override. Check the exchange before trading.",
         ],
         "metrics": metrics,
         "market": {
@@ -953,6 +998,8 @@ def tune_payload(result: TuneResult, *, title: str | None = None) -> dict[str, A
     selection: dict[str, Any] = {k: _opt(result.selection.get(k)) for k in _SELECTION_KEYS}
     basis = result.selection.get("sharpe_basis")
     selection["sharpe_basis"] = None if basis is None else str(basis)
+    reason = result.selection.get("corrected_score_reason")
+    selection["corrected_score_reason"] = None if reason is None else str(reason)
     metrics = [
         _metric("n_configs", "Configurations", result.n_configs, "int"),
         _metric("n_evaluations", "Evaluations", result.n_evaluations, "int"),

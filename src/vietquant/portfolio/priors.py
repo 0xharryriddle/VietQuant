@@ -266,11 +266,14 @@ def black_litterman_idzorek(
     """Black-Litterman with Idzorek confidences ``c_k`` in ``(0, 1]`` per view.
 
     The view variance is ``Ω_kk = (1 - c_k)/c_k · τ p_k Σ p_k'``.  For one view this makes the
-    posterior weights ``w_mkt + c (w_100% - w_mkt)`` exactly: ``c`` is the fraction of the way to
-    the full-confidence tilt.  ``c = 1`` uses a variance of ``1e-12`` of ``τ p Σ p'`` so the
-    posterior reproduces the view (``P μ = Q``) to about ``1e-9``.  [Closed form as used by
-    PyPortfolioOpt; Idzorek's own iterative calibration is not implemented — unverified.]  Feed
-    the result to ``mean_variance(..., risk_aversion=risk_aversion)``.
+    unconstrained weights ``(risk_aversion · Σ)⁻¹ μ_post`` with the prior covariance ``Σ``
+    equal to ``w_mkt + c (w_100% - w_mkt)`` exactly: ``c`` is the fraction of the way to the
+    full-confidence tilt.  With the predictive ``result.cov`` (``Σ`` plus the posterior
+    uncertainty) the weights move slightly off that line.  ``c = 1`` uses a variance of ``1e-12``
+    of ``τ p Σ p'`` so the posterior reproduces the view (``P μ = Q``) to about ``1e-9``.
+    [Closed form as used by PyPortfolioOpt; Idzorek's own iterative calibration is not
+    implemented — unverified.]  Feed ``result.mu`` with ``cov`` (or ``result.cov``) to
+    ``mean_variance(..., risk_aversion=risk_aversion)``.
     """
     n = check_covariance(cov)
     p = [list(map(float, r)) for r in views_p]

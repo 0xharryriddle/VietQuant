@@ -46,8 +46,9 @@ from vietquant.numerics.linalg import (
 )
 from vietquant.plugins import Registry
 from vietquant.portfolio._cardinality import clean_zero, solve_cardinality
-from vietquant.portfolio._qp import QPResult, solve_qp, solve_qp_general
+from vietquant.portfolio._qp import InfeasibleError, QPResult, solve_qp, solve_qp_general
 from vietquant.portfolio.covariance import cov_to_corr
+from vietquant.portfolio.lp import LPModel
 
 __all__ = [
     "OPTIMIZERS",
@@ -395,19 +396,86 @@ def _general_qp(
     n: int,
     names: Sequence[str] | None,
     tol: float,
+    excess: Sequence[float] | None = None,
+    at_least: tuple[Sequence[float], float] | None = None,
 ) -> QPResult:
-    """Active-set solve of ``½w'Hw − lin'w (+ τ Σ|w − cur|)`` under every linear constraint."""
+    """Active-set solve of ``½w'Hw − lin'w (+ τ Σ|w − cur|)`` under every linear constraint,
+    and ``values'w ≥ floor`` when ``at_least = (values, floor)``.
+
+    With ``excess`` it solves the homogenised maximum-Sharpe problem instead (Charnes–Cooper):
+    ``min ½y'Hy`` s.t. ``excess'y = max|excess|`` (row and ``y`` of unit size) and
+    every constraint scaled by ``κ ≥ 0`` (``y = κw``), and returns ``w = y/κ``; ``lin`` and the
+    turnover penalty must then be zero."""
     lo, up = c.bounds(n)
-    nm = _names(names, n)
+    cost, lower, upper, rows_in, rows_eq = _linear_constraints(c, n, _names(names, n))
+    q = [-float(v) for v in lin] + cost[n:]
+    if at_least is not None:
+        values, floor = at_least
+        size = max(map(abs, values)) or 1.0
+        rows_in.append(({i: -v / size for i, v in enumerate(values) if v}, -floor / size))
+    if excess is not None:
+        lower[:n], upper[:n] = [-math.inf] * n, [math.inf] * n
+        kappa = len(q)
+        q.append(0.0)
+        lower.append(0.0)
+        upper.append(math.inf)
+        rows_in = [({**r, kappa: -b} if b else r, 0.0) for r, b in rows_in]
+        rows_eq = [({**r, kappa: -b} if b else r, 0.0) for r, b in rows_eq]
+        for i in range(n):
+            if up[i] < math.inf:
+                rows_in.append(({i: 1.0, kappa: -up[i]}, 0.0))
+            if lo[i] > -math.inf:
+                rows_in.append(({i: -1.0, kappa: lo[i]}, 0.0))
+        top = max(map(abs, excess))
+        rows_eq.append(({i: v / top for i, v in enumerate(excess) if v}, 1.0))
+    total = len(q)
+    extra = total - n
+    hh = [list(h[i]) + [0.0] * extra for i in range(n)] + [[0.0] * total for _ in range(extra)]
+
+    def dense(sparse: dict[int, float]) -> list[float]:
+        row = [0.0] * total
+        for j, v in sparse.items():
+            row[j] = v
+        return row
+
+    res = solve_qp_general(
+        hh, q, lower=lower, upper=upper,
+        a_in=[dense(r) for r, _ in rows_in], b_in=[b for _, b in rows_in],
+        a_eq=[dense(r) for r, _ in rows_eq], b_eq=[b for _, b in rows_eq],
+        tol=tol,
+    )  # fmt: skip
+    x = res.x[:n]
+    if excess is not None:
+        k = res.x[total - 1]
+        if k <= 0.0:
+            raise ValueError("max_sharpe: degenerate solution")
+        # y_i ≥ lo_i·κ holds to rounding only: clip so that a zero weight is not −1e-17 (or −0.0)
+        x = tuple(min(up[i], max(lo[i], v / k)) for i, v in enumerate(x))
+    return QPResult(x, res.objective, res.kkt, res.iterations, True, res.converged)
+
+
+def _linear_constraints(
+    c: Constraints, n: int, nm: tuple[str, ...]
+) -> tuple[
+    list[float],
+    list[float],
+    list[float],
+    list[tuple[dict[int, float], float]],
+    list[tuple[dict[int, float], float]],
+]:
+    """Every linear constraint of ``c`` (not the tracking error) over the weights and the
+    auxiliary variables they need: ``(cost, lower, upper, rows_le, rows_eq)``, where ``cost``
+    is the turnover penalty on those variables."""
+    lo, up = c.bounds(n)
     lower, upper = list(lo), list(up)
-    q = [-float(v) for v in lin]
+    cost = [0.0] * n
     rows_in: list[tuple[dict[int, float], float]] = []
     rows_eq: list[tuple[dict[int, float], float]] = []
 
-    def add_vars(count: int, cost: float = 0.0) -> list[int]:
-        first = len(q)
+    def add_vars(count: int, price: float = 0.0) -> list[int]:
+        first = len(cost)
         for _ in range(count):
-            q.append(cost)
+            cost.append(price)
             lower.append(0.0)
             upper.append(math.inf)
         return list(range(first, first + count))
@@ -454,24 +522,22 @@ def _general_qp(
             rows_in.append(({j: 1.0 for j in longs}, c.max_long))
         if c.max_short is not None:
             rows_in.append(({j: 1.0 for j in shorts}, c.max_short))
-    total = len(q)
-    extra = total - n
-    hh = [list(h[i]) + [0.0] * extra for i in range(n)] + [[0.0] * total for _ in range(extra)]
+    return cost, lower, upper, rows_in, rows_eq
 
-    def dense(sparse: dict[int, float]) -> list[float]:
-        row = [0.0] * total
-        for j, v in sparse.items():
-            row[j] = v
-        return row
 
-    res = solve_qp_general(
-        hh, q, lower=lower, upper=upper,
-        a_in=[dense(r) for r, _ in rows_in], b_in=[b for _, b in rows_in],
-        a_eq=[dense(r) for r, _ in rows_eq], b_eq=[b for _, b in rows_eq],
-        tol=tol,
-    )  # fmt: skip
-    x = res.x[:n]
-    return QPResult(x, res.objective, res.kkt, res.iterations, True, res.converged)
+def _highest(values: Sequence[float], c: Constraints, n: int, names: Sequence[str] | None) -> float:
+    """The largest ``values'w`` the linear constraints allow (``inf`` when there is none)."""
+    _, lower, upper, rows_in, rows_eq = _linear_constraints(c, n, _names(names, n))
+    largest = max(map(abs, values)) or 1.0  # the simplex tolerance is absolute
+    model = LPModel()
+    for j, (low, high) in enumerate(zip(lower, upper, strict=True)):
+        model.add_var(low, high, -values[j] / largest if j < n else 0.0)
+    for row, rhs in rows_in:
+        model.add_row(row, -math.inf, rhs)
+    for row, rhs in rows_eq:
+        model.add_row(row, rhs, rhs)
+    res = model.solve()
+    return -res.objective * largest if res.status == "optimal" else math.inf
 
 
 def _qp_core(
@@ -499,6 +565,19 @@ def _qp_core(
     )
 
 
+class _NotConverged(ValueError):
+    """A QP solve stopped before its optimality conditions held: its point is not used."""
+
+
+def _converged(res: QPResult, method: str) -> QPResult:
+    if not res.converged:
+        raise _NotConverged(
+            f"{method}: the QP solver did not converge (KKT residual {res.kkt:.1e}), "
+            "so no weights are returned"
+        )
+    return res
+
+
 def _qp(
     h: Matrix,
     lin: Sequence[float],
@@ -511,18 +590,19 @@ def _qp(
 ) -> tuple[Allocation, QPResult]:
     """Solve ``min ½w'Hw − lin'w`` (+ turnover) under ``c``: L2 is folded into ``H``, the
     tracking-error limit is enforced by a Lagrangian search (``cov`` is then the risk matrix),
-    everything else by the fast box+budget solver or the general active-set solver."""
+    everything else by the fast box+budget solver or the general active-set solver.  A solve
+    that does not converge raises ``ValueError``."""
     notes: list[str] = []
     if c.l2:
         h = [
             [v + (2.0 * c.l2 if i == j else 0.0) for j, v in enumerate(r)] for i, r in enumerate(h)
         ]
     if c.tracking_error is None:
-        res = _qp_core(h, lin, c, n, names, tol)
+        res = _converged(_qp_core(h, lin, c, n, names, tol), method)
     else:
         if cov is None:
             raise ValueError("tracking_error needs a covariance matrix")
-        res, note = _qp_tracking(h, lin, c, n, names, tol, cov)
+        res, note = _qp_tracking(h, lin, c, n, names, tol, cov, method)
         res = QPResult(res.x, _objective(h, lin, c, n, res.x), res.kkt, res.iterations,
                        res.polished, res.converged)  # fmt: skip
         notes.append(note)
@@ -541,9 +621,12 @@ def _qp_tracking(
     names: Sequence[str] | None,
     tol: float,
     cov: Sequence[Sequence[float]],
+    method: str,
+    free: QPResult | None = None,
 ) -> tuple[QPResult, str]:
     """``sqrt((w−b)'Σ(w−b)) ≤ limit`` by bisection on the multiplier ``λ`` of the equivalent
-    penalty ``½λ(w−b)'Σ(w−b)`` (tracking error falls monotonically with ``λ``)."""
+    penalty ``½λ(w−b)'Σ(w−b)`` (tracking error falls monotonically with ``λ``, down to the
+    smallest tracking error the other constraints allow, which is solved for first)."""
     bench = c.benchmark_weights(n)
     limit = c.tracking_error
     assert bench is not None and limit is not None
@@ -561,18 +644,29 @@ def _qp_tracking(
             [a + lam * b for a, b in zip(r, s, strict=True)] for r, s in zip(h, sigma, strict=True)
         ]
         ll = [a + lam * b for a, b in zip(lin, sb, strict=True)]
-        return _qp_core(hh, ll, base, n, names, tol)
+        return _converged(_qp_core(hh, ll, base, n, names, tol), method)
 
     if limit == 0.0:
         lo_b, up_b = base.bounds(n)
         if any(not lo_b[i] - 1e-12 <= bench[i] <= up_b[i] + 1e-12 for i in range(n)):
-            raise ValueError("tracking_error=0: the benchmark violates the weight bounds")
+            raise InfeasibleError("tracking_error=0: the benchmark violates the weight bounds")
         pinned = replace(base, lower=bench, upper=bench, long_only=False)
-        res = _qp_core(h, lin, pinned, n, names, tol)
+        res = _converged(_qp_core(h, lin, pinned, n, names, tol), method)
         return res, "tracking_error=0: weights pinned to the benchmark"
-    res = at(0.0)
+    res = at(0.0) if free is None else free  # the solution without the limit
     if te(res.x) <= limit:
         return res, f"tracking_error limit not binding (te={te(res.x):.3e})"
+    closest = _converged(
+        _qp_core(sigma, sb, replace(base, turnover_penalty=0.0), n, names, tol), method
+    )
+    least = te(closest.x)
+    if least > limit * (1.0 + 1e-9):
+        raise InfeasibleError(
+            "tracking_error limit is not attainable under the constraints "
+            f"(the smallest tracking error they allow is {least:.6e})"
+        )
+    if least >= limit * (1.0 - 1e-9):
+        return closest, f"tracking_error limit met only by the smallest attainable te={least:.6e}"
     scale = (sum(h[i][i] for i in range(n)) or 1.0) / (sum(sigma[i][i] for i in range(n)) or 1.0)
     lo_lam, hi_lam = 0.0, scale
     best = at(hi_lam)
@@ -582,7 +676,7 @@ def _qp_tracking(
         lo_lam, hi_lam = hi_lam, hi_lam * 4.0
         best = at(hi_lam)
     else:
-        raise ValueError("tracking_error limit is not attainable under the constraints")
+        raise InfeasibleError("tracking_error limit is not attainable under the constraints")
     for _ in range(100):
         t = te(best.x)
         if limit - t <= 1e-9 * limit:
@@ -640,6 +734,30 @@ def minimum_variance(
     return _qp([list(r) for r in cov], [0.0] * n, c, n, "min_variance", names, tol, cov)[0]
 
 
+def _variance_floor(
+    cov: Sequence[Sequence[float]],
+    mu: Sequence[float],
+    floor: float | None,
+    c: Constraints,
+    names: Sequence[str] | None = None,
+    tol: float = 1e-9,
+) -> Allocation:
+    """The minimum-variance allocation whose expected return is at least ``floor``: the return
+    bound is either slack at :func:`minimum_variance` or binding, where the problem is the
+    target-return form of :func:`mean_variance`.  Under cardinality limits the bound holds in every
+    branch, so a higher floor never gives a lower variance."""
+    if c.has_cardinality:
+        return _cardinal(c, len(mu), lambda cc: _variance_floor(cov, mu, floor, cc, names, tol),
+                         lambda a: 0.5 * quad(cov, a.weights))  # fmt: skip
+    a = minimum_variance(cov, c, names, tol)
+    if floor is None or dot(a.weights, mu) >= floor - 1e-12 * (1.0 + abs(floor)):
+        return a
+    try:
+        return mean_variance(cov, mu, target_return=floor, constraints=c, names=names, tol=tol)
+    except InfeasibleError as exc:
+        raise InfeasibleError("infeasible: min_return is not attainable") from exc
+
+
 def mean_variance(
     cov: Sequence[Sequence[float]],
     mu: Sequence[float],
@@ -688,6 +806,22 @@ def mean_variance(
     if abs(r0 - target_return) <= 1e-12 * (1 + abs(target_return)):
         return base
     direction = 1.0 if target_return > r0 else -1.0
+    # beyond what the constraints reach, the search would only drive the multiplier to values
+    # at which the solver fails: that is infeasibility, not non-convergence
+    reach = _highest([direction * v for v in m], c, n, names)
+    if direction * target_return > reach + 1e-9 * max(abs(reach), abs(target_return)):
+        raise InfeasibleError("target_return is not attainable under the constraints")
+    if c.tracking_error is None and direction * target_return >= reach - 1e-7 * abs(reach):
+        # at the most the constraints reach, the multiplier of the return grows without bound:
+        # put the return among the constraints instead
+        risk = [[v + (2.0 * c.l2 if i == j else 0.0) for j, v in enumerate(r)]
+                for i, r in enumerate(h)]  # fmt: skip
+        floor = min(direction * target_return, reach)
+        res = _general_qp(risk, [0.0] * n, c, n, names, tol,
+                          at_least=([direction * v for v in m], floor))  # fmt: skip
+        _converged(res, "mean_variance")
+        return Allocation(res.x, _names(names, n), "mean_variance", c.budget, res.objective,
+                          True, res.kkt, res.iterations)  # fmt: skip
     scale = (sum(h[i][i] for i in range(n)) / n) / (max(abs(v) for v in m) or 1.0)
     theta = scale
     lo_t, lo_r = 0.0, r0
@@ -699,7 +833,7 @@ def mean_variance(
         lo_t, lo_r = direction * theta, r
         theta *= 4.0
     else:
-        raise ValueError("target_return is not attainable under the constraints")
+        raise InfeasibleError("target_return is not attainable under the constraints")
     best = hi_a
     f_lo, f_hi = lo_r - target_return, hi_r - target_return
     side = 0
@@ -742,10 +876,14 @@ def max_sharpe(
 
     With plain long-only constraints (lower 0, non-binding upper, no cash/turnover/gross) the
     standard transform is used: ``min ½ y'Σy − (μ−rf)'y, y ≥ 0``, then ``w = budget·y/Σy`` (exact
-    to the QP tolerance).  Otherwise the Sharpe ratio is maximised over the efficient
+    to the QP tolerance).  Other linear constraints (bounds, groups, cash, net, gross, long/short
+    caps, hard turnover) use the Charnes–Cooper form ``min ½ y'Σy`` s.t. ``(μ−rf)'y = 1`` and
+    every constraint scaled by ``κ ≥ 0``, ``w = y/κ`` (one exact active-set QP).  With a turnover
+    penalty, an L2 penalty or a tracking-error limit the Sharpe ratio is maximised over the
     frontier ``argmin ½ w'Σw − θ (μ−rf)'w`` by a geometric scan plus golden-section search in
-    ``log θ`` (accuracy ~1e-6 in θ; each evaluation is one QP) and the reported ratio ignores any
-    turnover cost.  ``ValueError`` if no allocation can have a positive excess return.
+    ``log θ`` (accuracy ~1e-6 in θ; each evaluation is one QP, solves that do not converge are
+    skipped) and the reported ratio ignores any turnover cost.  ``ValueError`` if no allocation
+    can have a positive excess return.
     """
     n = check_psd(cov)
     m = [v - risk_free for v in _check_mu(mu, n)]
@@ -769,26 +907,43 @@ def max_sharpe(
     )
     if cone:
         if max(m) <= 0:
-            raise ValueError("max_sharpe: no asset has a positive excess return")
+            raise InfeasibleError("max_sharpe: no asset has a positive excess return")
         big = 1e12
         res = solve_qp(h, m, [0.0] * n, [big] * n, budget=big, cash=True, tol=tol)
         total = sum(res.x)
         if total <= 0:
             raise ValueError("max_sharpe: degenerate solution")
+        _converged(res, "max_sharpe")
         w = tuple(c.budget * v / total for v in res.x)
-        return Allocation(w, _names(names, n), "max_sharpe", c.budget, None, res.converged,
+        return Allocation(w, _names(names, n), "max_sharpe", c.budget, None, True,
                           res.kkt, res.iterations, {"sharpe": _sharpe(w, m, h)})  # fmt: skip
+    if not (c.turnover_penalty or c.l2 or c.tracking_error is not None):
+        try:
+            res = _general_qp(h, [0.0] * n, c, n, names, tol, excess=m)
+        except InfeasibleError:
+            _qp_core([[0.0] * n for _ in range(n)], [0.0] * n, c, n, names, tol)  # names a bad set
+            raise InfeasibleError(
+                "max_sharpe: no feasible allocation has a positive excess return"
+            ) from None
+        _converged(res, "max_sharpe")
+        return Allocation(res.x, _names(names, n), "max_sharpe", c.budget, None, True, res.kkt,
+                          res.iterations, {"sharpe": _sharpe(res.x, m, h)})  # fmt: skip
 
-    def at(theta: float) -> tuple[Allocation, float]:
-        a, _ = _qp(h, [theta * v for v in m], c, n, "max_sharpe", names, tol, h)
+    def at(theta: float) -> tuple[Allocation | None, float]:
+        try:
+            a, _ = _qp(h, [theta * v for v in m], c, n, "max_sharpe", names, tol, h)
+        except _NotConverged:
+            return None, -math.inf
         return a, _sharpe(a.weights, m, h)
 
     scale = (sum(h[i][i] for i in range(n)) / n) / (max(abs(v) for v in m) or 1.0)
     grid = [(scale * 10.0**j,) + at(scale * 10.0**j) for j in range(-4, 9)]
     top = max(g[2] for g in grid)
+    if top == -math.inf:
+        raise _NotConverged("max_sharpe: no QP solve on the frontier converged")
     k = next(i for i, g in enumerate(grid) if g[2] >= top - 1e-9 * abs(top))  # first of a plateau
     if grid[k][2] <= 0:
-        raise ValueError("max_sharpe: no feasible allocation has a positive excess return")
+        raise InfeasibleError("max_sharpe: no feasible allocation has a positive excess return")
     a_idx, b_idx = max(k - 1, 0), min(k + 1, len(grid) - 1)
     la, lb = math.log(grid[a_idx][0]), math.log(grid[b_idx][0])
     best_alloc, best_s = grid[k][1], grid[k][2]
@@ -797,7 +952,7 @@ def max_sharpe(
     f1, f2 = at(math.exp(x1)), at(math.exp(x2))
     for _ in range(40):
         for alloc, s in (f1, f2):
-            if s > best_s:
+            if alloc is not None and s > best_s:
                 best_alloc, best_s = alloc, s
         tied = abs(f1[1] - f2[1]) <= 1e-9 * max(abs(f1[1]), abs(f2[1]), 1e-300)
         if tied and abs(f1[1] - grid[b_idx][2]) <= 1e-9 * abs(grid[b_idx][2]):
@@ -814,6 +969,7 @@ def max_sharpe(
             lb, x2, f2 = x2, x1, f1
             x1 = lb - phi * (lb - la)
             f1 = at(math.exp(x1))
+    assert best_alloc is not None
     return Allocation(
         best_alloc.weights, best_alloc.names, "max_sharpe", c.budget, None,
         best_alloc.converged, best_alloc.kkt, best_alloc.iterations, {"sharpe": best_s},
@@ -890,10 +1046,12 @@ def risk_parity(
         hess = [[h[i][j] + (b[i] / (y[i] * y[i]) if i == j else 0.0) for j in range(n)]
                 for i in range(n)]  # fmt: skip
         step = chol_solve(cholesky(hess), grad)
-        f0, t = phi(y), 1.0
+        f0, t, slope = phi(y), 1.0, dot(grad, step)
+        # a decrease below the rounding of phi cannot be seen: then take the Newton step
+        blind = slope <= 1e-12 * (1.0 + abs(f0))
         while True:
             cand = [yi - t * di for yi, di in zip(y, step, strict=True)]
-            if min(cand) > 0 and phi(cand) <= f0 - 1e-4 * t * dot(grad, step):
+            if min(cand) > 0 and (blind or phi(cand) <= f0 - 1e-4 * t * slope):
                 break
             t *= 0.5
             if t < 1e-14:
@@ -1089,7 +1247,8 @@ def black_litterman(
     if omega is None:
         om = [[ptp[i][i] if i == j else 0.0 for j in range(k)] for i in range(k)]
     elif len(omega) == k and all(isinstance(v, int | float) for v in omega):
-        om = [[float(omega[i]) if i == j else 0.0 for j in range(k)] for i in range(k)]
+        diag = [float(v) for v in omega if isinstance(v, int | float)]
+        om = [[diag[i] if i == j else 0.0 for j in range(k)] for i in range(k)]
     else:
         check_square(omega, "omega")  # type: ignore[arg-type]
         om = [list(map(float, r)) for r in omega]  # type: ignore[union-attr]
@@ -1249,7 +1408,16 @@ def optimize(
     (``mean_risk``, ``min_cvar``, ``min_mad``, ``min_semi_mad``, ``min_cdar``, ``min_worst``,
     ``min_evar``, ``min_mdd``, ``min_gmd``, ``risk_budget``) take the scenario matrix as
     ``returns`` (``cov`` is not used); ``mean_risk`` and ``risk_budget`` read ``measure`` (and
-    ``objective``, ``level``, ...) from ``options``."""
-    return optimizers.get(method)(
+    ``objective``, ``level``, ...) from ``options``.
+
+    One rule for every method (and so for the ``optimized_portfolio`` strategy): an allocation
+    whose solver did not converge is not returned, ``ValueError`` is raised.  A direct call to the
+    optimiser function (``risk_budgeting``, ``mean_risk``, ...) returns it with
+    ``converged=False`` and the reason in ``notes``."""
+    out = optimizers.get(method)(
         cov, mu=mu, constraints=constraints, names=names, returns=returns, **options
     )
+    if not out.converged:
+        why = "; ".join(out.notes) or "the solver stopped before reaching its tolerance"
+        raise ValueError(f"{method}: the optimiser did not converge, no weights are used ({why})")
+    return out

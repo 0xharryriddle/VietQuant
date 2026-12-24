@@ -247,6 +247,8 @@ class _Simplex:
             r = b[i] - sum(v * x[j] for j, v in enumerate(a[i]) if v != 0.0)
             self.x[n + k] = abs(r)
         self.basis = basis
+        # a basic value is rounded in proportion to the right-hand sides it is computed from
+        self.reach = 1.0 + max(map(abs, b), default=0.0)
         self.is_basic = [False] * total
         for j in basis:
             self.is_basic[j] = True
@@ -258,6 +260,11 @@ class _Simplex:
             if self.np is None and backend == "numpy":
                 raise ImportError("backend='numpy' needs NumPy; install the 'fast' extra")
         self.M = self.np.array(rows, dtype=float) if self.np is not None else rows  # type: ignore[attr-defined]
+        # the original rows: the tableau of any basis is rebuilt from them, so that rounding
+        # errors do not accumulate over pivots (see ``_refactor``)
+        self.base = self.M.copy() if self.np is not None else [row[:] for row in rows]  # type: ignore[attr-defined]
+        self.refactor_every = max(50, m)
+        self.cost: list[float] = []
         self.d: object = []
         self.iterations = 0
 
@@ -326,6 +333,48 @@ class _Simplex:
             d[j] = 0.0
             self.d = d
 
+    def _refactor(self) -> bool:
+        """Rebuild the tableau ``B⁻¹ [A | b]`` of the current basis from the original rows
+        (Gauss-Jordan with partial pivoting), then the reduced costs and the basic values.
+        ``False`` (tableau kept) if the basis is numerically singular."""
+        m = self.m
+        if m == 0:
+            return True
+        basis = self.basis
+        if self.np is not None:
+            np = self.np
+            base = self.base
+            try:
+                fresh = np.linalg.solve(base[:, basis], base)  # type: ignore[index]
+            except np.linalg.LinAlgError:  # type: ignore[attr-defined]
+                return False
+            if not np.isfinite(fresh).all():  # type: ignore[attr-defined]
+                return False
+            fresh[:, basis] = np.eye(m)  # type: ignore[attr-defined]
+            self.M = fresh
+        else:
+            aug = [row[:] for row in self.base]  # type: ignore[union-attr]
+            for k, j in enumerate(basis):
+                p = max(range(k, m), key=lambda r: abs(aug[r][j]))
+                scale = max(abs(row[j]) for row in self.base)  # type: ignore[union-attr]
+                pv = aug[p][j]
+                if abs(pv) <= 1e-12 * scale:
+                    return False
+                aug[k], aug[p] = aug[p], aug[k]
+                prow = [v / pv for v in aug[k]]
+                aug[k] = prow
+                for r in range(m):
+                    f = aug[r][j]
+                    if r != k and f != 0.0:
+                        aug[r] = [a - f * b for a, b in zip(aug[r], prow, strict=True)]
+            for k, j in enumerate(basis):
+                for r in range(m):
+                    aug[r][j] = 1.0 if r == k else 0.0
+            self.M = aug
+        self._set_costs(self.cost)
+        self._refresh()
+        return True
+
     def _refresh(self) -> None:
         """Recompute basic values from the nonbasic ones (removes accumulated drift)."""
         nz = [j for j in range(self.total) if not self.is_basic[j] and self.x[j] != 0.0]
@@ -342,15 +391,21 @@ class _Simplex:
     # -- iteration -------------------------------------------------------------------
 
     def run(self, cost: list[float], max_iter: int) -> str:
+        """Simplex iterations on ``cost``.  The tableau is rebuilt from the original rows every
+        ``refactor_every`` pivots and before any verdict (optimal, unbounded) or small pivot that
+        rests on pivots made since the last rebuild, so the decisions use an accurate tableau."""
         tol = self.tol
+        self.cost = cost
         self._set_costs(cost)
         stall = 0
-        since_refresh = 0
+        since = 0  # pivots since the tableau was last rebuilt from the original rows
         while True:
             if self.iterations >= max_iter:
                 return "iteration_limit"
             d = self._d_list()
-            bland = stall > 40
+            # Bland's rule is slow and leaves only when the stall ends: a stall shorter than
+            # one basis is ordinary degeneracy, not a cycle
+            bland = stall > max(40, self.m)
             enter, direction, best = -1, 0, 0.0
             for j in range(self.total):
                 if self.is_basic[j] or self.lb[j] == self.ub[j]:
@@ -371,13 +426,26 @@ class _Simplex:
                 if score > best:
                     enter, direction, best = j, dr, score
             if enter < 0:
-                return "optimal"
+                if since and self._refactor():
+                    since = 0
+                    continue
+                repaired = self._dual_pivot()
+                if repaired is None:
+                    return "optimal"
+                if not repaired:
+                    return "infeasible"
+                self.iterations += 1
+                since += 1
+                continue
             col = self._column(enter)
             t, leave, to_upper = self._ratio(enter, direction, col, bland)
+            if since and (t == INF or (leave >= 0 and abs(col[leave]) < 1e-7 * max(map(abs, col)))):
+                if self._refactor():
+                    since = 0
+                    continue
             if t == INF:
                 return "unbounded"
             self.iterations += 1
-            since_refresh += 1
             stall = stall + 1 if t <= 1e-12 else 0
             step = direction * t
             if step != 0.0:
@@ -401,9 +469,49 @@ class _Simplex:
             self.is_basic[enter] = True
             self.basis[leave] = enter
             self._pivot(leave, enter)
-            if since_refresh >= 200:
-                self._refresh()
-                since_refresh = 0
+            since += 1
+            if since >= self.refactor_every and self._refactor():
+                since = 0
+
+    def _dual_pivot(self) -> bool | None:
+        """One dual simplex pivot that puts the basic variable furthest outside its bounds back on
+        the bound (rounding in an ill-conditioned basis can leave it outside, which only the
+        rebuilt tableau shows).  ``None`` when every basic value is within bounds, ``False`` when
+        no variable can move it: the constraints admit no point."""
+        worst, row, upper = 0.0, -1, False
+        for i, j in enumerate(self.basis):
+            v = self.x[j]
+            for bound, miss, at_upper in ((self.lb[j], self.lb[j] - v, False),
+                                          (self.ub[j], v - self.ub[j], True)):  # fmt: skip
+                if miss > worst and miss > 1e-7 * max(1.0 + abs(bound), self.reach):
+                    worst, row, upper = miss, i, at_upper
+        if row < 0:
+            return None
+        line = self.M[row].tolist() if self.np is not None else self.M[row]  # type: ignore[union-attr,index]
+        d = self._d_list()
+        enter, best, size = -1, INF, 0.0
+        for j in range(self.total):
+            alpha = line[j]
+            if self.is_basic[j] or self.lb[j] == self.ub[j] or abs(alpha) <= 1e-9:
+                continue
+            # the basic value changes by -alpha per unit of x_j: up to leave a lower bound
+            direction = 1 if (alpha < 0.0) != upper else -1
+            st = self.st[j]
+            if (st == _LOWER and direction < 0) or (st == _UPPER and direction > 0):
+                continue
+            ratio = abs(d[j]) / abs(alpha)
+            if ratio < best - 1e-12 or (ratio <= best + 1e-12 and abs(alpha) > size):
+                enter, best, size = j, ratio, abs(alpha)
+        if enter < 0:
+            return False
+        out = self.basis[row]
+        self.x[out], self.st[out] = (self.ub[out], _UPPER) if upper else (self.lb[out], _LOWER)
+        self.is_basic[out] = False
+        self.is_basic[enter] = True
+        self.basis[row] = enter
+        self._pivot(row, enter)
+        self._refresh()
+        return True
 
     def _ratio(
         self, enter: int, direction: int, col: list[float], bland: bool

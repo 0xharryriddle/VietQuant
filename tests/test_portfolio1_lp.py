@@ -125,6 +125,30 @@ def test_degenerate_lp_terminates():
     assert res.status == "optimal" and res.objective == pytest.approx(-4.0)
 
 
+@pytest.mark.parametrize(
+    ("seed", "optimum"),
+    [(2511, -123923899.11), (2551, 21344383.88), (2562, -97112873.83), (2564, 13414492.69)],
+)
+def test_rounding_in_large_amounts_is_not_taken_for_an_infeasible_programme(seed, optimum):
+    # amounts near 1e8 and three nearly parallel rows: a basic value is a few cents outside its
+    # bounds, which is rounding; the expected optima are HiGHS's
+    rng = random.Random(seed)
+    n, big = 12, 1e8
+    rows = [[rng.gauss(0, 1) for _ in range(n)] for _ in range(10)]
+    for i in (1, 2):
+        rows[i] = [v + 1e-5 * rng.gauss(0, 1) for v in rows[0]]
+    point = [big * rng.random() if rng.random() < 0.6 else 0.0 for _ in range(n)]
+    m = LPModel()
+    for j in range(n):
+        m.add_var(0.0, max(1.2 * point[j], 0.01 * big), rng.gauss(0, 1))
+    for row in rows:
+        value = sum(a * x for a, x in zip(row, point, strict=True))
+        side = rng.randrange(3)  # both sides, upper only, lower only
+        m.add_row(dict(enumerate(row)), -INF if side == 1 else value, INF if side == 2 else value)
+    res = m.solve(max_iter=2000)
+    assert res.status == "optimal" and res.objective == pytest.approx(optimum, rel=1e-8)
+
+
 def test_ranged_rows_and_model_builder():
     m = LPModel()
     x = m.add_var(0.0, 10.0, cost=1.0)
