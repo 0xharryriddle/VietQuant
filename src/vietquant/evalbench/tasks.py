@@ -336,6 +336,13 @@ def sha256_of(items: Iterable[Item], *, stable_floats: bool = False) -> str:
     return digest.hexdigest()
 
 
+# ``v1`` hashed the numbers of its keys to the last bit, and the last bits differ between Python
+# versions and math libraries.  Its published results carry the hash of the machine that made
+# them; items equal to those at 12 significant digits are the published set.
+_V1_PUBLISHED = "baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00"
+_V1_AT_12_DIGITS = "2bc122eb80faeb9686190eddbe208dc137181c5b348c916384e581a0f1c3ece2"
+
+
 @dataclass(frozen=True)
 class TaskSet:
     version: str
@@ -343,7 +350,10 @@ class TaskSet:
 
     @property
     def sha256(self) -> str:
-        return sha256_of(self.items, stable_floats=self.version != "v1")
+        stable = sha256_of(self.items, stable_floats=True)
+        if self.version != "v1":
+            return stable
+        return _V1_PUBLISHED if stable == _V1_AT_12_DIGITS else sha256_of(self.items)
 
     @property
     def policy(self) -> str:

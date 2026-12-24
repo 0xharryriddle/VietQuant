@@ -13,7 +13,7 @@ There are two versions. `v2` is the default of every command; `v1` is the set th
 | Quant problems | two per generator from the **held-out input partition**, which no training recipe draws | two seeds per generator from a held-out **seed** range; 4 of the 136 quant items (both `min_backtest_length` problems) repeat a problem of the published fine-tuning recipe |
 | Scorer policy | `answer/2` | `answer/1` |
 | Family metadata | every item states its training-bank families | none |
-| Task-set hash | the same on every supported Python version | Python 3.12 and later compute another hash than the published one (the key of one trap problem differs in the 15th significant digit) |
+| Task-set hash | numbers at 12 significant digits | the hash of the published results, which was taken to the last bit |
 
 `v1` has 316 items: 158 problems, each in Vietnamese and English. `v2` has the same shape and the same methods, traps and Vietnamese-rule items; only the quant problems are redrawn, and the right option of the `lookahead_audit_method` question is reworded (the audit reruns the strategy at selected decision times, so a sample cannot rule out leakage at other times), and the three HNX rule questions name the day they are asked, the last HNX share session (23 Dec 2026), after which HNX shares trade on HOSE. The quant prompts of `v2` state the conventions of their keys (CVaR as the mean of the worst losses, the Kelly and minimum-backtest-length formulas, the Sharpe, Sortino and Calmar conventions). `v1` keeps its published wording.
 
@@ -32,7 +32,7 @@ There are two versions. `v2` is the default of every command; `v1` is the set th
 
 **Vietnamese rules** are computed with the dated rulebook and the holiday calendar: a settlement question gives a trade date and expects the first day the shares can be sold under the rule in force that day (shares bought on HOSE on 20 Dec 2024 are sellable from 2024-12-24).
 
-Every item holds an id, a category, a language, the prompt, the system text, an `Answer` of [`vietquant.training.records`](training-data.md) (`number`, `choice` or `date`), a `group` shared by its two languages, the `source` of the key and metadata. Ids are content hashes, so equal inputs give equal ids. `TaskSet.sha256` covers every prompt and key; `v2` hashes numbers at 12 significant digits, so a rounding difference between Python versions leaves its hash unchanged.
+Every item holds an id, a category, a language, the prompt, the system text, an `Answer` of [`vietquant.training.records`](training-data.md) (`number`, `choice` or `date`), a `group` shared by its two languages, the `source` of the key and metadata. Ids are content hashes, so equal inputs give equal ids. `TaskSet.sha256` covers every prompt and key; `v2` hashes numbers at 12 significant digits, so a rounding difference between Python versions or platforms leaves its hash unchanged. `v1` was hashed to the last bit; items that equal the published ones at 12 digits report the published hash, so `v1` runs from any platform compare with it.
 
 ```bash
 vietquant evalbench info
@@ -46,7 +46,7 @@ quant: 34 generators, inputs from the held-out partition inputs-v1 (no training 
 in a training-bank family: quant 136/136, methods 46/54, traps 24/60, vn_rules 54/66
 ```
 
-`vietquant evalbench info --set v1` reports `sha256 baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00  scorer answer/1` on Python 3.11 (`--json` prints the same facts as JSON), the hash of the published results; Python 3.12 to 3.14 compute `95ec19399046086d2f729ef3966df34805c93187db9dac6bf543a3aa8ef7c7ac` for the same items, so rerun `v1` on 3.11 to compare with them.
+`vietquant evalbench info --set v1` reports `sha256 baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00  scorer answer/1` (`--json` prints the same facts as JSON), the hash of the published results.
 
 The keys follow the installed VietQuant: market rules in particular are read from the registry. A release that changes a rule changes the hash and starts a new comparison group. **Compare results only when their task-set hash and scorer policy match.** The hashes above are the ones of the checkout the page was written on.
 

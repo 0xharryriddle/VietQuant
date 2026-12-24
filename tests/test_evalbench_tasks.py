@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -63,8 +64,8 @@ def test_sha_changes_when_a_key_changes(task_set: tasks.TaskSet) -> None:
     items = list(task_set.items)
     first = items[0]
     wrong = replace(first, answer=Answer("number", float(first.answer.value) + 1.0))
-    assert tasks.sha256_of([wrong, *items[1:]]) != task_set.sha256
-    assert tasks.sha256_of(items) == task_set.sha256
+    assert replace(task_set, items=(wrong, *items[1:])).sha256 != task_set.sha256
+    assert replace(task_set, items=tuple(items)).sha256 == task_set.sha256
 
 
 def test_unknown_version_and_filters_are_rejected(task_set: tasks.TaskSet) -> None:
@@ -358,13 +359,15 @@ def test_v1_hash_is_the_hash_of_the_published_results(task_set: tasks.TaskSet) -
         json.loads(path.read_text(encoding="utf-8"))["task_set"]["sha256"]
         for path in (Path(__file__).parents[1] / "public" / "evalbench").glob("*.json")
     }
-    assert len(published) == 1
-    if sys.version_info[:2] == (3, 11):
-        assert task_set.sha256 == published.pop()
-    else:  # two trap keys differ in the last bit from Python 3.12 on (see the v2 hash test)
-        assert task_set.sha256 == (
-            "95ec19399046086d2f729ef3966df34805c93187db9dac6bf543a3aa8ef7c7ac"
-        )
+    # the last bits of a few keys depend on the Python version and the platform's math library
+    assert published == {task_set.sha256}
+    k = next(n for n, i in enumerate(task_set.items) if i.answer.type == "number")
+    items = list(task_set.items)
+    key = items[k].answer.value
+    items[k] = replace(items[k], answer=replace(items[k].answer, value=math.nextafter(key, 9e9)))
+    assert tasks.TaskSet("v1", tuple(items)).sha256 == task_set.sha256
+    items[k] = replace(items[k], answer=replace(items[k].answer, value=key * (1 + 1e-9)))
+    assert tasks.TaskSet("v1", tuple(items)).sha256 != task_set.sha256
 
 
 def test_v2_rewords_the_lookahead_audit_option_and_v1_keeps_the_published_text(
@@ -427,7 +430,7 @@ def test_v2_items_declare_their_training_bank_families() -> None:
         assert generators and set(generators) <= bank, name
 
 
-def test_v2_hash_survives_last_bit_float_drift_but_v1_hash_does_not() -> None:
+def test_the_hash_at_12_digits_survives_last_bit_float_drift() -> None:
     # the 3.11 and 3.12 values of the same trap oracle (sum() changed in Python 3.12)
     items = list(build("v2").items)
     k = next(n for n, i in enumerate(items) if i.answer.type == "number")
