@@ -1260,7 +1260,7 @@ impl Core {
         let s = self.imp_s * exp_neg((ts - self.imp_t) as f64 / c.decay);
         let inst = g * (qty as f64);
         // a sell mirrors a buy: both round half a tick away from the touch
-        let shift = o.side as i64 * ((o.side as f64) * s + inst * 0.5 + 0.5).floor() as i64;
+        let shift = o.side * ((o.side as f64) * s + inst * 0.5 + 0.5).floor() as i64;
         let mut px = price + shift;
         if o.otype == LIMIT {
             px = if o.side > 0 {
