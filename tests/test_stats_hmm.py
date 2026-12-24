@@ -114,11 +114,36 @@ def test_unfitted_and_bad_arguments_rejected(data):
             GaussianHMM().fit(bad)
 
 
-def test_min_variance_floor_is_respected():
-    xs = [0.0] * 60 + [1.0, -1.0] * 30
-    m = GaussianHMM(seed=0, min_variance=1e-4).fit(xs)
-    assert all(v[0] >= 1e-4 for v in m.variances)
+def test_min_variance_floor_is_a_fraction_of_the_feature_variance():
+    xs = [0.0] * 60 + [1.0, -1.0] * 30  # variance 0.5; the calm state holds the zeros
+    m = GaussianHMM(seed=0, min_variance=1e-3).fit(xs)
+    assert m.variances[0][0] == pytest.approx(1e-3 * 0.5, rel=1e-12)
+    assert m.variances[1][0] >= 1e-3 * 0.5
     assert math.isfinite(m.loglik)
+    with pytest.raises(ValueError, match="feature 1 is constant"):
+        GaussianHMM().fit([[x, 2.0] for x in xs])
+    # constant up to rounding: 0.3 written two ways, the daily returns of a 5% deposit index;
+    # both used to be fitted with a state variance of order 1e-34 for the noise
+    deposit = [(1 + 0.05 / 252) ** (i + 1) / (1 + 0.05 / 252) ** i - 1 for i in range(len(xs))]
+    for flat in ([0.3 if i % 2 else 0.1 + 0.2 for i in range(len(xs))], deposit):
+        with pytest.raises(ValueError, match="feature 1 is constant"):
+            GaussianHMM().fit([[x, v] for x, v in zip(xs, flat, strict=True)])
+
+
+def test_fit_does_not_depend_on_the_units_of_the_returns():
+    # one-minute returns of a quiet instrument: calm sd 0.5 bp, volatile 1.5 bp, so the calm
+    # variance 2.5e-9 lies below 1e-8; in percent the same returns must give the same model.
+    # EM stops on a gain relative to |loglik|, which shifts by n log(100) between the two
+    # units, so both fits run to a tight tolerance
+    xs, states = simulate(3000, 5, (0.99, 0.99), (0.0, 0.0), (5e-5, 1.5e-4))
+    raw = GaussianHMM(seed=0, tol=1e-12).fit(xs)
+    pct = GaussianHMM(seed=0, tol=1e-12).fit([100.0 * x for x in xs])
+    assert raw.variances[0][0] == pytest.approx(5e-5**2, rel=0.1)  # generating variance
+    for a, b in zip(raw.variances, pct.variances, strict=True):
+        assert a[0] == pytest.approx(b[0] / 1e4, rel=1e-6)
+    f_raw, f_pct = raw.filter(xs), pct.filter([100.0 * x for x in xs])
+    assert max(abs(p[1] - q[1]) for p, q in zip(f_raw, f_pct, strict=True)) < 1e-9
+    assert accuracy(f_raw, states) > 0.95
 
 
 def test_em_log_likelihood_never_decreases(data):

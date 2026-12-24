@@ -48,9 +48,7 @@ def _trades_section(
     for entry in table["entry_ts"]:
         i = bisect_right(ts_ns, to_ns(entry)) - 1  # type: ignore[arg-type]
         regimes.append(labels[i - 1] if i >= 1 else None)
-    cols = table.to_dict()
-    cols["regime_entry"] = regimes
-    full = Table(cols, name=f"trades_{key}")
+    full = Table({**table.to_dict(), "regime_entry": regimes}, name=f"trades_{key}")
     ind_cols = [c for c in full.columns if c.endswith("_entry") and c != "regime_entry"]
     r_values = _fins(full["r_multiple"])
     n_r = sum(1 for v in r_values if v is not None)

@@ -568,6 +568,20 @@ def test_cli_rejects_bad_input_with_exit_2(capsys: pytest.CaptureFixture[str]) -
     )
 
 
+@pytest.mark.skipif(not HAS_NUMPY, reason="the [ml] extra is not installed")
+def test_cli_json_refuses_to_replace_an_input(
+    tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bars, index = tmp_path / "bars.csv", tmp_path / "index.csv"
+    bars.write_text("symbol,ts,open,high,low,close,volume\n")
+    index.write_text("symbol,ts,open,high,low,close,volume\n")
+    for target in (bars, index):
+        argv = ["factor", "topn", "--bars", str(bars), "--benchmark", str(index)]
+        assert main([*argv, "--json", str(target)]) == 2
+        assert f"--json {target} is an input of this command" in capsys.readouterr().err
+    assert bars.read_text() == index.read_text() == "symbol,ts,open,high,low,close,volume\n"
+
+
 @pytest.mark.skipif(HAS_NUMPY, reason="checks the message when the [ml] extra is missing")
 def test_cli_names_the_missing_extra(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["factor", "topn", "--synthetic", "--synthetic-symbols", "6", "--top", "2"]) == 2

@@ -30,7 +30,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
-from typing import Any
+from typing import Any, TypeGuard
 
 from vietquant.features.factors import FactorReport, factor_report, spearman
 from vietquant.ml.cv import (
@@ -472,7 +472,7 @@ class WalkForwardResult:
     importance: Table | None
 
 
-def _finite(value: object) -> bool:
+def _finite(value: object) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -896,7 +896,9 @@ class Evaluation:
     """Out-of-sample quality of predictions.
 
     ``ic_pooled``: Spearman over all rows; ``ic_cross_sectional``: mean per-timestamp Spearman
-    (needs >= 3 symbols per timestamp, else ``None``); ``hit_rate``: share of rows with the
+    (needs >= 3 symbols per timestamp, else ``None``); ``hit_rate``: for a 0/1 label with every
+    prediction in ``[0, 1]`` (a classifier's ``P(label = 1)``), the share of all rows where
+    ``prediction > 0.5`` matches ``label == 1``; otherwise the share of rows with the
     prediction's sign equal to the label's sign (zero labels/predictions excluded);
     ``report``: the :func:`~vietquant.features.factors.factor_report` of the predictions (quantile
     returns, IC series, turnover).
@@ -946,15 +948,23 @@ def evaluate_predictions(
         name="evaluation",
     )
     report = factor_report(table, "prediction", horizons=[h], quantiles=quantiles)
-    signed = [(p, v) for p, v in zip(pred, y, strict=True) if p != 0 and v != 0]  # type: ignore[operator]
     return Evaluation(
         n=len(keep),
         ic_pooled=spearman(pred, y),  # type: ignore[arg-type]
         ic_cross_sectional=report.summary["mean_ic"][str(h)],
-        hit_rate=(sum((p > 0) == (v > 0) for p, v in signed) / len(signed)) if signed else None,  # type: ignore[operator]
+        hit_rate=_hit_rate(pred, y),  # type: ignore[arg-type]
         long_short_return=report.summary["long_short_return"][str(h)],
         report=report,
     )
+
+
+def _hit_rate(pred: Sequence[float], y: Sequence[float]) -> float | None:
+    """The ``hit_rate`` of :class:`Evaluation`: the 0.5 rule for classifier probabilities of a
+    0/1 label, else sign agreement over the rows where neither side is zero."""
+    if all(v in (0, 1) for v in y) and all(0.0 <= p <= 1.0 for p in pred):
+        return sum((p > 0.5) == (v == 1) for p, v in zip(pred, y, strict=True)) / len(y)
+    signed = [(p, v) for p, v in zip(pred, y, strict=True) if p != 0 and v != 0]
+    return sum((p > 0) == (v > 0) for p, v in signed) / len(signed) if signed else None
 
 
 __all__ = [

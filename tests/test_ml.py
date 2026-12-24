@@ -308,6 +308,23 @@ def test_evaluate_rejects_unlabelled_predictions() -> None:
         evaluate_predictions(Table({"symbol": ["A"]}), "fwd_ret_5")
 
 
+def test_hit_rate_of_a_classifier_uses_the_half_threshold() -> None:
+    stamps = [START] * 3 + [START + timedelta(days=1)] * 3
+    symbols = ["A", "B", "C"] * 2
+
+    def hit(pred: list[float], label: list[float]) -> float | None:
+        table = Table({"symbol": symbols, "ts": stamps, "prediction": pred, "y": label})
+        return evaluate_predictions(table, "y", horizon=1).hit_rate
+
+    # P(up) against 0/1 labels, hits counted by hand: 0.9/1 yes, 0.2/1 no, 0.6/0 no, 0.4/0 yes,
+    # 0.7/1 yes, 0.1/0 yes.  The sign rule would call every row with label 1 a hit (1.0).
+    assert hit([0.9, 0.2, 0.6, 0.4, 0.7, 0.1], [1, 1, 0, 0, 1, 0]) == pytest.approx(4 / 6)
+    # Returns keep the sign rule: + vs + yes, - vs + no, + vs - no; zero rows are skipped.
+    assert hit([0.5, -0.2, 0.3, 0.0, 0.1, 0.4], [0.01, 0.02, -0.03, 0.05, 0.0, 0.02]) == (
+        pytest.approx(2 / 4)
+    )
+
+
 # ------------------------------------------------------------------ halted and suspended symbols
 
 HALTED_DAYS = {

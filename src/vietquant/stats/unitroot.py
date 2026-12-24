@@ -81,7 +81,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 from vietquant.stats._validate import finite_series, int_at_least
-from vietquant.stats.adf import _ols, adf_test, mackinnon_critical_values, mackinnon_pvalue
+from vietquant.stats.adf import (
+    _ols,
+    _unit_scale,
+    adf_test,
+    mackinnon_critical_values,
+    mackinnon_pvalue,
+)
 from vietquant.stats.distributions import normal_cdf
 
 __all__ = [
@@ -298,23 +304,6 @@ def newey_west_variance(x: Sequence[float], lags: int, *, demean: bool = True) -
 def _check_regression(regression: str, allowed: tuple[str, ...]) -> None:
     if regression not in allowed:
         raise ValueError("regression must be " + " or ".join(repr(a) for a in allowed))
-
-
-def _unit_scale(values: list[float], centre: bool) -> tuple[list[float], float]:
-    """``values`` (minus their mean when ``centre``) divided by their largest absolute value.
-
-    Returns the rescaled series and the divisor; the divisor is 0.0 for a series without
-    variation (``centre``) or an all-zero series, and the series is then returned unscaled.
-    The test statistics do not depend on the units, and the rescaling keeps the regressions
-    and their singularity checks independent of the units as well.
-    """
-    if centre:
-        mean = math.fsum(values) / len(values)
-        values = [v - mean for v in values]
-    scale = max(abs(v) for v in values)
-    if scale == 0.0:
-        return values, 0.0
-    return [v / scale for v in values], scale
 
 
 def _detrend(values: list[float], with_trend: bool) -> list[float]:

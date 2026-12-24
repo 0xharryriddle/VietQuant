@@ -113,23 +113,19 @@ def rrg(
                 None if r is None or b is None else 100.0 * r / b
                 for r, b in zip(rs, base, strict=True)
             ]
-            mom: Out = [
-                None
-                if i < momentum_window
-                or ratio[i] is None
-                or ratio[i - momentum_window] in (None, 0.0)
-                else 100.0 * ratio[i] / ratio[i - momentum_window]
-                for i in range(len(ratio))
-            ]
+            mom: Out = [None] * len(ratio)
+            for i in range(momentum_window, len(ratio)):
+                r, past = ratio[i], ratio[i - momentum_window]
+                if r is not None and past:
+                    mom[i] = 100.0 * r / past
         else:
             z = _zscore(rs, window)
             ratio = [None if v is None else 100.0 + v for v in z]
-            diff: Out = [
-                None
-                if i < momentum_window or ratio[i] is None or ratio[i - momentum_window] is None
-                else ratio[i] - ratio[i - momentum_window]
-                for i in range(len(ratio))
-            ]
+            diff: Out = [None] * len(ratio)
+            for i in range(momentum_window, len(ratio)):
+                r, past = ratio[i], ratio[i - momentum_window]
+                if r is not None and past is not None:
+                    diff[i] = r - past
             mom = [None if v is None else 100.0 + v for v in _zscore(diff, window)]
         out[symbol] = RRGSeries(
             ratio, mom, [quadrant(r, m) for r, m in zip(ratio, mom, strict=True)]

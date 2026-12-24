@@ -41,6 +41,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TypeGuard
 
 from vietquant.features.panel import _GENERIC_LABEL_END, _symbol_gap
 from vietquant.tables import Table
@@ -623,7 +624,7 @@ def _numpy() -> object:
         ) from None
 
 
-def _finite_number(v: object) -> bool:
+def _finite_number(v: object) -> TypeGuard[float]:
     return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
 
 

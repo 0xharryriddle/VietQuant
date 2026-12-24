@@ -759,6 +759,8 @@ def test_sscore_rejected_inputs() -> None:
         ou_sscore([1.0, 2.0, 3.0])
     with pytest.raises(ValueError, match="constant"):
         ou_sscore([1.0] * 20)
+    with pytest.raises(ValueError, match="constant"):  # used to give s = -4.9, sigma_eq 3e-16
+        ou_sscore([0.3 if i % 2 else 0.1 + 0.2 for i in range(20)])
     with pytest.raises(ValueError, match="no mean reversion"):
         ou_sscore([1.1**i + 0.1 * (i % 3) for i in range(40)])  # explosive: b > 1
     with pytest.raises(ValueError, match="trading_days"):

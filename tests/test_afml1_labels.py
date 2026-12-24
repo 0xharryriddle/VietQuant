@@ -78,6 +78,8 @@ def test_cusum_log_and_rejections():
         cusum_events([1.0, 2.0, 3.0], [1.0, 1.0])
     with pytest.raises(ValueError):
         cusum_events([1.0, -2.0], 1.0, log=True)
+    with pytest.raises(ValueError, match="bool"):
+        cusum_events([1.0, 2.0, 3.0], True)
 
 
 # -------------------------------------------------------------------------------- volatility
@@ -387,6 +389,10 @@ def test_meta_labels_from_unsided_table_and_sided_table():
         meta_labels(sided, 1)
     with pytest.raises(ValueError):
         meta_labels(plain)
+    with pytest.raises(ValueError, match="bool"):
+        meta_labels(plain, True)
+    with pytest.raises(ValueError, match="bool"):
+        triple_barrier(close, ts, [0], target=True, open=o, high=h, low=lo)
 
 
 def test_fixed_horizon_and_trend_scanning():

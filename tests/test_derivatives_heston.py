@@ -115,6 +115,28 @@ def test_implied_vol_surface_round_trip_and_skew() -> None:
             assert iv == pytest.approx(implied_vol(price, 100.0, k, t, 0.02, 0.01, kind), abs=1e-9)
 
 
+def test_implied_vol_surface_with_a_price_at_float_resolution() -> None:
+    # References: QuantLib 1.44 AnalyticHestonEngine prices (Actual360, so t is exact) inverted by
+    # blackFormulaImpliedStdDev.  At t = 0.05 the 130 call is worth 1.5e-14, which the COS
+    # price can miss by a rounding error below 0; that cell must not abort the surface.
+    model = HestonModel(0.04, 1.5, 0.04, 0.3, -0.7)
+    strikes = [80.0 + 5.0 * i for i in range(11)]
+    surf = heston_implied_vols(model, 100.0, strikes, [0.05, 0.25, 1.0], 0.02)
+    short = [
+        0.24993912225927384, 0.23747800167683417, 0.224882899340209, 0.21211166826906203,
+        0.19921124227726286, 0.18647117727118462, 0.1747202936986203, 0.16536626763586357,
+        0.15931960057962613, 0.1561889652040635,
+    ]  # fmt: skip
+    for got, want in zip(surf[0], short, strict=False):
+        assert got == pytest.approx(want, abs=1e-7)
+    others = {
+        1: [0.24403591210469605, 0.1966510965221927, 0.1521370777106504],
+        2: [0.2281382464229063, 0.1926368180197101, 0.15367286887459575],
+    }
+    for row, want in others.items():
+        assert [surf[row][j] for j in (0, 4, 10)] == pytest.approx(want, abs=1e-9)
+
+
 def test_implied_vol_surface_flat_when_vol_of_vol_vanishes() -> None:
     flat = HestonModel(0.04, 1.0, 0.04, 1e-7, 0.0)
     surf = heston_implied_vols(flat, 100.0, [85.0, 100.0, 120.0], [0.5], 0.0, 0.0)

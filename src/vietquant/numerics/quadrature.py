@@ -95,6 +95,8 @@ def _gk15(f: Callable[[float], float], a: float, b: float) -> tuple[float, float
         kronrod += _WGK[j] * s
         if j % 2 == 1:
             gauss += _WG[j // 2] * s
+    if not (math.isfinite(kronrod) and math.isfinite(gauss)):
+        raise QuadratureError(f"quad: the integrand is not finite on [{a!r}, {b!r}]")
     return kronrod * half, abs((kronrod - gauss) * half)
 
 
@@ -107,7 +109,12 @@ def quad(
     rel_tol: float = 1e-10,
     max_intervals: int = 2000,
 ) -> float:
-    """Adaptive Gauss–Kronrod integral of ``f`` over ``[a, b]`` (limits may be infinite)."""
+    """Adaptive Gauss–Kronrod integral of ``f`` over ``[a, b]`` (limits may be infinite).
+
+    Raises :class:`QuadratureError` when the tolerance is not met within ``max_intervals``
+    intervals, or when ``f`` returns ``nan`` or an infinity at a node (on an infinite range the
+    interval is reported in the mapped variable).
+    """
     if a == b:
         return 0.0
     if a > b:
@@ -117,24 +124,27 @@ def quad(
         if math.isinf(a) and math.isinf(b):
             lo, hi = -1.0, 1.0
 
-            def g(t: float) -> float:
+            def both(t: float) -> float:
                 d = 1.0 - t * t
                 return f(t / d) * (1.0 + t * t) / (d * d)
 
+            g = both
         elif math.isinf(b):
             lo, hi = 0.0, 1.0
 
-            def g(t: float) -> float:
+            def upper(t: float) -> float:
                 d = 1.0 - t
                 return f(a + t / d) / (d * d)
 
+            g = upper
         else:
             lo, hi = 0.0, 1.0
 
-            def g(t: float) -> float:
+            def lower(t: float) -> float:
                 d = 1.0 - t
                 return f(b - t / d) / (d * d)
 
+            g = lower
     else:
         lo, hi, g = a, b, f
     value, err = _gk15(g, lo, hi)

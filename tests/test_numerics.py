@@ -30,6 +30,7 @@ from vietquant.numerics import (
     matvec,
     nelder_mead,
     newton,
+    power_iteration_max,
     quad,
     solve,
     solve_tridiagonal,
@@ -175,6 +176,11 @@ def test_adaptive_quadrature() -> None:
     assert quad(math.sin, math.pi, 0) == pytest.approx(-2.0, abs=1e-13)
     with pytest.raises(QuadratureError):
         quad(lambda t: 1 / t, 0, 1, max_intervals=50)
+    # a nan or an infinity at a node is an error, not a result (it used to return nan / inf)
+    with pytest.raises(QuadratureError, match="not finite"):
+        quad(lambda t: math.nan if t > 0.5 else 1.0, 0.0, 1.0)
+    with pytest.raises(QuadratureError, match="not finite"):
+        quad(lambda t: math.inf if abs(t - 0.5) < 1e-3 else 1.0, 0.0, 1.0)
 
 
 def test_levenberg_marquardt() -> None:
@@ -207,15 +213,88 @@ def test_levenberg_marquardt() -> None:
         levenberg_marquardt(lambda p: [p[0]], [0.0], lower=[1.0], upper=[0.0])
 
 
-@pytest.mark.parametrize("scale", [1.0, 1e3, 1e8])
+def test_power_iteration_max_on_structured_eigenvectors() -> None:
+    # H = 20 v v' + u u' + 0.05 I with unit v = (+1 x 13, -1 x 13) / sqrt(26) orthogonal to the
+    # unit u = 1 / sqrt(26): eigenvalues 20.05, 1.05 and 0.05.  The old periodic start vector
+    # was exactly orthogonal to v and returned 1.05.
+    n = 26
+    v = [(1.0 if i < 13 else -1.0) / math.sqrt(n) for i in range(n)]
+    u = [1.0 / math.sqrt(n)] * n
+    h = [
+        [20.0 * v[i] * v[j] + u[i] * u[j] + (0.05 if i == j else 0.0) for j in range(n)]
+        for i in range(n)
+    ]
+    assert power_iteration_max(h) == pytest.approx(20.05, rel=1e-6)
+    alt = [(-1.0) ** i / math.sqrt(n) for i in range(n)]
+    h2 = [
+        [20.0 * alt[i] * alt[j] + u[i] * u[j] + (0.05 if i == j else 0.0) for j in range(n)]
+        for i in range(n)
+    ]
+    assert power_iteration_max(h2) == pytest.approx(20.05, rel=1e-6)
+
+
+@pytest.mark.parametrize("n", [100, 120])
+@pytest.mark.parametrize("pattern", ["blocks", "alternating"])
+def test_power_iteration_max_with_close_eigenvalues(n: int, pattern: str) -> None:
+    # H = 1.5 v v' + u u' with v orthogonal to u: eigenvalues 1.5 and 1.  The golden-ratio start
+    # had a component along a block or alternating v of only a few 1e-4, and the stop on a small
+    # change of the estimate returned 1.0 before that component had grown
+    signs = [1.0 if i < n // 2 else -1.0 for i in range(n)]
+    if pattern == "alternating":
+        signs = [(-1.0) ** i for i in range(n)]
+    v = [s / math.sqrt(n) for s in signs]
+    h = [[1.5 * v[i] * v[j] + 1.0 / n for j in range(n)] for i in range(n)]
+    assert power_iteration_max(h) == pytest.approx(1.5, rel=1e-6)
+
+
+@pytest.mark.parametrize("scale", [1e-8, 1e-4, 1.0, 1e3, 1e8])
 def test_levenberg_marquardt_is_scale_invariant(scale: float) -> None:
-    # a linear problem in any units (e.g. VND prices) must solve in a few iterations
+    # a linear problem in any units (e.g. VND prices, or variances near 1e-8) must solve in a
+    # few iterations; an absolute gradient test used to stop at the start for small residuals
     fit = levenberg_marquardt(
         lambda p: [scale * (p[0] - 1), scale * (p[1] - 2), scale * (p[0] + p[1] - 3)], [0.0, 0.0]
     )
     assert fit.converged
     assert fit.x == pytest.approx((1.0, 2.0), abs=1e-9)
     assert fit.iterations <= 5
+    # a nonlinear fit generated from (2, 0.7, 0.5): the minimiser does not depend on the scale
+    ts = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0]
+    ys = [scale * (2.0 * math.exp(-0.7 * t) + 0.5) for t in ts]
+    decay = levenberg_marquardt(
+        lambda p: [
+            scale * (p[0] * math.exp(-p[1] * t) + p[2]) - y for t, y in zip(ts, ys, strict=True)
+        ],
+        [1.0, 1.0, 0.0],
+    )
+    assert decay.converged
+    assert decay.x == pytest.approx((2.0, 0.7, 0.5), abs=1e-8)
+    # Powell's singular function: zero residuals at x = 0 where the Jacobian is singular, so the
+    # iteration converges only linearly; it ran out of iterations at a cost of 2e-33
+    s5, s10 = math.sqrt(5.0), math.sqrt(10.0)
+    powell = levenberg_marquardt(
+        lambda p: [
+            scale * (p[0] + 10.0 * p[1]),
+            scale * s5 * (p[2] - p[3]),
+            scale * (p[1] - 2.0 * p[2]) ** 2,
+            scale * s10 * (p[0] - p[3]) ** 2,
+        ],
+        [3.0, -1.0, 0.0, 1.0],
+    )
+    assert powell.converged and powell.iterations <= 40
+    assert max(map(abs, powell.x)) < 1e-6
+
+
+def test_levenberg_marquardt_from_a_very_bad_start_still_reaches_the_optimum() -> None:
+    # the start is 1e9 off, so the cost falls by more than 1e30 long before the optimum: a stop
+    # on that drop alone would end this exact fit with its parameters wrong in the 8th digit
+    ts = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
+    ys = [2.0 * math.exp(-0.7 * t) + 0.5 for t in ts]
+    fit = levenberg_marquardt(
+        lambda p: [p[0] * math.exp(-p[1] * t) + p[2] - y for t, y in zip(ts, ys, strict=True)],
+        [1e9, 1.0, 0.0],
+    )
+    assert fit.converged
+    assert fit.x == pytest.approx((2.0, 0.7, 0.5), abs=1e-12)
 
 
 def test_badly_scaled_rows_are_not_singular() -> None:

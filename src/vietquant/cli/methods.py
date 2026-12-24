@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from vietquant.cli.common import _file_error
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
 from vietquant.distribution import extra_install_command
 
 _INDEX_COLUMNS = ("ts", "timestamp", "date", "t")
@@ -109,6 +109,8 @@ def run_methods(args: argparse.Namespace) -> int:
     from vietquant.data.frames import DataError
 
     try:
+        inputs = ["data_file", "assets", "candidates", "controls", "panel"]
+        _refuse_input_overwrite(args, inputs, ["out"])
         return _HANDLERS[args.methods_command](args)
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] == "pyarrow":

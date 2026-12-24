@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import partial
 from typing import Any
 
 from vietquant.features.indicators import _rsi_value
@@ -348,10 +349,8 @@ class StreamADX(StreamIndicator):
 
     def _reset_state(self) -> None:
         self._prev: tuple[float, float, float] | None = None
-        self._init: tuple[list[float], list[float], list[float]] = ([], [], [])
-        self._sums: list[float] = []
-        self._dx: list[float | None] = []
-        self._adx: float | None = None
+        self._sums = [0.0, 0.0, 0.0]  # TR, +DM, -DM: plain sums for the first window, then Wilder
+        self._adx = 0.0  # the sum of the first ``window`` DX values until the seed bar
         self._i = -1
         self.plus_di: float | None = None
         self.minus_di: float | None = None
@@ -367,14 +366,10 @@ class StreamADX(StreamIndicator):
         pdm = up if up > down and up > 0.0 else 0.0
         mdm = down if down > up and down > 0.0 else 0.0
         tr = max(h - low, abs(h - prev[2]), abs(low - prev[2]))
-        if i < w:
-            for lst, v in zip(self._init, (tr, pdm, mdm), strict=True):
-                lst.append(v)
-            return None
-        if i == w:
-            for lst, v in zip(self._init, (tr, pdm, mdm), strict=True):
-                lst.append(v)
-            self._sums = [sum(lst) for lst in self._init]
+        if i <= w:
+            self._sums = [s + v for s, v in zip(self._sums, (tr, pdm, mdm), strict=True)]
+            if i < w:
+                return None
         else:
             self._sums = [s + (v - s / w) for s, v in zip(self._sums, (tr, pdm, mdm), strict=True)]
         s_tr, s_p, s_m = self._sums
@@ -385,13 +380,21 @@ class StreamADX(StreamIndicator):
             self.plus_di, self.minus_di = 100.0 * s_p / s_tr, 100.0 * s_m / s_tr
             total = self.plus_di + self.minus_di
             dx = 100.0 * abs(self.plus_di - self.minus_di) / total if total > 0.0 else 0.0
-        self._dx.append(dx)
-        if i == 2 * w - 1:
-            seed = [v for v in self._dx if v is not None]
-            self._adx = sum(seed) / len(seed) if seed else None
-        elif i > 2 * w - 1 and self._adx is not None and dx is not None:
+        if i <= 2 * w - 1:
+            if dx is not None:
+                self._adx += dx
+            if i < 2 * w - 1:
+                return None
+            self._adx /= w
+        elif dx is not None:
             self._adx = (self._adx * (w - 1) + dx) / w
-        return self._adx if i >= 2 * w - 1 else None
+        return self._adx
+
+
+def _last_of_batch(
+    batch: Callable[..., Sequence[Any]], window: int, params: dict[str, Any], xs: list[Any]
+) -> Any:
+    return batch(xs, window, **params)[-1]
 
 
 class StreamWindow(StreamIndicator):
@@ -424,11 +427,11 @@ class StreamWindow(StreamIndicator):
     ) -> StreamWindow:
         """Wrap a batch indicator whose value depends only on the last ``window`` inputs.
 
-        Valid for window-local indicators such as ``sma``, ``wma``, ``rolling_std``,
-        ``rolling_zscore`` or ``momentum`` (not recursive ones like ``ema``): the batch function
-        is run on the window and its last element returned.
+        Valid for indicators whose last value needs exactly the last ``window`` inputs, such as
+        ``sma``, ``wma``, ``rolling_std`` or ``rolling_zscore`` (not recursive ones like
+        ``ema``): the batch function is run on the window and its last element returned.
         """
-        return cls(lambda xs: batch(xs, window, **params)[-1], window, field)
+        return cls(partial(_last_of_batch, batch, window, params), window, field)
 
     def _reset_state(self) -> None:
         self._buf: deque[Any] = deque(maxlen=self.window)

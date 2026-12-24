@@ -1,7 +1,7 @@
 """Day counts, bond price/yield/duration/convexity and bill quotations."""
 
 import math
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -64,8 +64,28 @@ def test_year_fraction_sign_and_errors():
         assert year_fraction(d1, d1, conv) == 0.0
     with pytest.raises(ValueError, match="unknown day count"):
         year_fraction(d1, d2, "ACT/ACT-ICMA")
-    with pytest.raises(ValueError, match="start and end"):
+    with pytest.raises(ValueError, match="start must be a datetime.date"):
         year_fraction("2024-01-01", d2)  # type: ignore[arg-type]
+
+
+def test_datetimes_count_as_calendar_dates():
+    # 18:00 on 1 Jan 2024 to 06:00 on 2 Jan 2024 is one calendar day in every convention
+    # (2024 is a leap year: 1/366 under ACT/ACT ISDA).  ACT counts used to floor the 12 hours to
+    # 0 days while 30/360 counted one day.
+    a, b = datetime(2024, 1, 1, 18, 0), datetime(2024, 1, 2, 6, 0)
+    want = {"ACT/365F": 1 / 365, "ACT/360": 1 / 360, "30/360": 1 / 360, "ACT/ACT": 1 / 366}
+    for conv, value in want.items():
+        assert year_fraction(a, b, conv) == pytest.approx(value, abs=1e-16)
+    # across a year end ACT/ACT used to raise TypeError (date - datetime); 30 Dec 2023 to
+    # 2 Jan 2025 is 2/365 + 1 + 1/365 under ISDA
+    end = datetime(2025, 1, 2, 9, 30)
+    assert year_fraction(datetime(2023, 12, 30, 23, 0), end, "ACT/ACT") == pytest.approx(
+        2 / 365 + 1 + 1 / 365, abs=1e-15
+    )
+    # a date mixed with a datetime: 15 Jan to 15 Apr 2024 is three 30/360 months of 8% on 100
+    assert accrued_interest_dates(
+        0.08, date(2024, 1, 15), datetime(2024, 4, 15, 17, 0)
+    ) == pytest.approx(2.0, abs=1e-14)
 
 
 # ----------------------------------------------------------------------------- discount factors

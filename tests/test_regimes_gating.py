@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import copy
 import json
+from bisect import bisect_right
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from vietquant.backtest.strategy import BuyAndHold
+from vietquant.backtest.strategy import BuyAndHold, Context, Strategy
 from vietquant.core.domain import to_ns
-from vietquant.lab import LabConfigError, run_backtest_config
+from vietquant.lab import LabConfigError, backtest_config, run_backtest_config
 from vietquant.regimes import REGIME_LABELS, RegimeGatedStrategy, RegimeSpec, classify_regimes
 from vietquant.viz.dashboard import validate_payload
 
@@ -302,6 +304,66 @@ def test_wrapper_gates_buy_and_hold_orders() -> None:
     assert all(g == 0.0 for g in gross_exposure[:21])
     assert gross_exposure[-1] > 0.5
     assert result.fills and result.fills[0].ts_ns == stamps[21]
+
+
+class _NotionalTargets(Strategy):
+    """Targets a notional per symbol, sent only when the wanted notional changes; ``scale``
+    (``None`` for the inner strategy) multiplies it by the gate's scale, applied by hand."""
+
+    name = "notional_targets"
+
+    def __init__(self, scale: Any = None) -> None:
+        super().__init__()
+        self._scale = scale
+
+    def on_start(self, ctx: Context) -> None:
+        self._bar, self._sent = 0, {}
+
+    def on_bar(self, ctx: Context) -> None:
+        self._bar += 1
+        factor = 1.0 if self._scale is None else self._scale(ctx.ts_ns)
+        for symbol, period, notional in (("IDX", 7, 45_000), ("TECH", 11, 30_000)):
+            wanted = Decimal(notional if (self._bar // period) % 2 else notional // 3)
+            if self._scale is None:
+                if self._sent.get(symbol) != wanted:
+                    ctx.order_target_value(symbol, wanted)
+                self._sent[symbol] = wanted
+            else:
+                key = (wanted, factor)
+                if self._sent.get(symbol) != key:  # the inner target or the scale moved
+                    ctx.order_target_value(symbol, wanted * Decimal(str(factor)))
+                self._sent[symbol] = key
+
+
+@pytest.mark.parametrize("mode", ["filter", "size"])
+def test_gated_notional_targets_equal_the_same_scale_applied_by_hand(mode: str) -> None:
+    # a target value stays a value: after the regime blocks and allows again, the gate sends
+    # value x scale, not the percent of equity the value was when the inner strategy set it
+    from vietquant.backtest.engine import run_backtest
+    from vietquant.data.spec import load_data
+
+    loaded = load_data({"synthetic": {"symbols": ["IDX", "TECH"], "periods": 500, "seed": 7}})
+    regimes = classify_regimes(loaded.data, "IDX", RegimeSpec.from_dict(SPEC))
+    stamps = [to_ns(t) for t in regimes.table["ts"]]
+    sizes = {"trend_quiet": 1.0, "trend_volatile": 0.5, "range_quiet": 0.25, "range_volatile": 0.0}
+    gate = RegimeGatedStrategy(
+        _NotionalTargets(), stamps, regimes.labels, mode=mode, allow=sorted(ALLOWED), sizes=sizes
+    )
+
+    def scale(ts_ns: int) -> float:
+        label = regimes.labels[bisect_right(stamps, ts_ns) - 1]
+        if label is None:
+            return 0.0
+        return (1.0 if label in ALLOWED else 0.0) if mode == "filter" else sizes[label]
+
+    config = backtest_config({}, ["IDX", "TECH"])
+    gated = run_backtest(loaded.data, loaded.instruments, gate, config)
+    by_hand = run_backtest(loaded.data, loaded.instruments, _NotionalTargets(scale), config)
+    assert len(gated.fills) > 60
+    assert gated.equity == by_hand.equity
+    assert [(f.symbol, f.quantity) for f in gated.fills] == [
+        (f.symbol, f.quantity) for f in by_hand.fills
+    ]
 
 
 def test_example_config_runs() -> None:

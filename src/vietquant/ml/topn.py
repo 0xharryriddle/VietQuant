@@ -540,7 +540,7 @@ def _cs_rank_label(panel: Table) -> Table:
             for i in order[k : j + 1]:
                 out[i] = (average / n - 0.5) / _CS_STD
             k = j + 1
-    columns = {c: panel[c] for c in panel.columns}
+    columns: dict[str, Sequence[object]] = {c: panel[c] for c in panel.columns}
     columns[_LABEL_CS] = out
     return Table(columns, name=panel.name)
 

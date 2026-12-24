@@ -75,10 +75,12 @@ TRIPLE_BARRIER_COLUMNS = (
 
 
 def _per_bar(value: float | Sequence[float] | None, n: int, name: str) -> list[float]:
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        return [float(value)] * n
     if value is None:
         raise ValueError(f"{name} is required")
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a number or one value per bar, not a bool")
+    if isinstance(value, int | float):
+        return [float(value)] * n
     out = [float(v) if v is not None else _NAN for v in value]
     if len(out) != n:
         raise ValueError(f"{name} must be a scalar or have one value per bar ({n})")
@@ -203,9 +205,10 @@ def triple_barrier(
     (or ``0`` with ``vertical_label="zero"``).
 
     ``vertical_bars`` / ``vertical_sessions`` set the time barrier (the earlier applies when both
-    are given); sessions are trading days of ``rules.calendar`` or, without rules, distinct dates
-    of ``ts``.  An event whose vertical barrier or data lies beyond the end of the series without
-    a touch is dropped (``incomplete="drop"``) or kept with ``touch="end"`` and the last close
+    are given); sessions are trade dates of ``rules.calendar`` (the days of its daily bars) or,
+    without rules, distinct dates of ``ts``.  An event whose vertical barrier or data lies beyond
+    the end of the series without a touch is dropped (``incomplete="drop"``) or kept with
+    ``touch="end"`` and the last close
     (``"keep"``).  ``open`` / ``high`` / ``low`` default to ``close`` (AFML's close-only scan).
 
     Returns a table with ``ts, t1, label_end, entry_price, exit_price, ret, label, touch
@@ -260,7 +263,9 @@ def triple_barrier(
 
     def after_sessions(day: date, k: int) -> date | None:
         if rules is not None:
-            return rules.calendar.add_trading_days(day, k)
+            for _ in range(k):
+                day = rules.calendar.next_trade_date(day)
+            return day
         pos = bisect_left(distinct, day) + k
         return distinct[pos] if pos < len(distinct) else None
 
@@ -318,8 +323,10 @@ def triple_barrier(
             v_candidates.append(i + vertical_bars)
         if vertical_sessions is not None:
             vday = after_sessions(dates[i], vertical_sessions)
-            beyond = vday is None or vday > dates[-1]
-            v_candidates.append(n if beyond else bisect_right(dates, vday) - 1)
+            if vday is None or vday > dates[-1]:
+                v_candidates.append(n)
+            else:
+                v_candidates.append(bisect_right(dates, vday) - 1)
         vertical = min(v_candidates) if v_candidates else None
         if vertical is not None:
             vertical = max(vertical, first_exit) if vertical < n else vertical
@@ -363,7 +370,9 @@ def triple_barrier(
                     pick = "d" if sgn > 0 else "u"
             else:
                 pick = "u" if hit_u else "d"
-            exit_px = o if gap else (up if pick == "u" else dn)  # type: ignore[assignment]
+            level = o if gap else (up if pick == "u" else dn)
+            assert level is not None  # a picked barrier was hit, so it exists
+            exit_px = level
             favourable = (pick == "u") == (sgn > 0)
             touch = "tp" if favourable else "sl"
             j_exit = j
@@ -414,7 +423,7 @@ def triple_barrier(
     columns = TRIPLE_BARRIER_COLUMNS
     table = Table.from_rows(rows, columns, name="triple_barrier")
     if symbol is not None:
-        data = {"symbol": [symbol] * len(rows)}
+        data: dict[str, Sequence[object]] = {"symbol": [symbol] * len(rows)}
         data.update({c: table[c] for c in columns})
         return Table(data, name="triple_barrier")
     return table
@@ -447,7 +456,9 @@ def meta_labels(
             raise ValueError("primary_side is required for a table built without side")
         if isinstance(primary_side, Mapping):
             sides = [float(primary_side.get(t, 0.0)) for t in table["ts"]]  # type: ignore[arg-type]
-        elif isinstance(primary_side, int | float) and not isinstance(primary_side, bool):
+        elif isinstance(primary_side, bool):
+            raise ValueError("primary_side must be a number, one per row or a mapping, not a bool")
+        elif isinstance(primary_side, int | float):
             sides = [float(primary_side)] * n
         else:
             sides = [float(s) for s in primary_side]

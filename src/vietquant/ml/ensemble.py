@@ -28,6 +28,7 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
+from vietquant.ml.importance import _impurity_vectors
 from vietquant.ml.models import ModelFactory, _fit_model, _import, _score, model_factory
 
 ModelSpec = str | ModelFactory
@@ -318,12 +319,17 @@ class DoubleEnsemble:
 
     @property
     def feature_importances_(self) -> Any:
-        """Mean of the sub-models' normalised importances (0 for features a sub-model dropped)."""
+        """Mean of the sub-models' normalised importances (0 for features a sub-model dropped).
+
+        A tree sub-model counts by the rule of :func:`vietquant.ml.importance.mdi` (LightGBM and
+        XGBoost by total split gain, not split counts), a linear one by ``|coef|``.
+        """
         np = _np()
         total, used = np.zeros(self.n_features_in_), 0
         for cols, model in self.subs_:
             if hasattr(model, "feature_importances_"):
-                raw = np.asarray(model.feature_importances_, dtype=float)
+                vectors = _impurity_vectors(model)
+                raw = np.mean(vectors, axis=0) if vectors else np.zeros(len(cols))
             elif hasattr(model, "coef_"):
                 raw = np.abs(np.asarray(model.coef_, dtype=float).ravel())
             else:

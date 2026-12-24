@@ -142,6 +142,8 @@ def test_acf_table_bands_and_columns():
         lambda: acf([1.0, 2.0, 3.0], -1),
         lambda: ljung_box([1.0, 2.0, 4.0, 3.0], 0),
         lambda: ljung_box([1.0, 2.0, 4.0, 3.0], []),
+        lambda: ljung_box([1.0, 2.0, 4.0, 3.0], True),  # a bool is not a lag count
+        lambda: acf([0.3 if i % 2 else 0.1 + 0.2 for i in range(20)], 2),  # constant up to an ulp
         lambda: ljung_box([1.0, 2.0, 4.0, 3.0, 5.0], 1, model_df=1),
         lambda: acf_table([1.0, 2.0, 4.0, 3.0], 2, alpha=1.5),
     ],
@@ -185,6 +187,9 @@ def test_expanding_percentile_rank():
         lambda: rolling_percentile_rank([1.0, 2.0], 3, min_periods=4),
         lambda: rolling_percentile_rank([1.0, 2.0], 2, min_periods=0),
         lambda: expanding_percentile_rank([1.0], min_periods=0),
+        # NaN has no rank: it used to get rank 1.0 and then corrupt the window (IndexError)
+        lambda: rolling_percentile_rank([0.3, 1.2, math.nan, 0.7, 2.0], 2),
+        lambda: expanding_percentile_rank([0.3, math.nan, 0.7], min_periods=1),
     ],
 )
 def test_percentile_rank_rejects_bad_arguments(call):

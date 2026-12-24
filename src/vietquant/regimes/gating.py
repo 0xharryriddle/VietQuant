@@ -80,9 +80,10 @@ class _GatedContext(Context):
         return 0
 
     def order_target_value(self, symbol: str, value: Decimal) -> int:
-        equity = self.portfolio.equity
-        percent = float(value / equity) if equity > 0 else 0.0
-        return self.order_target_percent(symbol, percent)
+        self._instrument(symbol)
+        self._gate.intent[symbol] = ("val", Decimal(value))
+        self._touch(symbol)
+        return 0
 
     def order_target_percent(self, symbol: str, percent: float) -> int:
         self._instrument(symbol)
@@ -221,7 +222,7 @@ class RegimeGatedStrategy(Strategy):
 
     def _wanted(self, symbol: str) -> Decimal | float:
         kind, value = self.intent[symbol]
-        if kind == "qty":
+        if kind in ("qty", "val"):
             return value * Decimal(str(self.scale))  # type: ignore[operator]
         return value * self.scale  # type: ignore[operator]
 
@@ -231,5 +232,7 @@ class RegimeGatedStrategy(Strategy):
         self._sent[symbol] = wanted
         if kind == "qty":
             ctx.order_target_quantity(symbol, wanted)  # type: ignore[arg-type]
+        elif kind == "val":
+            ctx.order_target_value(symbol, wanted)  # type: ignore[arg-type]
         else:
             ctx.order_target_percent(symbol, float(wanted))

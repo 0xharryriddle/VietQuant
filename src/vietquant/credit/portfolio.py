@@ -434,10 +434,12 @@ def simulate_portfolio_loss(
         open_unit(level, "levels")
     if copula not in ("gaussian", "t"):
         raise ValueError("copula must be 'gaussian' or 't'")
+    t_dof = 0.0  # stays 0 for the gaussian copula
     if copula == "t":
         if dof is None or isinstance(dof, bool) or not math.isfinite(dof) or dof <= 0.0:
             raise ValueError("dof must be a positive number for the t copula")
-        thresholds = [t_ppf(p, dof) for p in pd_list]
+        t_dof = dof
+        thresholds = [t_ppf(p, t_dof) for p in pd_list]
     else:
         if dof is not None:
             raise ValueError("dof must be None for the gaussian copula")
@@ -451,11 +453,11 @@ def simulate_portfolio_loss(
     rng = random.Random(seed)
     uniform, gauss, erfc = rng.random, rng.gauss, math.erfc
     is_t = copula == "t"
-    half_dof = 0.5 * dof if is_t else 0.0
+    half_dof = 0.5 * t_dof
     losses: list[float] = []
     for _ in range(n_sims):
         z = gauss(0.0, 1.0)
-        w = math.sqrt(rng.gammavariate(half_dof, 2.0) / dof) if is_t else 1.0
+        w = math.sqrt(rng.gammavariate(half_dof, 2.0) / t_dof) if is_t else 1.0
         loss = 0.0
         for c_scaled, a_scaled, amount in names:
             if uniform() < 0.5 * erfc(a_scaled * z - c_scaled * w):

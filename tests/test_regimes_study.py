@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from vietquant.core.domain import from_ns
 from vietquant.core.spec import _timestamp
 from vietquant.data.bars import write_bars_csv
 from vietquant.data.spec import load_data
@@ -430,6 +431,38 @@ def test_validation_tables_and_holdout(study: RegimeStudy) -> None:
     holdout = study.tables["holdout"]
     assert holdout["already_evaluated"][0] is False
     assert study.summary["validation"]["holdout"]["n_bars"] > 0
+
+
+def test_random_filters_are_applied_to_the_unfiltered_returns() -> None:
+    # Constant returns: any mask with the real filter's number of in-market bars earns exactly
+    # the real filter's Sharpe, so every random filter must tie with it.  Applied to the
+    # already filtered returns, random masks only earn where the real filter was in.
+    from vietquant.regimes import RegimeSpec
+    from vietquant.regimes.study.common import _single, _Subject
+    from vietquant.regimes.study.validation import _validation_section
+
+    loaded = load_data({"synthetic": {"symbols": ["IDX"], "periods": 700, "seed": 5}})
+    single = _single(loaded.data, "IDX")
+    stamps, _ = single.series("IDX", "close")
+    ts = [from_ns(t) for t in stamps]
+    subject = _Subject("const", [None] + [2.0**-10] * (len(ts) - 1), [1.0] * len(ts), [], {})
+    vcfg = {
+        "indicator": "efficiency_ratio:10",
+        "percentile_window": 80,
+        "qs": [0.5],
+        "first_is_end": _timestamp("2019-08-01T00:00:00Z", "x"),
+        "step": 100,
+        "holdout_start": None,
+        "strategy": None,
+        "random": {"n": 40, "preserve": "spells"},
+        "hysteresis": 0.05,
+        "min_duration": 3,
+    }
+    tables, summary, _ = _validation_section(vcfg, single, "IDX", RegimeSpec(), subject, ts, 3, 252)
+    real = summary["random"]["real_sharpe"]
+    assert 0.2 < summary["random"]["real_exposure"] < 0.8
+    assert all(s == pytest.approx(real, rel=1e-12) for s in tables["random_benchmark"]["sharpe"])
+    assert summary["random"]["p_value"] > 0.5  # (1 + ties) / (n + 1): no evidence of skill
 
 
 def test_holdout_is_evaluated_once_per_process() -> None:

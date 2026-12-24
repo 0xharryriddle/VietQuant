@@ -28,7 +28,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, TypeGuard
 
 from vietquant.features import expr_kernels as K
 from vietquant.plugins import PluginError, Registry
@@ -59,7 +59,7 @@ class NotFittedError(RuntimeError):
     """``transform`` was called on a stateful processor before ``fit``."""
 
 
-def _finite(v: object) -> bool:
+def _finite(v: object) -> TypeGuard[float]:
     return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
 
 
@@ -162,7 +162,7 @@ class _CrossSectional(Processor):
             src = table[c]
             out = list(src)
             for idx in groups:
-                vals = [float(src[i]) if _finite(src[i]) else math.nan for i in idx]
+                vals = [float(v) if _finite(v) else math.nan for i in idx for v in [src[i]]]
                 for i, r in zip(idx, self._row(vals), strict=True):
                     out[i] = self._cell(src[i], r)
             changes[c] = out
@@ -514,12 +514,13 @@ class Pipeline:
         steps = []
         for item in spec:
             name = item.get("type")
-            try:
-                kind = processors.get(name) if isinstance(name, str) else None
-            except PluginError:
-                if processors.is_disabled(name) or name in processors.known():
-                    raise
-                kind = None
+            kind = None
+            if isinstance(name, str):
+                try:
+                    kind = processors.get(name)
+                except PluginError:
+                    if processors.is_disabled(name) or name in processors.known():
+                        raise
             if kind is None:
                 raise ValueError(f"unknown processor {name!r}")
             steps.append(kind.from_state(item["state"]))

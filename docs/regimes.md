@@ -47,6 +47,8 @@ result.share()        # time share per regime
 result.mask(["trend_quiet", "trend_volatile"])   # tradable flags, lagged by spec.shift (1 bar)
 ```
 
+`dir_window` must be at least 32 for `hurst`, 4 for `variance_ratio` and 3 for `regression_r2` (2 otherwise); `RegimeSpec` rejects a smaller one, so `direction="hurst"` needs `dir_window=32` or more (the default is 20).
+
 **Statistical** classification uses a Gaussian Hidden Markov Model:
 
 ```python
@@ -56,7 +58,7 @@ hmm = vq.hmm_regimes(data, "IDX", n_states=2, features=("ret", "vol"),
 
 Use `vol` (20-bar return volatility) as a feature rather than `abs_ret`. A single bar's absolute return is too noisy: a model built on it flips state almost every bar.
 
-The model is fitted only on data up to `train_end`. States are ordered by variance, so state 0 is always the calm one. `vq.GaussianHMM` is the underlying model, with `fit`, `filter`, `smooth`, `viterbi` and `score`. After `fit`, `converged` says whether EM stopped on its tolerance (`False`: it used all `n_iter` iterations) and `loglik_trace` holds the log-likelihood per iteration, which never decreases.
+The model is fitted only on data up to `train_end`. States are ordered by variance, so state 0 is always the calm one. `vq.GaussianHMM` is the underlying model, with `fit`, `filter`, `smooth`, `viterbi` and `score`. After `fit`, `converged` says whether EM stopped on its tolerance (`False`: it used all `n_iter` iterations) and `loglik_trace` holds the log-likelihood per iteration, which never decreases. No state variance falls below `min_variance` (default `1e-4`) times the feature's variance in the training data, so the floor scales with the data: returns in percent give the same model as fractional returns (up to the EM tolerance), and the calm state of quiet one-minute bars is not held at a fixed variance.
 
 A **statistical jump model** (Aydınhan, Kolm, Mulvey and Shu 2024) clusters return features and penalises every switch, so its regimes persist by construction:
 
@@ -92,7 +94,7 @@ When regimes are shorter than the lag of the indicator, the classifier mostly ar
 
 | Use | How |
 |---|---|
-| Binary filter | `vq.apply_regime(returns, result.mask(allowed))`. In the engine, add `"regime": {"mode": "filter", "allow": [...]}` to a backtest config. |
+| Binary filter | `vq.apply_regime(returns, result.mask(allowed), shift=0)`: the mask is already lagged by `spec.shift`, so it must not be lagged again. In the engine, add `"regime": {"mode": "filter", "allow": [...]}` to a backtest config. |
 | Position sizing | `"regime": {"mode": "size", "sizes": {"trend_quiet": 1, "trend_volatile": 0.5, "range_quiet": 0.25, "range_volatile": 0}}` |
 | Parameter adaptation and allocation | Run each variant, then combine the return series with the lagged labels. The regime study does this for you. |
 
@@ -127,7 +129,7 @@ sel = vq.select_threshold(is_returns, is_score, hysteresis=0.05, min_duration=5)
 wf = vq.walk_forward_filter(returns, score, ts, first_is_end=..., step=252,
                             holdout_start=..., hysteresis=0.05, min_duration=5)        # anchored, expanding IS
 wf.folds, wf.stitched_sharpe, wf.threshold_stability
-vq.random_filter_benchmark(oos_returns, oos_position, n=1000, preserve="spells")       # same exposure and spell lengths
+vq.random_filter_benchmark(returns[oos], position[oos], n=1000, preserve="spells")     # unfiltered returns; same exposure and spell lengths
 vq.Holdout(returns, score, ts, start=holdout_start).evaluate(sign=..., q=...)          # one evaluation, then HoldoutUsedError
 ```
 
@@ -135,7 +137,7 @@ vq.Holdout(returns, score, ts, start=holdout_start).evaluate(sign=..., q=...)   
 - `walk_forward_filter` and `Holdout.evaluate` annualise with the periods per year of `ts` when they are datetimes (52 for weekly bars, 252 for daily ones, also on every day of the week, with a `UserWarning`, since `ts` do not say whether the bars are real) and with 252 when `ts` are bar numbers. The regime study knows its data source: real daily bars on every day of the week get 365 there, its `"synthetic"` data 252. `select_threshold`, `evaluate_filter` and `random_filter_benchmark` see returns only and use 252 unless you pass `periods_per_year`.
 - `Holdout` is single use per process by default. Pass `store=` (a file path, or a `Study`, whose sibling file `<db>.holdout.sqlite` is used) and the single use is also remembered by every later process: the file keys the realised return segment and timestamps, not the chosen score or warm-up (older entries are recognisable only for the original inputs), and keeps the one result, and a second `evaluate` raises `HoldoutUsedError` even after a restart. `Study.seal` / `open_lockbox` keep their own record in the study database.
 - Select from a plateau, not a peak.
-- If the filter does not sit in the right tail of the random-filter distribution, it adds no edge beyond reducing exposure.
+- If the filter does not sit in the right tail of the random-filter distribution, it adds no edge beyond reducing exposure. Give `random_filter_benchmark` the unfiltered returns and the filter's position: each random mask replaces the real one. Already filtered returns (`wf.oos_returns`) leave the random masks only the bars where the filter was in, and the percentile then says little.
 
 ## 9. Everything at once
 

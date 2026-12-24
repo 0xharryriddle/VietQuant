@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from vietquant.cli.common import _file_error
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
 
 _VARIANTS = "daily,topk_drop,buffer,max_turnover"
 
@@ -110,6 +110,7 @@ def run_topn(args: argparse.Namespace) -> int:
 def _topn(args: argparse.Namespace) -> int:
     from vietquant.ml.topn import TopNCosts, synthetic_bars, topn_study
 
+    _refuse_input_overwrite(args, ["bars", "benchmark"], ["json"])
     names = [n for n in args.variants.split(",") if n]
     costs = TopNCosts(args.commission_bps, args.slippage_bps)
     instruments = None

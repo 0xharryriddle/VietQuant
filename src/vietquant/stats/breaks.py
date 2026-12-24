@@ -27,7 +27,7 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from vietquant.stats._validate import finite_series, int_at_least, open_unit
+from vietquant.stats._validate import finite_series, int_at_least, is_flat, open_unit
 
 MODELS = ("none", "constant", "trend", "quadratic")
 _TINY = 1e-300
@@ -96,7 +96,7 @@ class _ADF:
         # Without a constant the level matters, so only rescale; otherwise centre as well.
         mean = 0.0 if model == "none" else math.fsum(values) / n
         sd = math.sqrt(math.fsum((v - mean) ** 2 for v in values) / n)
-        if sd == 0.0:
+        if sd == 0.0 or is_flat(values):
             raise ValueError("y is constant")
         # Standardising (and scaling time to [-1, 1]) leaves the t-statistic unchanged but keeps
         # the prefix-sum cross-products well conditioned.

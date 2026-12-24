@@ -155,6 +155,17 @@ def _check_cash_flows(cash_flows: CashFlows) -> list[tuple[float, float]]:
 
 
 # --------------------------------------------------------------------------------- day counts
+def _calendar_date(value: date, name: str) -> date:
+    """``value`` as a plain calendar date: a ``datetime`` (or pandas ``Timestamp``) drops its time.
+
+    Day counts count calendar days, so 18:00 on one day to 06:00 the next is one day in every
+    convention.
+    """
+    if not isinstance(value, date):
+        raise ValueError(f"{name} must be a datetime.date")
+    return date(value.year, value.month, value.day)
+
+
 def _is_last_of_february(d: date) -> bool:
     return d.month == 2 and d.day == calendar.monthrange(d.year, 2)[1]
 
@@ -219,10 +230,10 @@ def year_fraction(start: date, end: date, convention: DayCount | str = "ACT/365F
     ``d1 = 31 -> 30`` and ``d2 = 31 -> 30`` when ``d1`` is 30.  ``"ACT/ACT"``: ISDA, the days
     falling in each calendar year divided by that year's length (365 or 366).  Any other name
     of the :data:`day_counts` slot is accepted too.  The result is negative when
-    ``end < start``.
+    ``end < start``.  A ``datetime`` (or pandas ``Timestamp``) counts as its calendar date.
     """
-    if not isinstance(start, date) or not isinstance(end, date):
-        raise ValueError("start and end must be datetime.date objects")
+    start = _calendar_date(start, "start")
+    end = _calendar_date(end, "end")
     day_count = day_counts.get(convention)
     if end < start:
         return -day_count(end, start)
@@ -371,14 +382,15 @@ def accrued_interest_dates(
     """Accrued interest ``face * coupon_rate * year_fraction(last_coupon, settlement)``.
 
     This is the simple accrual used with ACT/365F, ACT/360 and 30/360 bonds.  It is not the
-    ACT/ACT ICMA rule (actual days over actual days in the coupon period).
+    ACT/ACT ICMA rule (actual days over actual days in the coupon period).  A ``datetime``
+    counts as its calendar date.
     """
     rate = _check_finite(coupon_rate, "coupon_rate")
     f = _check_positive(face, "face")
     if rate < 0.0:
         raise ValueError("coupon_rate must be non-negative")
-    if not isinstance(last_coupon, date) or not isinstance(settlement, date):
-        raise ValueError("last_coupon and settlement must be datetime.date objects")
+    last_coupon = _calendar_date(last_coupon, "last_coupon")
+    settlement = _calendar_date(settlement, "settlement")
     if settlement < last_coupon:
         raise ValueError("settlement must not be before last_coupon")
     return f * rate * year_fraction(last_coupon, settlement, convention)

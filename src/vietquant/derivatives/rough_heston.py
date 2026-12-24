@@ -467,10 +467,32 @@ def rough_heston_price(
     q: float,
     params: RoughHestonParams,
     kind: str = "call",
-    **kwargs: float,
+    *,
+    steps: int = 100,
+    u_max: float = 200.0,
+    panels: int = 10,
+    nodes: int = 16,
+    method: str = "adams",
+    pade_order: int = 3,
+    scheme: str = "implicit",
 ) -> float:
     """Single-strike :func:`rough_heston_prices`."""
-    return rough_heston_prices(s, [k], t, r, q, params, kind, **kwargs)[0]  # type: ignore[arg-type]
+    return rough_heston_prices(
+        s,
+        [k],
+        t,
+        r,
+        q,
+        params,
+        kind,
+        steps=steps,
+        u_max=u_max,
+        panels=panels,
+        nodes=nodes,
+        method=method,
+        pade_order=pade_order,
+        scheme=scheme,
+    )[0]
 
 
 def rough_heston_implied_vols(
@@ -480,19 +502,41 @@ def rough_heston_implied_vols(
     r: float,
     q: float,
     params: RoughHestonParams,
-    **kwargs: float,
+    *,
+    steps: int = 100,
+    u_max: float = 200.0,
+    panels: int = 10,
+    nodes: int = 16,
+    method: str = "adams",
+    pade_order: int = 3,
+    scheme: str = "implicit",
 ) -> list[float]:
     """Black–Scholes implied volatilities of rough Heston prices (OTM options per strike).
 
     Uses puts below the forward and calls above it for accuracy, then
-    ``derivatives.pricing.implied_vol``.
+    ``derivatives.pricing.implied_vol``.  The keywords are those of :func:`rough_heston_prices`.
     """
     t = _check_time(t)
     fwd = s * math.exp((r - q) * t)
     vols = []
     for strike in strikes:
         kind = "put" if strike < fwd else "call"
-        price = rough_heston_prices(s, [strike], t, r, q, params, kind, **kwargs)[0]
+        price = rough_heston_prices(
+            s,
+            [strike],
+            t,
+            r,
+            q,
+            params,
+            kind,
+            steps=steps,
+            u_max=u_max,
+            panels=panels,
+            nodes=nodes,
+            method=method,
+            pade_order=pade_order,
+            scheme=scheme,
+        )[0]
         vols.append(implied_vol(price, s, strike, t, r, q, kind))
     return vols
 

@@ -184,9 +184,10 @@ def heston_implied_vols(
     """Black-Scholes implied vols ``[maturity][strike]`` of a Heston model.
 
     Each strike uses its out-of-the-money option (put below the forward, call above) so the
-    inversion keeps full relative precision; ``pricing.implied_vol`` does the inversion.  Raises
-    ``ValueError`` when a COS price falls below the no-arbitrage bound (deep OTM prices under
-    ~1e-12 are not attainable).
+    inversion keeps full relative precision; ``pricing.implied_vol`` does the inversion.  A
+    deep out-of-the-money price at float resolution (a COS price at most
+    ``1e-14 * max(s e^(-qt), k e^(-rt))`` below its bound 0) gives ``0.0``: its volatility is
+    not identified.  Raises ``ValueError`` when a COS price falls further below the bound.
     """
     if not strikes or not maturities:
         raise ValueError("strikes and maturities must be non-empty")
@@ -448,6 +449,7 @@ def heston_qe_paths(
     k3 = g * dt * (1.0 - rho * rho)
     k4 = k3
     big_a = k2 + 0.5 * k4
+    c_v = k1 + 0.5 * k3  # K0* = -ln M - (K1 + K3/2) v with the martingale correction
     rng = random.Random(seed)
     spots: list[list[float]] = []
     variances: list[list[float]] = []
@@ -461,6 +463,7 @@ def heston_qe_paths(
             m = theta + (v - theta) * ekd
             s2 = v * c_a + c_b
             psi = s2 / (m * m)
+            kk0 = k0
             if psi <= psi_c:
                 inv = 2.0 / psi
                 b2 = inv - 1.0 + math.sqrt(inv) * math.sqrt(inv - 1.0)
@@ -472,6 +475,7 @@ def heston_qe_paths(
                     den = 1.0 - 2.0 * big_a * a
                     # E exp(A v') = exp(A a b^2 / (1 - 2 A a)) / sqrt(1 - 2 A a)
                     log_m = big_a * a * b2 / den - 0.5 * math.log(den)
+                    kk0 = -log_m - c_v * v
             else:
                 p = (psi - 1.0) / (psi + 1.0)
                 beta = (1.0 - p) / m
@@ -481,10 +485,7 @@ def heston_qe_paths(
                     if big_a >= beta:
                         raise ValueError("martingale correction needs A < beta; shorten the step")
                     log_m = math.log(p + beta * (1.0 - p) / (beta - big_a))
-            if martingale_correction:
-                kk0 = -log_m - (k1 + 0.5 * k3) * v
-            else:
-                kk0 = k0
+                    kk0 = -log_m - c_v * v
             x += (
                 drift
                 + kk0

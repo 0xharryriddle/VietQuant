@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 from vietquant.core.spec import (
@@ -12,6 +13,7 @@ from vietquant.core.spec import (
 )
 from vietquant.data.bars import MarketData
 from vietquant.regimes.classify import (
+    _DIR_WINDOW_MIN,
     REGIME_LABELS,
     VOLATILITY_INDICATORS,
     RegimeResult,
@@ -49,7 +51,10 @@ def _acf_section(ret: list[float], nlags: int) -> tuple[Table, dict[str, Any]]:
             rows.append({"series": series, **row})
         last = list(table.rows())[-1]
         first = next(iter(table.rows()))
-        outside = sum(1 for r in table.rows() if not r["lower"] <= r["acf"] <= r["upper"])
+        band = zip(_fins(table["lower"]), _fins(table["acf"]), _fins(table["upper"]), strict=True)
+        outside = sum(
+            1 for lo, r, hi in band if lo is None or r is None or hi is None or not lo <= r <= hi
+        )
         summary[series] = {
             "lag1": _fin(first["acf"]),
             "ljung_box_q": _fin(last["q_stat"]),
@@ -61,12 +66,10 @@ def _acf_section(ret: list[float], nlags: int) -> tuple[Table, dict[str, Any]]:
 
 
 def _window_of(name: str, spec: RegimeSpec) -> int:
-    """Window the study uses for ``name`` (the Hurst exponent needs at least 32 bars)."""
+    """Window the study uses for ``name``: ``dir_window``, raised to the indicator's minimum."""
     if name in VOLATILITY_INDICATORS:
         return spec.vol_window
-    if name == spec.direction:
-        return spec.dir_window
-    return max(spec.dir_window, 32) if name == "hurst" else spec.dir_window
+    return max(spec.dir_window, _DIR_WINDOW_MIN.get(name, 2))
 
 
 def _indicator_section(
@@ -93,7 +96,7 @@ def _indicator_section(
             )
             values[name] = _fins(result.table["direction"])
             pcts[name] = _fins(result.table["dir_pct"])
-    columns: dict[str, list[object]] = {"ts": list(base.table["ts"])}
+    columns: dict[str, Sequence[object]] = {"ts": list(base.table["ts"])}
     for name in names:
         columns[name] = values[name]
         columns[f"{name}_pct"] = pcts[name]
@@ -152,11 +155,11 @@ def _single_threshold(base: RegimeResult) -> list[str | None]:
     """Same percentiles, one threshold per axis, no hysteresis, no minimum duration."""
     spec = base.spec
     high = apply_hysteresis(
-        list(base.table["vol_pct"]), enter=spec.vol_quantile, exit=spec.vol_quantile,
+        _fins(base.table["vol_pct"]), enter=spec.vol_quantile, exit=spec.vol_quantile,
         min_duration=1,
     )  # fmt: skip
     trend = apply_hysteresis(
-        list(base.table["dir_pct"]), enter=spec.dir_quantile, exit=spec.dir_quantile,
+        _fins(base.table["dir_pct"]), enter=spec.dir_quantile, exit=spec.dir_quantile,
         min_duration=1,
     )  # fmt: skip
     out: list[str | None] = []
@@ -177,9 +180,12 @@ def _switches(labels: Sequence[str | None]) -> int:
 
 
 def _regime_section(
-    base: RegimeResult, single: list[str | None], spec: RegimeSpec, lags: Mapping[str, float]
+    base: RegimeResult,
+    ts: list[datetime],
+    single: list[str | None],
+    spec: RegimeSpec,
+    lags: Mapping[str, float],
 ) -> tuple[dict[str, Table], dict[str, Any]]:
-    ts = list(base.table["ts"])
     labels = base.labels
     decision_lag = max(lags[spec.volatility], lags[spec.direction])
     table = base.table
@@ -218,11 +224,12 @@ def _regime_section(
         lengths = list(p.spells["length"])
         return math.fsum(lengths) / len(lengths) if lengths else None
 
+    n_single = _switches(single)
     whip = Table.from_rows(
         [
             {
                 "variant": "single_threshold",
-                "n_switches": _switches(single),
+                "n_switches": n_single,
                 "spells": len(pers_single.spells),
                 "mean_spell": mean_spell(pers_single),
                 "share_shorter_than_lag": short_share(pers_single),
@@ -250,8 +257,8 @@ def _regime_section(
     summary = {
         "share": share,
         "n_switches": base.n_switches,
-        "n_switches_single_threshold": w[0]["n_switches"],
-        "whipsaw_ratio": (w[0]["n_switches"] / base.n_switches if base.n_switches else None),
+        "n_switches_single_threshold": n_single,
+        "whipsaw_ratio": (n_single / base.n_switches if base.n_switches else None),
         "decision_lag_bars": decision_lag,
         "mean_spell": w[1]["mean_spell"],
         "share_spells_shorter_than_lag": w[1]["share_shorter_than_lag"],

@@ -383,6 +383,34 @@ def test_cli_eval_and_mine(tmp_path, capsys, data):
     assert (tmp_path / "lb.csv").read_text().startswith("rank,expr,hash")
 
 
+def test_cli_outputs_refuse_to_replace_the_bars(tmp_path, capsys, data):
+    from vietquant.cli.factor import run_factor
+
+    path = _csv(tmp_path, data)
+    before = path.read_bytes()
+    for argv in (
+        ["factor", "eval", "Mean($close, 3)", "--data", str(path), "--out", str(path)],
+        ["factor", "mine", "--data", str(path), "--study", "s", "--store", str(tmp_path / "e.db"),
+         "--html", str(path)],
+    ):  # fmt: skip
+        assert run_factor(_parser().parse_args(argv)) == 2
+        assert f"{path} is an input of this command" in capsys.readouterr().err
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("tail", ["0", "-2"])
+def test_cli_eval_rejects_a_tail_below_one(tmp_path, capsys, data, tail):
+    from vietquant.cli.factor import run_factor
+
+    path = _csv(tmp_path, data)
+    args = _parser().parse_args(
+        ["factor", "eval", "Mean($close, 3)", "--data", str(path), "--tail", tail]
+    )
+    assert run_factor(args) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and f"--tail must be at least 1, got {tail}" in captured.err
+
+
 class Halve(processors_module.Processor):
     """Divides the selected columns by two."""
 

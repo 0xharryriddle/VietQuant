@@ -59,7 +59,13 @@ class Tape:
 
 
 class Var:
-    """Differentiable scalar.  Mixes freely with ``float``/``int`` constants."""
+    """Differentiable scalar.  Mixes freely with ``float``/``int`` constants.
+
+    Comparisons, ``==`` included, act on values so that a payoff can branch on them.  A ``Var``
+    is therefore not hashable: a hash by value would merge two variables with equal values as
+    dict keys, in a set or in a ``functools.lru_cache``, and silently drop the gradient of one of
+    them, so these raise ``TypeError``.
+    """
 
     __slots__ = ("idx", "tape", "value")
 
@@ -131,6 +137,8 @@ class Var:
                 raise ValueError("Var ** Var requires a positive base")
             v = self.value**p.value
             return self._binary(p, v, p.value * v / self.value, v * math.log(self.value))
+        if self.value < 0.0 and p != math.floor(p):
+            raise ValueError("Var ** p with a negative base needs an integer exponent")
         v = self.value**p
         return self._unary(v, p * self.value ** (p - 1.0) if p != 0.0 else 0.0)
 
@@ -142,6 +150,15 @@ class Var:
         return self._unary(v, v * math.log(b))
 
     # Comparisons act on values so payoffs can branch (the branch is then differentiated).
+    # Equality too; defining __eq__ without __hash__ makes Python set __hash__ to None, so a
+    # Var is unhashable (see the class docstring).
+    def __eq__(self, o: object) -> bool:
+        if isinstance(o, Var):
+            return self.value == o.value
+        if isinstance(o, int | float):
+            return self.value == o
+        return NotImplemented
+
     def __lt__(self, o: Var | float) -> bool:
         return self.value < (o.value if isinstance(o, Var) else o)
 

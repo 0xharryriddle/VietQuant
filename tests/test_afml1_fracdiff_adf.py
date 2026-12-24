@@ -176,6 +176,48 @@ def test_adf_separates_random_walks_from_stationary_series():
         adf_test(walk(50, 1), regression="ctt")  # type: ignore[arg-type]
 
 
+# statsmodels 0.15.0: adfuller(walk(300, 41), maxlag=2, autolag=None, regression=r)[0]
+_ADFULLER_WALK_300_41 = {
+    "n": -1.3807609519874497,
+    "c": -2.492152110030294,
+    "ct": -3.3189303376752295,
+}
+
+
+@pytest.mark.parametrize(
+    ("regression", "scale", "shift"),
+    [
+        ("c", 1.0, 1e8),  # used to raise "singular"
+        ("ct", 1.0, 1e7),  # used to return -3.346
+        ("ct", 1.0, 1e8),  # used to return -2.366
+        ("ct", 1e-150, 0.0),  # used to raise "singular"
+        ("n", 1e-160, 0.0),  # used to raise "singular"
+        ("n", 1e150, 0.0),
+    ],
+)
+def test_adf_does_not_depend_on_units_or_level(regression, scale, shift):
+    # With a constant the t-ratio is invariant to a shift of the level, and every statistic is
+    # invariant to the units; a large level with little variation must not cost accuracy.
+    x = [shift + scale * v for v in walk(300, 41)]
+    got = adf_test(x, regression=regression, lags=2)
+    assert got.statistic == pytest.approx(_ADFULLER_WALK_300_41[regression], rel=1e-9)
+
+
+def test_adf_default_lag_cap_fits_a_short_series_without_deterministic_terms():
+    # With regression="n" and an odd n up to 21 the default lag cap left the largest regression
+    # one residual degree of freedom, which the size check refused although every regression
+    # has more rows than parameters.  Frozen from statsmodels 0.15.0 adfuller(walk(21, 7),
+    # regression="n"), whose default lag cap is the same 9 here.
+    x = walk(21, 7)
+    got = adf_test(x, regression="n")
+    assert (got.used_lag, got.nobs) == (8, 12)
+    assert got.statistic == pytest.approx(-3.0492620646727855, rel=1e-9)
+    assert got.pvalue == pytest.approx(0.002271076868198005, rel=1e-9)
+    fixed = adf_test(x, regression="n", autolag=None)
+    assert (fixed.used_lag, fixed.nobs) == (9, 11)
+    assert fixed.statistic == pytest.approx(-2.477792910848256, rel=1e-9)
+
+
 @pytest.mark.parametrize("regression", ["c", "ct", "n"])
 @pytest.mark.parametrize("phi", [1.0, 0.8])
 def test_adf_matches_statsmodels_adfuller(regression, phi):

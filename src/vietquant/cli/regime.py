@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from vietquant.cli.common import _file_error
+from vietquant.cli.common import _file_error, _refuse_input_overwrite
 from vietquant.distribution import extra_install_command
 
 
@@ -63,6 +63,12 @@ def run_regime(args: argparse.Namespace) -> int:
     from vietquant.lab import LabConfigError
 
     try:
+        _refuse_input_overwrite(args, ["config", "data_file"], ["html", "out"])
+    except OSError as exc:  # an output path that cannot even be looked at
+        return _fail(_file_error(exc))
+    except ValueError as exc:
+        return _fail(str(exc))
+    try:
         return _HANDLERS[args.regime_command](args)
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] in {"pandas", "polars", "pyarrow", "duckdb"}:
@@ -72,8 +78,11 @@ def run_regime(args: argparse.Namespace) -> int:
         return _fail(_file_error(exc))
     except (DataError, LabConfigError) as exc:
         return _fail(str(exc))
-    except (ValueError, TypeError, RecursionError, UnicodeError):
-        return _fail("invalid regime input")
+    except (ValueError, TypeError, RecursionError, UnicodeError) as exc:
+        if args.regime_command == "study":
+            # a study config can hold credentials, which the text of an error could quote
+            return _fail("invalid regime input")
+        return _fail(str(exc) or "invalid regime input")
 
 
 def _study(args: argparse.Namespace) -> int:
@@ -126,8 +135,11 @@ def _classify(args: argparse.Namespace) -> int:
     from vietquant.data.io import read_bars
     from vietquant.regimes import RegimeSpec, classify_regimes
 
-    raw = {} if args.spec is None else _load_strict_json(args.spec)
-    spec = RegimeSpec.from_dict(raw)  # type: ignore[arg-type]
+    try:
+        raw = {} if args.spec is None else _load_strict_json(args.spec)
+        spec = RegimeSpec.from_dict(raw)  # type: ignore[arg-type]
+    except ValueError as exc:
+        raise ValueError(f"--spec: {exc}") from None
     result = classify_regimes(read_bars(args.data_file), args.symbol, spec)
     if args.out is None:
         sys.stdout.write(result.table.to_csv() or "")
@@ -144,7 +156,10 @@ def _jump(args: argparse.Namespace) -> int:
 
     train_end = None
     if args.train_end is not None:
-        train_end = datetime.fromisoformat(args.train_end)
+        try:
+            train_end = datetime.fromisoformat(args.train_end)
+        except ValueError as exc:
+            return _fail(f"--train-end: {exc}")
         if train_end.utcoffset() is None:
             return _fail("--train-end must carry a UTC offset")
     result = jump_regimes(

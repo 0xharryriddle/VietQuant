@@ -3,7 +3,11 @@
 Minimises ``(1 / 2n) ‖y − b₀ − X β‖² + λ ‖β‖₁`` (Tibshirani 1996) with an unpenalised
 intercept.  Columns are standardised internally (mean 0, population std 1), so ``λ`` acts on
 the same scale for every regressor, and coefficients are returned on the original scale; a
-constant column gets coefficient ``0``.  Coordinate descent with soft-thresholding follows
+column that is constant up to rounding (its values span at most ``1e-9`` of their largest
+magnitude) gets coefficient ``0``.  The target is centred and divided by its population
+std inside the solver (``λ`` with it), so the stopping rule does not depend on the units of
+``y``; ``λ`` and the coefficients are given and returned in the units of the data.
+Coordinate descent with soft-thresholding follows
 Friedman, Hastie and Tibshirani (2010); :func:`lasso_path` warm-starts along a decreasing
 ``λ`` grid from ``λ_max`` (the smallest penalty that zeroes every coefficient).
 """
@@ -15,7 +19,7 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from vietquant.stats._validate import int_at_least
+from vietquant.stats._validate import int_at_least, is_flat
 
 Matrix = list[list[float]]
 
@@ -25,8 +29,8 @@ class LassoFit:
     """``intercept`` and ``coef`` on the original scale, the ``penalty`` used and the support.
 
     ``converged`` is ``False`` when coordinate descent used all ``max_iter`` sweeps with the
-    largest coefficient change still at or above ``tol``: the coefficients are then not a
-    verified optimum.
+    largest coefficient change still at or above ``tol`` (measured on standardised columns and
+    a target of unit std): the coefficients are then not a verified optimum.
     """
 
     intercept: float
@@ -55,7 +59,12 @@ def _check(X: Sequence[Sequence[float]], y: Sequence[float]) -> tuple[Matrix, li
 
 
 class _Standardised:
-    """Column-standardised design (columns as lists) and centred target."""
+    """Column-standardised design (columns as lists) and a centred target of unit std.
+
+    The solver works in these units: coefficients ``beta_j`` belong to standardised column
+    ``j`` and are in units of ``y_scale``, so the penalty is divided by ``y_scale`` and the
+    stopping tolerance is free of the units of ``y``.
+    """
 
     def __init__(self, rows: Matrix, y: Sequence[float]) -> None:
         n, p = len(rows), len(rows[0])
@@ -64,18 +73,28 @@ class _Standardised:
         self.scales: list[float] = []
         self.cols: Matrix = []
         for j in range(p):
+            if is_flat([r[j] for r in rows]):
+                # constant up to rounding: centred and divided by its spread, the rounding
+                # noise (of the data or of the mean) would become a regressor of unit variance
+                self.scales.append(0.0)
+                self.cols.append([0.0] * n)
+                continue
             centred = [r[j] - self.means[j] for r in rows]
             sd = math.sqrt(math.fsum(v * v for v in centred) / n)
             self.scales.append(sd)
-            self.cols.append([v / sd for v in centred] if sd > 1e-12 else [0.0] * n)
+            self.cols.append([v / sd for v in centred] if sd > 0.0 else [0.0] * n)
         self.y_mean = math.fsum(y) / n
-        self.y = [v - self.y_mean for v in y]
+        centred_y = [v - self.y_mean for v in y]
+        sd_y = math.sqrt(math.fsum(v * v for v in centred_y) / n)
+        # a constant target has nothing to explain: every coefficient stays 0 at any scale
+        self.y_scale = sd_y if sd_y > 0.0 else 1.0
+        self.y = [v / self.y_scale for v in centred_y]
 
     def lambda_max(self) -> float:
         corr = [
             abs(math.fsum(c * v for c, v in zip(col, self.y, strict=True))) for col in self.cols
         ]
-        return max(corr) / self.n
+        return max(corr) / self.n * self.y_scale
 
     def solve(
         self, lam: float, beta: list[float], max_iter: int, tol: float
@@ -87,7 +106,8 @@ class _Standardised:
                 col = self.cols[j]
                 for i in range(n):
                     resid[i] -= col[i] * b
-        live = [j for j in range(self.p) if self.scales[j] > 1e-12]
+        live = [j for j in range(self.p) if self.scales[j] > 0.0]
+        lam = lam / self.y_scale
         n_iter = 0
         converged = False
         while n_iter < max_iter:
@@ -109,7 +129,9 @@ class _Standardised:
         return beta, n_iter, converged
 
     def unscale(self, beta: Sequence[float], lam: float, n_iter: int, converged: bool) -> LassoFit:
-        coef = [b / s if s > 1e-12 else 0.0 for b, s in zip(beta, self.scales, strict=True)]
+        coef = [
+            b * self.y_scale / s if s > 0.0 else 0.0 for b, s in zip(beta, self.scales, strict=True)
+        ]
         intercept = self.y_mean - math.fsum(c * m for c, m in zip(coef, self.means, strict=True))
         return LassoFit(intercept, tuple(coef), lam, n_iter, converged)
 
@@ -174,24 +196,32 @@ def lasso_cv(
     ratio: float = 1e-3,
     rule: str = "min",
     seed: int = 0,
+    shuffle: bool = True,
 ) -> LassoFit:
     """LASSO with the penalty chosen by K-fold cross-validated mean squared error.
 
-    Observations are assigned to folds by a ``seed``-shuffled permutation (they are treated
-    as exchangeable, e.g. test assets in a cross-section; do not use this for time series).
-    ``rule="min"`` takes the penalty with the lowest CV error, ``"1se"`` the largest penalty
-    within one standard error of it (a sparser model).  The final model is refitted on all rows.
+    With ``shuffle=True`` observations are assigned to folds by a ``seed``-shuffled
+    permutation (they are treated as exchangeable, e.g. test assets in a cross-section).  For
+    time series pass ``shuffle=False``: the folds are then contiguous blocks of rows in their
+    given order, so the neighbours in time of a held-out row are mostly held out with it and
+    serial dependence does not reward overfitting (``seed`` is unused).  ``rule="min"`` takes
+    the penalty with the lowest CV error, ``"1se"`` the largest penalty within one standard
+    error of it (a sparser model).  The final model is refitted on all rows.
     """
     rows, target = _check(X, y)
     folds = int_at_least(folds, "folds", 2)
     if rule not in ("min", "1se"):
         raise ValueError("rule must be 'min' or '1se'")
-    if len(rows) < 2 * folds:
+    n = len(rows)
+    if n < 2 * folds:
         raise ValueError(f"need at least {2 * folds} observations for {folds}-fold CV")
     grid = lambda_grid(rows, target, n_penalties, ratio)
-    order = list(range(len(rows)))
-    random.Random(seed).shuffle(order)
-    fold_of = {i: k % folds for k, i in enumerate(order)}
+    if shuffle:
+        order = list(range(n))
+        random.Random(seed).shuffle(order)
+        fold_of = {i: k % folds for k, i in enumerate(order)}
+    else:
+        fold_of = {i: i * folds // n for i in range(n)}
     errors = [[0.0] * folds for _ in grid]
     for k in range(folds):
         train = [i for i in range(len(rows)) if fold_of[i] != k]

@@ -1,5 +1,6 @@
 """Sobol/Halton/Brownian-bridge and reverse-mode AD tests (pure Python, deterministic)."""
 
+import functools
 import math
 
 import pytest
@@ -311,6 +312,25 @@ def test_aad_constant_outputs_independent_inputs_and_branching():
     assert aad.grad(f, [0.5]) == [1.0]
     assert aad.grad(lambda x: abs(x), [-2.0]) == [-1.0]
     assert aad.grad(lambda x, y: aad.maximum(x, y), [1.0, 2.0]) == [0.0, 1.0]
+    # equality compares values too (it used to compare identity: Var(0) == 0.0 was False)
+    tape = aad.Tape()
+    zero, other_zero = tape.var(0.0), tape.var(0.0)
+    assert zero == 0.0 and zero == other_zero and not (zero != 0) and zero != 1.0
+    g = aad.grad(lambda x: x * 3.0 if x == 1.0 else x * x, [1.0])
+    assert g == [3.0]
+
+
+def test_aad_var_is_unhashable_so_equal_values_never_merge():
+    # hashed by value, x and y at (2, 2) were one cache entry: the gradient of
+    # sq(x) + 3 sq(y) came out [16, 0] instead of [4, 12]
+    @functools.cache
+    def sq(v):
+        return v * v
+
+    with pytest.raises(TypeError, match="unhashable"):
+        aad.grad(lambda x, y: sq(x) + 3.0 * sq(y), [2.0, 2.0])
+    with pytest.raises(TypeError, match="unhashable"):
+        aad.grad(lambda x, y: sum({x: 1.0, y: 2.0}.values()) * x, [1.0, 1.0])
 
 
 def test_aad_gradient_of_many_inputs_costs_one_sweep():
@@ -333,6 +353,10 @@ def test_aad_rejects_invalid_operations():
         aad.grad(lambda x: x ** aad.Tape().var(1.0), [2.0])
     with pytest.raises(ValueError):
         aad.grad(lambda x: (-1.0) ** x, [2.0])
+    # a negative base with a fractional exponent has no real value (it returned a complex)
+    with pytest.raises(ValueError, match="integer exponent"):
+        aad.value_and_grad(lambda x: x**0.5, [-4.0])
+    assert aad.value_and_grad(lambda x: x**3, [-2.0]) == (-8.0, [12.0])
     with pytest.raises(ValueError):
         t1, t2 = aad.Tape(), aad.Tape()
         t1.gradient(t2.var(1.0))

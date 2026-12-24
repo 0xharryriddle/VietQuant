@@ -1,8 +1,8 @@
 """One-config regime study: the whole "market regime detection" workflow as tables and a dashboard.
 
 :func:`run_regime_study` takes a JSON-style config (see ``examples/lab/regime_study.json``) and
-returns a :class:`RegimeStudy` with a JSON-safe ``summary``, a dict of :class:`Table` objects and
-a ``kind = "regime"`` dashboard ``payload``.
+returns a :class:`RegimeStudy` with a JSON-safe ``summary``, a dict of :class:`Table` objects, a
+``kind = "regime"`` dashboard ``payload`` and the ``data`` (``MarketData``) it ran on.
 
 Config (unknown keys are rejected with the field name)::
 

@@ -44,7 +44,7 @@ Scores are higher-is-better: `neg_mse`, `ic` (Spearman), `accuracy`, `log_loss` 
 
 | Function | Result |
 |---|---|
-| `mdi(model, features)` | `feature, importance, std_err` of a fitted tree ensemble (in-sample; stumps ignored; normalised to sum 1). |
+| `mdi(model, features)` | `feature, importance, std_err` of a fitted tree ensemble (in-sample; normalised to sum 1). A bagged ensemble (random forest, bagging, voting) averages its members, stumps ignored, each member resolved by the same rules, and `std_err` is the error across members; a boosted model (gradient boosting, AdaBoost, LightGBM, XGBoost, `DoubleEnsemble`) weights each stage by its impurity decrease (total split gain for LightGBM and XGBoost models and their subclasses) and has no `std_err`; CatBoost and a raw `Booster` raise. |
 | `clustered_mdi(model, features, clusters)` | `cluster, features, importance, std_err`, summed per tree within clusters. |
 | `mda(panel, features, label, factory, *, splits, n_repeat=5, scoring="neg_mse", seed=0)` | Out-of-sample permutation importance per feature. |
 | `clustered_mda(..., clusters, ...)` | Permutes each cluster's columns jointly. The permutation depends on `(seed, fold, repeat, cluster name)`, so duplicating a feature inside a cluster leaves its importance unchanged. |

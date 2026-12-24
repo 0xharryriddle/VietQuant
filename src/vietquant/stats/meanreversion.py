@@ -38,7 +38,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from vietquant.numerics import RootError, brentq, dawson, erfi, lstsq, quad
-from vietquant.stats._validate import finite_series, int_at_least
+from vietquant.stats._validate import finite_series, int_at_least, is_flat
 
 _LOG_2PI = math.log(2.0 * math.pi)
 _EULER_GAMMA = 0.5772156649015329
@@ -828,7 +828,7 @@ def ou_sscore(
     n = len(prev)
     mean_p, mean_n = sum(prev) / n, sum(nxt) / n
     sxx = sum((p - mean_p) ** 2 for p in prev)
-    if sxx <= 0.0:
+    if sxx <= 0.0 or is_flat(x):
         raise ValueError("cumulative_residual is constant")
     b = sum((p - mean_p) * (q - mean_n) for p, q in zip(prev, nxt, strict=True)) / sxx
     a = mean_n - b * mean_p

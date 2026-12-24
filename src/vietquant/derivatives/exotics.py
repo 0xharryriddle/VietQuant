@@ -165,12 +165,41 @@ def _exp_cdf(a: float, x: float) -> float:
 
 
 # ---------------------------------------------------------------------------------- barriers
+def _hit_value_quadrature(log_hs: float, st: float, mu: float, lam2: float) -> float:
+    """PV of 1 paid at the first hit, ``E[e^(-r tau) 1{tau <= t}]``, by quadrature.
+
+    With ``a = ln(H/S)`` and ``z = |a| / (sigma sqrt(u))`` for the hitting time ``u``, the
+    first-passage density of ``ln S`` turns the value into ``2 int_{z_t}^inf exp(mu a - z^2/2 -
+    lam2 a^2 / (2 z^2)) / sqrt(2 pi) dz`` with ``z_t = |a| / (sigma sqrt(t))`` and
+    ``lam2 = mu^2 + 2 r / sigma^2``.  For ``lam2 <= 0``, where it is used, the integrand is
+    smooth and decreasing: it varies on the scale of ``z_t`` itself for a barrier close to the
+    spot and of ``1 / z_t`` for a far one, and has fallen by ``e^(-40)`` 9 units past ``z_t``.
+    Panels that double in width from ``0.05 min(z_t, 1 / (1 + z_t))`` past ``z_t``, with 16
+    Gauss-Legendre nodes each, resolve both scales.
+    """
+    zt = abs(log_hs) / st
+    c = 0.5 * lam2 * log_hs * log_hs
+    edges = [0.0, 0.05 * min(zt, 1.0 / (1.0 + zt))]
+    while edges[-1] < 9.0:
+        edges.append(2.0 * edges[-1])
+    total = 0.0
+    for lo, hi in zip(edges, edges[1:], strict=False):
+        nodes, weights = gauss_legendre(16, zt + lo, zt + hi)
+        total += math.fsum(
+            w * math.exp(mu * log_hs - 0.5 * z * z - c / (z * z))
+            for z, w in zip(nodes, weights, strict=True)
+        )
+    return 2.0 * total / math.sqrt(2.0 * math.pi)
+
+
 def _hit_values(
     s: float, h: float, t: float, r: float, sigma: float, q: float, *, at_hit: bool
 ) -> tuple[float, float]:
     """``(PV of 1 paid at the first hit of h before t, PV of 1 paid at t if h is never hit)``.
 
-    The first entry is 0 when ``at_hit`` is false (it needs ``lam`` to be real).
+    The first entry is 0 when ``at_hit`` is false.  It is the closed form with
+    ``lam = sqrt(mu^2 + 2 r / sigma^2)`` when that is real, and the quadrature of
+    :func:`_hit_value_quadrature` when a negative ``r`` makes ``mu^2 + 2 r / sigma^2 < 0``.
     """
     eta = 1.0 if h < s else -1.0
     st = sigma * math.sqrt(t)
@@ -181,14 +210,15 @@ def _hit_values(
     no_hit = math.exp(-r * t) * (normal_cdf(eta * x2) - _exp_cdf(2.0 * mu * log_hs, eta * y2))
     hit = 0.0
     if at_hit:
-        disc = mu * mu + 2.0 * r / (sigma * sigma)
-        if disc < 0.0:
-            raise ValueError("r is too negative for a payment at the hit time")
-        lam = math.sqrt(disc)
-        z = log_hs / st + lam * st
-        hit = _exp_cdf((mu + lam) * log_hs, eta * z) + _exp_cdf(
-            (mu - lam) * log_hs, eta * (z - 2.0 * lam * st)
-        )
+        lam2 = mu * mu + 2.0 * r / (sigma * sigma)
+        if lam2 < 0.0:
+            hit = _hit_value_quadrature(log_hs, st, mu, lam2)
+        else:
+            lam = math.sqrt(lam2)
+            z = log_hs / st + lam * st
+            hit = _exp_cdf((mu + lam) * log_hs, eta * z) + _exp_cdf(
+                (mu - lam) * log_hs, eta * (z - 2.0 * lam * st)
+            )
     return hit, max(no_hit, 0.0)
 
 
@@ -315,9 +345,10 @@ def one_touch(
     The barrier is an upper barrier when ``h > s`` and a lower barrier when ``h < s``.
     ``payment="hit"`` pays at the first touch: ``payout [(H/S)^(mu+lam) N(eta z) +
     (H/S)^(mu-lam) N(eta z - 2 eta lam sigma sqrt(t))]`` with ``z = ln(H/S)/(sigma sqrt(t)) +
-    lam sigma sqrt(t)``.  ``payment="expiry"`` pays at ``t``: ``payout e^(-rt)`` minus
-    :func:`no_touch`.  If ``h == s`` the barrier is already touched and the value is ``payout``
-    (``"hit"``) or ``payout e^(-rt)`` (``"expiry"``).
+    lam sigma sqrt(t)``; where a negative ``r`` makes ``lam`` imaginary the same expectation is
+    integrated over the first-passage density.  ``payment="expiry"`` pays at ``t``:
+    ``payout e^(-rt)`` minus :func:`no_touch`.  If ``h == s`` the barrier is already touched
+    and the value is ``payout`` (``"hit"``) or ``payout e^(-rt)`` (``"expiry"``).
     """
     _check_positive(s=s, h=h, t=t, sigma=sigma)
     _check_finite(r=r, q=q, payout=payout)

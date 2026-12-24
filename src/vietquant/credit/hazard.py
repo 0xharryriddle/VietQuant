@@ -42,8 +42,10 @@ Units and conventions: times are year fractions from today (no calendar, no day 
 spreads, coupons and hazard rates are annual decimals (``0.01`` is 100 basis points);
 ``discount`` is either a flat continuously compounded rate or a callable returning the
 discount factor for a time in years; ``frequency`` is the number of premium or coupon payments
-per year, counted back from maturity with a short first period, and ``frequency=None`` means
-a continuously paid premium.  All values are per unit notional or per ``face`` and are seen
+per year, counted back from maturity, and ``frequency=None`` means a continuously paid
+premium.  A CDS premium accrues over a short first period; a bond pays its full coupon
+``coupon / frequency`` on every payment date, so bond prices are dirty prices (clean = dirty -
+accrued interest).  All values are per unit notional or per ``face`` and are seen
 from the protection buyer unless stated.  Beyond its last node a :class:`HazardCurve` keeps
 its last hazard rate (documented flat extrapolation).
 
@@ -564,19 +566,23 @@ def risky_bond_price(
     face: float = 1.0,
     steps_per_year: int = 24,
 ) -> float:
-    """Price of a fixed-coupon bond with recovery of face value paid at default.
+    """Dirty price of a fixed-coupon bond with recovery of face value paid at default.
 
-        price = face * (coupon * sum_i a_i D(t_i) S(t_i) + D(T) S(T)
+        price = face * (coupon / frequency * sum_i D(t_i) S(t_i) + D(T) S(T)
                         + recovery * integral_0^T D(t) h(t) S(t) dt)
 
-    ``coupon`` is the annual rate; each payment is ``coupon * a_i * face`` and is made only
-    if the issuer has survived to ``t_i``.  The price is the full (dirty) value today; a
-    coupon accrued at the default time is lost.
+    ``coupon`` is the annual rate.  Every payment date ``t_i``, counted back from maturity,
+    pays the full coupon ``coupon * face / frequency`` if the issuer has survived to it, as
+    :class:`vietquant.rates.bonds.FixedCouponBond` does.  Between coupon dates the price is
+    therefore the dirty (full) price; the clean price is this minus the accrued interest
+    ``coupon * face * (1 / frequency - t_1)``.  A coupon accrued at the default time is lost.
     """
     _check_cds(curve, maturity, frequency, steps_per_year)
     _check_bond(maturity, coupon, recovery, frequency, face)
-    coupons, _, defaults, principal = _legs(curve, maturity, discount, frequency, steps_per_year)
-    return face * (coupon * coupons + principal + recovery * defaults)
+    df = _discount_fn(discount)
+    paid = math.fsum(df(t) * curve.survival(t) for t in _schedule(maturity, frequency))
+    _, _, defaults, principal = _legs(curve, maturity, discount, frequency, steps_per_year)
+    return face * (coupon / frequency * paid + principal + recovery * defaults)
 
 
 def risky_zero_price(
@@ -615,7 +621,7 @@ def bond_implied_hazard(
     face: float = 1.0,
     steps_per_year: int = 24,
 ) -> float:
-    """Flat hazard rate at which :func:`risky_bond_price` equals ``price``.
+    """Flat hazard rate at which :func:`risky_bond_price` equals the dirty ``price``.
 
     The model price is not monotone in the hazard rate.  It starts at the default-free value,
     falls to a minimum, and then rises back towards ``recovery * face`` (with a very high
@@ -707,19 +713,17 @@ def bond_z_spread(
 ) -> float:
     """Z-spread: the constant ``z`` with ``price = sum_i cashflow_i D(t_i) exp(-z t_i)``.
 
-    ``z`` is continuously compounded and is added to every zero rate of the discount curve.
-    The cash flows are the promised ones (no default, no recovery), so with ``recovery = 0``
-    the Z-spread equals :func:`bond_implied_hazard`.  The search covers ``-1 < z < 100``.
+    ``price`` is the dirty price.  ``z`` is continuously compounded and is added to every zero
+    rate of the discount curve.  The cash flows are the promised ones (no default, no
+    recovery): the full coupon ``face * coupon / frequency`` on every payment date and ``face``
+    at maturity, so with ``recovery = 0`` the Z-spread equals :func:`bond_implied_hazard`.  The
+    search covers ``-1 < z < 100``.
     """
     _check_finite(price=price)
     _check_positive(price=price)
     _check_bond(maturity, coupon, 0.0, frequency, face)
     df = _discount_fn(discount)
-    flows: list[tuple[float, float]] = []
-    start = 0.0
-    for t in _schedule(maturity, frequency):
-        flows.append((t, face * coupon * (t - start) * df(t)))
-        start = t
+    flows = [(t, face * coupon / frequency * df(t)) for t in _schedule(maturity, frequency)]
     flows.append((maturity, face * df(maturity)))
 
     def gap(z: float) -> float:

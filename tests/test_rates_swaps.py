@@ -1,7 +1,7 @@
 """Swap legs, annuity, par and forward swap rates, DV01 and forward rate agreements."""
 
 import math
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -77,6 +77,9 @@ def test_forward_rate_dates():
         forward_rate_dates(CURVE, start, val, end)
     with pytest.raises(ValueError, match="datetime.date"):
         forward_rate_dates(CURVE, val, start, 1.0)  # type: ignore[arg-type]
+    # a datetime counts as its calendar date (comparing it with a date used to raise TypeError)
+    stamped = forward_rate_dates(CURVE, datetime(2025, 1, 15, 16, 0), start, end)
+    assert stamped == pytest.approx((ratio - 1) / (92 / 360), abs=1e-15)
 
 
 def test_fra_value():
