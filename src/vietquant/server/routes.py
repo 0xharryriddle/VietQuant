@@ -339,7 +339,9 @@ async def _run(req: Request, kind: str, fn: Callable[[], dict[str, Any]]) -> dic
         with untrusted_sql():
             return fn()
 
-    job = req.server.jobs.submit(kind, confined, req.principal.name)
+    jobs = req.server.jobs
+    assert jobs is not None  # ApiServer.start creates it before serving any request
+    job = jobs.submit(kind, confined, req.principal.name)
     if req.flag("async"):
         return Response(202, dumps({"job": job.public()}), headers={"Location": f"/jobs/{job.id}"})
     await job.finished.wait()
@@ -369,27 +371,34 @@ async def _version_handler(req: Request) -> dict[str, Any]:
 
 
 async def _markets(req: Request) -> dict[str, Any]:
+    """Every profile with its trading status (``suspended``, ``suspended_from``,
+    ``halt_reason``): a market that ended, such as ``vn.hnx`` after 2026-12-23, says so."""
     from vietquant import markets
+    from vietquant.markets.rulebook import halt_status
 
     out: list[dict[str, Any]] = []
     for market_id in markets.list_markets():
         try:
             rules = markets.get_market(market_id)
+            status = halt_status(markets.get_rulebook(market_id))
         except Exception as exc:  # a profile that fails to build is reported, not hidden
             out.append({"id": market_id, "error": f"{type(exc).__name__}: {exc}"})
         else:
-            out.append({"id": rules.id, "name": rules.name, "currency": rules.currency})
+            out.append({"id": rules.id, "name": rules.name, "currency": rules.currency, **status})
     return {"markets": out}
 
 
 async def _market(req: Request) -> dict[str, Any]:
     from vietquant import markets
+    from vietquant.markets.rulebook import halt_status
 
     market_id = req.params["id"]
-    if market_id not in markets.list_markets():
+    if market_id not in markets.list_rulebooks():  # markets and ids like "vn.hnx->vn.hose"
         raise ApiError(404, "not_found", f"Unknown market {market_id!r}.")
     try:
-        return _json_ready(markets.get_market(market_id).describe())
+        status = halt_status(markets.get_rulebook(market_id))
+        rules = markets.resolve_market(market_id)
+        return _json_ready({**rules.describe(), "id": market_id, **status})
     except Exception as exc:
         raise ApiError(500, "market_unavailable", f"{type(exc).__name__}: {exc}") from None
 
@@ -491,11 +500,15 @@ async def _rl_experiment(req: Request) -> dict | Response:
 
 
 async def _jobs(req: Request) -> dict[str, Any]:
-    return {"jobs": [job.public() for job in req.server.jobs.owned_by(req.principal.name)]}
+    jobs = req.server.jobs
+    assert jobs is not None  # ApiServer.start creates it before serving any request
+    return {"jobs": [job.public() for job in jobs.owned_by(req.principal.name)]}
 
 
 async def _job(req: Request) -> dict[str, Any]:
-    job = req.server.jobs.get(req.params["id"], req.principal.name)
+    jobs = req.server.jobs
+    assert jobs is not None  # ApiServer.start creates it before serving any request
+    job = jobs.get(req.params["id"], req.principal.name)
     if job is None:
         raise ApiError(404, "not_found", "Unknown job.")
     return {"job": job.public(include_result=True)}
@@ -631,7 +644,8 @@ async def _macro_regions(req: Request) -> dict[str, Any]:
     from vietquant.macro import regions
 
     try:
-        on = date.fromisoformat(_query(req, "on")) if _query(req, "on") else None
+        on_text = _query(req, "on")
+        on = date.fromisoformat(on_text) if on_text else None
         group = _query(req, "group")
         if group is None:
             return {"groups": {n: len(regions.members(n, on)) for n in regions.group_names()}}

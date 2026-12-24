@@ -42,7 +42,7 @@ import random
 import shutil
 import statistics
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -1371,7 +1371,7 @@ class SessionManager:
 def prune_recordings(
     root: Path,
     max_bytes: float,
-    keep: set[Path | None] = frozenset(),
+    keep: Collection[Path | None] = frozenset(),
     today: str | None = None,
 ) -> list[Path]:
     """Delete the oldest recordings under ``root`` (``<session>/<UTC start>/``) until the rest

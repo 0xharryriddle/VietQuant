@@ -192,10 +192,11 @@ def _space(value: object) -> dict[str, Any]:
         check_untrusted_spec(space)
     except SearchError as exc:
         raise _bad(str(exc)) from None
-    params = space.get("params") if isinstance(space.get("params"), dict) else space
+    nested = space.get("params")
+    params = nested if isinstance(nested, dict) else space
     if not 1 <= len(params) <= MAX_SPACE_PARAMS:
         raise _bad(f"space needs 1 to {MAX_SPACE_PARAMS} parameters.")
-    derived = space.get("derived") if isinstance(space.get("params"), dict) else None
+    derived = space.get("derived") if isinstance(nested, dict) else None
     names = [*params, *(derived if isinstance(derived, dict) else ())]
     try:
         for name in names:

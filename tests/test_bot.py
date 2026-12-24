@@ -6,6 +6,10 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
+import re
+import subprocess
+import sys
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -17,11 +21,11 @@ from fake_telegram import TOKEN, FakeTelegram
 
 from vietquant.adapters.base import ProviderInfo
 from vietquant.bot.config import BotConfig, BotConfigError
-from vietquant.bot.core import Bot
+from vietquant.bot.core import Bot, BotLockError, lock_state_dir
 from vietquant.bot.monitor import SessionMonitor, quantiles, welch
 from vietquant.bot.sessions import ABTest, SessionError, SessionManager
 from vietquant.bot.telegram import TelegramApi, TelegramError, TelegramTransport, redact
-from vietquant.bot.text import pre, split, table
+from vietquant.bot.text import esc, pre, split, t, table
 from vietquant.core.domain import Side
 from vietquant.markets.crypto import perpetual_for
 from vietquant.runtime.events import FillEvent, OrderEvent, OrderState, QuoteTick
@@ -108,12 +112,24 @@ def test_example_config_loads_and_resolves_its_session() -> None:
         ({"telegram": {"token_env": "not a name"}}, "token_env"),
         ({"sessions": {"t": {"config": "node.json", "tunable": {"x": [5, 1]}}}}, "tunable.x"),
         ({"sessions": {"bad name": {"config": "node.json"}}}, "session name"),
+        # 20 letters, but "a:resume:" + name is 69 bytes of button data, over the 64 bytes
+        # Telegram allows
+        (
+            {"sessions": {"日経平均先物マーケットメイク戦略テスト用": {"config": "node.json"}}},
+            "48 bytes",
+        ),
         ({"sessions": {"t": {"config": "missing.json"}}}, "cannot read"),
     ],
 )
 def test_config_rejects_mistakes(tmp_path: Path, change: dict, message: str) -> None:
     with pytest.raises(BotConfigError, match=message):
         bot_config(tmp_path, **change)
+
+
+def test_config_takes_a_short_name_in_any_alphabet(tmp_path: Path) -> None:
+    names = ["phiên-1", "日経平均先物マーケット戦略"]  # 8 and 39 bytes
+    config = bot_config(tmp_path, sessions={name: {"config": "node.json"} for name in names})
+    assert list(config.sessions) == names
 
 
 def test_config_refuses_backtest_sessions(tmp_path: Path) -> None:
@@ -143,6 +159,28 @@ def test_split_keeps_pre_blocks_balanced_and_pieces_short() -> None:
     assert joined.replace("\n", "") == text.replace("<pre>", "").replace("</pre>", "").replace(
         "\n", ""
     )
+
+
+def _balanced(piece: str) -> bool:
+    """Every tag of ``piece`` is whole and closed in order (what Telegram's HTML parser needs)."""
+    if re.search(r"<[^>]*$", piece):
+        return False
+    stack: list[str] = []
+    for closing, name in re.findall(r"<(/?)([a-z]+)[^>]*>", piece):
+        if not closing:
+            stack.append(name)
+        elif not stack or stack.pop() != name:
+            return False
+    return not stack
+
+
+def test_split_never_cuts_a_tag_of_a_long_line() -> None:
+    """A research job's output is one <pre> block; a line longer than a message is cut hard,
+    and the cut must not fall inside the closing </pre> wherever the line ends."""
+    for length in range(3900, 8000):
+        text = t("en", "job_done", job=1, what="ask", seconds=3) + "\n" + pre(esc("x" * length))
+        for piece in split(text):
+            assert len(piece) <= 4000 and _balanced(piece), (length, piece[-12:])
 
 
 def test_table_right_aligns_numbers() -> None:
@@ -542,8 +580,8 @@ def test_core_guards_who_may_do_what(tmp_path: Path) -> None:
         assert "42" in memory.last()
         await say(bot, message("/run t", user=7))
         assert "needs" in memory.last() and "viewer" in memory.last()
-        await say(bot, message("/pause t", user=8, age_s=600))
-        assert "sent 600 s ago" in memory.last()
+        await say(bot, message("/run t", user=8, age_s=600))
+        assert "600 s before this machine's clock" in memory.last()
         await say(bot, message("/nope"))
         for _ in range(5):  # /whoami above was user 42's first of five a minute
             await say(bot, message("/ping"))
@@ -722,6 +760,36 @@ def test_the_bot_process_stops_on_sigint_and_sigterm(tmp_path: Path) -> None:
                     proc.wait()
 
 
+def test_the_bot_command_refuses_a_state_dir_in_use_with_one_line(tmp_path: Path) -> None:
+    (tmp_path / "node.json").write_text(json.dumps(node_config()))
+    held = lock_state_dir(tmp_path / "state")
+    try:
+        with FakeTelegram() as fake:
+            (tmp_path / "bot.json").write_text(
+                json.dumps(
+                    {
+                        "telegram": {"api_base": fake.base, "poll_timeout_s": 1},
+                        "users": {"42": "admin"},
+                        "state_dir": str(tmp_path / "state"),
+                        "sessions": {"t": {"config": "node.json"}},
+                    }
+                )
+            )
+            second = subprocess.run(
+                [sys.executable, "-m", "vietquant", "bot", "telegram", str(tmp_path / "bot.json")],
+                env={**os.environ, "VQ_TELEGRAM_TOKEN": TOKEN},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+    finally:
+        held.close()
+    assert second.returncode == 2
+    assert "Traceback" not in second.stderr
+    refusal = second.stderr.strip().splitlines()[-1]
+    assert str(tmp_path / "state") in refusal and f"pid {os.getpid()} on" in refusal
+
+
 def test_jobs_run_children_without_the_token_and_keep_few_folders(tmp_path: Path) -> None:
     import os
 
@@ -839,6 +907,114 @@ def test_a_restarted_bot_resumes_its_sessions_but_not_held_ones(tmp_path: Path) 
     asyncio.run(scenario())
 
 
+def test_a_second_bot_on_the_same_state_dir_is_refused_until_the_first_stops(
+    tmp_path: Path,
+) -> None:
+    config = bot_config(tmp_path)
+
+    async def scenario() -> None:
+        memory = Memory()
+        first = Bot(config, memory, sessions=manager(config))
+        running = asyncio.create_task(first.run())
+        await wait_until(lambda: any(o["op"] == "commands" for o in memory.out))
+        second = Bot(config, Memory(), sessions=manager(config))
+        with pytest.raises(BotLockError) as refused:
+            await asyncio.wait_for(second.run(), 5)
+        assert str(config.state_dir) in str(refused.value)
+        assert f"pid {os.getpid()} on" in str(refused.value)
+        await first.stop()
+        await running
+        third = Bot(config, Memory(), sessions=manager(config))  # released by the stop
+        running = asyncio.create_task(third.run())
+        await asyncio.sleep(0.2)
+        assert not running.done()
+        await third.stop()
+        await running
+
+    asyncio.run(scenario())
+
+
+def test_the_state_dir_lock_dies_with_its_process(tmp_path: Path) -> None:
+    """A bot killed with SIGKILL (or ``docker kill``) leaves no lock behind."""
+    script = (
+        "import sys, time\nfrom pathlib import Path\n"
+        "from vietquant.bot.core import lock_state_dir\n"
+        "held = lock_state_dir(Path(sys.argv[1]))\nprint('locked', flush=True)\ntime.sleep(60)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert child.stdout is not None and child.stdout.readline().strip() == "locked"
+        with pytest.raises(BotLockError, match=f"pid {child.pid} on"):
+            lock_state_dir(tmp_path)
+        child.kill()
+        child.wait(10)
+        lock_state_dir(tmp_path).close()
+    finally:
+        child.kill()
+        child.wait(10)
+
+
+def _run_button(memory: Memory) -> str:
+    return next(
+        data
+        for out in reversed(memory.out)
+        for row in out.get("buttons") or []
+        for _, data in row
+        if data.startswith("a:run:")
+    )
+
+
+def test_a_run_button_pressed_while_the_bot_was_down_is_stale(tmp_path: Path) -> None:
+    """Telegram keeps a press made while the bot is down and does not date it: the button of a
+    screen drawn by the previous process must not start the session in the new one."""
+    config = bot_config(tmp_path)
+
+    async def scenario() -> None:
+        before = Memory()
+        old = Bot(config, before, sessions=manager(config))
+        await say(old, message("/status t"))
+        old_button = _run_button(before)
+        await old.stop()
+
+        memory = Memory()
+        bot = Bot(config, memory, sessions=manager(config))  # the restarted bot
+        await say(bot, press(old_button), settle=0.3)
+        assert bot.sessions.get("t").state != "running"
+        assert "before the bot restarted" in memory.last()
+        audit = (config.state_dir / "audit.jsonl").read_text().splitlines()
+        assert json.loads(audit[-1])["outcome"] == "stale"
+        await say(bot, message("/status t"))  # a screen of this process works
+        await say(bot, press(_run_button(memory)), settle=0.5)
+        await wait_until(lambda: bot.sessions.get("t").running)
+        await bot.stop()
+
+    asyncio.run(scenario())
+
+
+def test_with_a_fast_clock_risk_cutting_commands_act_and_the_others_name_the_clock(
+    tmp_path: Path,
+) -> None:
+    """The machine's clock 180 s ahead of Telegram's makes every message look 180 s old."""
+    config = bot_config(tmp_path)
+
+    async def scenario() -> None:
+        memory = Memory()
+        bot = Bot(config, memory, sessions=manager(config), clock=lambda: time.time() + 180)
+        session = await bot.sessions.start("t", minutes=5, by="42")
+        await say(bot, message("/pause t"), settle=0.2)
+        assert session.node.runtime.risk.killed
+        await say(bot, message("/resume t"))
+        assert "180 s before this machine's clock" in memory.last()
+        assert session.node.runtime.risk.killed
+        await say(bot, message("/stop t"))
+        await wait_until(lambda: not session.running)
+        await bot.stop()
+
+    asyncio.run(scenario())
+
+
 def test_health_reads_the_heartbeat(tmp_path: Path) -> None:
     from vietquant.bot.core import health
 
@@ -856,3 +1032,92 @@ def test_health_reads_the_heartbeat(tmp_path: Path) -> None:
         json.dumps({"time": now, "transport": {"started": now - 600, "last_poll": now - 400}})
     )
     assert "no answer from Telegram" in health(config, now=now)
+
+
+def test_a_held_back_close_becomes_an_alert_in_both_languages_and_can_be_turned_off() -> None:
+    from vietquant.bot.config import AlertConfig
+    from vietquant.runtime.events import LogEvent
+
+    rt = FakeRuntime()
+    mon = SessionMonitor(rt)  # type: ignore[arg-type]
+    cfg = AlertConfig(silence_s=None, idle_min=None)
+    data = {"exit_waits": "blocked", "symbol": "HOSE:AAA", "executor": "position-1",
+            "reason": "close it with a limit order in the next auction"}  # fmt: skip
+    for state in ("waiting", "gone", "blocked"):
+        mon._on_log(LogEvent(ts_event=0, ts_init=0, level="warning", message="m", source="ex",
+                             data={**data, "exit_waits": state}))  # fmt: skip
+    alerts = mon.alerts(cfg)
+    assert [(a.key, a.urgent) for a in alerts] == [
+        ("exit_waiting", False),
+        ("exit_gone", False),
+        ("exit_blocked", True),
+    ]
+    assert mon.alerts(cfg) == []  # one alert per moment
+    blocked = alerts[2].fields
+    assert t("en", "alert_exit_blocked", **blocked) == (
+        "close of HOSE:AAA CANNOT be sent (position-1): close it with a limit order in the next "
+        "auction"
+    )
+    assert t("vi", "alert_exit_blocked", **blocked).startswith(
+        "KHÔNG gửi được lệnh đóng vị thế HOSE:AAA"
+    )
+    mon._on_log(LogEvent(ts_event=0, ts_init=0, level="error", message="m", source="ex", data=data))
+    assert mon.alerts(AlertConfig(silence_s=None, idle_min=None, exits=False)) == []
+
+
+def _exit_alerts_sent(tmp_path: Path, lang: str, exits: bool) -> list[tuple[int, str]]:
+    """What reaches the fake Telegram of a session whose close waits and then goes (the alert
+    loop's alerts), and that ends with a close the stopping node gave up (its end).  The
+    trader's chat (8) muted the normal alerts; the admin's (42) did not."""
+    from vietquant.runtime.events import LogEvent
+
+    def log(state: str) -> LogEvent:
+        data = {"exit_waits": state, "symbol": "HOSE:AAA", "executor": "position-1",
+                "reason": "since 09:00 <auction>"}  # fmt: skip
+        return LogEvent(ts_event=0, ts_init=0, level="warning", message="m", source="ex", data=data)
+
+    tmp_path.mkdir()
+    alerts = {"exits": exits, "silence_s": None, "idle_min": None}
+    config = bot_config(tmp_path, lang=lang, alerts=alerts)
+
+    async def scenario(fake: FakeTelegram) -> None:
+        transport = TelegramTransport(TOKEN, api_base=fake.base, poll_timeout_s=1)
+        await transport.start(lambda updates: None)
+        bot = Bot(config, transport, sessions=manager(config))
+        bot._muted.add(8)
+        monitor = SessionMonitor(FakeRuntime())  # type: ignore[arg-type]
+        session = SimpleNamespace(
+            name="vn", monitor=monitor, summary={}, state="finished", recordings=[]
+        )
+        monitor._on_log(log("waiting"))
+        monitor._on_log(log("gone"))
+        for alert in monitor.alerts(config.alerts):  # what the alert loop does every second
+            bot._send_alert(session.name, alert)
+        monitor._on_log(log("blocked"))  # logged as the session stops
+        bot._on_session_event("ended", session, {})
+        ended = 1 + (4 if exits else 0)  # the end to chat 42; the alerts as above
+        await wait_until(lambda: len(fake.sent()) == ended)
+        await bot.stop()
+
+    with FakeTelegram() as fake:
+        asyncio.run(scenario(fake))
+    return sorted((p["chat_id"], p["text"]) for p in fake.sent() if "HOSE:AAA" in p["text"])
+
+
+def test_held_back_close_alerts_reach_telegram_and_a_blocked_one_passes_a_mute(
+    tmp_path: Path,
+) -> None:
+    reason = "(position-1): since 09:00 &lt;auction&gt;"
+    assert _exit_alerts_sent(tmp_path / "en", "en", exits=True) == [
+        (8, f"⛔ <b>vn</b> · close of HOSE:AAA CANNOT be sent {reason}"),
+        (42, f"⚠️ <b>vn</b> · close of HOSE:AAA sent {reason}"),
+        (42, f"⚠️ <b>vn</b> · close of HOSE:AAA waits {reason}"),
+        (42, f"⛔ <b>vn</b> · close of HOSE:AAA CANNOT be sent {reason}"),
+    ]
+    assert _exit_alerts_sent(tmp_path / "vi", "vi", exits=True) == [
+        (8, f"⛔ <b>vn</b> · KHÔNG gửi được lệnh đóng vị thế HOSE:AAA {reason}"),
+        (42, f"⚠️ <b>vn</b> · lệnh đóng vị thế HOSE:AAA đang chờ {reason}"),
+        (42, f"⚠️ <b>vn</b> · lệnh đóng vị thế HOSE:AAA đã được gửi {reason}"),
+        (42, f"⛔ <b>vn</b> · KHÔNG gửi được lệnh đóng vị thế HOSE:AAA {reason}"),
+    ]
+    assert _exit_alerts_sent(tmp_path / "off", "en", exits=False) == []

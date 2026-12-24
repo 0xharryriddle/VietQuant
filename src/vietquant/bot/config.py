@@ -133,6 +133,8 @@ class AlertConfig:
     min_free_gb: float | None = 2.0
     cooldown_s: float = 300.0
     fills: str = "off"
+    #: an executor's market close that waits, goes after a wait, or cannot be sent (urgent)
+    exits: bool = True
 
 
 @dataclass(frozen=True)
@@ -366,6 +368,7 @@ def _alerts(data: Any) -> AlertConfig:
             "min_free_gb",
             "cooldown_s",
             "fills",
+            "exits",
         },
     )
     defaults = AlertConfig()
@@ -387,6 +390,10 @@ def _alerts(data: Any) -> AlertConfig:
             values[name] = None if value is None else _number(value, f"alerts.{name}")
     if "cooldown_s" in raw:
         values["cooldown_s"] = _number(raw["cooldown_s"], "alerts.cooldown_s")
+    if "exits" in raw:
+        if not isinstance(raw["exits"], bool):
+            raise BotConfigError("alerts.exits must be true or false")
+        values["exits"] = raw["exits"]
     fills = raw.get("fills", defaults.fills)
     if fills not in _FILL_MODES:
         raise BotConfigError(f"alerts.fills must be one of {', '.join(_FILL_MODES)}")
@@ -427,7 +434,8 @@ def tunable_warnings(
         if not isinstance(entry, dict):
             continue
         sid = entry.get("id")
-        params = entry.get("params") if isinstance(entry.get("params"), dict) else {}
+        params = entry.get("params")
+        params = params if isinstance(params, dict) else {}
         instruments = entry.get("instruments")
         instrument = params.get("instrument")
         if instrument is None and isinstance(instruments, list) and len(instruments) == 1:
@@ -458,8 +466,11 @@ def tunable_warnings(
 def _session(name: str, spec: Any, base: Path) -> SessionSpec:
     if not isinstance(name, str) or not name or not all(c.isalnum() or c in "_-" for c in name):
         raise BotConfigError(f"session name {name!r}: use letters, digits, _ and -")
-    if len(name) > 24:
-        raise BotConfigError(f"session name {name!r} is longer than 24 characters")
+    # "a:resume:<name>:<6 letters>" is button data, which Telegram caps at 64 bytes
+    if len(name) > 24 or len(name.encode()) > 48:
+        raise BotConfigError(
+            f"session name {name!r} is longer than 24 characters or 48 bytes in UTF-8"
+        )
     raw = _keys(
         spec,
         f"sessions.{name}",

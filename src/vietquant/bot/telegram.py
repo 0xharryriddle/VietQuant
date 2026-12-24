@@ -458,7 +458,7 @@ class _Sender(threading.Thread):
                 job.done(None, error)
             return
         self._finish(job)
-        if job.urgent and (job.tries > 0 or job.replayed):
+        if job.urgent and job.chat is not None and (job.tries > 0 or job.replayed):
             self._late.setdefault(job.chat, []).append(time.time() - job.created)
         self.sent += 1
         if job.done is not None:

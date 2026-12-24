@@ -309,13 +309,14 @@ Pages read for this section (2026-12-11): Yan's thread above; Johari, Pekelis & 
 
 What the bot does on its own, so that an unattended run tells you when something is wrong.
 
-**Alerts** go to `alert_chats`; `/alerts off` mutes the ones marked normal in a chat. Urgent ones (kill switch, session crash, stalled loop, low disk, a venue silent for 30 minutes or more, a start that failed) ignore the mute.
+**Alerts** go to `alert_chats`; `/alerts off` mutes the ones marked normal in a chat. Urgent ones (kill switch, a close that cannot be sent, session crash, stalled loop, low disk, a venue silent for 30 minutes or more, a start that failed) ignore the mute.
 
 | Alert | When | Notes |
 |---|---|---|
 | Kill switch | A session's kill switch trips | Urgent; the reason carries the error text when a handler failed (a full disk shows as `OSError: [Errno 28] No space left on device`) |
 | Session ended | A session crashed or finished | Urgent when it crashed |
 | Drawdown, rejects, position | `alerts.drawdown_usd`, `drawdown_pct`, `rejects_per_min`, `position_pct` | One per kind and session per `alerts.cooldown_s` |
+| An executor's market close waits, goes after a wait, or cannot be sent (urgent) | `alerts.exits` (default `true`) | One per moment and executor, no cooldown; the text names the instrument and the reason |
 | Feed delay | p90 of the last 200 delays of a venue (last 5 min) above `alerts.feed_delay_ms` | |
 | Silence | A venue sends nothing for `alerts.silence_s`, counting from the start of the session for an instrument that never sent anything | One alert per venue and outage (not per instrument, not per session), again at 5 min, 30 min and 2 h (the last two urgent), and a "data is back after …" message. One instrument silent while its venue talks is its own alert |
 | Idle | No order and no fill for `alerts.idle_min` while the feeds are fresh and the session is not killed | A strategy gated on a stale reference, stuck in a breaker, or a paper venue that never fills |
@@ -340,9 +341,10 @@ Feed delay is `ts_init − ts_event`: the machine's receive time minus the venue
 
 - **Who may talk to it.** Only user ids listed in `users` get an answer; a message from anyone else is ignored and logged. The bot answers in private chats, and in a group only if the group's id is in `group_chats` (a group lets everyone in it read the answers).
 - **Confirmation.** `/run` of a non-paper session, `/resume`, `/flatten`, `/set` and `/ab` reply with Confirm and Cancel buttons. Only the user who asked can press them, within `confirm_s` (60 s), and each button works once. Commands that reduce risk (`/pause`, `/killall`, `/stop`) act at once.
-- **Buttons are commands.** A control button under a screen (Run, Pause, Resume, Stop) runs the same command as typing it, with the same role check, rate limit, confirmation and audit row; a viewer's screens show no control buttons. A button press counts only from a listed user in a chat where that user may talk to the bot.
+- **Buttons are commands.** A control button under a screen (Run, Pause, Resume, Stop) runs the same command as typing it, with the same role check, rate limit, confirmation and audit row; a viewer's screens show no control buttons. A button press counts only from a listed user in a chat where that user may talk to the bot. Telegram does not date a press and keeps one made while the bot is down, so a Run or Resume button of a screen drawn before the bot started counts as an old command (below): the reply asks for Refresh, which redraws the buttons.
 - **Other bots' commands.** In a group, `/command@other_bot` is ignored; only commands without a name or with this bot's name run.
-- **Old commands.** A command that changes something and was sent more than `stale_command_s` (120 s) ago is refused, so messages queued while the bot was down do not run when it comes back. `--drop-pending` discards them at start.
+- **Old commands.** A command that starts a session or adds risk (`/run`, `/resume`, `/set`, `/ab`) is refused when Telegram dated it more than `stale_command_s` (120 s) before the machine's clock, so messages queued while the bot was down do not run when it comes back; the reply says that either the bot was down or the machine's clock is fast. Commands that only cut risk (`/pause`, `/killall`, `/flatten`, `/stop`) always run, however old they look, so a fast clock cannot block the kill switch. `--drop-pending` discards queued messages at start.
+- **One bot per state directory.** The bot holds an exclusive lock on `state_dir/bot.lock` (POSIX `flock`) while it runs. A second bot with the same `state_dir` stops before it starts any session, naming the directory and the process that holds it (pid and host), because both would resume the same sessions and each would get only some of the chat's commands. The operating system drops the lock when the process ends, however it ends (a crash or `docker kill` leaves no stale lock). On a system without `flock` (Windows) nothing is locked.
 - **Bounds.** A chat can only change parameters named in the session's `tunable`, inside their `[min, max]`, and the strategy checks the value as its constructor would. A strategy's own `"strategy_id.param"` bounds hold also when the command names no strategy. Numbers with an exponent beyond ±18 are refused. A chat can never upload or edit a config: sessions are fixed in the config file.
 - **Live trading** needs three things: `allow_live: true` in the bot config, `--allow-live` on the command line and `VIETQUANT_ALLOW_MAINNET=1` in the environment; then only an admin can `/run`, `/flatten`, `/set` or `/ab` a live session, after confirming. The node's own [live guard](live.md#live-mode-and-its-guard) (the config acknowledgement and risk limits) still applies, and `autostart` never starts a live session.
 - **Pause is the kill switch.** `/pause` trips the node's kill switch, which refuses new orders and cancels the open ones: through the broker's `cancel_all` where it has one (on Hyperliquid every open order of the account, on Binance USD-M every symbol with open orders), else only the orders the session knows. Every session's switch is written to `state_dir/killswitch/<session>.json` and its request file is `state_dir/killswitch/<session>.kill` (unless its node config names its own `killswitch` files), so both work even when the config directory is read-only, and the state survives a restart of the bot or the container: `/resume` re-arms it while the session runs; a restart, retry or `autostart` refuses to start a session whose switch is armed (it is held paused and the chat is told), and `/run` by a user with the re-arm permission is the decision that clears it. Next to the state file are the session's audit file (`<session>.audit.jsonl`) and its daily-loss window and protection locks (`<session>.risk.json`), kept across restarts.
@@ -384,8 +386,8 @@ A chat bot should never be the only way to stop a real trading system: keep `vie
 | `group_chats` | none | Groups where listed users may use the bot |
 | `lang` | `vi` | `vi` or `en` for messages, screens, buttons and the command menu |
 | `timezone` | `Asia/Ho_Chi_Minh` (`vi`), `UTC` (`en`) | IANA time zone of the clock times in screens and fill digests |
-| `state_dir` | `~/.vietquant/bot` | Audit log, muted chats, sessions to resume (and held ones, `/set` values), kill-switch files, saved venue rules, run summaries, alert outbox, heartbeat, recordings and job folders (relative to the config) |
-| `sessions.NAME.config` | (required) | A `paper`, `testnet` or `live` [node config](live.md#node-config-reference), relative to the bot config; `backtest` configs are refused |
+| `state_dir` | `~/.vietquant/bot` | Audit log, muted chats, sessions to resume (and held ones, `/set` values), kill-switch files, saved venue rules, run summaries, alert outbox, heartbeat, recordings, job folders and the lock `bot.lock` (relative to the config) |
+| `sessions.NAME.config` | (required) | A `paper`, `testnet` or `live` [node config](live.md#node-config-reference), relative to the bot config; `backtest` configs are refused. `NAME` is letters, digits, `_` and `-`, at most 24 characters and 48 bytes in UTF-8 (it goes into button data, which Telegram limits to 64 bytes) |
 | `sessions.NAME.rules` | `provider` | `provider`: read each instrument's tick, lot and fees from the venue (`vietquant.adapters.rules.provider_rules`); `config`: use the node config's market profile |
 | `sessions.NAME.tunable` | none | `{"param": [min, max]}` for every strategy of the session, or `{"strategy_id.param": [min, max]}` for one |
 | `sessions.NAME.autostart`, `record`, `max_minutes` | false, true, none | Start with the bot (not live sessions); record the session; cap on a session's length |
@@ -401,6 +403,7 @@ A chat bot should never be the only way to stop a real trading system: keep `vie
 | `alerts.min_free_gb` | 2 | Free disk space under `state_dir` below this raises an urgent alert (null: off) |
 | `alerts.cooldown_s` | 300 | Shortest time between two alerts of one kind |
 | `alerts.fills` | `off` | Fill digests every 10 s: `off`, `silent` (no sound) or `on` |
+| `alerts.exits` | `true` | Alerts when an executor's market close waits, goes after a wait, or cannot be sent |
 | `research.timeout_s`, `research.max_jobs` | 900, 1 | Research job time limit; jobs that run at once (the rest wait) |
 | `research.max_memory_mb` | 768 | Address-space limit of a research job (`RLIMIT_AS`, enforced on Linux, not on macOS; null: none); a job also runs at a lower priority (`nice 10`) and in its own process group, killed whole on a timeout or `/cancel` |
 | `research.env` | none | Names of further environment variables a research job may read; the chat token is refused |
@@ -429,7 +432,7 @@ from vietquant.bot.telegram import TelegramTransport
 ## Limits
 
 - The commands were exercised against a loopback stand-in for the Bot API with live market feeds, inside the container too; against Telegram's servers only the connection, the greeting and `getMe` were checked.
-- One process, one machine: sessions run in the bot's process, so stopping the bot stops them; they start again when it comes back, with fresh positions in paper mode (a paper account does not survive a restart; `runs.jsonl` keeps the summaries). Every session keeps its kill-switch state file in `state_dir`.
+- One process, one machine: sessions run in the bot's process, so stopping the bot stops them; they start again when it comes back, with fresh positions in paper mode (a paper account does not survive a restart; `runs.jsonl` keeps the summaries). Every session keeps its kill-switch state file in `state_dir`, and a second bot on the same `state_dir` is refused.
 - The alert outbox, the watchdog and the retries were exercised against the loopback stand-in of the Bot API and scripted outages, not against a real Telegram outage.
 - The A/B test measures one market's blocks one after another; inventory and market regimes carry over between blocks, and a few blocks give a wide confidence sequence ([limits](#ab-testing)).
 - Markouts use the mid when the bot heard the fill; a paper fill is stamped by the paper venue, not by an exchange.
