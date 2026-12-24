@@ -153,6 +153,24 @@ A strategy card also shows the Monte Carlo error of PBO (when the CSCV combinati
 
 Questions that match no intent raise an error that lists the three closest recipe questions.
 
+### Numbers in a question
+
+A number is read by the words around it. `vietquant ask "…" --plan` shows what the planner took.
+
+| In the question | Read as |
+| --- | --- |
+| "a 20-day breakout", "phá vỡ 20 phiên", "3-month momentum", "MA50 cắt MA200" | the strategy's window. A week is 5 bars, a month 21 and a year 252. Each side of a comparison keeps its own: "Is SMA 10/30 better than SMA 20/50?" |
+| "the 200-day moving average", "golden cross" | the price against that average; the 50-day and 200-day averages |
+| "over 3 years", "trong 500 phiên gần nhất", "…, 900 days" | the length of the simulated data (`--days` wins). Without one, a strategy gets 756 bars, or four times its longest window if that is more |
+| "after 15 bps of costs", "sau phí 0,15%", "thuế bán 0,1%" | commission and sell tax. A strategy with a stated fee is tested at that fee and at 50% more |
+| "15% volatility target", "mục tiêu biến động 15%" | the target of the portfolio |
+| "over the next 3 sessions", "20 ngày tới", "at lag 5" | the holding period of a price-band or factor question; the lag of an autocorrelation |
+
+A length or a rate the test has no use for is not dropped in silence. The plan lists it in
+`meta.unused` and the card says so among its limits: This part of the question was not used in the
+test: “5%”. The same goes for a sample length when the data comes from `--csv` or `--pack`, which
+are used whole.
+
 ## A real run
 
 ```text
@@ -270,7 +288,8 @@ vietquant ask "Does a fast exponential average beat a slow one?" --llm
 ```
 
 The model is not trusted. The proposal is validated strictly (known intent, known parameter names, types and ranges;
-any extra key such as `steps` or `rejection_rule` is an error), then the hypothesis, the rejection rule and the steps
+any extra key such as `steps` or `rejection_rule` is an error, and so is a parameter the chosen strategy does not
+take). A comparison carries the windows of its two sides in `treat_params` and `base_params`. Then the hypothesis, the rejection rule and the steps
 are rebuilt by the same engine as the rule-based planner, so a model cannot weaken the rule or add a tool. Advice
 questions are refused locally and never leave the machine. Tokens used are recorded in the card's `cost`
 (`llm_calls`, `llm_tokens`). There is no fallback: if the call or the proposal fails, the command fails.
@@ -333,7 +352,7 @@ Trials counted: 3 · Deflated Sharpe probability: 0.84 · Probability of backtes
 Limits:
   - The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.
   - Cost model: commission 10 bps; no slippage or market impact is modelled.
-  - The sample has 755 observations, fewer than the minimum track record (2081).
+  - The sample has 755 observations, fewer than the minimum track record (2,081).
   - Only the configurations in the plan are counted; earlier tries outside this tool are unknown.
   - No venue rules for price bands, trading sessions or share settlement were applied.
   - Look-ahead checked at 7/755 candidate times. No conclusion about unchecked times.

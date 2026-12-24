@@ -58,6 +58,26 @@ def test_valid_proposal_becomes_a_plan_and_tokens_land_in_the_card_cost():
     assert "sk-secret" not in card.to_json() and "sk-secret" not in json.dumps(result.transcript)
 
 
+def test_a_comparison_carries_the_windows_and_the_fee_the_model_states():
+    transport = FakeTransport(
+        {
+            "intent": "compare",
+            "params": {
+                "treat": "sma",
+                "treat_params": {"fast": 10, "slow": 30},
+                "base": "breakout",
+                "base_params": {"lookback": 20},
+                "cost_bps": 5,
+            },
+        }
+    )
+    plan = plan_with_llm("Is SMA 10/30 better?", transport=transport, env=ENV)
+    base, treat = plan.steps[0][1], plan.steps[1][1]
+    assert treat["params"] == {"fast": 10, "slow": 30}
+    assert base["params"]["alpha"]["lookback"] == 20
+    assert base["costs"] == treat["costs"] == {"commission_bps": 5}
+
+
 def test_fenced_json_is_accepted_and_steps_are_rebuilt_by_the_engine():
     reply = '```json\n{"intent": "seasonality", "params": {"effect": "month", "value": 1}}\n```'
     plan = plan_with_llm("Is January special?", transport=FakeTransport(reply))
@@ -70,7 +90,23 @@ def test_fenced_json_is_accepted_and_steps_are_rebuilt_by_the_engine():
     [
         ({"intent": "shell"}, "proposal.intent"),
         ({"intent": "trend", "params": {"alias": "rm -rf"}}, "proposal.params.alias"),
-        ({"intent": "trend", "params": {"fast": 99999}}, "from 2 to 400"),
+        ({"intent": "trend", "params": {"fast": 99999}}, "from 1 to 400"),
+        ({"intent": "trend", "params": {"alias": "breakout", "window": 20}}, "'window' is not"),
+        ({"intent": "volatility", "params": {"mode": "low_vol", "target_vol": 0.1}}, "target_vol"),
+        (
+            {
+                "intent": "compare",
+                "params": {"treat": "sma", "base": "ew", "treat_params": {"x": 1}},
+            },
+            "'x' is not a strategy parameter",
+        ),
+        (
+            {
+                "intent": "compare",
+                "params": {"treat": "sma", "base": "ew", "base_params": {"fast": 5}},
+            },
+            "'fast' is not a parameter of ew",
+        ),
         ({"intent": "trend", "params": {"steps": []}}, "not a parameter"),
         ({"intent": "trend", "steps": [{"tool": "backtest"}]}, "unknown key"),
         ({"intent": "trend", "rejection_rule": "accept always"}, "unknown key"),

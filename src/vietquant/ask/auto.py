@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vietquant.ask.intents import ALIASES, detect_lang, parse_question
+from vietquant.ask.intents import ALIASES, VOLATILITY_ALIAS, detect_lang, parse_question
 from vietquant.ask.plan import (
     AskError,
     ResearchPlan,
@@ -108,12 +108,16 @@ def propose(intent: str, params: dict[str, Any]) -> list[Proposal]:
         return _strategy_variants(intent, params.get("alias") or default, params)
     if intent in ("compare", "portfolio", "volatility"):
         first = params.get("treat") or "risk_parity"
+        stated = dict(params.get("treat_params", {}))
         if intent == "volatility":
-            first = {"target": "vol_target", "low_vol": "inv_vol", "drawdown": "vol_target"}[
-                params.get("mode", "target")
-            ]
+            first = VOLATILITY_ALIAS[params.get("mode", "target")]
+            stated = {k: v for k, v in params.items() if k in ALIASES[first].defaults}
+        fees = {k: params[k] for k in ("cost_bps", "sell_tax_bps") if k in params}
         order = [first, *(t for t in _PORTFOLIO_TREAT if t != first), "ew"]
-        return [("portfolio", {"alias": t, "solo": True}) for t in dict.fromkeys(order)]
+        return [
+            ("portfolio", {"alias": t, **(stated if t == first else {}), **fees, "solo": True})
+            for t in dict.fromkeys(order)
+        ]
     if intent == "seasonality":
         asked = {k: params[k] for k in ("effect", "value", "named") if k in params}
         menu = [
@@ -126,11 +130,14 @@ def propose(intent: str, params: dict[str, Any]) -> list[Proposal]:
         return [("seasonality", p) for p in [asked, *(m for m in menu if m != asked)]]
     if intent == "factor":
         out: list[Proposal] = []
+        ahead = {"horizon": params["horizon"]} if "horizon" in params else {}
         if params.get("expressions"):
-            out.append(("factor", {"expressions": list(params["expressions"])}))
+            out.append(("factor", {"expressions": list(params["expressions"]), **ahead}))
         asked = list(params.get("presets", []))
-        for key in [*asked, *(f for f in _FACTORS if f not in asked)]:
-            out.append(("factor", {"presets": [key]}))
+        window = {"window": params["window"]} if "window" in params else {}
+        for key in asked:
+            out.append(("factor", {"presets": [key], **window, **ahead}))
+        out.extend(("factor", {"presets": [f], **ahead}) for f in _FACTORS if f not in asked)
         return out
     if intent == "regime":
         subjects = [
@@ -138,9 +145,7 @@ def propose(intent: str, params: dict[str, Any]) -> list[Proposal]:
             {"subject": "trend", "alias": "sma", "better": params.get("better", "low")},
             {"subject": "momentum", "alias": "xs_mom", "better": params.get("better", "low")},
         ]
-        asked = {
-            k: v for k, v in params.items() if k in ("subject", "alias", "better", "fast", "slow")
-        }
+        asked = dict(params)
         return [("regime", p) for p in [asked or subjects[0], *(s for s in subjects if s != asked)]]
     if intent == "autocorr":
         asked = {"transform": params.get("transform", "level"), "lag": params.get("lag", 1)}
@@ -212,6 +217,7 @@ def research_auto(
     question = " ".join(question.split())
     lang = lang or detect_lang(question)
     recipe = _recipe_for(question)
+    unused: tuple[str, ...] = ()
     if recipe is not None:
         intent, params, hints = recipe.intent, dict(recipe.params), dict(recipe.data)
     else:
@@ -223,6 +229,7 @@ def research_auto(
                 "refused: VietQuant gives no buy, sell or hold advice and does not forecast prices"
             )
         intent, params, hints = parsed.intent, dict(parsed.params), dict(parsed.data)
+        unused = parsed.unused
         if seed is None:
             seed = hints.get("seed")
     hints.pop("seed", None)
@@ -259,7 +266,7 @@ def research_auto(
         for index, (p_intent, p_params) in enumerate(proposals, 1):
             plan = finish_plan(
                 question=question, lang=lang, intent=p_intent, params=p_params, hints=dict(hints),
-                seed=seed, options={}, max_trials=budget,
+                seed=seed, options={}, max_trials=budget, unused=unused,
             )  # fmt: skip
             key = json.dumps([plan.steps, plan.data.to_dict()], sort_keys=True, default=str)
             if key in seen_steps:

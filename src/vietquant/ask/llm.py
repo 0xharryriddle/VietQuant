@@ -23,7 +23,15 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from vietquant.ask.intents import ALIASES, INTENTS, detect_lang, parse_question
+from vietquant.ask.intents import (
+    ALIASES,
+    INTENTS,
+    MAX_BAND_HORIZON,
+    MAX_FACTOR_HORIZON,
+    VOLATILITY_ALIAS,
+    detect_lang,
+    parse_question,
+)
 from vietquant.ask.plan import AskError, ResearchPlan, _check_market, finish_plan
 from vietquant.card import Meter
 from vietquant.core.jsonio import _refusal_reason
@@ -39,11 +47,21 @@ _INT = (int,)
 _METRICS = ("sharpe", "volatility", "max_drawdown", "total_return")
 _EFFECTS = ("day_of_week", "month", "turn_of_month", "half_year", "quarter_end")
 _ALIAS = tuple(ALIASES)
-_STRAT = {
-    "alias": ("choice", _ALIAS),
-    "fast": ("int", (2, 400)), "slow": ("int", (3, 400)), "lookback": ("int", (2, 400)),
+# a strategy's own parameters; "fast": 1 is the price itself
+_OWN: dict[str, tuple[str, Any]] = {
+    "fast": ("int", (1, 400)), "slow": ("int", (3, 400)), "lookback": ("int", (2, 400)),
     "skip": ("int", (0, 100)), "window": ("int", (2, 400)), "top": ("int", (1, 8)),
-    "entry": ("float", (0.1, 5.0)),
+    "entry": ("float", (0.1, 5.0)), "target_vol": ("float", (0.01, 1.0)),
+}  # fmt: skip
+_STRAT: dict[str, tuple[str, Any]] = {"alias": ("choice", _ALIAS), **_OWN}
+_FEES: dict[str, tuple[str, Any]] = {
+    "cost_bps": ("float", (0.0, 500.0)),
+    "sell_tax_bps": ("float", (0.0, 200.0)),
+}
+_SIDES: dict[str, tuple[str, Any]] = {
+    "treat": ("choice", _ALIAS), "treat_params": ("own", None),
+    "base": ("choice", _ALIAS), "base_params": ("own", None),
+    "metric": ("choice", _METRICS), **_FEES,
 }  # fmt: skip
 # intent -> allowed parameter names with a (kind, bound) check each
 PARAMS: dict[str, dict[str, tuple[str, Any]]] = {
@@ -51,20 +69,10 @@ PARAMS: dict[str, dict[str, tuple[str, Any]]] = {
     "momentum": _STRAT,
     "reversal": _STRAT,
     "lookahead": _STRAT,
-    "cost": {
-        **_STRAT,
-        "cost_bps": ("float", (0.0, 500.0)),
-        "sell_tax_bps": ("float", (0.0, 200.0)),
-    },
-    "compare": {
-        "treat": ("choice", _ALIAS),
-        "base": ("choice", _ALIAS),
-        "metric": ("choice", _METRICS),
-    },  # fmt: skip
+    "cost": {**_STRAT, **_FEES},
+    "compare": _SIDES,
     "portfolio": {
-        "treat": ("choice", _ALIAS),
-        "base": ("choice", _ALIAS),
-        "metric": ("choice", _METRICS),
+        **_SIDES,
         "rebalance": ("bool", None),
         "treat_every": ("int", (1, 252)),
         "base_every": ("int", (1, 252)),
@@ -76,20 +84,23 @@ PARAMS: dict[str, dict[str, tuple[str, Any]]] = {
     },  # fmt: skip
     "regime": {
         "subject": ("choice", ("market", "trend", "momentum")),
-        "alias": ("choice", _ALIAS),
         "better": ("choice", ("low", "high")),
-        "fast": ("int", (2, 400)),
-        "slow": ("int", (3, 400)),
-    },  # fmt: skip
+        **_STRAT,
+    },
     "autocorr": {"transform": ("choice", ("level", "abs", "square")), "lag": ("int", (1, 20))},
-    "volatility": {"mode": ("choice", ("target", "low_vol", "drawdown"))},
+    "volatility": {
+        "mode": ("choice", tuple(VOLATILITY_ALIAS)),
+        "window": _OWN["window"],
+        "target_vol": _OWN["target_vol"],
+    },
     "factor": {
         "expressions": ("exprs", None),
         "presets": ("presets", None),
-        "horizon": ("int", (1, 60)),
+        "window": _OWN["window"],
+        "horizon": ("int", (1, MAX_FACTOR_HORIZON)),
     },
     "market_rules": {"market": ("market", None), "topic": ("choice", ("rules",))},
-    "price_band": {"side": ("choice", ("up", "down")), "horizon": ("int", (1, 20))},
+    "price_band": {"side": ("choice", ("up", "down")), "horizon": ("int", (1, MAX_BAND_HORIZON))},
     "sizing": {},
     "portfolio_risk": {},
     "advice": {},
@@ -133,13 +144,16 @@ def _urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: f
 
 def _prompt(question: str, lang: str) -> list[dict[str, str]]:
     catalogue = {i: sorted(spec) for i, spec in PARAMS.items()}
+    own = {a.id: sorted(k for k in a.defaults if k in _OWN) for a in ALIASES.values()}
     system = (
         "You plan quantitative research for VietQuant. Reply with ONE JSON object and nothing "
         'else: {"intent": <one of the intents>, "params": {<only the listed names>}, '
         '"data": {"days": int, "market": "vn.hose"}}. Intents and their parameter names: '
-        f"{json.dumps(catalogue)}. Strategy aliases: {json.dumps(sorted(ALIASES))}. Seasonality "
-        f'effects: {json.dumps(_EFFECTS)}. Use intent "advice" for any request to buy, sell, '
-        "hold or predict prices. Never invent other keys."
+        f"{json.dumps(catalogue)}. Strategy aliases and the parameters each one takes, windows in "
+        f"daily bars: {json.dumps(own)}. treat_params and base_params are objects of the "
+        "parameters of the treat and base strategy; state every number the question gives. "
+        f'Seasonality effects: {json.dumps(_EFFECTS)}. Use intent "advice" for any request to buy, '
+        "sell, hold or predict prices. Never invent other keys."
     )
     return [
         {"role": "system", "content": system},
@@ -174,6 +188,13 @@ def _check(intent: str, name: str, value: Any, kind: str, bound: Any) -> Any:
         if not isinstance(value, bool):
             raise AskError(f"{where}: true or false")
         return value
+    if kind == "own":
+        if not isinstance(value, Mapping):
+            raise AskError(f"{where}: an object of strategy parameters")
+        for key in value:
+            if key not in _OWN:
+                raise AskError(f"{where}: {key!r} is not a strategy parameter")
+        return {k: _check(intent, f"{name}.{k}", v, *_OWN[k]) for k, v in value.items()}
     if kind in ("int", "float"):
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise AskError(f"{where}: a number")
@@ -268,6 +289,19 @@ def validate_proposal(raw: Any) -> tuple[str, dict[str, Any], dict[str, Any]]:
         params.setdefault("side", "up")
         params.setdefault("horizon", 1)
         data.setdefault("market", "vn.hose")
+    # a parameter the strategy does not take would be dropped without a word
+    if intent == "volatility":
+        owners = [(VOLATILITY_ALIAS[params["mode"]], params)]
+    elif "alias" in params:
+        owners = [(params["alias"], params)]
+    else:
+        owners = [
+            (params.get(side), params.get(f"{side}_params", {})) for side in ("treat", "base")
+        ]
+    for owner, given in owners:
+        for name in given:
+            if owner and name in _OWN and name not in ALIASES[owner].defaults:
+                raise AskError(f"proposal.params: {name!r} is not a parameter of {owner}")
     return intent, params, data
 
 

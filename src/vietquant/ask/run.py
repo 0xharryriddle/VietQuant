@@ -26,7 +26,7 @@ from vietquant import analytics
 from vietquant import markets as market_registry
 from vietquant.ask import analyses
 from vietquant.ask.intents import _stressed_costs
-from vietquant.ask.plan import AskError, ResearchPlan, plan_command, plan_question
+from vietquant.ask.plan import AskError, ResearchPlan, plan_command, plan_question, unused_note
 from vietquant.card import Meter, Metric, ResearchCard, format_metric
 from vietquant.markets.rulebook import halt_status
 from vietquant.mcp.registry import ToolOutput
@@ -694,6 +694,28 @@ def _strategy_inference(
     return verdict, dsr, minimum, positive
 
 
+def _sharpe_fault(lang: str, targets: Sequence[dict[str, Any]]) -> str:
+    """Which required Sharpe ratio fails, and how: the strategy's own, or the one at the higher
+    commission of a cost question."""
+    where, undefined = "", False
+    for i, metrics in enumerate(targets):
+        undefined = metrics["performance"]["sharpe"] is None
+        if undefined or metrics["significance"]["trial_sharpe"] <= 0:
+            where = _t(lang, " ở mức phí cao hơn", " at the higher commission") if i else ""
+            break
+    if undefined:
+        return _t(
+            lang,
+            f" và không tính được tỷ lệ Sharpe{where}",
+            f" and the Sharpe ratio{where} could not be computed",
+        )
+    return _t(
+        lang,
+        f" và tỷ lệ Sharpe{where} không dương",
+        f" and the Sharpe ratio{where} is not positive",
+    )
+
+
 def _strategy(run: _Run) -> _Outcome:
     plan, lang, meta = run.plan, run.plan.lang, run.plan.meta
     primary = meta["primary"]
@@ -715,6 +737,7 @@ def _strategy(run: _Run) -> _Outcome:
     dsr_iid = _strategy_inference(judged, report, audit)[1] if any(rhos) else dsr
     n_obs = perf["periods"]
     short = min_trl is not None and n_obs < min_trl
+    min_trl_s = _f(min_trl, "number", 0, lang)
     pbo = report["pbo"]
     pbo_detail = report["pbo_detail"] or {}
     label = meta["label"]
@@ -752,11 +775,7 @@ def _strategy(run: _Run) -> _Outcome:
     if audit == "fail":
         tail += _t(lang, " và kiểm tra nhìn trước thất bại", " and the look-ahead audit failed")
     elif not positive:
-        tail += _t(
-            lang,
-            " và có Sharpe không dương hoặc không xác định",
-            " and a required Sharpe is nonpositive or undefined",
-        )
+        tail += _sharpe_fault(lang, judged)
     elif audit != "pass":
         tail += _t(
             lang,
@@ -787,9 +806,9 @@ def _strategy(run: _Run) -> _Outcome:
         tail += _t(
             lang,
             f", dưới ngưỡng {dsr_bar}, và mẫu {n_obs} quan sát ngắn hơn độ dài hồ sơ tối thiểu "
-            f"({min_trl:.0f})",
+            f"({min_trl_s})",
             f", below the {dsr_bar} bar, and the sample of {n_obs} observations is shorter than "
-            f"the minimum track record ({min_trl:.0f})",
+            f"the minimum track record ({min_trl_s})",
         )
     elif dsr is not None and not dsr_ok and report["eligibility"] != "blocked":
         tail += _t(lang, f", dưới ngưỡng {dsr_bar}", f", below the {dsr_bar} bar")
@@ -826,8 +845,8 @@ def _strategy(run: _Run) -> _Outcome:
         limits.append(
             _t(
                 lang,
-                f"Mẫu có {n_obs} quan sát, ngắn hơn độ dài hồ sơ tối thiểu ({min_trl:.0f}).",
-                f"The sample has {n_obs} observations, fewer than the minimum track record ({min_trl:.0f}).",
+                f"Mẫu có {n_obs} quan sát, ngắn hơn độ dài hồ sơ tối thiểu ({min_trl_s}).",
+                f"The sample has {n_obs} observations, fewer than the minimum track record ({min_trl_s}).",
             )  # fmt: skip
         )
     limits.append(
@@ -1644,6 +1663,8 @@ def _build_card(
                     f"Look-ahead checked at {checked}/{candidates} candidate times. No conclusion about unchecked times.",
                 )
             )
+    if plan.meta.get("unused"):
+        outcome.limits.append(unused_note(plan.lang, plan.meta["unused"]))
     command = command or plan_command(plan)
     provenance = (
         _provenance(run, outcome.config, command)
